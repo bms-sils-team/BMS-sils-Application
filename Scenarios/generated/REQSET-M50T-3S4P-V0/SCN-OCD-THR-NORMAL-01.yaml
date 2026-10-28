@@ -1,0 +1,18 @@
+id: SCN-OCD-THR-NORMAL-01
+tier: A
+verifies:
+- REQ-OCD-TRIP-01
+expect: no_trip
+segments:
+- ticks: 60
+  values:
+    pack_current_a: nominal
+faults: []
+generator:
+  family: THR
+  variant: NORMAL
+  seed: 0
+  generator_version: 0.1.0
+title: OCD THR NORMAL
+notes: 'mid-range value: equivalence class ''normal operation'''
+version: 1.0.0

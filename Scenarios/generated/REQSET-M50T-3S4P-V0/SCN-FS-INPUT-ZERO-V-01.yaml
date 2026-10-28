@@ -1,0 +1,24 @@
+id: SCN-FS-INPUT-ZERO-V-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: no_fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 3
+  values:
+    max_group_voltage_v: 0.0
+    min_group_voltage_v: 0.0
+- ticks: 10
+  values: {}
+faults: []
+generator:
+  family: FS
+  variant: ZERO-V
+  seed: 0
+  generator_version: 0.1.0
+title: no fail-safe on 0 V is valid (the negative check is strict)
+notes: '0 V is valid (the negative check is strict): the DUT must not declare fail-safe
+  (CHK-FS-NO-FALSE)'
+version: 1.0.0

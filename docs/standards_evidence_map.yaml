@@ -1,0 +1,78 @@
+# Standards evidence map: which verification principles this platform applies and what
+# evidence it produces. Rendered verbatim into every report together with the disclaimer.
+#
+# status: generated   -> produced automatically by the platform for every run/suite
+#         partial     -> produced, but with a documented limitation
+#         missing     -> not produced in this version (listed so nobody assumes it)
+#         not_applicable -> outside the platform's scope by decision
+#
+# This is a university capstone verification platform. It applies SELECTED principles of
+# ISO 26262 and Automotive SPICE as engineering practice. It does not claim conformity,
+# an ASIL, a tool confidence level, or any capability level, and it produces no
+# certification evidence.
+
+disclaimer: >
+  Selected ISO 26262 / Automotive SPICE verification principles applied as engineering
+  practice. No conformity, ASIL, TCL or capability-level claim is made; nothing here is
+  certification evidence.
+
+items:
+  - ref: "ISO 26262-6:2018 cl. 9 (software unit verification), methods table 7"
+    principle: "Requirements-based test, boundary values, equivalence classes, error guessing, fault injection"
+    status: generated
+    evidence: "generated scenario families THR/TIM/REC/CYCLE/INT/SENS/FS/COMB (scenarios/generated/<reqset>), verdicts in suite_result.jsonl, traceability REQ x SCN in this report"
+
+  - ref: "ISO 26262-6:2018 cl. 9.4.5 (structural coverage of the unit)"
+    principle: "Statement / branch / MC/DC coverage of the software unit under test"
+    status: partial
+    evidence: "Simulink Coverage on the C Caller source (statement/decision) demonstrated in spike S8; not yet aggregated over the suites in this report"
+
+  - ref: "ISO 26262-6:2018 cl. 10 (software integration and verification), cl. 11 (embedded software testing)"
+    principle: "Verification in a representative environment (closed loop with the plant)"
+    status: partial
+    evidence: "Tier B closed loop (Simscape M50T pack, S0 baseline cell) with physical cutoff/outcome checks; plant not yet identified from measurements (S1..S4 pending)"
+
+  - ref: "ISO 26262-8:2018 cl. 9 (verification): independence of the verification"
+    principle: "Expected results derived from the requirement specification, never from the implementation"
+    status: generated
+    evidence: "oracle reads only the requirement set + logs (import ban test), DUT-vs-requirement mismatch tests, reference model trace"
+
+  - ref: "ISO 26262-8:2018 cl. 11 (confidence in the use of software tools)"
+    principle: "Evaluate whether a tool error could lead to a missed defect"
+    status: partial
+    evidence: "mutation kill matrix (14 seeded defects, see this report), back-to-back reference model vs DUT, oracle self-tests; no TCL determination"
+
+  - ref: "ISO 26262-8:2018 cl. 6 (specification and management of safety requirements)"
+    principle: "Requirements have identifiers, status, source and rationale; changes are traceable"
+    status: generated
+    evidence: "requirement set YAML with id/status/source/derivation/assumptions, sha256 recorded in every run record; approvals with dated scope"
+
+  - ref: "Automotive SPICE 4.0 SWE.4 (software unit verification)"
+    principle: "Unit verification against unit requirements with traceability and recorded results"
+    status: generated
+    evidence: "Tier A suite, run records, traceability matrix"
+
+  - ref: "Automotive SPICE 4.0 SWE.5 (software component verification and integration verification)"
+    principle: "Integration of the unit with its environment, verification of interfaces"
+    status: partial
+    evidence: "DUT interface v2 contract + adapter + interface checks (build/entry); closed-loop runs"
+
+  - ref: "Automotive SPICE 4.0 SWE.6 (software verification)"
+    principle: "Verification against software requirements with regression"
+    status: partial
+    evidence: "regression gate tests (generated suite against the known-good DUT); no release-level regression history yet"
+
+  - ref: "Automotive SPICE 4.0 SUP.8 (configuration management)"
+    principle: "Versions and hashes of every artefact that produced a result are recorded"
+    status: generated
+    evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256"
+
+  - ref: "ISO 26262-6:2018 cl. 9.4.3 (test environment: differences to target)"
+    principle: "Differences between the test environment and the target environment are analysed"
+    status: partial
+    evidence: "host-compiled (MSVC x64, /fp:precise) pure-C DUT; float32 semantics checked at the oracle; target-specific timing/HAL out of scope (documented in docs/dut_interface.md)"
+
+  - ref: "Thermal model / temperature dynamics"
+    principle: "Plant temperature dynamics"
+    status: not_applicable
+    evidence: "fixed temperature input (decision ②); public datasets contain no heating/cooling identification data"

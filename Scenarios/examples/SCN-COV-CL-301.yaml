@@ -1,0 +1,27 @@
+id: SCN-COV-CL-301
+title: 3S4P closed loop, top group reaches the COV threshold while charging, charge FET cut
+tier: B
+verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
+expect: trip_latched
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  initial_soc: [[0.99, 0.99, 0.99, 0.99], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
+  temperature_c: 25.0
+  deviation: {capacity_pct: [[0, 1, -1, 0.5], [0, 0, 0, 0], [0, 0, 0, 0]], r0_pct: 0, ocv_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request: {t: [0.0], i_a: [8.0]}      # +charge, 0.4C of the 20 Ah pack
+segments: []
+faults: []
+generator: {family: CL, variant: COV-CHARGE, seed: 0}
+notes: >
+  Demo scenario (plan 4, step 4). Group 1 starts at 99 % SOC so that OCV + R0*I exceeds
+  4.20 V from t=0 with the S0 baseline cell; the oracle derives the expected trip tick
+  from the logged group voltage (onset + N - 1), checks the charge FET, the physical
+  current cutoff one tick later (REQ-ACT-DELAY-01) and that no group ever reaches the
+  4.25 V outcome bound. After the cutoff the voltage stays above 4.10 V, so no recovery
+  is expected (latched).

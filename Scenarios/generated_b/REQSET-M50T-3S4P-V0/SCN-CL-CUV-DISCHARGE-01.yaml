@@ -1,0 +1,48 @@
+id: SCN-CL-CUV-DISCHARGE-01
+tier: B
+verifies:
+- REQ-CUV-TRIP-01
+- REQ-CUV-SAFE-01
+expect: trip_latched
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: CUV-DISCHARGE
+  seed: 0
+  generator_version: 0.1.0
+title: 'closed loop: lowest group below the CUV threshold while discharging at 1C,
+  discharge FET cut'
+notes: The lowest group starts nearly empty; the ohmic drop at 1C pulls it below the
+  threshold until the cutoff.
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc:
+  - - 0.02
+    - 0.02
+    - 0.02
+    - 0.02
+  - - 0.12
+    - 0.12
+    - 0.12
+    - 0.12
+  - - 0.12
+    - 0.12
+    - 0.12
+    - 0.12
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -20.0

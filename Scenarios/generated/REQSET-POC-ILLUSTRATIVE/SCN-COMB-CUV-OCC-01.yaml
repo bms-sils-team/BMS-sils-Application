@@ -1,0 +1,26 @@
+id: SCN-COMB-CUV-OCC-01
+tier: A
+verifies:
+- REQ-CUV-TRIP-02-ILL
+- REQ-OCC-TRIP-01-ILL
+expect: trip
+segments:
+- ticks: 10
+  values: {}
+- ticks: 60
+  values:
+    min_group_voltage_v: thr+1ulp
+    pack_current_a: 40.000003814697266
+- ticks: 30
+  values:
+    min_group_voltage_v: rec+1ulp
+    pack_current_a: 4.999999523162842
+faults: []
+generator:
+  family: COMB
+  variant: CUV+OCC
+  seed: 0
+  generator_version: 0.1.0
+title: CUV and OCC simultaneously
+notes: both channels trip on their own N; both FET permissions follow the formula
+version: 1.0.0

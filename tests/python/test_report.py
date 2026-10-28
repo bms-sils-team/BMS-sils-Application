@@ -1,0 +1,79 @@
+"""Report builder: renders from evidence files only, degrades gracefully when inputs are missing."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from bms_core.report import build_report
+
+ROOT = Path(__file__).resolve().parents[2]
+M50T = ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml"
+
+
+def _suite_json(tmp_path: Path) -> Path:
+    d = {
+        "created_utc": "2026-10-27T00:00:00+00:00", "dut_dll": "x/bms_protection.dll", "dut_dll_sha256": "ab" * 32,
+        "dut_entry": "caller", "reqset_id": "REQSET-POC-ILLUSTRATIVE", "reqset_sha256": "cd" * 32,
+        "counts": {"PASS": 2, "FAIL": 1, "INCONCLUSIVE": 0},
+        "by_family": {"THR": {"PASS": 2, "FAIL": 1}},
+        "traceability": {"REQ-COV-TRIP-01-ILL": {"PASS": 2, "FAIL": 1, "INCONCLUSIVE": 0, "scenarios": ["SCN-A", "SCN-B", "SCN-C"]}},
+        "results": [
+            {"scenario_id": "SCN-A", "family": "THR", "variant": "AT", "verifies": ["REQ-COV-TRIP-01-ILL"], "expect": "trip", "verdict": "PASS",
+             "ticks": 70, "reason_codes": [], "checks": [{"check_id": "CHK-TRIP-LATENCY", "verdict": "PASS", "expected": {"trip_tick": [59, 59]}, "measured": {"trip_tick": 59}}], "scenario_sha256": "0" * 64},
+            {"scenario_id": "SCN-B", "family": "THR", "variant": "FAR", "verifies": ["REQ-COV-TRIP-01-ILL"], "expect": "trip", "verdict": "PASS",
+             "ticks": 70, "reason_codes": [], "checks": [], "scenario_sha256": "0" * 64},
+            {"scenario_id": "SCN-C", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-COV-TRIP-01-ILL"], "expect": "trip", "verdict": "FAIL",
+             "ticks": 70, "reason_codes": ["MISSED_TRIP"], "checks": [], "scenario_sha256": "0" * 64},
+        ],
+    }
+    p = tmp_path / "suite_result.json"
+    p.write_text(json.dumps(d), encoding="utf-8")
+    return p
+
+
+def test_report_without_inputs_renders(tmp_path):
+    out = build_report(out=tmp_path / "empty.html")
+    html = out.read_text(encoding="utf-8")
+    assert "<title>BMS SILS verification report</title>" in html
+    assert "7. Standards evidence map" in html and "No conformity" in html
+    assert "{{" not in html and "{%" not in html
+
+
+def test_report_with_reqset_suite_and_kill_matrix(tmp_path):
+    suite = _suite_json(tmp_path)
+    kill = tmp_path / "kill.json"
+    kill.write_text(json.dumps({"created_utc": "x", "summary": {"mutants": 2, "killed": 1, "survived": ["m2"], "kill_rate": 0.5},
+                                "baseline": {"dll": "d.dll", "sha256": "ef" * 32, "n_scenarios": 3, "entry": "caller", "counts": {"PASS": 3}},
+                                "mutants": {"m1": {"description": "d1", "killed": True, "n_killers": 2, "families": {"THR": 2}, "reason_codes": {"MISSED_TRIP": 2}},
+                                            "m2": {"description": "d2", "killed": False, "n_killers": 0, "families": {}, "reason_codes": {}}}}), encoding="utf-8")
+    out = build_report(out=tmp_path / "r.html", suites=[suite], kill_matrix=kill, reqset=M50T, title="T")
+    html = out.read_text(encoding="utf-8")
+    assert "REQ-OT-TRIP-01" in html and "REQ-COV-TRIP-01-ILL" in html      # reqset rows + ids from another set
+    assert "1 / 2 mutants killed" in html and "survived: m2" in html
+    assert html.count('class="badge FAIL"') >= 2                            # SCN-C row + the survived mutant
+    assert "Mutation testing: 1 mutant(s) survived" in html
+    assert "{{" not in html
+
+
+def test_coverage_rows_normalise_single_and_multiple_files():
+    from bms_core.report.render import coverage_rows
+    one = {"status": "ok", "files": {"file": "a.c", "statement": {"executed": 66, "total": 89}, "decision": {"executed": 37, "total": 56},
+                                     "condition": {"executed": 53, "total": 98}, "mcdc": {"executed": 1, "total": 43}}}
+    rows = coverage_rows(one)
+    assert rows[0]["file"] == "a.c" and rows[0]["statement"] == "66/89 (74 %)" and rows[0]["mcdc"] == "1/43 (2 %)"
+    many = {"status": "ok", "files": [one["files"], {"file": "b.c", "statement": {"executed": [], "total": []}}]}
+    rows = coverage_rows(many)
+    assert len(rows) == 2 and rows[1]["statement"] == "n/a"
+    assert coverage_rows({"status": "error"}) == [] and coverage_rows(None) == []
+
+
+@pytest.mark.skipif(not any((ROOT / "runs").glob("RUN-*/run_record.json")), reason="no run folders")
+def test_report_embeds_run_plots(tmp_path):
+    runs = sorted(p for p in (ROOT / "runs").glob("RUN-*") if (p / "run_record.json").exists() and (p / "signals.csv").exists())[-2:]
+    out = build_report(out=tmp_path / "runs.html", runs=runs, reqset=M50T)
+    html = out.read_text(encoding="utf-8")
+    assert html.count("data:image/png;base64,") == len(runs)
+    assert "4. Runs" in html

@@ -1,0 +1,32 @@
+id: SCN-CUV-SENS-QUANT-01
+tier: A
+verifies:
+- REQ-CUV-TRIP-02-ILL
+expect: trip_if_observable
+segments:
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 60
+  values:
+    min_group_voltage_v: thr+1ulp
+- ticks: 30
+  values:
+    min_group_voltage_v: rec+1ulp
+faults:
+- type: quantize
+  signal: min_group_voltage_v
+  t0_tick: 0
+  t1_tick: 120
+  value: 0.005
+  seed: 0
+  period_ticks: 0
+  duty: 0.5
+generator:
+  family: SENS
+  variant: QUANT
+  seed: 0
+  generator_version: 0.1.0
+title: CUV SENS QUANT
+notes: 'quantised sensor: boundary ambiguity may legitimately raise INCONCLUSIVE'
+version: 1.0.0

@@ -1,0 +1,33 @@
+id: SCN-COV-SENS-NOISE-01
+tier: A
+verifies:
+- REQ-COV-TRIP-01
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    max_group_voltage_v: nominal
+- ticks: 100
+  values:
+    max_group_voltage_v: thr-1ulp
+- ticks: 10
+  values:
+    max_group_voltage_v: nominal
+faults:
+- type: noise
+  signal: max_group_voltage_v
+  t0_tick: 10
+  t1_tick: 110
+  value: 0.005000000000000027
+  seed: 7
+  period_ticks: 0
+  duty: 0.5
+generator:
+  family: SENS
+  variant: NOISE
+  seed: 0
+  generator_version: 0.1.0
+title: COV SENS NOISE
+notes: 'small gaussian noise around just-below: expectation is computed by the reference
+  model on the noisy input'
+version: 1.0.0

@@ -1,0 +1,46 @@
+# --- generated / build artifacts (always reproducible) ---
+slprj/
+**/slprj/
+*.slxc
+*.obj
+*.exe
+*.dll
+*.exp
+*.lib
+*.pdb
+*.autosave
+*.asv
+*.mexw64
+build/
+# --- run outputs and reports (large, regenerated) ---
+runs/
+Output/
+reports/*.html
+# --- raw public datasets live outside the repo (../data), never commit copies ---
+data/
+*.mpr
+*.mpt
+# --- confidential: LG M50T product specification PDF (see references/M50T_SPEC_REFERENCE.md) ---
+references/*.pdf
+# --- python ---
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+# --- editors / os ---
+.vscode/
+.idea/
+Thumbs.db
+desktop.ini
+.DS_Store
+# Simulink Coverage default output folder (regenerated per run)
+slcov_output/
+
+# Tier B generated artifacts (rebuilt by bms_engine.build_pack_library / build_harness)
+engine/harness/lib/
+engine/harness/*.slx
+engine/harness/*.json
+engine/harness/*.slxc
+reports/coverage/

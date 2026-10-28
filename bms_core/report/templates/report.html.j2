@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }}</title>
+<style>
+  :root { --fg:#1b1f23; --muted:#5b6470; --line:#d9dee5; --pass:#1f7a3f; --fail:#b3261e; --inc:#9a6700; --bg:#fff; --soft:#f5f7fa; }
+  body { font-family: "Segoe UI", system-ui, sans-serif; color:var(--fg); background:var(--bg); margin:0; padding:24px 16px; line-height:1.45; }
+  main { max-width: 1180px; margin: 0 auto; }
+  h1 { font-size:1.6rem; margin:0 0 4px; } h2 { font-size:1.2rem; margin:32px 0 8px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+  h3 { font-size:1rem; margin:18px 0 6px; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  table { border-collapse:collapse; width:100%; font-size:.85rem; margin:8px 0 12px; }
+  th, td { border:1px solid var(--line); padding:4px 7px; text-align:left; vertical-align:top; }
+  th { background:var(--soft); font-weight:600; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .badge { display:inline-block; padding:1px 7px; border-radius:10px; font-size:.78rem; font-weight:600; color:#fff; }
+  .PASS { background:var(--pass); } .FAIL { background:var(--fail); } .INCONCLUSIVE { background:var(--inc); } .NOTCOVERED { background:#777; }
+  .st-approved { background:var(--pass); } .st-assumed { background:var(--inc); } .st-undefined { background:#777; } .st-rejected, .st-superseded { background:var(--fail); }
+  .summary { display:flex; gap:14px; flex-wrap:wrap; margin:12px 0; }
+  .tile { border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:120px; background:var(--soft); }
+  .tile .n { font-size:1.5rem; font-weight:700; } .tile .l { font-size:.8rem; color:var(--muted); }
+  details { margin:6px 0; } summary { cursor:pointer; }
+  img.plot { max-width:100%; border:1px solid var(--line); border-radius:6px; margin:6px 0; }
+  code { background:var(--soft); padding:0 4px; border-radius:3px; font-size:.85em; }
+  .disclaimer { border-left:4px solid var(--inc); background:#fff8e6; padding:8px 12px; margin:10px 0; font-size:.9rem; }
+  ul.limits li { margin:4px 0; }
+  @media (max-width: 640px) { body { padding:16px 12px; } table { font-size:.78rem; } }
+</style>
+</head>
+<body>
+<main>
+<h1>{{ title }}</h1>
+<div class="muted">generated {{ created }} · bms_core {{ tool.bms_core }} · Python {{ tool.python }} · host {{ tool.host }}</div>
+
+<div class="summary">
+  <div class="tile"><div class="n">{{ overall.PASS }}</div><div class="l">PASS</div></div>
+  <div class="tile"><div class="n">{{ overall.FAIL }}</div><div class="l">FAIL</div></div>
+  <div class="tile"><div class="n">{{ overall.INCONCLUSIVE }}</div><div class="l">INCONCLUSIVE</div></div>
+  {% if reqset %}<div class="tile"><div class="n">{{ reqset.count }}</div><div class="l">requirements ({{ reqset.by_status.get('approved', 0) }} approved)</div></div>{% endif %}
+  {% if kill %}<div class="tile"><div class="n">{{ kill.killed }}/{{ kill.mutants }}</div><div class="l">mutants killed</div></div>{% endif %}
+</div>
+<div class="disclaimer">{{ standards.disclaimer }}</div>
+
+{% if reqset %}
+<h2>1. Requirement set (oracle source)</h2>
+<div class="muted">{{ reqset.id }} v{{ reqset.version }} · sha256 {{ reqset.sha256[:12] }} · tick {{ reqset.ts_s }} s · <code>{{ reqset.path }}</code></div>
+<table>
+<tr><th>id</th><th>title</th><th>channel</th><th>kind</th><th>specification</th><th>status</th></tr>
+{% for r in reqset.rows %}
+<tr><td><code>{{ r.id }}</code></td><td>{{ r.title }}</td><td>{{ r.channel }}</td><td>{{ r.kind }}</td><td>{{ r.spec }}{% if r.problems %} <span class="muted">({{ r.problems }})</span>{% endif %}</td>
+<td><span class="badge st-{{ r.status }}">{{ r.status }}</span></td></tr>
+{% endfor %}
+</table>
+{% endif %}
+
+{% if identification %}
+<h2>1b. Plant model identification ({{ identification.label }})</h2>
+<div class="muted">{{ identification.created }} · hold-out: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_s', '?') }} s from SOC {{ identification.holdout.get('soc0', '?') }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
+<table>
+<tr><th>stage</th><th>data added</th><th>model</th><th class="num">RMSE [mV]</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
+{% for s in identification.rows %}
+<tr><td><code>{{ s.stage }}</code></td><td>{{ s.data_used }}</td><td>{{ s.model }}</td><td class="num">{{ s.rmse }}</td><td class="num">{{ s.max }}</td><td class="num">{{ s.cap }}</td>
+<td><span class="badge {{ 'PASS' if s.pass else 'FAIL' }}">{{ 'met' if s.pass else 'not met' }}</span></td></tr>
+{% endfor %}
+</table>
+{% if identification.plot %}<img class="plot" alt="identification overlay" src="data:image/png;base64,{{ identification.plot }}">{% endif %}
+{% endif %}
+
+<h2>2. Traceability (requirement × scenario)</h2>
+<table>
+<tr><th>requirement</th><th>title</th><th>basis</th><th>state</th><th class="num">PASS</th><th class="num">FAIL</th><th class="num">INCONCL.</th><th>scenarios</th></tr>
+{% for t in trace %}
+<tr><td><code>{{ t.id }}</code></td><td>{{ t.title }}</td><td>{% if t.status %}<span class="badge st-{{ t.status }}">{{ t.status }}</span>{% endif %}</td>
+<td><span class="badge {{ t.state.replace(' ', '') }}">{{ t.state }}</span></td>
+<td class="num">{{ t.PASS }}</td><td class="num">{{ t.FAIL }}</td><td class="num">{{ t.INCONCLUSIVE }}</td>
+<td><details><summary>{{ t.n }} scenario(s)</summary><span class="muted">{{ t.scenarios }}</span></details></td></tr>
+{% endfor %}
+</table>
+
+{% if suites %}
+<h2>3. Tier A suites (tick-level, DUT DLL)</h2>
+{% for s in suites %}
+<h3>{{ s.reqset_id }} · {{ s.n }} scenarios · DUT {{ s.dut_dll }} ({{ s.dut_sha }}, entry {{ s.dut_entry }})</h3>
+<div class="muted">{{ s.created }} · reqset sha {{ s.reqset_sha }} · <code>{{ s.path }}</code></div>
+<table>
+<tr><th>family</th><th class="num">PASS</th><th class="num">FAIL</th><th class="num">INCONCLUSIVE</th></tr>
+{% for f in s.by_family %}<tr><td>{{ f.family }}</td><td class="num">{{ f.PASS }}</td><td class="num">{{ f.FAIL }}</td><td class="num">{{ f.INCONCLUSIVE }}</td></tr>{% endfor %}
+<tr><th>total</th><th class="num">{{ s.counts.PASS }}</th><th class="num">{{ s.counts.FAIL }}</th><th class="num">{{ s.counts.INCONCLUSIVE }}</th></tr>
+</table>
+<details><summary>all {{ s.n }} scenario verdicts (FAIL and INCONCLUSIVE first)</summary>
+<table>
+<tr><th>scenario</th><th>family</th><th>variant</th><th>expect</th><th>verifies</th><th>verdict</th><th>reason codes</th><th>trip tick</th></tr>
+{% for r in s.rows %}
+<tr><td><code>{{ r.scenario_id }}</code></td><td>{{ r.family }}</td><td>{{ r.variant }}</td><td>{{ r.expect }}</td><td class="muted">{{ r.verifies|join(', ') }}</td>
+<td><span class="badge {{ r.verdict }}">{{ r.verdict }}</span></td><td class="muted">{{ r.reason_codes }}</td><td class="muted">{{ r.trip }}</td></tr>
+{% endfor %}
+</table></details>
+{% endfor %}
+{% endif %}
+
+{% if runs %}
+<h2>4. Runs (Tier A / Tier B closed loop)</h2>
+{% for r in runs %}
+<h3><span class="badge {{ r.verdict }}">{{ r.verdict }}</span> {{ r.scenario.id }} · {{ r.run_id }} · tier {{ r.tier }}</h3>
+<div class="muted">{{ r.created }} · basis {{ r.basis }} · expect {{ r.scenario.expect }} · verifies {{ r.scenario.verifies|join(', ') }}</div>
+<div class="muted">DUT {{ r.dut.dll }} (sha {{ r.dut.sha }}{% if r.dut.entry %}, entry {{ r.dut.entry }}{% endif %}){% if r.dut.compiler %} · {{ r.dut.compiler }} {{ r.dut.flags }}{% endif %}
+{% if r.tier == 'B' %} · model {{ r.engine.model }} (sha {{ r.engine.model_sha }}) · MATLAB {{ r.engine.matlab }} · cell stage {{ r.engine.cell_stage }} · {{ r.engine.ticks }} ticks, sim {{ '%.1f'|format(r.engine.sim_wall_s or 0) }} s{% endif %}</div>
+{% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
+{% if r.plot %}<img class="plot" alt="signals of {{ r.scenario.id }}" src="data:image/png;base64,{{ r.plot }}">{% endif %}
+<table>
+<tr><th>check</th><th>requirement</th><th>verdict</th><th>reason</th><th>expected</th><th>measured</th></tr>
+{% for c in r.checks %}
+<tr><td><code>{{ c.check_id }}</code></td><td class="muted">{{ c.req_id }}</td><td><span class="badge {{ c.verdict }}">{{ c.verdict }}</span></td>
+<td>{{ c.reason_code }}{% if c.reason %} <span class="muted">{{ c.reason }}</span>{% endif %}</td><td class="muted">{{ c.expected }}</td><td class="muted">{{ c.measured }}</td></tr>
+{% endfor %}
+</table>
+<div class="muted">artifacts: <code>{{ r.path }}</code></div>
+{% endfor %}
+{% endif %}
+
+{% if kill %}
+<h2>5. Mutation kill matrix (tool confidence evidence)</h2>
+<div class="muted">{{ kill.created }} · baseline {{ kill.baseline.dll }} (sha {{ kill.baseline.sha }}, entry {{ kill.baseline.entry }}) · {{ kill.baseline.n }} scenarios · baseline verdicts {{ kill.baseline.counts }}</div>
+<p><strong>{{ kill.killed }} / {{ kill.mutants }} mutants killed</strong>{% if kill.survived %} · survived: {{ kill.survived|join(', ') }}{% endif %}</p>
+<table>
+<tr><th>mutant</th><th>seeded defect</th><th>killed</th><th class="num">killers</th><th>by family</th><th>reason codes</th></tr>
+{% for m in kill.rows %}
+<tr><td><code>{{ m.name }}</code></td><td>{{ m.description }}</td><td><span class="badge {{ 'PASS' if m.killed else 'FAIL' }}">{{ 'yes' if m.killed else 'NO' }}</span></td>
+<td class="num">{{ m.n_killers }}</td><td class="muted">{{ m.families }}</td><td class="muted">{{ m.reason_codes }}</td></tr>
+{% endfor %}
+</table>
+{% endif %}
+
+{% if coverage_union %}
+<h2>5b. Structural coverage of the DUT source (union over {{ coverage_union.n_runs }} closed-loop runs)</h2>
+<div class="muted">{{ coverage_union.created }} · Simulink Coverage, custom-code analysis · <code>{{ coverage_union.path }}</code></div>
+<table>
+<tr><th>file</th><th>statement</th><th>decision</th><th>condition</th><th>MC/DC</th></tr>
+{% for c in coverage_union.rows %}<tr><td><code>{{ c.file }}</code></td><td>{{ c.statement }}</td><td>{{ c.decision }}</td><td>{{ c.condition }}</td><td>{{ c.mcdc }}</td></tr>{% endfor %}
+</table>
+{% endif %}
+
+<h2>6. Limitations and assumptions</h2>
+<ul class="limits">{% for l in limitations %}<li>{{ l }}</li>{% endfor %}</ul>
+
+<h2>7. Standards evidence map</h2>
+<div class="disclaimer">{{ standards.disclaimer }}</div>
+<table>
+<tr><th>reference</th><th>principle</th><th>status</th><th>evidence in this platform</th></tr>
+{% for i in standards["items"] %}
+<tr><td>{{ i.ref }}</td><td>{{ i.principle }}</td><td><span class="badge {{ {'generated':'PASS','partial':'INCONCLUSIVE','missing':'FAIL','not_applicable':'NOTCOVERED'}[i.status] }}">{{ i.status }}</span></td><td>{{ i.evidence }}</td></tr>
+{% endfor %}
+</table>
+<div class="muted" style="margin-top:24px">BMS SILS · verdicts are PASS / FAIL / INCONCLUSIVE against the requirement set named above; the oracle never reads DUT configuration.</div>
+</main>
+</body>
+</html>

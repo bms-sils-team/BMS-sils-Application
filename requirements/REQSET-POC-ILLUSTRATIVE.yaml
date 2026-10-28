@@ -1,0 +1,173 @@
+# Illustrative requirement set that records the PoC's structural test values
+# (carried over from legacy/tests/*.c and Scenarios/*.m). These are NOT M50T limits.
+# Purpose: keep the four example scenarios meaningful as regression anchors while
+# making it impossible to mistake a PASS against them for an engineering PASS.
+#
+# Schema: requirements/schema/requirement_set.schema.json
+
+reqset:
+  id: REQSET-POC-ILLUSTRATIVE
+  version: 1.0.0
+  ts_s: 0.1
+  cell:
+    name: "generic 5 Ah cell (PoC)"
+    source_doc: "build_generic_1s4p.m (MathWorks generic Battery Equivalent Circuit parameters)"
+  sign_convention:
+    current: "+charge / -discharge"
+  note: >
+    Structural PoC values. Tier-B verdicts against this set are STRUCTURAL only:
+    the 50 A requests exceed the M50T 4P limits and the generic plant is unvalidated.
+    Superseded by REQSET-M50T-3S4P-V0 for engineering verdicts.
+  defaults: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+  approvals: []
+
+requirements:
+  - id: REQ-COV-TRIP-01-ILL
+    title: COV trip (illustrative 4.20/4.10 V)
+    channel: COV
+    kind: trip
+    condition:
+      signal: max_group_voltage_v
+      operator: ">="
+      threshold: {value: 4.20, unit: V, source: {doc: "Scenarios/scenario_cov.m", page: null, item: "thresholds(1)"}, derivation: "illustrative", assumptions: ["not derived from cell data"]}
+    qualification: {time_s: 5.0, ticks: 50, basis: assumed-illustrative}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+    recovery:
+      condition:
+        signal: max_group_voltage_v
+        operator: "<="
+        threshold: {value: 4.10, unit: V, source: {doc: "Scenarios/scenario_cov.m", page: null, item: "thresholds(2)"}, derivation: "illustrative", assumptions: []}
+      time_s: 2.0
+      ticks: 20
+      basis: assumed-illustrative
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 0}
+      after_recovery: {charge_enable: 1}
+    applicability: {tiers: [A, B]}
+    status: assumed
+    rationale: "Regression anchor for the COV example scenario (expects trip at 4.9 s, no recovery within the run)."
+
+  - id: REQ-CUV-TRIP-01-ILL
+    title: CUV trip (illustrative closed-loop 3.45/3.50 V)
+    channel: CUV
+    kind: trip
+    condition:
+      signal: min_group_voltage_v
+      operator: "<="
+      threshold: {value: 3.45, unit: V, source: {doc: "Scenarios/scenario_cuv.m", page: null, item: "thresholds(3)"}, derivation: "illustrative", assumptions: ["chosen so trip and rebound-recovery both occur within 8 s"]}
+    qualification: {time_s: 5.0, ticks: 50, basis: assumed-illustrative}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+    recovery:
+      condition:
+        signal: min_group_voltage_v
+        operator: ">="
+        threshold: {value: 3.50, unit: V, source: {doc: "Scenarios/scenario_cuv.m", page: null, item: "thresholds(4)"}, derivation: "illustrative", assumptions: []}
+      time_s: 2.0
+      ticks: 20
+      basis: assumed-illustrative
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 1}
+      after_recovery: {discharge_enable: 1}
+    applicability: {tiers: [A, B]}
+    status: assumed
+    rationale: "Regression anchor for the CUV example scenario (trip 4.9 s, recovery 6.9 s)."
+
+  - id: REQ-CUV-TRIP-02-ILL
+    title: CUV trip (illustrative unit-test 3.00/3.20 V)
+    channel: CUV
+    kind: trip
+    condition:
+      signal: min_group_voltage_v
+      operator: "<="
+      threshold: {value: 3.00, unit: V, source: {doc: "tests/unit/test_bms_protection.c", page: null, item: "config.cuv.trip_threshold"}, derivation: "illustrative", assumptions: []}
+    qualification: {time_s: 5.0, ticks: 50, basis: assumed-illustrative}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+    recovery:
+      condition:
+        signal: min_group_voltage_v
+        operator: ">="
+        threshold: {value: 3.20, unit: V, source: {doc: "tests/unit/test_bms_protection.c", page: null, item: "config.cuv.recovery_threshold"}, derivation: "illustrative", assumptions: []}
+      time_s: 2.0
+      ticks: 20
+      basis: assumed-illustrative
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 1}
+      after_recovery: {discharge_enable: 1}
+    applicability: {tiers: [A]}
+    status: assumed
+    rationale: "Tier-A anchor matching the C unit test values."
+
+  - id: REQ-OCC-TRIP-01-ILL
+    title: OCC trip (illustrative +40/+5 A)
+    channel: OCC
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: ">="
+      threshold: {value: 40.0, unit: A, source: {doc: "Scenarios/scenario_occ.m", page: null, item: "thresholds(5)"}, derivation: "illustrative", assumptions: ["about 3x the ideal 1S4P 25-45 C charge limit"]}
+    qualification: {time_s: 2.0, ticks: 20, basis: assumed-illustrative}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: "<="
+        threshold: {value: 5.0, unit: A, source: {doc: "Scenarios/scenario_occ.m", page: null, item: "thresholds(6)"}, derivation: "illustrative", assumptions: []}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed-illustrative
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 2}
+      after_recovery: {charge_enable: 1}
+    applicability: {tiers: [A, B]}
+    status: assumed
+    rationale: "Regression anchor for the OCC example scenario (trip 1.9 s, recovery 2.9 s)."
+
+  - id: REQ-OCD-TRIP-01-ILL
+    title: OCD trip (illustrative -40/-5 A)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold: {value: -40.0, unit: A, source: {doc: "Scenarios/scenario_ocd.m", page: null, item: "thresholds(7)"}, derivation: "illustrative", assumptions: []}
+    qualification: {time_s: 2.0, ticks: 20, basis: assumed-illustrative}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.0}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -5.0, unit: A, source: {doc: "Scenarios/scenario_ocd.m", page: null, item: "thresholds(8)"}, derivation: "illustrative", assumptions: []}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed-illustrative
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+      after_recovery: {discharge_enable: 1}
+    applicability: {tiers: [A, B]}
+    status: assumed
+    rationale: "Regression anchor for the OCD example scenario (trip 1.9 s, recovery 2.9 s)."
+
+  - id: REQ-FET-LOGIC-01
+    title: Charge permission is the NOR of charge-direction faults
+    channel: FET
+    kind: fet
+    formula: {charge_enable: "NOT(COV OR OCC)"}
+    status: assumed
+    rationale: "Design statement; checked on every tick."
+
+  - id: REQ-FET-LOGIC-02
+    title: Discharge permission is the NOR of discharge-direction faults
+    channel: FET
+    kind: fet
+    formula: {discharge_enable: "NOT(CUV OR OCD)"}
+    status: assumed
+    rationale: "Design statement; checked on every tick."
+
+  - id: REQ-FS-INPUT-01
+    title: Invalid input, configuration or state forces a fail-safe tick
+    channel: FS
+    kind: fail_safe
+    expected_outputs:
+      on_invalid_tick: {status: -1, charge_enable: 0, discharge_enable: 0, fault_mask_bit: 31, all_channels_tripped: true}
+    status: assumed
+    rationale: "Same fail-safe convention as the M50T set."

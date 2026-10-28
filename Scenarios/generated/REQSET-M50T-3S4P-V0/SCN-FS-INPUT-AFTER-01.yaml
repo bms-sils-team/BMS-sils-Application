@@ -1,0 +1,23 @@
+id: SCN-FS-INPUT-AFTER-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 1
+  values:
+    pack_current_a: nan
+- ticks: 30
+  values: {}
+faults: []
+generator:
+  family: FS
+  variant: AFTER
+  seed: 0
+  generator_version: 0.1.0
+title: observation after a single invalid tick
+notes: 'REQ-FS-AFTER-01 is undefined: INCONCLUSIVE by design; the oracle records what
+  the DUT did on the valid ticks after the fail-safe tick'
+version: 1.0.0

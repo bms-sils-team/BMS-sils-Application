@@ -1,0 +1,57 @@
+id: SCN-OCC-INT-DUTY-01
+tier: A
+verifies:
+- REQ-OCC-TRIP-01-ILL
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 1
+  values:
+    pack_current_a: thr-1ulp
+- ticks: 10
+  values:
+    pack_current_a: nominal
+faults: []
+generator:
+  family: INT
+  variant: DUTY
+  seed: 0
+  generator_version: 0.1.0
+title: OCC INT DUTY
+notes: 'square wave on=19 off=1: counter resets every period, never trips'
+version: 1.0.0

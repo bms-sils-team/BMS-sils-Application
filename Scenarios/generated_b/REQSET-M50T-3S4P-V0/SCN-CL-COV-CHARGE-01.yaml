@@ -1,0 +1,48 @@
+id: SCN-CL-COV-CHARGE-01
+tier: B
+verifies:
+- REQ-COV-TRIP-01
+- REQ-COV-SAFE-01
+expect: trip_latched
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: COV-CHARGE
+  seed: 0
+  generator_version: 0.1.0
+title: 'closed loop: top group above the COV threshold while charging at 0.4C, charge
+  FET cut'
+notes: The top group starts near full so OCV + R0*I exceeds the COV threshold from
+  t=0; after the cutoff the voltage stays above the recovery level (latched by design).
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc:
+  - - 0.99
+    - 0.99
+    - 0.99
+    - 0.99
+  - - 0.93
+    - 0.93
+    - 0.93
+    - 0.93
+  - - 0.93
+    - 0.93
+    - 0.93
+    - 0.93
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 8.0

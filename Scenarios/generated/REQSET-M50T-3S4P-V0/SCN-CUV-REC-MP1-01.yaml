@@ -1,0 +1,24 @@
+id: SCN-CUV-REC-MP1-01
+tier: A
+verifies:
+- REQ-CUV-TRIP-01
+expect: trip
+segments:
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 50
+  values:
+    min_group_voltage_v: thr+1ulp
+- ticks: 31
+  values:
+    min_group_voltage_v: rec+1ulp
+faults: []
+generator:
+  family: REC
+  variant: M+1
+  seed: 0
+  generator_version: 0.1.0
+title: CUV REC M+1
+notes: ''
+version: 1.0.0

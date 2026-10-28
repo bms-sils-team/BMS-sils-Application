@@ -1,0 +1,510 @@
+{
+  "created_utc": "2026-10-27T08:21:25.202683+00:00",
+  "reqset": {
+    "id": "REQSET-POC-ILLUSTRATIVE",
+    "sha256": "29b981b4854a8dee1395794c97417c1d80d73cc8c1984e5d4a42e88e82ea9039"
+  },
+  "baseline": {
+    "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\dut\\bms_protection.dll",
+    "sha256": "0646d464d277fe33840092980ef66bac23b5e1dacf8dbcc9274abf4d21bd59c6",
+    "entry": "caller",
+    "counts": {
+      "PASS": 113,
+      "INCONCLUSIVE": 5
+    },
+    "n_scenarios": 118,
+    "n_usable_killers": 118
+  },
+  "mutants": {
+    "charge_enable_wrong_channel": {
+      "description": "charge permission keys on OCD instead of OCC",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\charge_enable_wrong_channel\\bms_protection__charge_enable_wrong_channel.dll",
+      "dll_sha256": "d91b956fbc2ca13848564ae20ea64dae7d0c54cc464b7bb45f9fa94b917b056c",
+      "killed": true,
+      "n_killers": 40,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COMB-CUV-OCD-01",
+        "SCN-OCC-CYCLE-X3-01",
+        "SCN-OCC-INT-DUTYMTRIP-01",
+        "SCN-OCC-REC-AT-01",
+        "SCN-OCC-REC-BETWEEN-01",
+        "SCN-OCC-REC-INTERRUPT-01",
+        "SCN-OCC-REC-JUSTBEYOND-01",
+        "SCN-OCC-REC-M-01",
+        "SCN-OCC-REC-MM1-01"
+      ],
+      "families": {
+        "COMB": 4,
+        "CYCLE": 2,
+        "INT": 2,
+        "REC": 14,
+        "SENS": 4,
+        "THR": 6,
+        "TIM": 8
+      },
+      "reason_codes": {
+        "FET_MISMATCH": 40,
+        "TRACE_MISMATCH": 40
+      },
+      "counts": {
+        "FAIL": 40,
+        "PASS": 73,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "discharge_enable_ignores_ocd": {
+      "description": "discharge permission ignores OCD",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\discharge_enable_ignores_ocd\\bms_protection__discharge_enable_ignores_ocd.dll",
+      "dll_sha256": "6f9342741f89ae5c52815eb505a17545387e7a3ad1dc0c844269f32edf9f89f9",
+      "killed": true,
+      "n_killers": 20,
+      "killers": [
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCD-01",
+        "SCN-OCD-CYCLE-X3-01",
+        "SCN-OCD-INT-DUTYMTRIP-01",
+        "SCN-OCD-REC-AT-01",
+        "SCN-OCD-REC-BETWEEN-01",
+        "SCN-OCD-REC-INTERRUPT-01",
+        "SCN-OCD-REC-JUSTBEYOND-01",
+        "SCN-OCD-REC-M-01",
+        "SCN-OCD-REC-MM1-01",
+        "SCN-OCD-REC-MP1-01",
+        "SCN-OCD-SENS-OFFSETMINTO-01"
+      ],
+      "families": {
+        "COMB": 2,
+        "CYCLE": 1,
+        "INT": 1,
+        "REC": 7,
+        "SENS": 2,
+        "THR": 3,
+        "TIM": 4
+      },
+      "reason_codes": {
+        "FET_MISMATCH": 20,
+        "TRACE_MISMATCH": 20
+      },
+      "counts": {
+        "PASS": 93,
+        "FAIL": 20,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "drop_invalid_bit": {
+      "description": "fail-safe does not set BMS_FAULT_INVALID",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\drop_invalid_bit\\bms_protection__drop_invalid_bit.dll",
+      "dll_sha256": "db61ff1fef9d0aa5566d36f401c2938dc72207d786e0945fc11aaf82f54f8822",
+      "killed": true,
+      "n_killers": 12,
+      "killers": [
+        "SCN-COV-SENS-DROPOUTMNAN-01",
+        "SCN-CUV-SENS-DROPOUTMNAN-01",
+        "SCN-FS-INPUT-AFTER-01",
+        "SCN-FS-INPUT-INF-I-01",
+        "SCN-FS-INPUT-MAX-LT-MIN-01",
+        "SCN-FS-INPUT-NAN-I-01",
+        "SCN-FS-INPUT-NAN-VMAX-01",
+        "SCN-FS-INPUT-NAN-VMIN-01",
+        "SCN-FS-INPUT-NEG-V-01",
+        "SCN-FS-INPUT-NEGINF-VMAX-01",
+        "SCN-OCC-SENS-DROPOUTMNAN-01",
+        "SCN-OCD-SENS-DROPOUTMNAN-01"
+      ],
+      "families": {
+        "SENS": 4,
+        "FS": 8
+      },
+      "reason_codes": {
+        "FAILSAFE_MISMATCH": 12,
+        "NOT_REACHED_BY_DESIGN": 4,
+        "REQ_UNDEFINED": 5
+      },
+      "counts": {
+        "PASS": 106,
+        "FAIL": 12
+      }
+    },
+    "high_latch_lost": {
+      "description": "high-limit latch released on a non-recovering tick",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_latch_lost\\bms_protection__high_latch_lost.dll",
+      "dll_sha256": "ab380916b2ac791cae03bfde1a91e2e24315147b51a527154805db89874deab8",
+      "killed": true,
+      "n_killers": 27,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COV-INT-DUTYMTRIP-01",
+        "SCN-COV-REC-INTERRUPT-01",
+        "SCN-COV-REC-JUSTBEYOND-01",
+        "SCN-COV-REC-MM1-01",
+        "SCN-COV-SENS-OFFSETMINTO-01",
+        "SCN-COV-SENS-QUANT-01",
+        "SCN-COV-THR-AT-01",
+        "SCN-COV-THR-FAR-01",
+        "SCN-COV-THR-JUSTABOVE-01"
+      ],
+      "families": {
+        "COMB": 3,
+        "INT": 2,
+        "REC": 6,
+        "SENS": 4,
+        "THR": 6,
+        "TIM": 6
+      },
+      "reason_codes": {
+        "EARLY_RECOVERY": 27,
+        "TRACE_MISMATCH": 27
+      },
+      "counts": {
+        "FAIL": 27,
+        "PASS": 86,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "high_no_counter_reset": {
+      "description": "high-limit counter not reset on a non-qualifying tick",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_no_counter_reset\\bms_protection__high_no_counter_reset.dll",
+      "dll_sha256": "914052dd34c1a3e48966a06c08e68d4f370fec69cc43cd8b0bfc17713c3b7ae8",
+      "killed": true,
+      "n_killers": 4,
+      "killers": [
+        "SCN-COV-INT-DUTY-01",
+        "SCN-COV-TIM-INTERRUPT-01",
+        "SCN-OCC-INT-DUTY-01",
+        "SCN-OCC-TIM-INTERRUPT-01"
+      ],
+      "families": {
+        "INT": 2,
+        "TIM": 2
+      },
+      "reason_codes": {
+        "FALSE_TRIP": 2,
+        "TRACE_MISMATCH": 4,
+        "EARLY_TRIP": 2
+      },
+      "counts": {
+        "PASS": 109,
+        "FAIL": 4,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "high_recovery_le_to_lt": {
+      "description": "inclusive boundary lost on high-limit recovery",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_recovery_le_to_lt\\bms_protection__high_recovery_le_to_lt.dll",
+      "dll_sha256": "5bd92959c1b384decf861ab117862b48bc0d09bc0e5fb4b405c91728b80d45cd",
+      "killed": true,
+      "n_killers": 6,
+      "killers": [
+        "SCN-COV-REC-AT-01",
+        "SCN-COV-REC-INTERRUPT-01",
+        "SCN-COV-SENS-QUANT-01",
+        "SCN-OCC-REC-AT-01",
+        "SCN-OCC-REC-INTERRUPT-01",
+        "SCN-OCC-SENS-QUANT-01"
+      ],
+      "families": {
+        "REC": 4,
+        "SENS": 2
+      },
+      "reason_codes": {
+        "MISSED_RECOVERY": 6,
+        "TRACE_MISMATCH": 6
+      },
+      "counts": {
+        "PASS": 107,
+        "FAIL": 6,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "high_recovery_off_by_one": {
+      "description": "high-limit recovery one tick late (M+1)",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_recovery_off_by_one\\bms_protection__high_recovery_off_by_one.dll",
+      "dll_sha256": "b3e7ca06dcc06ec0bcd911871600d52e1e24600630b8d70e860448a0853c83d3",
+      "killed": true,
+      "n_killers": 39,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COV-CYCLE-X3-01",
+        "SCN-COV-INT-DUTYMTRIP-01",
+        "SCN-COV-REC-AT-01",
+        "SCN-COV-REC-BETWEEN-01",
+        "SCN-COV-REC-INTERRUPT-01",
+        "SCN-COV-REC-JUSTBEYOND-01",
+        "SCN-COV-REC-M-01",
+        "SCN-COV-REC-MM1-01",
+        "SCN-COV-REC-MP1-01"
+      ],
+      "families": {
+        "COMB": 3,
+        "CYCLE": 2,
+        "INT": 2,
+        "REC": 14,
+        "SENS": 4,
+        "THR": 6,
+        "TIM": 8
+      },
+      "reason_codes": {
+        "EARLY_RECOVERY": 2,
+        "LATE_RECOVERY": 39,
+        "TRACE_MISMATCH": 39
+      },
+      "counts": {
+        "FAIL": 39,
+        "PASS": 74,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "high_trip_ge_to_gt": {
+      "description": "inclusive boundary lost on high-limit trip (COV/OCC)",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_trip_ge_to_gt\\bms_protection__high_trip_ge_to_gt.dll",
+      "dll_sha256": "8cd04141fbc2049dc3af576e741c95bb386d39307686891bab1d163674711a84",
+      "killed": true,
+      "n_killers": 6,
+      "killers": [
+        "SCN-COV-SENS-QUANT-01",
+        "SCN-COV-THR-AT-01",
+        "SCN-COV-TIM-INTERRUPT-01",
+        "SCN-OCC-SENS-QUANT-01",
+        "SCN-OCC-THR-AT-01",
+        "SCN-OCC-TIM-INTERRUPT-01"
+      ],
+      "families": {
+        "SENS": 2,
+        "THR": 2,
+        "TIM": 2
+      },
+      "reason_codes": {
+        "MISSED_TRIP": 6,
+        "TRACE_MISMATCH": 6
+      },
+      "counts": {
+        "PASS": 107,
+        "INCONCLUSIVE": 5,
+        "FAIL": 6
+      }
+    },
+    "high_trip_off_by_one": {
+      "description": "high-limit trip one tick late (N+1)",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\high_trip_off_by_one\\bms_protection__high_trip_off_by_one.dll",
+      "dll_sha256": "ab6f96d63da92b6db4c837e8302a4c6f4ddf050c48c7b6e1a2988819dc593f99",
+      "killed": true,
+      "n_killers": 39,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COV-CYCLE-X3-01",
+        "SCN-COV-INT-DUTYMTRIP-01",
+        "SCN-COV-REC-AT-01",
+        "SCN-COV-REC-BETWEEN-01",
+        "SCN-COV-REC-INTERRUPT-01",
+        "SCN-COV-REC-JUSTBEYOND-01",
+        "SCN-COV-REC-M-01",
+        "SCN-COV-REC-MM1-01",
+        "SCN-COV-REC-MP1-01"
+      ],
+      "families": {
+        "COMB": 3,
+        "CYCLE": 2,
+        "INT": 2,
+        "REC": 14,
+        "SENS": 4,
+        "THR": 6,
+        "TIM": 8
+      },
+      "reason_codes": {
+        "FAILSAFE_BEFORE_CONDITION": 2,
+        "MISSED_TRIP": 39,
+        "TRACE_MISMATCH": 39,
+        "EARLY_RECOVERY": 1
+      },
+      "counts": {
+        "FAIL": 39,
+        "PASS": 74,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "low_trip_le_to_lt": {
+      "description": "inclusive boundary lost on low-limit trip (CUV/OCD)",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\low_trip_le_to_lt\\bms_protection__low_trip_le_to_lt.dll",
+      "dll_sha256": "7e24f47b016ec9e265baff80f7bb7162d541478d737470c067ecb1dd579e444f",
+      "killed": true,
+      "n_killers": 6,
+      "killers": [
+        "SCN-CUV-SENS-QUANT-01",
+        "SCN-CUV-THR-AT-01",
+        "SCN-CUV-TIM-INTERRUPT-01",
+        "SCN-OCD-SENS-QUANT-01",
+        "SCN-OCD-THR-AT-01",
+        "SCN-OCD-TIM-INTERRUPT-01"
+      ],
+      "families": {
+        "SENS": 2,
+        "THR": 2,
+        "TIM": 2
+      },
+      "reason_codes": {
+        "MISSED_TRIP": 6,
+        "TRACE_MISMATCH": 6
+      },
+      "counts": {
+        "PASS": 107,
+        "INCONCLUSIVE": 5,
+        "FAIL": 6
+      }
+    },
+    "mask_cuv_bit_missing": {
+      "description": "fault mask never sets the CUV bit",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\mask_cuv_bit_missing\\bms_protection__mask_cuv_bit_missing.dll",
+      "dll_sha256": "30238d8f3806c677bacfb437771b6924e8feb6897fcf3dd1f08a4975945621bb",
+      "killed": true,
+      "n_killers": 20,
+      "killers": [
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COMB-CUV-OCD-01",
+        "SCN-CUV-CYCLE-X3-01",
+        "SCN-CUV-INT-DUTYMTRIP-01",
+        "SCN-CUV-REC-AT-01",
+        "SCN-CUV-REC-BETWEEN-01",
+        "SCN-CUV-REC-INTERRUPT-01",
+        "SCN-CUV-REC-JUSTBEYOND-01",
+        "SCN-CUV-REC-M-01",
+        "SCN-CUV-REC-MM1-01",
+        "SCN-CUV-REC-MP1-01",
+        "SCN-CUV-SENS-OFFSETMINTO-01"
+      ],
+      "families": {
+        "COMB": 2,
+        "CYCLE": 1,
+        "INT": 1,
+        "REC": 7,
+        "SENS": 2,
+        "THR": 3,
+        "TIM": 4
+      },
+      "reason_codes": {
+        "FAULTMASK_BIT_MISSING": 20,
+        "TRACE_MISMATCH": 20
+      },
+      "counts": {
+        "PASS": 93,
+        "FAIL": 20,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "no_max_lt_min_check": {
+      "description": "max < min input inconsistency not rejected",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\no_max_lt_min_check\\bms_protection__no_max_lt_min_check.dll",
+      "dll_sha256": "1b274894210ce681470c5b56c3c73d3d3854dbd8eb76567f69ff14681b9d489c",
+      "killed": true,
+      "n_killers": 1,
+      "killers": [
+        "SCN-FS-INPUT-MAX-LT-MIN-01"
+      ],
+      "families": {
+        "FS": 1
+      },
+      "reason_codes": {
+        "FAILSAFE_MISMATCH": 1
+      },
+      "counts": {
+        "PASS": 112,
+        "INCONCLUSIVE": 5,
+        "FAIL": 1
+      }
+    },
+    "ocd_sign_flip": {
+      "description": "OCD evaluated on negated current (sign convention error)",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\ocd_sign_flip\\bms_protection__ocd_sign_flip.dll",
+      "dll_sha256": "0e2ef0ced2034e42aadee07de538afed31b8692dbd745e27e43a0611f490bb8c",
+      "killed": true,
+      "n_killers": 40,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COMB-CUV-OCD-01",
+        "SCN-OCC-CYCLE-X3-01",
+        "SCN-OCC-INT-DUTYMTRIP-01",
+        "SCN-OCC-REC-AT-01",
+        "SCN-OCC-REC-BETWEEN-01",
+        "SCN-OCC-REC-INTERRUPT-01",
+        "SCN-OCC-REC-JUSTBEYOND-01",
+        "SCN-OCC-REC-M-01",
+        "SCN-OCC-REC-MM1-01"
+      ],
+      "families": {
+        "COMB": 4,
+        "CYCLE": 2,
+        "INT": 2,
+        "REC": 14,
+        "SENS": 4,
+        "THR": 6,
+        "TIM": 8
+      },
+      "reason_codes": {
+        "TRACE_MISMATCH": 40,
+        "MISSED_TRIP": 20
+      },
+      "counts": {
+        "FAIL": 40,
+        "PASS": 73,
+        "INCONCLUSIVE": 5
+      }
+    },
+    "wrapper_cuv_index_swap": {
+      "description": "wrapper maps CUV trip/recovery thresholds to swapped array slots",
+      "dll": "C:\\Work\\BMS_SILS\\bms_sils\\build\\mutants\\wrapper_cuv_index_swap\\bms_protection__wrapper_cuv_index_swap.dll",
+      "dll_sha256": "b502fda6a17a187fc52eba421e2484496e16fd02d32400b484fb6b2fd51b0521",
+      "killed": true,
+      "n_killers": 118,
+      "killers": [
+        "SCN-COMB-COV-OCC-01",
+        "SCN-COMB-COV-OCD-01",
+        "SCN-COMB-CUV-OCC-01",
+        "SCN-COMB-CUV-OCD-01",
+        "SCN-COV-CYCLE-X3-01",
+        "SCN-COV-INT-DUTY-01",
+        "SCN-COV-INT-DUTYMTRIP-01",
+        "SCN-COV-REC-AT-01",
+        "SCN-COV-REC-BETWEEN-01",
+        "SCN-COV-REC-INTERRUPT-01",
+        "SCN-COV-REC-JUSTBEYOND-01",
+        "SCN-COV-REC-M-01"
+      ],
+      "families": {
+        "COMB": 4,
+        "CYCLE": 4,
+        "INT": 8,
+        "REC": 28,
+        "SENS": 24,
+        "THR": 20,
+        "TIM": 20,
+        "FS": 10
+      },
+      "reason_codes": {
+        "FAILSAFE_BEFORE_CONDITION": 104,
+        "TRACE_MISMATCH": 108,
+        "FALSE_FAILSAFE": 14,
+        "NOT_REACHED_BY_DESIGN": 6,
+        "REQ_UNDEFINED": 5
+      },
+      "counts": {
+        "FAIL": 118
+      }
+    }
+  },
+  "summary": {
+    "mutants": 14,
+    "killed": 14,
+    "survived": [],
+    "kill_rate": 1.0
+  }
+}

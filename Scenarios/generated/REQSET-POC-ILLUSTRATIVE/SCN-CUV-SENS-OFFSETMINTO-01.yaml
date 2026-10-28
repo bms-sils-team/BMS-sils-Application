@@ -1,0 +1,36 @@
+id: SCN-CUV-SENS-OFFSETMINTO-01
+tier: A
+verifies:
+- REQ-CUV-TRIP-02-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 100
+  values:
+    min_group_voltage_v: thr-1ulp
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 30
+  values:
+    min_group_voltage_v: rec+1ulp
+faults:
+- type: offset
+  signal: min_group_voltage_v
+  t0_tick: 10
+  t1_tick: 110
+  value: -0.10000000000000009
+  seed: 0
+  period_ticks: 0
+  duty: 0.5
+generator:
+  family: SENS
+  variant: OFFSET-INTO
+  seed: 0
+  generator_version: 0.1.0
+title: CUV SENS OFFSET-INTO
+notes: 'just-below profile + offset into the tripping side: DUT sees a qualifying
+  signal -> trip expected'
+version: 1.0.0

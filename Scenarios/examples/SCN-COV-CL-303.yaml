@@ -1,0 +1,30 @@
+id: SCN-COV-CL-303
+title: 3S4P closed loop, max group voltage sensor frozen just below COV while charging (observability gap)
+tier: B
+verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
+expect: no_trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  initial_soc: [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 60.0
+  request: {t: [0.0], i_a: [12.0]}      # +charge, 0.6C, below the 12.22 A OCC limit
+segments: []
+faults:
+  - {type: frozen, signal: max_group_voltage_v, t0_tick: 20, t1_tick: 600}
+generator: {family: CL, variant: COV-FROZEN-SENSOR, seed: 0}
+notes: >
+  Group 1 starts about 10 mV below the COV threshold at 12 A (0.6C) and crosses it after
+  roughly half a minute, but the max-group-voltage sensor is frozen from t = 2 s. The DUT
+  only ever sees 4.19 V, so not tripping is correct for what it saw: the oracle reports
+  PASS (no false trip, condition never reached by design) while the plant log carries the
+  real voltage crossing 4.20 V. The system-level bound REQ-COV-SAFE-01 (4.25 V) is checked
+  on the plant log and still holds within 60 s; a longer run would expose the gap there.
+  A frozen value within 2 mV of the threshold would instead give INCONCLUSIVE
+  (ONSET_AMBIGUOUS): inside the Tier B tolerance band the oracle refuses to judge.

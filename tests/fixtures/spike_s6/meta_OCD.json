@@ -1,0 +1,28 @@
+{
+  "scenario": "OCD",
+  "ts_s": 0.1,
+  "thresholds": [
+    5,
+    4.9000000953674316,
+    2,
+    2.2000000476837158,
+    100,
+    10,
+    -40,
+    -5
+  ],
+  "delays": [
+    50,
+    20,
+    50,
+    20,
+    20,
+    10,
+    20,
+    10
+  ],
+  "expected_trip_time_s": 1.9000000000000001,
+  "expected_recovery_time_s": 2.9000000000000004,
+  "expect_recovery": true,
+  "current_mode": "discharge"
+}

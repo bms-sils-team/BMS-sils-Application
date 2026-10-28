@@ -1,0 +1,49 @@
+{
+  "_comment": "DUT configuration derived from the requirement set (DUT data: the harness passes it to the C code, the oracle NEVER reads it). Slot order: COV trip/rec, CUV trip/rec, OCC trip/rec, OCD trip/rec, OT trip/rec, UT trip/rec; delays in ticks of ts_s.",
+  "interface": "bms_dut_step_v2/v2",
+  "thresholds": [
+    4.2,
+    4.1,
+    2.5,
+    2.7,
+    12.22,
+    1.0,
+    -26.19,
+    -1.0,
+    55.0,
+    50.0,
+    -20.0,
+    -15.0
+  ],
+  "delays": [
+    50,
+    20,
+    50,
+    20,
+    20,
+    10,
+    20,
+    10,
+    50,
+    50,
+    50,
+    50
+  ],
+  "ts_s": 0.1,
+  "derived_from": {
+    "reqset": "REQSET-M50T-3S4P-V0",
+    "reqset_version": "0.1.0",
+    "reqset_sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+    "temperature_c": 25.0,
+    "np": 4,
+    "requirements": {
+      "COV": "REQ-COV-TRIP-01",
+      "CUV": "REQ-CUV-TRIP-01",
+      "OCC": "REQ-OCC-TRIP-01",
+      "OCD": "REQ-OCD-TRIP-01",
+      "OT": "REQ-OT-TRIP-01",
+      "UT": "REQ-UT-TRIP-01"
+    },
+    "created_utc": "2026-10-27T07:33:12.705979+00:00"
+  }
+}

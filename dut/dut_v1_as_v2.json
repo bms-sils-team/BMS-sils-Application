@@ -1,0 +1,7 @@
+{
+  "_comment": "DUT descriptor for Tier B: the unchanged v1 example DUT presented through the v2 adapter (OT/UT never trip).",
+  "name": "v1 example DUT behind the v1_to_v2 adapter",
+  "entry": "bms_dut_step_v2",
+  "sources": ["dut/Core/Src/bms_protection.c", "dut/adapters/v1_to_v2.c"],
+  "include_dirs": ["dut/Core/Inc", "dut/interface"]
+}

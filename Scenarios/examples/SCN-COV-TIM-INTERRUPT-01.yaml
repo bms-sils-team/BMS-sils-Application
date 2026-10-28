@@ -1,0 +1,19 @@
+# Example Tier A scenario: interrupted qualification must reset the COV counter.
+# N-1 qualifying ticks, one non-qualifying tick, then N qualifying ticks.
+# Expected (from the requirement, not the DUT): trip on the N-th tick of the SECOND run,
+# i.e. tick 10 + 49 + 1 + 49 = 109; recovery onset at tick 120, recovery at 120 + 20 - 1 = 139.
+id: SCN-COV-TIM-INTERRUPT-01
+title: COV qualification interrupted after N-1 ticks, then re-qualified
+tier: A
+verifies: [REQ-COV-TRIP-01-ILL]
+expect: trip
+version: 1.0.0
+generator: {family: TIM, variant: INTERRUPT, seed: 0}
+segments:
+  - {ticks: 10, values: {max_group_voltage_v: nominal}}
+  - {ticks: 49, values: {max_group_voltage_v: thr+1ulp}}
+  - {ticks: 1,  values: {max_group_voltage_v: thr-1ulp}}
+  - {ticks: 60, values: {max_group_voltage_v: thr}}
+  - {ticks: 40, values: {max_group_voltage_v: rec}}
+faults: []
+notes: "thr-1ulp is one float32 step below the trip threshold and must NOT count; thr (exactly float32(4.20)) must count (inclusive)."

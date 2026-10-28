@@ -1,0 +1,27 @@
+id: SCN-OCC-REC-JUSTBEYOND-01
+tier: A
+verifies:
+- REQ-OCC-TRIP-01-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 20
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 20
+  values:
+    pack_current_a: rec-1ulp
+- ticks: 20
+  values:
+    pack_current_a: rec+1ulp
+faults: []
+generator:
+  family: REC
+  variant: JUSTBEYOND
+  seed: 0
+  generator_version: 0.1.0
+title: OCC REC JUSTBEYOND
+notes: 'one step on the non-recovering side: must stay latched'
+version: 1.0.0

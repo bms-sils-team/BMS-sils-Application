@@ -1,0 +1,8 @@
+{
+  "_comment": "DUT configuration for the built-in example DUT (dut/Core). This is DUT data: the harness passes it to the C code, the oracle NEVER reads it. Order: [COV trip, COV rec, CUV trip, CUV rec, OCC trip, OCC rec, OCD trip, OCD rec]; delays in ticks of ts_s.",
+  "interface": "bms_protection_caller_step/v1",
+  "thresholds": [4.20, 4.10, 3.00, 3.20, 40.0, 5.0, -40.0, -5.0],
+  "delays": [50, 20, 50, 20, 20, 10, 20, 10],
+  "ts_s": 0.1,
+  "derived_from": "REQSET-POC-ILLUSTRATIVE (illustrative structural values, not M50T limits)"
+}

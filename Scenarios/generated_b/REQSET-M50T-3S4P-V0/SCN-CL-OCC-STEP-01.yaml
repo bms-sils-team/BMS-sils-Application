@@ -1,0 +1,36 @@
+id: SCN-CL-OCC-STEP-01
+tier: B
+verifies:
+- REQ-OCC-TRIP-01
+expect: trip
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OCC-STEP
+  seed: 0
+  generator_version: 0.1.0
+title: 'closed loop: charge current 5 % above the OCC threshold, trip, cutoff, recovery
+  and resume cycles'
+notes: After the cutoff the current is zero, which satisfies the recovery condition;
+  the pending request then flows again and the loop re-trips (trip/recover cycles,
+  followed by the reference trace).
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc: 0.5
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 12.831

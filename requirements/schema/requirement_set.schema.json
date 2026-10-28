@@ -1,0 +1,140 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/requirement_set/1.0",
+  "title": "BMS protection requirement set",
+  "description": "Independent, human-approved oracle source for the BMS SILS platform. The oracle reads only this file plus logged signals; it never reads DUT configuration.",
+  "type": "object",
+  "required": ["reqset", "requirements"],
+  "additionalProperties": false,
+  "properties": {
+    "reqset": {
+      "type": "object",
+      "required": ["id", "version", "ts_s", "cell", "sign_convention"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^REQSET-[A-Z0-9-]+$"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "ts_s": {"type": "number", "exclusiveMinimum": 0, "description": "BMS tick period used to derive tick counts"},
+        "cell": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "source_doc": {"type": "string"}}},
+        "sign_convention": {"type": "object", "required": ["current"], "properties": {"current": {"type": "string", "const": "+charge / -discharge"}}},
+        "note": {"type": "string"},
+        "defaults": {"$ref": "#/$defs/tolerance_defaults"},
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}
+      }
+    },
+    "requirements": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/requirement"}}
+  },
+  "$defs": {
+    "tolerance_defaults": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "latency_ticks": {"type": "integer", "minimum": 0},
+        "threshold_abs_tierA": {"type": "number", "minimum": 0},
+        "threshold_abs_tierB": {"type": "number", "minimum": 0}
+      }
+    },
+    "approval": {
+      "type": "object",
+      "required": ["by", "role", "date", "scope"],
+      "properties": {
+        "by": {"type": "string"},
+        "role": {"type": "string"},
+        "date": {"type": ["string", "null"], "format": "date"},
+        "scope": {"type": "string", "description": "glob over requirement ids, e.g. 'REQ-COV-*'"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["doc"],
+      "properties": {"doc": {"type": "string"}, "page": {"type": ["integer", "null"]}, "item": {"type": "string"}}
+    },
+    "threshold": {
+      "type": "object",
+      "required": ["value", "unit", "source", "derivation"],
+      "additionalProperties": false,
+      "properties": {
+        "value": {"type": "number"},
+        "unit": {"type": "string", "enum": ["V", "A", "degC"]},
+        "canonical_float32": {"type": "number", "description": "value rounded to IEEE binary32, written by the loader for review"},
+        "source": {"$ref": "#/$defs/source"},
+        "derivation": {"type": "string", "description": "'used directly', or the formula, e.g. 'Np * I_cell(T) * k_share'"},
+        "assumptions": {"type": "array", "items": {"type": "string"}}
+      }
+    },
+    "condition": {
+      "type": "object",
+      "required": ["signal", "operator", "threshold"],
+      "additionalProperties": false,
+      "properties": {
+        "signal": {"type": "string", "enum": ["max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"]},
+        "operator": {"type": "string", "enum": [">=", "<="]},
+        "threshold": {"$ref": "#/$defs/threshold"}
+      }
+    },
+    "qualification": {
+      "type": "object",
+      "required": ["time_s", "basis"],
+      "additionalProperties": false,
+      "properties": {
+        "time_s": {"type": "number", "exclusiveMinimum": 0},
+        "ticks": {"type": "integer", "minimum": 1, "description": "must equal time_s / reqset.ts_s; loader checks integrality"},
+        "basis": {"type": "string", "enum": ["datasheet", "assumed", "assumed-illustrative", "approved"]}
+      }
+    },
+    "tolerance": {"$ref": "#/$defs/tolerance_defaults"},
+    "recovery": {
+      "type": ["object", "null"],
+      "required": ["condition", "time_s", "basis"],
+      "additionalProperties": false,
+      "properties": {
+        "condition": {"$ref": "#/$defs/condition"},
+        "time_s": {"type": "number", "exclusiveMinimum": 0},
+        "ticks": {"type": "integer", "minimum": 1},
+        "basis": {"type": "string"}
+      }
+    },
+    "applicability": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "temperature_c": {"$ref": "#/$defs/range"},
+        "ns": {"$ref": "#/$defs/range"},
+        "np": {"$ref": "#/$defs/range"},
+        "soc": {"$ref": "#/$defs/range"},
+        "current_a": {"$ref": "#/$defs/range"},
+        "tiers": {"type": "array", "items": {"type": "string", "enum": ["A", "B"]}}
+      }
+    },
+    "range": {"type": "object", "required": ["min", "max"], "properties": {"min": {"type": "number"}, "max": {"type": "number"}}},
+    "requirement": {
+      "type": "object",
+      "required": ["id", "channel", "kind", "status", "rationale"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^REQ-[A-Z]+-[A-Z]+-[0-9]{2}(-[A-Z]+)?$"},
+        "title": {"type": "string"},
+        "channel": {"type": "string", "enum": ["COV", "CUV", "OCC", "OCD", "OT", "UT", "FET", "FS", "OUTCOME", "ACT"]},
+        "kind": {"type": "string", "enum": ["trip", "recovery", "fet", "fail_safe", "outcome", "actuator", "no_false_trip"]},
+        "condition": {"$ref": "#/$defs/condition"},
+        "qualification": {"$ref": "#/$defs/qualification"},
+        "tolerance": {"$ref": "#/$defs/tolerance"},
+        "recovery": {"$ref": "#/$defs/recovery"},
+        "expected_outputs": {"type": "object"},
+        "applicability": {"$ref": "#/$defs/applicability"},
+        "status": {"type": "string", "enum": ["assumed", "approved", "rejected", "superseded", "undefined"]},
+        "rationale": {"type": "string"},
+        "verification_methods": {"type": "array", "items": {"type": "string", "enum": ["requirements_based", "boundary_value", "equivalence_class", "error_guessing", "fault_injection", "back_to_back"]}},
+        "formula": {"type": "object", "description": "fet kind: boolean expression over channel trip flags; outcome kind: bound"},
+        "bound": {"type": "object", "description": "outcome kind only: {signal, operator, value, unit, source}"},
+        "delay_ticks": {"type": "integer", "minimum": 0, "description": "actuator kind only"},
+        "residual_current_a": {"type": "number", "minimum": 0, "description": "actuator kind only"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "trip"}}}, "then": {"required": ["condition", "qualification", "expected_outputs", "applicability"]}},
+        {"if": {"properties": {"kind": {"const": "fet"}}}, "then": {"required": ["formula"]}},
+        {"if": {"properties": {"kind": {"const": "outcome"}}}, "then": {"required": ["bound"]}},
+        {"if": {"properties": {"kind": {"const": "actuator"}}}, "then": {"required": ["delay_ticks", "residual_current_a"]}}
+      ]
+    }
+  }
+}

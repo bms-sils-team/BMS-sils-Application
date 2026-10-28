@@ -1,0 +1,31 @@
+id: SCN-COV-REC-INTERRUPT-01
+tier: A
+verifies:
+- REQ-COV-TRIP-01-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    max_group_voltage_v: nominal
+- ticks: 50
+  values:
+    max_group_voltage_v: thr+1ulp
+- ticks: 19
+  values:
+    max_group_voltage_v: rec+1ulp
+- ticks: 1
+  values:
+    max_group_voltage_v: rec-1ulp
+- ticks: 30
+  values:
+    max_group_voltage_v: rec
+faults: []
+generator:
+  family: REC
+  variant: INTERRUPT
+  seed: 0
+  generator_version: 0.1.0
+title: COV REC INTERRUPT
+notes: 'M-1 recovery ticks, one non-recovering tick, then M: recovery only on the
+  second run'
+version: 1.0.0

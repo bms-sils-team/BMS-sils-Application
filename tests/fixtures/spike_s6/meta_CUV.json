@@ -1,0 +1,28 @@
+{
+  "scenario": "CUV",
+  "ts_s": 0.1,
+  "thresholds": [
+    5,
+    4.9000000953674316,
+    3.4500000476837158,
+    3.5,
+    100,
+    10,
+    -100,
+    -10
+  ],
+  "delays": [
+    50,
+    20,
+    50,
+    20,
+    20,
+    10,
+    20,
+    10
+  ],
+  "expected_trip_time_s": 4.9,
+  "expected_recovery_time_s": 6.9,
+  "expect_recovery": true,
+  "current_mode": "discharge"
+}

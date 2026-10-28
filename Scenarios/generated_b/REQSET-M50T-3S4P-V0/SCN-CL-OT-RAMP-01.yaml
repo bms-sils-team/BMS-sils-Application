@@ -1,0 +1,49 @@
+id: SCN-CL-OT-RAMP-01
+tier: B
+verifies:
+- REQ-OT-TRIP-01
+expect: trip_latched
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OT-RAMP
+  seed: 0
+  generator_version: 0.1.0
+title: 'closed loop: temperature sensor ramps through the OT threshold while charging;
+  both FETs cut'
+notes: The temperature profile is what the DUT sees (the plant stays at the pack temperature);
+  OT must trip N ticks after the step above the threshold and inhibit both directions;
+  it stays latched.
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc: 0.5
+stimulus:
+  mode: plant
+  stop_time_s: 16.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 6.0
+  temperature:
+    t:
+    - 0.0
+    - 2.0
+    - 4.0
+    - 6.0
+    - 8.0
+    c:
+    - 25.0
+    - 35.0
+    - 45.0
+    - 55.5
+    - 60.0

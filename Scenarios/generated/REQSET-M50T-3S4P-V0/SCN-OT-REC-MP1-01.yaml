@@ -1,0 +1,24 @@
+id: SCN-OT-REC-MP1-01
+tier: A
+verifies:
+- REQ-OT-TRIP-01
+expect: trip
+segments:
+- ticks: 10
+  values:
+    temperature_c: nominal
+- ticks: 50
+  values:
+    temperature_c: thr+1ulp
+- ticks: 61
+  values:
+    temperature_c: rec+1ulp
+faults: []
+generator:
+  family: REC
+  variant: M+1
+  seed: 0
+  generator_version: 0.1.0
+title: OT REC M+1
+notes: ''
+version: 1.0.0

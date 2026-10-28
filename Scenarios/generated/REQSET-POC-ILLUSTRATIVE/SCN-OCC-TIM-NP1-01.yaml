@@ -1,0 +1,27 @@
+id: SCN-OCC-TIM-NP1-01
+tier: A
+verifies:
+- REQ-OCC-TRIP-01-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 21
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 30
+  values:
+    pack_current_a: nominal
+- ticks: 20
+  values:
+    pack_current_a: rec+1ulp
+faults: []
+generator:
+  family: TIM
+  variant: N+1
+  seed: 0
+  generator_version: 0.1.0
+title: OCC TIM N+1
+notes: ''
+version: 1.0.0

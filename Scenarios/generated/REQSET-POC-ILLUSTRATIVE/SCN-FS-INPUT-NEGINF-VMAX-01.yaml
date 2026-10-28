@@ -1,0 +1,21 @@
+id: SCN-FS-INPUT-NEGINF-VMAX-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 3
+  values:
+    max_group_voltage_v: -inf
+faults: []
+generator:
+  family: FS
+  variant: NEGINF-VMAX
+  seed: 0
+  generator_version: 0.1.0
+title: fail-safe on -Inf max group voltage
+notes: '-Inf max group voltage: each of the 3 invalid ticks must show status -1, both
+  FETs off, INVALID bit, all channels tripped'
+version: 1.0.0

@@ -1,0 +1,7 @@
+{
+  "_comment": "DUT descriptor for Tier B: which sources implement the v2 entry. Paths are relative to the repo root. Use dut/dut_v1_as_v2.json for the v1 example behind the adapter.",
+  "name": "native v2 example DUT",
+  "entry": "bms_dut_step_v2",
+  "sources": ["dut/examples/protection_v2/bms_protection_v2.c"],
+  "include_dirs": ["dut/interface"]
+}

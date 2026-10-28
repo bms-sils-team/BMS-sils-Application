@@ -1,0 +1,39 @@
+id: SCN-OCC-CYCLE-X3-01
+tier: A
+verifies:
+- REQ-OCC-TRIP-01-ILL
+expect: cycles
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 20
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 10
+  values:
+    pack_current_a: rec+1ulp
+- ticks: 20
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 10
+  values:
+    pack_current_a: rec+1ulp
+- ticks: 20
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 10
+  values:
+    pack_current_a: rec+1ulp
+- ticks: 10
+  values:
+    pack_current_a: nominal
+faults: []
+generator:
+  family: CYCLE
+  variant: X3
+  seed: 0
+  generator_version: 0.1.0
+title: OCC CYCLE X3
+notes: three trip/recovery cycles; each latency must be exact
+version: 1.0.0

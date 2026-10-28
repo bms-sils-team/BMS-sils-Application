@@ -1,0 +1,24 @@
+id: SCN-OCC-TIM-NM1-01
+tier: A
+verifies:
+- REQ-OCC-TRIP-01
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 19
+  values:
+    pack_current_a: thr+1ulp
+- ticks: 30
+  values:
+    pack_current_a: nominal
+faults: []
+generator:
+  family: TIM
+  variant: N-1
+  seed: 0
+  generator_version: 0.1.0
+title: OCC TIM N-1
+notes: 'N-1 qualifying ticks then normal: counter must reset without tripping'
+version: 1.0.0

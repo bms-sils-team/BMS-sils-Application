@@ -1,0 +1,28 @@
+id: SCN-COV-REC-BETWEEN-01
+tier: A
+verifies:
+- REQ-COV-TRIP-01-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    max_group_voltage_v: nominal
+- ticks: 50
+  values:
+    max_group_voltage_v: thr+1ulp
+- ticks: 40
+  values:
+    max_group_voltage_v: nominal
+- ticks: 30
+  values:
+    max_group_voltage_v: rec+1ulp
+faults: []
+generator:
+  family: REC
+  variant: BETWEEN
+  seed: 0
+  generator_version: 0.1.0
+title: COV REC BETWEEN
+notes: 'nominal lies between recovery and trip for this set? if so: latch holds, recovery
+  counter idle'
+version: 1.0.0

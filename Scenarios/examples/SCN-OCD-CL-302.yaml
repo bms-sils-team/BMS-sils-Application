@@ -1,0 +1,26 @@
+id: SCN-OCD-CL-302
+title: 3S4P closed loop, discharge over-current trips OCD, discharge FET cut, recovery and physical resume
+tier: B
+verifies: [REQ-OCD-TRIP-01, REQ-CUV-SAFE-01]
+expect: trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S0
+  initial_soc: 0.60
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: [[0, 2, -2, 1], [0, 0, 0, 0], [1, -1, 0, 0]], ocv_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request: {t: [0.0], i_a: [-30.0]}     # -discharge, 1.5C of the 20 Ah pack, beyond the 26.19 A OCD limit at 25 C
+segments: []
+faults: []
+generator: {family: CL, variant: OCD-DISCHARGE, seed: 0}
+notes: >
+  The requested discharge current exceeds the OCD threshold from t=0, so OCD trips on
+  its 20th tick and the discharge FET opens one tick later (REQ-ACT-DELAY-01). With the
+  current cut, the recovery condition (>= -1.0 A) holds and OCD clears after 10 ticks;
+  the still-pending request then flows again (CHK-PHYS-RESUME) and the loop re-trips:
+  a trip/recover cycle that the reference trace follows tick by tick.

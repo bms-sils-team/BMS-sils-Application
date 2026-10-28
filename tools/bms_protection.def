@@ -1,0 +1,7 @@
+; Export list for building the unmodified DUT source as a DLL for the Tier A
+; (tick-level) harness. The DUT source is never edited; exports come from here.
+LIBRARY bms_protection
+EXPORTS
+    bms_protection_reset
+    bms_protection_step
+    bms_protection_caller_step

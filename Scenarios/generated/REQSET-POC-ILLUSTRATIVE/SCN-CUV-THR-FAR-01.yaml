@@ -1,0 +1,24 @@
+id: SCN-CUV-THR-FAR-01
+tier: A
+verifies:
+- REQ-CUV-TRIP-02-ILL
+expect: trip
+segments:
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 60
+  values:
+    min_group_voltage_v: 2.8499999999999996
+- ticks: 30
+  values:
+    min_group_voltage_v: rec+1ulp
+faults: []
+generator:
+  family: THR
+  variant: FAR
+  seed: 0
+  generator_version: 0.1.0
+title: CUV THR FAR
+notes: far beyond the threshold (2.85 V)
+version: 1.0.0

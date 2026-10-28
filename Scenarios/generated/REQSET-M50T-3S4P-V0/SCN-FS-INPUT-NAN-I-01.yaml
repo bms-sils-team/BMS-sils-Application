@@ -1,0 +1,21 @@
+id: SCN-FS-INPUT-NAN-I-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 3
+  values:
+    pack_current_a: nan
+faults: []
+generator:
+  family: FS
+  variant: NAN-I
+  seed: 0
+  generator_version: 0.1.0
+title: fail-safe on NaN pack current
+notes: 'NaN pack current: each of the 3 invalid ticks must show status -1, both FETs
+  off, INVALID bit, all channels tripped'
+version: 1.0.0
