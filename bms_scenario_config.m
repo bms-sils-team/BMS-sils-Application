@@ -6,7 +6,7 @@ function cfg = bms_scenario_config(scenario)
 %
 %   Settings shared by every scenario and the expected Trip/Recovery time
 %   calculation are defined here. Scenario-specific settings are defined in
-%   Scenarios/scenario_<name>.m, for example Scenarios/scenario_cov.m.
+%   scenarios/scenario_<name>.m, for example scenarios/scenario_cov.m.
 
 scenario = upper(string(scenario));
 if ~isscalar(scenario)
@@ -18,7 +18,7 @@ if ~any(scenario == supported_scenarios)
     error('Unsupported scenario "%s". Use COV, CUV, OCC, or OCD.', ...
         scenario);
 end
-addpath(fullfile(fileparts(mfilename('fullpath')), 'Scenarios'));
+addpath(fullfile(fileparts(mfilename('fullpath')), 'scenarios'));
 
 cfg = struct;
 cfg.scenario = scenario;

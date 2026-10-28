@@ -8,7 +8,7 @@ function results = run_bms_scenario(scenario)
 %   result  = run_bms_scenario("OCD");
 %   results = run_bms_scenario("ALL");
 %
-% Scenario settings are in Scenarios/scenario_<name>.m. Each run writes its
+% Scenario settings are in scenarios/scenario_<name>.m. Each run writes its
 % model, result figure, and result MAT file to Output/<SCENARIO>/.
 
 if nargin ~= 1
