@@ -100,6 +100,10 @@ end
 rows = struct([]);
 first_pass = "";
 fig = figure("Visible", "off", "Color", "white", "Position", [100 100 1000 620]);
+try
+    fig.Theme = "light";     % R2025a+ figure themes: keep the export readable on paper (batch may default to dark)
+catch
+end
 tiledlayout(2, 1, "TileSpacing", "compact");
 ax1 = nexttile;
 plot(ax1, holdout.t, holdout.v, "k", "LineWidth", 1.4, "DisplayName", "measured (hold-out)");
