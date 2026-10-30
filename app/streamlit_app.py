@@ -331,6 +331,9 @@ def page_run() -> None:
         st.subheader(f"Closed loop ({len(tier_b)} scenarios)")
         st.caption(f"engine: {mode}")
         runner = get_runner()
+        if st.button("Stop private MATLAB engine (if one was started by this app)"):
+            from bms_core.adapters import shutdown_engine
+            st.info(shutdown_engine())
         if st.button("Queue closed-loop selection", disabled=not tier_b or params is None):
             desc = json.loads(d["desc"].read_text(encoding="utf-8"))
             for s in tier_b:

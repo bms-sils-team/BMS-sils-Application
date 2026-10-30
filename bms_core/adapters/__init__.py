@@ -6,7 +6,7 @@
 """
 
 from .batch import MatlabNotFound, run_job_batch  # noqa: F401
-from .engine import engine_available, run_job_engine, shared_sessions  # noqa: F401
+from .engine import engine_available, run_job_engine, shared_sessions, shutdown_engine  # noqa: F401
 
 
 def choose_adapter(requested: str = "auto") -> str:

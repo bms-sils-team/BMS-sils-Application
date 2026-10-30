@@ -143,7 +143,19 @@ def cmd_run(args) -> int:
     print(f"{run_id}  {spec.id}  {verdict}")
     _print_checks(checks)
     print(f"  -> {out_dir / 'run_record.json'}")
+    _shutdown_private_engine()
     return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
+
+
+def _shutdown_private_engine() -> None:
+    """A private MATLAB engine started during this command must not outlive it (a shared one is left alone)."""
+    try:
+        from bms_core.adapters import shutdown_engine
+        msg = shutdown_engine()
+        if msg not in ("no engine",) and not msg.startswith("left"):
+            print(f"  (private MATLAB engine: {msg})")
+    except Exception:
+        pass
 
 
 def cmd_replay(args) -> int:
@@ -298,6 +310,7 @@ def cmd_suite_b(args) -> int:
             fh.write(json.dumps({"scenario_id": r.scenario_id, "variant": r.variant, "verifies": r.verifies, "expect": r.expect,
                                  "verdict": r.verdict, "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
     print(f"suite-b: {sr.counts}  -> {out_root / 'suite_result.json'}")
+    _shutdown_private_engine()
     return 0 if sr.counts.get("FAIL", 0) == 0 else 1
 
 

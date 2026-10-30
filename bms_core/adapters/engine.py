@@ -74,6 +74,41 @@ def get_engine(*, allow_start: bool = True):
         return _engine, _engine_kind
 
 
+def shutdown_engine(timeout_s: float = 30.0) -> str:
+    """End a PRIVATE engine session started by this process (a shared session is left alone).
+
+    eng.quit() does not always terminate MATLAB.exe, so the PID is taken first and the
+    process tree is ended if it lingers past timeout_s. Returns what happened.
+    """
+    global _engine, _engine_kind
+    import subprocess
+    with _lock:
+        eng, kind = _engine, _engine_kind
+        _engine, _engine_kind = None, ""
+    if eng is None:
+        return "no engine"
+    if kind != "private":
+        return f"left {kind} alone"
+    try:
+        pid = int(eng.feature("getpid"))
+    except Exception:
+        pid = None
+    try:
+        eng.quit()
+    except Exception:
+        pass
+    if pid is None:
+        return "quit sent (pid unknown)"
+    t0 = time.monotonic()
+    while time.monotonic() - t0 < timeout_s:
+        alive = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"], capture_output=True, text=True).stdout
+        if str(pid) not in alive:
+            return f"quit, pid {pid} ended after {time.monotonic() - t0:.0f} s"
+        time.sleep(1.0)
+    subprocess.run(["taskkill", "/PID", str(pid), "/T", "/F"], capture_output=True, timeout=30)
+    return f"quit ignored, pid {pid} tree ended after {timeout_s:.0f} s"
+
+
 def run_job_engine(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, cancel: Optional[threading.Event] = None) -> dict:
     """Execute bms_engine.run_job in the engine session; returns the parsed result.json."""
     out_dir = Path(out_dir)
