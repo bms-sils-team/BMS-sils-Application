@@ -35,6 +35,13 @@ leaves a reproducible evidence record (versions, hashes, signals, checks).
 
 ## Quick start (Windows, team laptop)
 
+Team repository: `https://github.com/hyunsue010381-rgb/BMS-sils-Application` (private; ask the owner for access).
+
+```powershell
+git clone https://github.com/hyunsue010381-rgb/BMS-sils-Application.git
+cd BMS-sils-Application
+```
+
 Prerequisites: MATLAB R2026a (+ Simulink, Simscape Battery, Simulink Coverage),
 Visual Studio 2022 Build Tools (MSVC x64), **python.org Python 3.12** (the Microsoft
 Store build is not supported by the MATLAB engine).
