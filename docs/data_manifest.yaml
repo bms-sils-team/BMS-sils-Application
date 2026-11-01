@@ -1,4 +1,4 @@
-# Download manifest for the M50T plant-model datasets. Fill `sha256` after the first
+# Download manifest for the M50T plant-model datasets (survey: docs/data_sources.md, 2026-10-31). Fill `sha256` after the first
 # verified download; `tools/verify_data.py` (to be added) checks every entry.
 datasets:
   - folder: zenodo_7235858
@@ -62,6 +62,28 @@ datasets:
     files:
       - {name: "(9 CSV + ReadMeFile_v1.txt)", size_bytes: ~3700000, sha256: null}
     cite: "Klusonova N. et al. (2025). Monatsh. Chem. 157, 869-876. https://doi.org/10.1007/s00706-025-03422-5 ; data https://doi.org/10.5281/zenodo.17348838"
+
+  - folder: zenodo_6421061
+    doi: 10.5281/zenodo.6421061
+    url: https://zenodo.org/records/6421061
+    license: CC-BY-4.0
+    cell: LG INR21700-M50T (base-cooled cell cooling coefficient tests)
+    role: optional-thermal
+    files:
+      - {name: M50.zip, size_bytes: ~110000000, sha256: null}
+      - {name: ReadMe.txt, size_bytes: null, sha256: null}
+    cite: "Marzook M.W. et al. (2022). Cell Cooling Coefficient Data for Base Cooled LG M50T & Samsung 30Q. Zenodo. https://doi.org/10.5281/zenodo.6421061"
+
+  - folder: zenodo_23627601
+    doi: 10.5281/zenodo.23627601
+    url: https://zenodo.org/records/23627601
+    license: CC-BY-4.0
+    cell: LG INR21700-M50T (laboratory data inside a digital-twin release)
+    role: optional-validation
+    files:
+      - {name: Battery_Digital_Twin.zip, size_bytes: ~920000000, sha256: null}
+      - {name: README.md, size_bytes: null, sha256: null}
+    cite: "Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin. Zenodo. https://doi.org/10.5281/zenodo.23627601"
 
 deferred:
   - doi: 10.5281/zenodo.14577286

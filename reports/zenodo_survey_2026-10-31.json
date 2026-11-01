@@ -1,0 +1,969 @@
+[
+ {
+  "id": "4032561",
+  "title": "Experimental data for \"Development of Experimental Techniques for Parameterization of Multi-scale Lithium-ion Battery Models\"",
+  "date": "2020-05-15",
+  "authors": "Chen, Chang-Hui; Brosa Planella, Ferran; O'Regan, Kieran; Gastol, Dominika",
+  "affil": "WMG, University of Warwick",
+  "license": "cc-by-4.0",
+  "size_gb": 0.002,
+  "n_files": 3,
+  "file_names": [
+   "LGM50_cell03.csv",
+   "LGM50_cell04.csv",
+   "LGM50_cell02.csv"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   " It contains data for three different LG M50 cells undergoing an experiment in which the cells are charged in a constant-cur"
+  ],
+  "related": [
+   "10.1149/1945-7111/ab9050"
+  ],
+  "doi": "10.5281/zenodo.4032561",
+  "versions": null
+ },
+ {
+  "id": "6421061",
+  "title": "Cell Cooling Coefficient Data for Base Cooled LG M50T & Samsung 30Q",
+  "date": "2022-07-09",
+  "authors": "Marzook, M. Waseem",
+  "affil": "Imperial College London",
+  "license": "cc-by-4.0",
+  "size_gb": 0.113,
+  "n_files": 3,
+  "file_names": [
+   "30Q.zip",
+   "ReadMe.txt",
+   "M50.zip"
+  ],
+  "hits": {
+   "M50T": 1,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "Cell Cooling Coefficient Data for Base Cooled LG M50T & Samsung 30Q ||  Dataset for Research Article Titled 'Thermal Evaluation of Li"
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.6421061",
+  "versions": null
+ },
+ {
+  "id": "7235858",
+  "title": "Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\"",
+  "date": "2022-10-21",
+  "authors": "Kirkaldy, Niall; Samieian, Mohammad Amin; Offer, Gregory J; Marinescu, Monica",
+  "affil": "Imperial College London",
+  "license": "cc-by-4.0",
+  "size_gb": 0.85,
+  "n_files": 1,
+  "file_names": [
+   "Battery Degradation Data.zip"
+  ],
+  "hits": {
+   "M50T": 2,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   "2c02047  \n\n Commercial 21700 cylindrical cells (LG M50T, LG GBM50T2170) were cycle aged under 3 different temperatures [10, 25, 40] °C and 2 SoC r"
+  ],
+  "related": [
+   "10.1021/acsaem.2c02047"
+  ],
+  "doi": "10.5281/zenodo.7235858",
+  "versions": null
+ },
+ {
+  "id": "10207731",
+  "title": "Underlying dataset for battery pack degradation - Understanding aging in parallel-connected lithium-ion batteries under thermal gradients",
+  "date": "2023-11-26",
+  "authors": "Naylor Marlow, Max; Wu, Billy",
+  "affil": "Imperial College London",
+  "license": "cc-by-4.0",
+  "size_gb": 17.306,
+  "n_files": 5,
+  "file_names": [
+   "EIS.zip",
+   "README.txt",
+   "Raw_Data.zip",
+   "OCV_Fitting.zip",
+   "Cycling_Characterisation.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [
+   "10.21203/rs.3.rs-2535223/v1",
+   "10.25560/92251"
+  ],
+  "doi": "10.5281/zenodo.10207731",
+  "versions": null
+ },
+ {
+  "id": "10637534",
+  "title": "Data from: \"Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells\"",
+  "date": "2024-02-08",
+  "authors": "Kirkaldy, Niall; Samieian, Mohammad Amin; Offer, Gregory; Marinescu, Monica",
+  "affil": "Imperial College London",
+  "license": "cc-by-4.0",
+  "size_gb": 49.421,
+  "n_files": 7,
+  "file_names": [
+   "experiment_metadata.xlsx",
+   "Battery_Degradation_Data_example_notebook.ipynb",
+   "Expt 3 - Cathode Degradation and Li-Plating.zip",
+   "Expt 4 - Drive Cycle Aging (Control).zip",
+   "Expt 5 - Standard Cycle Aging (Control).zip",
+   "Expt 1 - Si-based Degradation.zip",
+   "Expt 2,2 - C-based Degradation 2.zip"
+  ],
+  "hits": {
+   "M50T": 2,
+   "M50LT": 0,
+   "M50(plain)": 2,
+   "INR21700": 0,
+   "21700": 3
+  },
+  "quotes": [
+   " \n Commercial 21700 cylindrical cells (LG M50T, LG GBM50T2170) were cycle aged under 3 different temperatures [10, 25, 40] °C and 4 diffe",
+   " This is: \n              NDK - LG M50 deg - exp 1 - rig 1 - 10degC - cell A - RPT1_01_MB_CB1  \n             {NDK - LG"
+  ],
+  "related": [
+   "10.1016/j.jpowsour.2024.234185"
+  ],
+  "doi": "10.5281/zenodo.10637534",
+  "versions": null
+ },
+ {
+  "id": "10891871",
+  "title": "Samsung INR21700-50E Capacity and HPPC tests",
+  "date": "2024-03-28",
+  "authors": "Popp, Alexander; Spaeth, Utz; Schmuelling, Benedikt",
+  "affil": "University of Wuppertal",
+  "license": "cc-by-nc-4.0",
+  "size_gb": 15.036,
+  "n_files": 20,
+  "file_names": [
+   "Batch10.7z",
+   "Batch15.7z",
+   "Batch3.7z",
+   "Batch2.7z",
+   "Batch1.7z",
+   "Batch9.7z",
+   "Batch6.7z",
+   "Batch4.7z",
+   "Batch19Batch50.7z",
+   "Batch7.7z",
+   "Batch5.7z",
+   "Batch14.7z"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 3,
+   "21700": 0
+  },
+  "quotes": [
+   "Samsung INR21700-50E Capacity and HPPC tests ||  Samsung INR21700-50E Capacity and HPPC tests \n Dataset containing 444 samples of Hybrid Pulse Po",
+   "wer Cycle (HPPC) tests of Samsung INR21700-50E cells from former micromobility applications"
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.10891871",
+  "versions": null
+ },
+ {
+  "id": "13997765",
+  "title": "Performance Study of Cement Concrete Containing Natural Zeolite Powder and Glass Powder as Partial Replacement of Cement",
+  "date": "2024-12",
+  "authors": "Gopichand Gatti; Rahul Kumar Singh; V Pavan Kumar",
+  "affil": "Bonam Venkata Chalamayya Engineering College",
+  "license": "cc-by-4.0",
+  "size_gb": 0.001,
+  "n_files": 1,
+  "file_names": [
+   "73406-Performance-Study-of-Cement-Concrete-Containing-Natural-Zeolite-Powder-and-Glass-Powder-as-Partial-Replacement-of-Cement.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.58482/ijeresm.v3i4.7",
+  "versions": null
+ },
+ {
+  "id": "14577286",
+  "title": "WMG Calendar Ageing Dataset - LGM50 Commercial Cells (39 Storage Conditions)",
+  "date": "2024-12-30",
+  "authors": "AK, Jishnu; Widanage, Widanalge Dhammika",
+  "affil": "University of Warwick",
+  "license": "cc-by-4.0",
+  "size_gb": 10.341,
+  "n_files": 1,
+  "file_names": [
+   "Calendar ageing dataset.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "WMG Calendar Ageing Dataset - LGM50 Commercial Cells (39 Storage Conditions) ||   Battery Degradation Dataset - LGM",
+   "he dataset presents comprehensive calendar aging data collected from commercial LGM50 lithium-ion cells under controlled storage conditions: \n  •    Storage Temperat"
+  ],
+  "related": [
+   "https://doi.org/10.1016/j.apenergy.2024.125221"
+  ],
+  "doi": "10.5281/zenodo.14577286",
+  "versions": null
+ },
+ {
+  "id": "14798278",
+  "title": "FIGURES 272–277 in Introduction to Scydmaeninae (Coleoptera, Staphylinidae): morphology of adults",
+  "date": "2025-01-30",
+  "authors": "Jałoszyński, Paweł",
+  "affil": null,
+  "license": "notspecified",
+  "size_gb": 0.006,
+  "n_files": 1,
+  "file_names": [
+   "figure.png"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [
+   "10.11646/zootaxa.5581.1.1"
+  ],
+  "doi": "10.5281/zenodo.14798278",
+  "versions": null
+ },
+ {
+  "id": "14798280",
+  "title": "FIGURES 278–281 in Introduction to Scydmaeninae (Coleoptera, Staphylinidae): morphology of adults",
+  "date": "2025-01-30",
+  "authors": "Jałoszyński, Paweł",
+  "affil": null,
+  "license": "notspecified",
+  "size_gb": 0.004,
+  "n_files": 1,
+  "file_names": [
+   "figure.png"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [
+   "10.11646/zootaxa.5581.1.1"
+  ],
+  "doi": "10.5281/zenodo.14798280",
+  "versions": null
+ },
+ {
+  "id": "16728359",
+  "title": "PREreview of \"Frequency of antimicrobial resistance among fecal bacteria pathogens in an informal settlement in Nairobi, Kenya, 2018 to 2020\"",
+  "date": "2025-08-02",
+  "authors": "Yohana  Amos; SUNDAY HEZRON CHUNGU; Erick Amos Msafiri; Felista Adrehem Manga",
+  "affil": null,
+  "license": "cc-by-4.0",
+  "size_gb": 0.0,
+  "n_files": 1,
+  "file_names": [
+   "review.html"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 2,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [
+   "10.1101/2025.06.01.25328746"
+  ],
+  "doi": "10.5281/zenodo.16728359",
+  "versions": null
+ },
+ {
+  "id": "17001642",
+  "title": "Invasive group B Streptococcus infections in non-pregnant adults: Clinical features and antibiotic resistance at the Avicenne military hospital of Marrakesh (2020–2025)",
+  "date": "2025-08-30",
+  "authors": "Almaggoussi, Rim; Boughalem, Yousra; Abairrou, Ahmed; Aamer, Ayoub",
+  "affil": "Microbiology Laboratory of the Avicenna Military Hospital of Marrakesh, Morocco.",
+  "license": "cc-by-4.0",
+  "size_gb": 0.001,
+  "n_files": 1,
+  "file_names": [
+   "GSCBPS-2025-0319.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.17001642",
+  "versions": null
+ },
+ {
+  "id": "17036940",
+  "title": "NESTLER Wild Animal Recognition Video Dataset",
+  "date": "2025-09-02",
+  "authors": "NESTLER: oNe hEalth SusTainabiLity partnership between EU-AFRICA for food sEcuRity",
+  "affil": null,
+  "license": "cc-by-4.0",
+  "size_gb": 10.277,
+  "n_files": 14,
+  "file_names": [
+   "Safari_Wild_Animal_Detection.zip",
+   "Elephants-Gorillas-Kobs_Detection_Dataset.zip",
+   "Foxes-Vultures-Ravens-Jackals_Classification.zip",
+   "Buffaloes.zip",
+   "Hippopotamus.zip",
+   "Baboons.zip",
+   "Elephant.zip",
+   "Girafe.zip",
+   "Zebra.zip",
+   "Rhinoceros.zip",
+   "Warthog.zip",
+   "Topi.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.17036940",
+  "versions": null
+ },
+ {
+  "id": "17348838",
+  "title": "Dataset of \"Impact of Particle Size Distribution on the Behaviour of Lithium-Ion Batteries under Dynamic Operation\"",
+  "date": "2025-10-14",
+  "authors": "Klusoňová, Nikola; Bouzek, Karel; Paušová, Šárka",
+  "affil": "Czech Technical University in Prague",
+  "license": "cc-by-4.0",
+  "size_gb": 0.004,
+  "n_files": 10,
+  "file_names": [
+   "VZ1_041_021_CVUT_D_0001_v1.csv",
+   "VZ1_041_021_CVUT_D_0004_v1.csv",
+   "VZ1_041_021_CVUT_D_0005_v1.csv",
+   "VZ1_041_021_CVUT_D_0002_v1.csv",
+   "VZ1_041_021_CVUT_D_0003_v1.csv",
+   "VZ1_041_021_CVUT_D_0006_v1.csv",
+   "VZ1_041_021_CVUT_D_0008_v1.csv",
+   "VZ1_041_021_CVUT_D_0007_v1.csv",
+   "VZ1_041_021_CVUT_D_0009_v1.csv",
+   "ReadMeFile_v1.txt"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 1,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "ameterized using available datasets and adjusted to best represent a commercial LG M50LT cylindrical cell and validated against experimental data from constant-curren"
+  ],
+  "related": [
+   "10.1007/s00706-025-03422-5"
+  ],
+  "doi": "10.5281/zenodo.17348838",
+  "versions": null
+ },
+ {
+  "id": "17378595",
+  "title": "Renda Blackwelder 1952",
+  "date": "2025-09-17",
+  "authors": "Klemann-Junior, Louri; Barroso, Paulo Ricardo Ramires; Márquez, Juan",
+  "affil": "Laboratório de Biodiversidade, Ecologia e Conservação de Ecossistemas Amazônicos, Universidade do Estado do Amazonas, Centro de Estudos Superiores de Itacoatiara, 69100 - 000 Itacoatiara, Amazonas, Brasil & Programa de Pós-Graduação em Ciência e Tecnologia para Recursos Amazônicos, Instituto de Ciências Exatas e Tecnologia, Universidade Federal do Amazonas, 69100 - 000 Itacoatiara, Amazonas, Brasil",
+  "license": "cc-zero",
+  "size_gb": 0.0,
+  "n_files": 1,
+  "file_names": [
+   "treatment.html"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 2,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [
+   "10.11646/zootaxa.5693.2.6",
+   "10.5281/zenodo.17323780",
+   "10.5281/zenodo.17323782",
+   "10.5281/zenodo.17323788",
+   "10.5281/zenodo.17323776",
+   "10.5281/zenodo.17323790"
+  ],
+  "doi": "10.5281/zenodo.17378595",
+  "versions": null
+ },
+ {
+  "id": "17405906",
+  "title": "Assessment of the strength and behaviour of high-strength concrete improved with metakaolin",
+  "date": "2025-05-01",
+  "authors": "N.S. Ninu Praseetha; P. Kaythry; P. Sangeetha",
+  "affil": null,
+  "license": "cc-by-4.0",
+  "size_gb": 0.0,
+  "n_files": 1,
+  "file_names": [
+   "Vol.52, No.1_April - May 2025_final 53.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.17405906",
+  "versions": null
+ },
+ {
+  "id": "18226381",
+  "title": "Faba Bean Seed Image Dataset for Computer Vision–Based Phenotyping Studies",
+  "date": "2026-01-26",
+  "authors": "Ortega Polo, Rodrigo; Larkan, Nicholas",
+  "affil": "Lethbridge Research and Development Centre",
+  "license": "cc-by-4.0",
+  "size_gb": 0.458,
+  "n_files": 78,
+  "file_names": [
+   "Faba-Seed-CC_Vf52-1-2.JPG",
+   "Faba-Seed-CC_Vf96-1-2.JPG",
+   "Faba-Seed-CC_Vf35-1-2.JPG",
+   "Faba-Seed-CC_Vf26-1-1.JPG",
+   "Faba-Seed-CC_Vf65-1-2.JPG",
+   "Faba-Seed-CC_Vf62-1-1.JPG",
+   "Faba-Seed-CC_Vf24-1-1.JPG",
+   "Faba-Seed-CC_Vf44-1-1.JPG",
+   "Faba-Seed-CC_Vf94-1-2.JPG",
+   "Faba-Seed-CC_Vf80-1-1.JPG",
+   "Faba-Seed-CC_Vf89-1-1.JPG",
+   "Faba-Seed-CC_Vf21-1-2.JPG"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.18226381",
+  "versions": null
+ },
+ {
+  "id": "19052626",
+  "title": "Data Release - Industry-Standard Parameter Set, Validation Data and Validation Reporting for an Equivalent Circuit Model of the Molicel INR21700-P45B Cylindrical Cell",
+  "date": "2026-03-20",
+  "authors": "Dickinson, Edmund; Zor, Ceren; Doyle, Darryl; Pilling, Christian",
+  "affil": "About:Energy Ltd",
+  "license": "cc-by-4.0",
+  "size_gb": 0.013,
+  "n_files": 6,
+  "file_names": [
+   "Molicel P45B ECM Validation Matrix.xlsx",
+   "molicel_p45b_data.zip",
+   "Molicel_INR-21700-P45B_ECM-charge.csv",
+   "Molicel_INR-21700-P45B_ECM.csv",
+   "Molicel P45B Data Release Data Format Documentation.pdf",
+   "readme_Molicel_P45B_dataset_AE.txt"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 1,
+   "21700": 0
+  },
+  "quotes": [
+   "on Data and Validation Reporting for an Equivalent Circuit Model of the Molicel INR21700-P45B Cylindrical Cell ||  This dataset accompanies the publication \"An Industry"
+  ],
+  "related": [
+   "10.2139/ssrn.6861858"
+  ],
+  "doi": "10.5281/zenodo.19052626",
+  "versions": null
+ },
+ {
+  "id": "19322528",
+  "title": "Infrared thermal imaging of LG M50 21700 commercial batteries under four kinds protocols",
+  "date": "2026-03-29",
+  "authors": "Ji, Shanling; Zhang, Zhisheng; Zhu, Jianxiong",
+  "affil": "Southeast University",
+  "license": "cc-by-4.0",
+  "size_gb": 1.233,
+  "n_files": 4,
+  "file_names": [
+   "all_125C_1C_merged_data.pth",
+   "all_075C_2C_merged_data.pth",
+   "all_1C_1C_merged_data.pth",
+   "all_1C_2C_merged_data.pth"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   "Infrared thermal imaging of LG M50 21700 commercial batteries under four kinds protocols ||  To read the dataset: ",
+   "com/SLJME42/LGM50"
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.19322528",
+  "versions": null
+ },
+ {
+  "id": "19879680",
+  "title": "Synthetic Lithium-Ion Battery Degradation Dataset for Remaining Useful Life Estimation",
+  "date": "2026-05",
+  "authors": "Reil, Christian; Schafberger, Tobias; Prinz, Alexander; Hoess, Alfred",
+  "affil": "Ostbayerische Technische Hochschule Amberg-Weiden",
+  "license": "cc-by-nc-sa-4.0",
+  "size_gb": 14.474,
+  "n_files": 15,
+  "file_names": [
+   "README.md",
+   "study_12.zip",
+   "study_2.zip",
+   "study_6.zip",
+   "import_simulation.py",
+   "study_3.zip",
+   "study_1.zip",
+   "study_7.zip",
+   "Requirements.txt",
+   "study_5.zip",
+   "study_9.zip",
+   "study_11.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   " The \"OKane2022\" parameter set for the LG M50 cell, which is built into PyBaMM, was used as the starting point for parameteri"
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.19879680",
+  "versions": null
+ },
+ {
+  "id": "20457096",
+  "title": "Experimental Investigation on the Effect of Graphene Oxide on Mechanical and Durability Properties of M50, M60, M70 and M80 Grade Concrete",
+  "date": "2026-05-23",
+  "authors": "Podeti Anil; Dr. V. Bhikshma",
+  "affil": "Department of Civil Engineering, University College of Engineering, Hyderabad, Telangana, India",
+  "license": "cc-by-4.0",
+  "size_gb": 0.002,
+  "n_files": 1,
+  "file_names": [
+   "66.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 3,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.20457096",
+  "versions": null
+ },
+ {
+  "id": "21788135",
+  "title": "Yield, Quality and Water-Use Responses of Grass Pea (Lathyrus sativus L.) Cultivars to Different Irrigation Levels",
+  "date": "2026-08-04",
+  "authors": "VAROL, İhsan Serkan",
+  "affil": "Erciyes University, Faculty of Agriculture, Department of Biosystems Engineering, Kayseri",
+  "license": "",
+  "size_gb": 0.001,
+  "n_files": 1,
+  "file_names": [
+   "9 numara ihsan_pagenumber .pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.21788135",
+  "versions": null
+ },
+ {
+  "id": "21808057",
+  "title": "Postmodern Physics of Hamzah Information.(102)",
+  "date": "2026-08-05",
+  "authors": "HAMZAH, SEYED RASOUL",
+  "affil": null,
+  "license": "cc-by-4.0",
+  "size_gb": 0.002,
+  "n_files": 1,
+  "file_names": [
+   "102.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 3,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.21808057",
+  "versions": null
+ },
+ {
+  "id": "23124893",
+  "title": "Derived tables, simulation code and pre-registered protocols for: Installation space decides whether warming an aged home battery pays: field temperatures from 21 homes and an age-dependent cold-wear penalty",
+  "date": "2026-10-03",
+  "authors": "Zhong, Haotian",
+  "affil": "Shanghai University",
+  "license": "cc-by-4.0",
+  "size_gb": 0.0,
+  "n_files": 0,
+  "file_names": [],
+  "hits": {
+   "M50T": 1,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "charge window that home storage uses, with replications in the Imperial College LG M50T and EVERLASTING LG MJ1 datasets; and carries both through a ten-year replaceme"
+  ],
+  "related": [
+   "10.1038/s41597-024-03831-x",
+   "10.5281/zenodo.10637533",
+   "10.1016/j.jpowsour.2024.234185",
+   "10.4121/14377295.v1",
+   "10.4121/13739296.v1",
+   "10.5281/zenodo.12091223"
+  ],
+  "doi": "10.5281/zenodo.23124893",
+  "versions": null
+ },
+ {
+  "id": "23248997",
+  "title": "Dataset for Deep Gaussian Process Epidemic-Type Aftershock Sequence (DGP-ETAS) for the SJFZ",
+  "date": "2026-10-08",
+  "authors": "Villa, Valeria",
+  "affil": null,
+  "license": "cc-by-4.0",
+  "size_gb": 0.001,
+  "n_files": 5,
+  "file_names": [
+   "Trifurcation.zip",
+   "SB_Claremont.zip",
+   "HotSprings.zip",
+   "CasaLoma.zip",
+   "BorregoMountain.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [],
+  "related": [],
+  "doi": "10.5281/zenodo.23248997",
+  "versions": null
+ },
+ {
+  "id": "23315924",
+  "title": "Where and when a neighbour cell first reaches thermal-runaway onset temperatures: resolved against lumped, a pre-registered two-cell LG M50 pilot",
+  "date": "2026-10-21",
+  "authors": "Satte, Siddharth",
+  "affil": "Independent Researcher",
+  "license": "mit-license",
+  "size_gb": 0.013,
+  "n_files": 2,
+  "file_names": [
+   "m50_two_cell_note.pdf",
+   "m50-two-cell-pilot-1.1.0.zip"
+  ],
+  "hits": {
+   "M50T": 1,
+   "M50LT": 0,
+   "M50(plain)": 3,
+   "INR21700": 0,
+   "21700": 2
+  },
+  "quotes": [
+   "-runaway onset temperatures: resolved against lumped, a pre-registered two-cell LG M50 pilot ||  A pre-registered pilot study",
+   "com/siddharth161204-wq/m50-two-cell-pilot"
+  ],
+  "related": [
+   "10.1016/j.cej.2025.160402",
+   "10.1016/j.jpowsour.2024.234106",
+   "10.1016/j.electacta.2022.140700"
+  ],
+  "doi": "10.5281/zenodo.23315924",
+  "versions": null
+ },
+ {
+  "id": "23538218",
+  "title": "Molicel P45B ageing and reference-performance-test data, and degradation-mode-analysis outputs, supporting \"Phantom LAM and LLI: Resistance and Hysteresis Bias in Voltage-Curve Degradation Mode Analysis\"",
+  "date": "2026-10-21",
+  "authors": "N, Mohammed Asheruddin; Leal De Souza, Matheus; Folkson, Catherine; Offer, Gregory",
+  "affil": "Imperial College London",
+  "license": "cc-by-4.0",
+  "size_gb": 0.238,
+  "n_files": 38,
+  "file_names": [
+   "P45B_25degC_cell2_RPT300_pOCV-C20.csv",
+   "P45B_25degC_cell2_RPT200_rate-and-pulse.csv",
+   "P45B_25degC_cell2_RPT400_pOCV-C20.csv",
+   "P45B_25degC_cell1_RPT400_pOCV-C20.csv",
+   "P45B_25degC_cell2_RPT300_rate-and-pulse.csv",
+   "P45B_25degC_cell1_RPT400_rate-and-pulse.csv",
+   "P45B_25degC_cell2_RPT000_pOCV-C20.csv",
+   "P45B_25degC_cell2_RPT000_rate-and-pulse.csv",
+   "P45B_25degC_cell1_RPT300_pOCV-C20.csv",
+   "P45B_25degC_cell1_RPT500_rate-and-pulse.csv",
+   "P45B_25degC_cell2_RPT500_rate-and-pulse.csv",
+   "P45B_25degC_cell2_RPT050_rate-and-pulse.csv"
+  ],
+  "hits": {
+   "M50T": 1,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   "n-mode-analysis outputs for every analysis reported in the paper (P45B, and the LG M50T dataset of Kirkaldy et al"
+  ],
+  "related": [
+   "10.5281/zenodo.10637534"
+  ],
+  "doi": "10.5281/zenodo.23538218",
+  "versions": null
+ },
+ {
+  "id": "23589793",
+  "title": "Onset kinetics on a resolved neighbour cell: where a whole-cell threshold and a local one disagree",
+  "date": "2026-10-27",
+  "authors": "Satte, Siddharth",
+  "affil": "Independent Researcher",
+  "license": "mit-license",
+  "size_gb": 0.155,
+  "n_files": 2,
+  "file_names": [
+   "m50-neighbour-onset-kinetics-1.4.0.zip",
+   "neighbour_onset_note.pdf"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 4,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "23253738) solved the neighbour of a failing LG M50 cell twice with identical inputs, as a single temperature (lumped) and as a res"
+  ],
+  "related": [
+   "10.5281/zenodo.23253738",
+   "10.1016/j.cej.2025.160402",
+   "10.1016/j.electacta.2022.140700",
+   "10.1149/1945-7111/abd64c",
+   "10.1016/j.jpowsour.2024.234916",
+   "10.1149/1945-7111/acd966"
+  ],
+  "doi": "10.5281/zenodo.23589793",
+  "versions": null
+ },
+ {
+  "id": "23608584",
+  "title": "Core temperature estimation in a cylindrical lithium-ion cell: analysis code, identifiability study, and scored predictions",
+  "date": "2026-10-24",
+  "authors": "Shakeel, Furqan; Daood, Syed Sheraz",
+  "affil": "Independent consultant energy engineer, Lahore, Pakistan",
+  "license": "mit-license",
+  "size_gb": 0.004,
+  "n_files": 1,
+  "file_names": [
+   "furqan5/ion-battery-pinn-core-temperature-v1.1.0.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 1,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   " LG M50 21700 cells with embedded thermocouples confirm the relation and show that the "
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.23608584",
+  "versions": null
+ },
+ {
+  "id": "23627601",
+  "title": "Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte",
+  "date": "2026-10-24",
+  "authors": "Mori, Fábio de Souza Moraes; Costa, André Gustavo; Morrey, Denise; Collier, Gordana",
+  "affil": "Oxford Brookes University",
+  "license": "cc-by-4.0",
+  "size_gb": 0.921,
+  "n_files": 3,
+  "file_names": [
+   "README.md",
+   "Battery_Digital_Twin.zip",
+   "LICENSE.txt"
+  ],
+  "hits": {
+   "M50T": 1,
+   "M50LT": 0,
+   "M50(plain)": 0,
+   "INR21700": 0,
+   "21700": 0
+  },
+  "quotes": [
+   "trained on two profile families), the validation results and laboratory data on LG M50T cells, the model and inference code, and a web interface that shows the result"
+  ],
+  "related": [],
+  "doi": "10.5281/zenodo.23627601",
+  "versions": null
+ },
+ {
+  "id": "23753694",
+  "title": "The thermal lever against the duplicate-cell floor: how large a temperature spread a lifetime divergence needs, and how large a module offers",
+  "date": "2026-10-29",
+  "authors": "Satte, Siddharth",
+  "affil": "Independent Researcher",
+  "license": "mit-license",
+  "size_gb": 0.005,
+  "n_files": 2,
+  "file_names": [
+   "thermal_lever_note.pdf",
+   "thermal-lever-duplicate-floor-1.4.0.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 2,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   "temperature difference a module at 35 C offers: an eight-cell lumped network of LG M50 21700 cells and a resolved scikit-fem cell, at average rates from C/16 to 2C an",
+   " The eight-cell LG M50 module is solved at 35, 25 and 10 C ambient, at C/4 to 2C and h = 5, 10 and 25 "
+  ],
+  "related": [
+   "10.5281/zenodo.23205413",
+   "10.5281/zenodo.23253738",
+   "10.1016/j.jpowsour.2022.232129",
+   "10.1149/2.1181714jes",
+   "10.1038/s41560-024-01675-8",
+   "10.25740/td676xr4322"
+  ],
+  "doi": "10.5281/zenodo.23753694",
+  "versions": null
+ },
+ {
+  "id": "23753700",
+  "title": "The axial blind spot of a radial cell model: the temperature field a multi-unit model assumes, tested on the LG M50 and a 4680",
+  "date": "2026-10-29",
+  "authors": "Satte, Siddharth",
+  "affil": "Independent Researcher",
+  "license": "mit-license",
+  "size_gb": 0.006,
+  "n_files": 2,
+  "file_names": [
+   "radial_vs_resolved_note.pdf",
+   "m50-radial-vs-resolved-field-1.3.0.zip"
+  ],
+  "hits": {
+   "M50T": 0,
+   "M50LT": 0,
+   "M50(plain)": 12,
+   "INR21700": 0,
+   "21700": 1
+  },
+  "quotes": [
+   "ial cell model: the temperature field a multi-unit model assumes, tested on the LG M50 and a 4680 ||  Pre-registered comparison of the one-dimensional radial thermal ",
+   " The cells are an LG M50 21700 (45 units) and a 4680 with the same properties (111 units)"
+  ],
+  "related": [
+   "10.5281/zenodo.23253738",
+   "10.1149/1945-7111/ae4b6d",
+   "10.1016/j.jpowsour.2025.238948",
+   "10.1149/1945-7111/ab9050",
+   "10.1016/j.electacta.2022.140700",
+   "10.5334/jors.309"
+  ],
+  "doi": "10.5281/zenodo.23753700",
+  "versions": null
+ }
+]

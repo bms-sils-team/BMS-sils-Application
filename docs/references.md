@@ -1,0 +1,55 @@
+# References used in this repository
+
+Every document, dataset and standard the platform's requirements, plant model, methods or
+evidence refer to. Keep this list current when a new source is used; reports cite from here.
+
+## 1. Cell specification (confidential; not in the repository)
+
+- LG Chem, *INR21700 M50T Product Specification*, Rev. 0, 2018-07-16 (document no. LRB-PS-CY18.2Wh-M50T).
+  Used for: capacity (5.0 Ah), charge/discharge voltage limits (4.20 V / 2.50 V), protection references
+  (4.25 V / 2.00 V), continuous current limits per temperature region, operating temperature ranges,
+  AC impedance. Cited in `requirements/REQSET-M50T-3S4P-V0.yaml` (every threshold's `source`) and in
+  `bms_core/recommend.py`. Extracted values: `references/M50T_SPEC_REFERENCE.md`.
+
+## 2. Public measurement datasets and their papers (CC BY 4.0 unless noted)
+
+| dataset | DOI | paper |
+|---|---|---|
+| Imperial College London, M50T cycle-ageing RPT data (identification) | 10.5281/zenodo.7235858 | Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon–graphite composite electrodes", *ACS Applied Energy Materials* (2022), 10.1021/acsaem.2c02047 |
+| Imperial College London, comprehensive M50T cycle-ageing data (validation hold-out) | 10.5281/zenodo.10637534 | Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells", *Journal of Power Sources* 603 (2024) 234185, 10.1016/j.jpowsour.2024.234185 |
+| Imperial College London, cell cooling coefficient data, base-cooled LG M50T (optional thermal) | 10.5281/zenodo.6421061 | Marzook M.W. et al., thermal evaluation of lithium-ion cells (cell cooling coefficient), 2022 |
+| Oxford Brookes University, motorsport battery digital twin with LG M50T laboratory data (optional) | 10.5281/zenodo.23627601 | Mori F.S.M., Costa A.G., Morrey D., Collier G., 2026 |
+| Mendeley Data, 4-cell parallel ladder (M50T, module validation) | 10.17632/zh58byr53c.2 | Piombo G. et al., *Data in Brief* (2024) |
+| Warwick WMG, LG M50 constant-current data (cross-check) | 10.5281/zenodo.4032561 | Chen C.-H., Brosa Planella F., O'Regan K., Gastol D., Widanage W.D., Kendrick E., "Development of experimental techniques for parameterization of multi-scale lithium-ion battery models", *J. Electrochem. Soc.* 167 (2020) 080534, 10.1149/1945-7111/ab9050 |
+| CTU Prague, LG M50LT dynamic tests (cross-check) | 10.5281/zenodo.17348838 | Klusoňová N., Bouzek K., Paušová Š., "Impact of particle size distribution on the behaviour of lithium-ion batteries under dynamic load", *Monatshefte für Chemie* 157 (2025) 869–876, 10.1007/s00706-025-03422-5 |
+| Warwick WMG, calendar-ageing dataset "LGM50" (deferred: cell type to confirm) | 10.5281/zenodo.14577286 | AK J., Widanage W.D., *Applied Energy* (2025), 10.1016/j.apenergy.2024.125221 |
+| Imperial College London, parallel-connected pack ageing (Kokam; method reference only) | 10.5281/zenodo.10207731 | Naylor Marlow M., Wu B., 2023, 10.21203/rs.3.rs-2535223/v1 |
+
+Survey of all Zenodo records mentioning the LG M50 family: `docs/data_sources.md`
+(method and full table) and `reports/zenodo_survey_2026-10-31.json` (raw metadata).
+
+## 3. Standards and guidance (applied as engineering practice, no conformity claim)
+
+- ISO 26262-6:2018 (software unit verification methods, structural coverage), ISO 26262-8:2018
+  (verification independence, confidence in software tools), tailored in
+  `references/SAFETY_STANDARDS_TAILORING_NOTES.txt` and mapped to evidence in `docs/standards_evidence_map.yaml`.
+- Automotive SPICE 4.0, SWE.4 / SWE.5 / SWE.6 / SUP.8 (same two files).
+- UN Regulation No. 100 (charge-related test conditions referenced for the 1/3C charge scenario idea).
+- Disclaimer text: `PROJECT_DIRECTION.md`.
+
+## 4. Tools and their documentation
+
+- MathWorks R2026a: Simscape Battery (`batteryCell`, `batteryParallelAssembly`, `buildBattery`,
+  per-cell percent-deviation parameters), Simulink C Caller and custom-code coverage
+  (`SimAnalyzeCustomCode`, `CovEnable`, `cvhtml`, `cvload`), MATLAB Engine for Python,
+  `galvani` (Bio-Logic .mpr reader, Python).
+- Microsoft Visual C++ 2022 (MSVC x64) with `/Brepro` for reproducible DUT builds.
+- Python packages pinned in `requirements.txt`.
+
+## 5. Industry context consulted for the DUT boundary (plan research, 2026-10)
+
+- Virtual-ECU practice (dSPACE V-ECU level 1, Vector vECU level 1) and open BMS firmware (foxBMS):
+  application-layer SIL with HAL/AFE stubbed, which fixes the DUT boundary used here
+  (`docs/dut_interface.md`, `docs/architecture.md`).
+- Texas Instruments BQ76952 / BQ41Z50 datasheets: AFE-level protections and the OTC/OTD/UTC/UTD
+  naming used for the charge-/discharge-specific temperature channels listed as a stretch item.
