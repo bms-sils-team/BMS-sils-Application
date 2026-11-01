@@ -57,15 +57,28 @@
 
 {% if identification %}
 <h2>1b. Plant model identification ({{ identification.label }})</h2>
-<div class="muted">{{ identification.created }} · hold-out: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_s', '?') }} s from SOC {{ identification.holdout.get('soc0', '?') }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
+<div class="muted">{{ identification.created }} · {% if identification.n_holdouts > 1 %}primary hold-out <code>{{ identification.holdout.get('label', 'holdout') }}</code>{% else %}hold-out{% endif %}: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_txt', '?') }} s from SOC {{ identification.holdout.get('soc0', '?') }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
+{% if identification.citation %}<div class="muted">Data: {{ identification.citation }}</div>{% endif %}
+{% if identification.first_pass_missed %}<div class="muted">{{ identification.first_pass }} does not meet the criteria on: {% for m in identification.first_pass_missed %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %} (see the per hold-out table).</div>{% endif %}
 <table>
-<tr><th>stage</th><th>data added</th><th>model</th><th class="num">RMSE [mV]</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
+<tr><th>stage</th><th>data added</th><th>model</th><th class="num">RMSE [mV]{% if identification.n_holdouts > 1 %} (primary){% endif %}</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
 {% for s in identification.rows %}
 <tr><td><code>{{ s.stage }}</code></td><td>{{ s.data_used }}</td><td>{{ s.model }}</td><td class="num">{{ s.rmse }}</td><td class="num">{{ s.max }}</td><td class="num">{{ s.cap }}</td>
 <td><span class="badge {{ 'PASS' if s.pass else 'FAIL' }}">{{ 'met' if s.pass else 'not met' }}</span></td></tr>
 {% endfor %}
 </table>
 {% if identification.plot %}<img class="plot" alt="identification overlay" src="data:image/png;base64,{{ identification.plot }}">{% endif %}
+{% if identification.n_holdouts > 1 %}
+<h3>Per hold-out ({{ identification.n_holdouts }} hold-outs: {% for h in identification.holdouts %}<code>{{ h.label }}</code> {{ h.get('n_samples', '?') }} samples, {{ h.get('duration_txt', '?') }} s from SOC {{ h.get('soc0', '?') }}{% if not loop.last %}; {% endif %}{% endfor %})</h3>
+<table>
+<tr><th>stage</th><th>hold-out</th><th class="num">samples</th><th class="num">RMSE [mV]</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
+{% for s in identification.rows %}{% for h in s.holdouts %}
+<tr><td><code>{{ s.stage }}</code></td><td><code>{{ h.label }}</code></td><td class="num">{{ h.n_samples if h.n_samples is not none else '' }}</td><td class="num">{{ h.rmse }}</td><td class="num">{{ h.max }}</td><td class="num">{{ h.cap }}</td>
+<td><span class="badge {{ 'PASS' if h.pass else 'FAIL' }}">{{ 'met' if h.pass else 'not met' }}</span></td></tr>
+{% endfor %}{% endfor %}
+</table>
+{% for e in identification.extra_plots %}<img class="plot" alt="identification overlay on hold-out {{ e.label }}" src="data:image/png;base64,{{ e.plot }}">{% endfor %}
+{% endif %}
 {% endif %}
 
 <h2>2. Traceability (requirement × scenario)</h2>

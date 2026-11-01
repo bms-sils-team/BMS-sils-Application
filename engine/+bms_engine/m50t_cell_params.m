@@ -18,6 +18,13 @@ repo = bms_engine.repo_root();
 file = fullfile(repo, "engine", "plant", "m50t_" + lower(stage) + ".json");
 if isfile(file)
     cell = jsondecode(fileread(file));
+    % JSON has no Inf: jsonencode writes the open upper voltage bound as null, which
+    % jsondecode returns as NaN; restore Inf so the plant gets [0 Inf], not [0 NaN]
+    if isfield(cell, "v_range_v")
+        vr = cell.v_range_v(:)';
+        vr(isnan(vr)) = inf;
+        cell.v_range_v = vr;
+    end
     cell.stage = string(stage);
     cell.source = "file:" + file;
     return

@@ -56,14 +56,37 @@ ih = -2.0 + 1.5 * cumsum(randn(size(th))) * 0.02;
 ih = max(min(ih, 2.5), -10);                               % charge regen to -2C discharge
 ih = movmean(ih, 20);
 [vh, ~] = bms_engine.ident.ecm_simulate(truth, th, ih, 0.90);
-holdout = struct("t", th, "i", ih, "v", vh + noise_mv * 1e-3 * randn(size(vh)), "soc0", 0.90, "capacity_ah", truth.capacity_ah);
+holdout = struct("label", "wltp_like", "t", th, "i", ih, "v", vh + noise_mv * 1e-3 * randn(size(vh)), "soc0", 0.90, "capacity_ah", truth.capacity_ah);
+
+% ---- second hold-out (exercises the struct-array form): 0.5C constant-current discharge, 1 s, from 95 % SOC for 1 h
+t2 = (0:1:3600)';
+i2 = -0.5 * truth.capacity_ah * ones(size(t2));
+[v2, ~] = bms_engine.ident.ecm_simulate(truth, t2, i2, 0.95);
+holdout2 = struct("label", "cc_0p5c", "t", t2, "i", i2, "v", v2 + noise_mv * 1e-3 * randn(size(v2)), "soc0", 0.95, "capacity_ah", truth.capacity_ah);
+holdouts = [holdout, holdout2];
 
 data = struct("datasheet", struct("capacity_ah", 5.0, "v_min", 2.50, "v_max", 4.20, "r_ac_ohm", 0.025), ...
     "c10_dis", c10_dis, "gitt", pulses, "c10_chg", c10_chg);
 out_dir = fullfile(repo, "runs", "ident_synthetic");
-study = bms_engine.ident.identification_study(data, holdout, out_dir, Label = "synthetic M50T-like cell");
+study = bms_engine.ident.identification_study(data, holdouts, out_dir, Label = "synthetic M50T-like cell");
 
-disp(struct2table(study.stages));
+disp(struct2table(rmfield(study.stages, "holdouts")));
+disp(struct2table(study.stages(4).holdouts));
+% ---- multi-hold-out contract: primary metrics = holdouts(1), every stage scored on every hold-out
+assert(numel(study.holdouts) == 2 && study.holdouts(1).label == "wltp_like" && study.holdouts(2).label == "cc_0p5c", "study.holdouts must list both hold-outs");
+assert(study.holdout.label == "wltp_like" && study.holdout.n_samples == numel(th), "study.holdout must be the primary hold-out");
+for k = 1:numel(study.stages)
+    hk = study.stages(k).holdouts;
+    assert(numel(hk) == 2, "stage %s: expected 2 hold-out entries, got %d", study.stages(k).stage, numel(hk));
+    assert(hk(1).rmse_mv == study.stages(k).rmse_mv && hk(1).pass == study.stages(k).pass, "stage %s: primary metrics must equal holdouts(1)", study.stages(k).stage);
+    assert(hk(2).n_samples == numel(t2), "stage %s: second hold-out sample count", study.stages(k).stage);
+end
+assert(study.stages(4).holdouts(2).pass, "S3 must also pass on the 0.5C constant-current hold-out (RMSE %.2f mV)", study.stages(4).holdouts(2).rmse_mv);
+assert(isfile(fullfile(out_dir, "study_overlay.png")) && isfile(fullfile(out_dir, "study_overlay_2.png")), "one overlay plot per hold-out expected");
+hl = readtable(fullfile(out_dir, "study_holdouts.csv"), "TextType", "string");
+assert(height(hl) == 2 * numel(study.stages) && all(ismember(["stage", "holdout", "rmse_mv", "pass"], hl.Properties.VariableNames)), "study_holdouts.csv long format");
+sj = jsondecode(fileread(fullfile(out_dir, "study.json")));
+assert(numel(sj.holdouts) == 2 && numel(sj.stages(4).holdouts) == 2, "study.json must carry holdouts and stages[].holdouts arrays");
 rmse = [study.stages.rmse_mv];
 assert(numel(rmse) == 5, "expected 5 stages S0..S4, got %d", numel(rmse));
 assert(rmse(2) < rmse(1), "S1 (C/10 OCV) must improve on the datasheet baseline");
@@ -73,6 +96,9 @@ assert(rmse(4) < 5, "S3 RMSE %.2f mV too large for a noise-free synthetic cell",
 assert(study.stages(4).pass, "S3 must pass the acceptance criteria");
 assert(~study.stages(1).pass, "S0 (datasheet only) must not pass");
 p3 = jsondecode(fileread(fullfile(out_dir, "m50t_s3.json")));
+% Simscape Battery contract: strictly increasing breakpoints, tables numel(soc_bp) x numel(temp_bp_k)
+assert(numel(p3.temp_bp_k) >= 2 && all(diff(p3.temp_bp_k) > 0) && all(diff(p3.soc_bp) > 0), "m50t_s3.json breakpoints must be strictly increasing");
+assert(isequal(size(p3.ocv_v), [numel(p3.soc_bp), numel(p3.temp_bp_k)]) && isequal(size(p3.r0_ohm), size(p3.ocv_v)), "m50t_s3.json tables must be N x M");
 r0_err = max(abs(interp1(p3.soc_bp, p3.r0_ohm(:, 1), truth.soc_bp(3:end-2)) ./ truth.r0_ohm(3:end-2) - 1));
 fprintf("S3 R0(SOC) recovered within %.1f %% (SOC 0.1..0.9); first passing stage %s\n", 100 * r0_err, study.first_stage_passing);
 assert(r0_err < 0.05, "R0 recovery error %.1f %% > 5 %%", 100 * r0_err);

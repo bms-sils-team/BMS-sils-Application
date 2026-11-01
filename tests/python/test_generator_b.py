@@ -1,4 +1,4 @@
-"""Closed-loop scenario generator, plant validity gate and the report's identification section (no MATLAB)."""
+"""Closed-loop scenario generator and plant validity gate (no MATLAB); the report's identification section is tested in test_report.py."""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ import numpy as np
 from bms_core.generator_b import generate_closed_loop
 from bms_core.oracle import INCONCLUSIVE, PASS
 from bms_core.oracle.plant_validity import evaluate_plant_validity
-from bms_core.report import build_report
 from bms_core.requirements import load_requirement_set, oracle_view
 from bms_core.tier_b import scenario_to_job
 
@@ -72,17 +71,3 @@ def test_plant_validity_soc_and_temperature():
     assert r[0].verdict == INCONCLUSIVE and "temperature" in r[0].reason
     r = evaluate_plant_validity(None, 5.0, _job(), _plant(1.0), ["REQ-COV-TRIP-01"])
     assert r[0].reason_code == "PLANT_UNVALIDATED"
-
-
-def test_report_identification_section(tmp_path):
-    study = {"label": "synthetic M50T-like cell", "created_utc": "2026-10-27T09:00:00Z",
-             "criteria": {"rmse_mv": 20, "max_abs_mv": 50, "capacity_pct": 3},
-             "holdout": {"n_samples": 18001, "duration_s": 1800, "soc0": 0.9}, "first_stage_passing": "S1",
-             "stages": [{"stage": "S0", "data_used": "datasheet", "model": "linear", "rmse_mv": 103.4, "max_abs_mv": 190.0, "capacity_error_pct": 3.09, "pass": False},
-                        {"stage": "S3", "data_used": "+ relaxation", "model": "1 RC", "rmse_mv": 2.93, "max_abs_mv": 5.27, "capacity_error_pct": -0.03, "pass": True}]}
-    p = tmp_path / "study.json"
-    p.write_text(json.dumps(study), encoding="utf-8")
-    html = build_report(out=tmp_path / "r.html", reqset=M50T, identification=p).read_text(encoding="utf-8")
-    assert "1b. Plant model identification (synthetic M50T-like cell)" in html
-    assert "103.4" in html and "2.9" in html and "first stage meeting the criteria: <strong>S1</strong>" in html
-    assert "self-validation on a synthetic cell" in html

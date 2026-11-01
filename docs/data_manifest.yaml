@@ -1,5 +1,6 @@
 # Download manifest for the M50T plant-model datasets (survey: docs/data_sources.md, 2026-10-31). Fill `sha256` after the first
-# verified download; `tools/verify_data.py` (to be added) checks every entry.
+# verified download; `python tools/verify_data.py` checks every entry and `--update` fills the null ones for files present.
+verified: "2026-11-01: tools/verify_data.py --update filled 0 entries; sha256 of present files checked, null entries are not yet downloaded"
 datasets:
   - folder: zenodo_7235858
     doi: 10.5281/zenodo.7235858
@@ -8,9 +9,9 @@ datasets:
     cell: LG INR21700-M50T
     role: identification
     files:
-      - name: "(all processed CSV archives on the record)"
-        size_bytes: ~850000000
-        sha256: null
+      - name: "Battery Degradation Data.zip"
+        size_bytes: 850389987
+        sha256: c669d13c6512ed7daa72e7c96217ed3b2a6423152fe74cf8b0ff4482adc43094
     cite: "Imperial College London, 2022. Zenodo. https://doi.org/10.5281/zenodo.7235858"
 
   - folder: zenodo_10637534
@@ -20,12 +21,15 @@ datasets:
     cell: LG INR21700-M50T (LG GBM50T2170)
     role: validation-holdout
     files:
-      - name: "Expt 4 zip (0-100 % SoC drive-cycle ageing, 10/25/40 C)"
+      - name: "Expt 4 - Drive Cycle Aging (Control).zip"   # 0-100 % SoC drive-cycle ageing, 10/25/40 C
         size_bytes: ~11400000000
         sha256: null
       - name: experiment_metadata.xlsx
-        size_bytes: 21900
-        sha256: null
+        size_bytes: 21913
+        sha256: a5239ba396fe5878e4450a42f39c6e825658113d41ec37a646b82b248bcc4f6a
+      - name: Battery_Degradation_Data_example_notebook.ipynb
+        size_bytes: 16008
+        sha256: b62e5ce53fb60adb42a5d8e0ea25dc12a3dc6d2e7cd19991105e0943476e03d9
     notes: "Raw Biologic .mpr; convert with python galvani. Expt 5 (10.4 GB) is NOT needed: 7235858 covers the same 25 C RPT data."
     cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2024). J. Power Sources 603, 234185. https://doi.org/10.1016/j.jpowsour.2024.234185 ; data https://doi.org/10.5281/zenodo.10637534"
 
@@ -48,9 +52,9 @@ datasets:
     cell: LG M50 (2019 generation, not M50T)
     role: cross-check-only
     files:
-      - {name: LGM50_cell02.csv, size_bytes: ~600000, sha256: null}
-      - {name: LGM50_cell03.csv, size_bytes: ~600000, sha256: null}
-      - {name: LGM50_cell04.csv, size_bytes: ~600000, sha256: null}
+      - {name: LGM50_cell02.csv, size_bytes: 597715, sha256: 650e7f9ac5217b4db158047e50b6b464100b13f4859002421114edebca629b35}
+      - {name: LGM50_cell03.csv, size_bytes: 590794, sha256: fcc13423786d6044f3ec41b1b278fb1d42ff55018666be743243f7c34b1b98cb}
+      - {name: LGM50_cell04.csv, size_bytes: 595967, sha256: e1cbb60e79911824d5559f12db8e8ecdd4781d077a45f5b1ecbcf103aa271d9e}
     cite: "Chen C.-H. et al. (2020). J. Electrochem. Soc. 167, 080534. https://doi.org/10.1149/1945-7111/ab9050 ; data https://doi.org/10.5281/zenodo.4032561"
 
   - folder: zenodo_17348838
@@ -60,7 +64,16 @@ datasets:
     cell: LG M50LT (not M50T)
     role: cross-check-only
     files:
-      - {name: "(9 CSV + ReadMeFile_v1.txt)", size_bytes: ~3700000, sha256: null}
+      - {name: VZ1_041_021_CVUT_D_0001_v1.csv, size_bytes: 30631, sha256: 83efd0ac7a18146a35673c08e9f22f699535f2c9a2012c24c792300f80975088}
+      - {name: VZ1_041_021_CVUT_D_0002_v1.csv, size_bytes: 907294, sha256: ae8a20abce562338660548b9eca9cfc0ce82f8923205def40ec9d1b50e7eab90}
+      - {name: VZ1_041_021_CVUT_D_0003_v1.csv, size_bytes: 22367, sha256: a9cdbc9fcec251441960915857389a766043e153cffbacc502b9b2aef1374541}
+      - {name: VZ1_041_021_CVUT_D_0004_v1.csv, size_bytes: 891466, sha256: 91137466e2d17d2b2d4dbe36f68a0d985550bc63879c90543312afbe9e2eb852}
+      - {name: VZ1_041_021_CVUT_D_0005_v1.csv, size_bytes: 891492, sha256: fabf88202860ce841af5fb9617f2a9a5e647c5c1143af822f5f8f09caa4f30e7}
+      - {name: VZ1_041_021_CVUT_D_0006_v1.csv, size_bytes: 891452, sha256: 891811abae74826b7577e7d1aa9e9040d459ec99491fad49b2481cdd1f607e38}
+      - {name: VZ1_041_021_CVUT_D_0007_v1.csv, size_bytes: 29377, sha256: ec006b0941d3ecd99ff6ee0702ffe995fe8dc268657b948b4f4fb94ebc794def}
+      - {name: VZ1_041_021_CVUT_D_0008_v1.csv, size_bytes: 29368, sha256: 68ab064ad2255e59d2f1926d475beea424b161e5cc997396f7bd84151020976d}
+      - {name: VZ1_041_021_CVUT_D_0009_v1.csv, size_bytes: 29364, sha256: e5de77a67ca29a0e5742576ea5dae96c21480807afd815677141ba774503b2f9}
+      - {name: ReadMeFile_v1.txt, size_bytes: 6812, sha256: 3a0575df9b1691e82f73fa28be53489c068ad99931173aa1ba0daddf6dd034d2}
     cite: "Klusonova N. et al. (2025). Monatsh. Chem. 157, 869-876. https://doi.org/10.1007/s00706-025-03422-5 ; data https://doi.org/10.5281/zenodo.17348838"
 
   - folder: zenodo_6421061
@@ -71,7 +84,7 @@ datasets:
     role: optional-thermal
     files:
       - {name: M50.zip, size_bytes: ~110000000, sha256: null}
-      - {name: ReadMe.txt, size_bytes: null, sha256: null}
+      - {name: ReadMe.txt, size_bytes: 427, sha256: 521bf43ae6065a3c9ec795505dc4b78e05f2a8dc311ea52be5134c055c819f4b}
     cite: "Marzook M.W. et al. (2022). Cell Cooling Coefficient Data for Base Cooled LG M50T & Samsung 30Q. Zenodo. https://doi.org/10.5281/zenodo.6421061"
 
   - folder: zenodo_23627601

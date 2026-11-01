@@ -77,3 +77,71 @@ def test_report_embeds_run_plots(tmp_path):
     html = out.read_text(encoding="utf-8")
     assert html.count("data:image/png;base64,") == len(runs)
     assert "4. Runs" in html
+
+
+def test_report_identification_section(tmp_path):
+    study = {"label": "synthetic M50T-like cell", "created_utc": "2026-10-27T09:00:00Z",
+             "criteria": {"rmse_mv": 20, "max_abs_mv": 50, "capacity_pct": 3},
+             "holdout": {"n_samples": 18001, "duration_s": 1800, "soc0": 0.9}, "first_stage_passing": "S1",
+             "stages": [{"stage": "S0", "data_used": "datasheet", "model": "linear", "rmse_mv": 103.4, "max_abs_mv": 190.0, "capacity_error_pct": 3.09, "pass": False},
+                        {"stage": "S3", "data_used": "+ relaxation", "model": "1 RC", "rmse_mv": 2.93, "max_abs_mv": 5.27, "capacity_error_pct": -0.03, "pass": True}]}
+    p = tmp_path / "study.json"
+    p.write_text(json.dumps(study), encoding="utf-8")
+    html = build_report(out=tmp_path / "r.html", reqset=M50T, identification=p).read_text(encoding="utf-8")
+    assert "1b. Plant model identification (synthetic M50T-like cell)" in html
+    assert "103.4" in html and "2.9" in html and "first stage meeting the criteria: <strong>S1</strong>" in html
+    assert "self-validation on a synthetic cell" in html
+    assert "Per hold-out" not in html          # single hold-out: no second table
+
+
+def test_report_identification_section_multi_holdout(tmp_path):
+    from bms_core.report.render import identification_context
+
+    def stage(name, rmse, mx, cap, ok, rmse2, mx2, ok2):
+        return {"stage": name, "data_used": "d", "model": "m", "rmse_mv": rmse, "max_abs_mv": mx, "max_error_ends_mv": 0.0,
+                "capacity_error_pct": cap, "pass": ok, "pass_rmse": ok, "pass_max": ok, "pass_capacity": True,
+                "holdouts": [{"label": "wltp_like", "rmse_mv": rmse, "max_abs_mv": mx, "max_error_ends_mv": 0.0, "capacity_error_pct": cap, "pass": ok, "n_samples": 18001},
+                             {"label": "cc_0p5c", "rmse_mv": rmse2, "max_abs_mv": mx2, "max_error_ends_mv": 0.0, "capacity_error_pct": None, "pass": ok2, "n_samples": 3601}]}
+    study = {"label": "two hold-outs", "created_utc": "2026-11-01T09:00:00Z",
+             "criteria": {"rmse_mv": 20, "max_abs_mv": 50, "capacity_pct": 3},
+             "holdout": {"label": "wltp_like", "n_samples": 18001, "duration_s": 1800, "soc0": 0.9},
+             "holdouts": [{"label": "wltp_like", "n_samples": 18001, "duration_s": 1800, "soc0": 0.9},
+                          {"label": "cc_0p5c", "n_samples": 3601, "duration_s": 3600, "soc0": 0.95}],
+             "first_stage_passing": "S3",
+             "stages": [stage("S0", 103.4, 190.0, 3.09, False, 77.7, 150.2, False), stage("S3", 2.93, 5.27, -0.03, True, 4.44, 9.9, True)]}
+    p = tmp_path / "study.json"
+    p.write_text(json.dumps(study), encoding="utf-8")
+    ctx = identification_context(p)
+    assert ctx["n_holdouts"] == 2 and [h["label"] for h in ctx["holdouts"]] == ["wltp_like", "cc_0p5c"]
+    assert ctx["rows"][1]["rmse"] == "2.9" and ctx["rows"][1]["pass"] is True          # primary metrics, unchanged keys
+    assert [h["label"] for h in ctx["rows"][1]["holdouts"]] == ["wltp_like", "cc_0p5c"]
+    assert ctx["rows"][1]["holdouts"][1]["rmse"] == "4.4" and ctx["rows"][1]["holdouts"][1]["cap"] == "n/a"
+    assert ctx["rows"][0]["holdouts"][1]["pass"] is False
+    html = build_report(out=tmp_path / "r.html", reqset=M50T, identification=p).read_text(encoding="utf-8")
+    assert "Per hold-out (2 hold-outs" in html and "primary hold-out <code>wltp_like</code>" in html
+    assert "77.7" in html and "4.4" in html and "3601" in html
+    assert html.count("<code>cc_0p5c</code>") >= 3            # header + one row per stage
+
+    # single hold-out written by MATLAB (scalar struct -> JSON object, stages[].holdouts an object too) still renders
+    one = dict(study, holdouts=study["holdouts"][0], stages=[dict(s, holdouts=s["holdouts"][0]) for s in study["stages"]])
+    p1 = tmp_path / "one" / "study.json"
+    p1.parent.mkdir()
+    p1.write_text(json.dumps(one), encoding="utf-8")
+    ctx1 = identification_context(p1)
+    assert ctx1["n_holdouts"] == 1 and len(ctx1["rows"][0]["holdouts"]) == 1
+    html1 = build_report(out=tmp_path / "r1.html", reqset=M50T, identification=p1).read_text(encoding="utf-8")
+    assert "Per hold-out" not in html1 and "103.4" in html1
+
+    # data citation from provenance.json next to the study, rounded durations, and the hold-outs the first passing stage misses
+    (tmp_path / "provenance.json").write_text(json.dumps({"doi": "10.5281/zenodo.7235858", "paper_doi": "10.1021/acsaem.2c02047"}), encoding="utf-8")
+    miss = dict(study, holdouts=[dict(study["holdouts"][0], duration_s=1800.4), study["holdouts"][1]],
+                stages=[study["stages"][0], stage("S3", 2.93, 5.27, -0.03, True, 24.4, 30.0, False)])
+    p.write_text(json.dumps(miss), encoding="utf-8")
+    ctx2 = identification_context(p)
+    assert ctx2["first_pass_missed"] == ["cc_0p5c"] and ctx2["holdouts"][0]["duration_txt"] == "1800"
+    html2 = build_report(out=tmp_path / "r2.html", reqset=M50T, identification=p).read_text(encoding="utf-8")
+    assert "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y." in html2
+    assert "10.5281/zenodo.7235858" in html2 and "10.1021/acsaem.2c02047" in html2 and "CC BY 4.0" in html2
+    assert "1800 s from SOC 0.9" in html2 and "1800.4" not in html2
+    assert "S3 does not meet the criteria on: <code>cc_0p5c</code>" in html2
+    assert "not shown to meet the criteria on those records" in html2

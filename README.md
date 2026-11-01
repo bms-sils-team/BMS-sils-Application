@@ -10,7 +10,7 @@ leaves a reproducible evidence record (versions, hashes, signals, checks).
 > verification platform that applies selected ISO 26262 / Automotive SPICE
 > verification principles. It issues no certification or capability-level claims.
 
-## Status (2026-10-27)
+## Status (2026-11-01)
 
 | part | state |
 |---|---|
@@ -26,8 +26,11 @@ leaves a reproducible evidence record (versions, hashes, signals, checks).
 | CLI (`python -m bms_core`) | `dut-config` (requirement set -> DUT config), `generate`, `run` (one scenario -> run record), `suite` (folder -> verdict JSONL), `mutants` (kill matrix), `replay` (existing log -> verdict) |
 | Tier B closed loop (`engine/+bms_engine`) | static Ns x Np Simscape harness (Detailed cells, per-cell deviation + SOC, sensor-fault injector, bidirectional FET with 1-tick actuator delay, v2 C Caller), `run_job` -> `signals.csv` / `plant.csv` / `result.json`; `python -m bms_core run-b` judges it (tick checks, reference trace, physical cutoff/resume, outcome bounds). `SCN-COV-CL-301` PASS end to end |
 | Closed-loop scenario generator (`bms_core/generator_b.py`) | COV charge / Ns x Np spread / CUV discharge / OCC + OCD step cycles / OT + UT sensor ramps / plant-validity demo, derived from the applicable requirements (`generate-b`, `suite-b`) |
-| Plant validity gate (`bms_core/oracle/plant_validity.py`) | every cell parameter stage declares its validated SOC / C-rate / temperature envelope; a closed-loop run outside it is INCONCLUSIVE (PLANT_OUT_OF_VALIDITY), never PASS or FAIL |
-| Plant identification (`engine/+bms_engine/+ident`) | ECM simulate, OCV from C/10, R0 from GITT drops, RC from relaxation, hold-out validation (RMSE / max / capacity), incremental study S0..S4 with stage table + overlay; self-validated on a synthetic cell (`engine/tests/test_ident_synthetic.m`), real-data loaders pending the downloads |
+| Plant validity gate (`bms_core/oracle/plant_validity.py`) | every cell parameter stage declares its SOC / C-rate / temperature validity envelope; a closed-loop run outside it is INCONCLUSIVE (PLANT_OUT_OF_VALIDITY), never PASS or FAIL |
+| Plant identification (`engine/+bms_engine/+ident`) | ECM simulate, OCV from C/10, R0 from GITT drops, RC from relaxation, validation on several hold-outs (RMSE / max / capacity), incremental study S0..S4 with stage table, per-hold-out table and overlays; self-validated on a synthetic cell (`engine/tests/test_ident_synthetic.m`) |
+| Data loaders (`engine/+bms_engine/+data`) | Imperial M50T RPT records (Zenodo 7235858: `imperial_rpt`, GITT pulse segmentation, CC-CV charge segment, BoL cell list) with column mapping by header name, SHA-256 and citation in every record; cross-check loaders `chen2020` (LG M50, Maccor export) and `ctu2025` (LG M50LT); `tools/verify_data.py` checks the data folder against `docs/data_manifest.yaml` (17 of 22 entries hashed on 2026-11-01). Tests `engine/tests/test_data_imperial.m`, `test_data_crosscheck.m` |
+| Identification on real data (`docs/identification_m50t.md`) | Imperial Expt 5 cell D, RPT0: C/10 capacity **4.8600 Ah**; **S3** (OCV + R0(SOC) + 1 RC pair) is the first stage passing the primary hold-out (5-pulse GITT: RMSE **17.87 mV**, max 31.77 mV, capacity error 0.00 %); S3 at 50 % SOC: R0 26.30 mOhm, R1 18.02 mOhm, tau1 100.8 s. S3 misses the 0.5C hold-out by RMSE only (22.64 mV), the aged RPT1 hold-out fails (RMSE 47.05 mV, +4.38 % capacity error from ageing; BoL parameters, no ageing model), S4 (charge-averaged OCV) is worse than S3 on the discharge hold-outs. Leakage guard in `provenance.json`; `engine/plant/m50t_s3.json` / `m50t_s4.json` shipped with a declared validity of SOC 0.05..1, 25 degC, -1C..+0.3C (wider than the hold-outs, which are all discharges at 0.5C or less). The closed-loop runs on disk still use stage S0. Outputs `runs/ident_m50t_cellD/`. Data: Kirkaldy et al., Zenodo 10.5281/zenodo.7235858 (CC BY 4.0), paper 10.1021/acsaem.2c02047 (full citation in `docs/references.md`) |
+| Cell-to-cell spread (`runs/ident_m50t_spread/`) | 17 Imperial BoL cells (8 Expt 5 + 9 Expt 1): capacity 4.8576 Ah mean, std 0.37 %; R0 at 50 % SOC 26.17 mOhm, std 1.03 %; R1 17.75 mOhm (2.3 %), tau1 98.5 s (2.5 %). Capacity within 0.0005 % and R0 within 0.2 % of Imperial's extracted values on every cell; basis for the pack's per-cell deviation inputs |
 | MATLAB adapters (`bms_core/adapters`) | `batch` (matlab -batch, cancellable, process tree ended on timeout) and `engine` (MATLAB Engine for Python: shared session `BMS_SILS` or a private one); measured: first job in a session ~3 min (custom-code compile + coverage instrumentation), every further job ~13 s versus ~50 s per batch job; `auto` picks the engine only when a shared session is running |
 | Structural coverage | Simulink Coverage of the DUT source in every closed-loop run (statement / decision / condition / MC/DC, cvhtml next to the run); `python -m bms_core coverage` merges the union over runs into `reports/coverage/` and the report shows it |
 | Report (`bms_core/report`) | self-contained HTML: requirement table with status badges, traceability REQ x SCN, suite tables, run plots + check tables, kill matrix, auto-filled limitations, standards evidence map with disclaimer (`python -m bms_core report`) |
@@ -90,11 +93,20 @@ py -3.12 -m bms_core generate-b --reqset requirements\REQSET-M50T-3S4P-V0.yaml
 py -3.12 -m bms_core suite-b scenarios\generated_b\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml
 #    Identification pipeline self-test (synthetic cell): matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_synthetic.m')"
 
+# 9a'. Public measurement data (outside the repo, see docs/data_sources.md): download into ..\data\<folder>\, then verify the copies
+#      against docs/data_manifest.yaml (SHA-256; --update fills the manifest after a first verified download; --no-hash for a quick listing)
+py -3.12 tools\verify_data.py
+#      Real-data identification of the M50T on Imperial cell D (study + plant files) and the 17-cell spread (needs ..\data\zenodo_7235858 extracted):
+#      matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); bms_engine.ident.run_m50t_study(); bms_engine.ident.run_m50t_spread()"
+#      -> runs\ident_m50t_cellD\{study.json, study.csv, study_holdouts.csv, study_overlay*.png, provenance.json, README.md}, runs\ident_m50t_spread\
+#      Full check with the plan's assertions: run('engine/tests/test_ident_m50t_real.m'); details and numbers: docs/identification_m50t.md
+
 # 9b. Union of the DUT source coverage over the closed-loop runs (needs MATLAB, ~30 s)
 py -3.12 -m bms_core coverage
 
-# 10. HTML report from the evidence on disk (latest suite + every RUN-* folder + kill matrix), or pick files with --suite/--run/--kill
-py -3.12 -m bms_core report --reqset requirements\REQSET-M50T-3S4P-V0.yaml --latest --out reports\report.html
+# 10. HTML report from the evidence on disk (latest suite + every RUN-* folder + kill matrix), or pick files with --suite/--run/--kill;
+#     --identification adds the stage table, per-hold-out table and overlays of the real-data identification
+py -3.12 -m bms_core report --reqset requirements\REQSET-M50T-3S4P-V0.yaml --latest --identification runs\ident_m50t_cellD\study.json --out reports\report.html
 
 # 11. Web UI (http://localhost:8501); the UI calls the same bms_core functions as the CLI
 .\app\run_app.ps1
@@ -128,11 +140,14 @@ scenarios/      examples/ (hand-written), generated/<reqset id>/ (Tier A snapsho
 tests/          python/ (pytest), unit/ (C unit test)
 tools/          build_dut_dll.ps1, bms_protection.def, mutants/
 engine/         +bms_engine (build_pack_library, build_harness, run_job, m50t_cell_params, env_info),
-                harness/ (generated .slx + lib/, git-ignored), tests/ (smoke_tier_b.m, jobs/)
+                +bms_engine/+data (Imperial M50T, Chen 2020, CTU 2025 loaders), +bms_engine/+ident (fits, study, run_m50t_study, run_m50t_spread),
+                plant/ (m50t_s3.json, m50t_s4.json: identified cell parameter stages with validity),
+                harness/ (generated .slx + lib/, git-ignored), tests/ (smoke_tier_b.m, test_data_*.m, test_ident_*.m, jobs/)
 legacy/         previous per-function PoC code and builders (reference only)
 references/     M50T spec notes, safety-standards tailoring notes (PDF is git-ignored: confidential)
 docs/           dut_interface.md, architecture.md, demo_script.md, standards_evidence_map.yaml (rendered into every report),
-                data_sources.md + data_manifest.yaml (public datasets, kept outside the repo in ../data)
+                data_sources.md + data_manifest.yaml (public datasets, kept outside the repo in ../data),
+                identification_m50t.md (real-data identification: data per stage, hold-outs, results, limitations, re-run)
 runs/, build/, Output/, slcov_output/   generated, git-ignored
 ```
 
@@ -156,4 +171,7 @@ runs/, build/, Output/, slcov_output/   generated, git-ignored
 ## Data (not in git)
 
 See `docs/data_sources.md` and `docs/data_manifest.yaml`. Download into
-`..\data\<record_id>\` (about 12.3 GB for the recommended set).
+`..\data\<record_id>\` (about 12.3 GB for the recommended set) and check the copies with
+`py -3.12 tools\verify_data.py`. On 2026-11-01 the identification set (Zenodo 7235858, 0.85 GB,
+extracted) and the cross-check CSVs are present and hashed; the Expt 4 drive-cycle archive (11.38 GB) is a
+browser download in progress and the Mendeley module data are still pending.

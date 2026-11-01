@@ -51,6 +51,33 @@ and 0/1/3 mΩ interconnects — the only M50T **module** measurement set (1S4P v
 | `zenodo_23627601/` (optional) | `Battery_Digital_Twin.zip`, `README.md` | 0.92 GB | extra M50T laboratory profiles for validation |
 | `zenodo_4032561/`, `zenodo_17348838/` | all CSV | 5.5 MB | cross-generation sanity checks |
 
+## Data on disk, 2026-11-01
+
+State of `C:\Work\BMS_SILS\data\` as reported by `python tools/verify_data.py` (17 present,
+17 hash OK, 4 missing, 1 pending, 0 errors; the manifest holds the SHA-256 of every present file):
+
+| folder | present | verified | still to download |
+|---|---|---|---|
+| `zenodo_7235858/` | `Battery Degradation Data.zip` (850,389,987 B) extracted to `Battery Degradation Data\` (Timeseries Data from RPTs, Extracted Data - Main, Extracted Data - Degradation Modes, example notebook) | SHA-256 `c669d13c6512ed7daa72e7c96217ed3b2a6423152fe74cf8b0ff4482adc43094`, equal to the `.zip.sha256` sidecar and the manifest | nothing |
+| `zenodo_10637534/` | `experiment_metadata.xlsx` (21,913 B), `Battery_Degradation_Data_example_notebook.ipynb` (16,008 B; not identical to the notebook of the same name inside the 7235858 archive) | both hashed in the manifest | `Expt 4 - Drive Cycle Aging (Control).zip` (11.38 GB; browser download in progress, see the `.watch.log` next to it) |
+| `zenodo_4032561/` | `LGM50_cell02..04.csv` | hashed | nothing |
+| `zenodo_17348838/` | `VZ1_041_021_CVUT_D_0001..0009_v1.csv`, `ReadMeFile_v1.txt` | hashed | nothing |
+| `zenodo_6421061/` | `ReadMe.txt` | hashed | `M50.zip` (optional) |
+| `zenodo_23627601/` | folder absent | | `Battery_Digital_Twin.zip`, `README.md` (optional) |
+| `mendeley_zh58byr53c/` | folder absent | | record archive (file name not yet known; the manifest entry is a placeholder reported as "pending") |
+
+What is already used from this: the Imperial RPT time series feed the loaders in
+`engine/+bms_engine/+data/` and the real-data identification (`docs/identification_m50t.md`,
+outputs in `runs/ident_m50t_cellD/` and `runs/ident_m50t_spread/`); the Chen 2020 and CTU 2025
+CSVs feed the cross-check loaders and `engine/tests/test_data_crosscheck.m`. Every loaded record
+carries the SHA-256 of its file and the citation (`rec.sha256`, `rec.source`).
+
+`tools/verify_data.py` usage: `python tools/verify_data.py` (hash every present file against the
+manifest; mismatches exit 1, missing files do not), `--no-hash` (presence and size only),
+`--update` (fill `size_bytes` / `sha256` of present entries whose hash is null and set the
+top-level `verified` note), `--manifest` / `--data-root` to point elsewhere. Downloads: use
+`tools/fetch_data.py` or a resumable `curl` for the large archives.
+
 Large archives: browsers often fail on the 11 GB file (sleep, Wi-Fi drop, no resume). Use a
 resumable download instead, e.g. `tools/fetch_data.py` (Range resume + retries + checksum) or
 `curl -L -C - --retry 20 --retry-all-errors -o <file> "<url>"`.

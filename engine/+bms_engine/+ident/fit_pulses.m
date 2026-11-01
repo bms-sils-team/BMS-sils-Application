@@ -36,14 +36,18 @@ for k = 1:n
         m = tr <= opts.RelaxWindowS;
         tr = tr(m);
         vr = vr(m);
-        % relaxation after a pulse that ended with current i_pulse:
-        %   v(t) = v_inf - i_pulse * R1 * exp(-t / tau)   (the RC voltage decays to zero)
+        % relaxation after a pulse that ended with current i_pulse (RC voltage v1 = R1 * i_pulse
+        % at the pulse end, sign convention of ecm_simulate: v = ocv + R0 * i + v1):
+        %   v(t) = v_inf + i_pulse * R1 * exp(-t / tau)   (the RC voltage decays to zero)
+        % so x(2) / i_pulse is R1 and must be positive (a discharge pulse relaxes upwards).
+        % Assumes the RC voltage saturated during the pulse (pulse duration >> tau); for a
+        % pulse of duration Tp the amplitude is R1 * i_pulse * (1 - exp(-Tp / tau)).
         v_inf0 = vr(end);
         amp0 = vr(1) - v_inf0;
         x0 = [v_inf0, amp0, max(tr(end) / 5, 1)];
         cost = @(x) sum((vr - (x(1) + x(2) * exp(-tr / max(x(3), 1e-3)))).^2);
         x = fminsearch(cost, x0, optimset("Display", "off", "MaxFunEvals", 4000, "MaxIter", 4000, "TolX", 1e-8, "TolFun", 1e-12));
-        r1(k) = abs(x(2) / p.i_pulse);
+        r1(k) = x(2) / p.i_pulse;            % signed: a negative value flags a wrong-direction relaxation
         tau(k) = max(x(3), 1e-3);
         res(k) = sqrt(cost(x) / numel(vr)) * 1e3;
     end

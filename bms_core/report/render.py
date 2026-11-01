@@ -196,22 +196,84 @@ def identification_context(study_json: Optional[Path]) -> Optional[dict]:
     if not study_json or not Path(study_json).exists():
         return None
     d = _load_json(Path(study_json))
-    stages = d.get("stages") or []
-    if isinstance(stages, dict):
-        stages = [stages]
+    stages = _as_list(d.get("stages"))
+
+    def _metrics(s: dict) -> dict:
+        cap = s.get("capacity_error_pct")
+        return {"rmse": f"{_num(s.get('rmse_mv')):.1f}", "max": f"{_num(s.get('max_abs_mv')):.1f}",
+                "cap": "n/a" if cap is None else f"{cap:+.2f}", "pass": bool(s.get("pass"))}
+
+    # study.holdouts (array form) or the legacy scalar study.holdout; the first one is the primary hold-out
+    holdouts = _as_list(d.get("holdouts")) or _as_list(d.get("holdout"))
+    for j, h in enumerate(holdouts, 1):
+        h.setdefault("label", "holdout" if j == 1 else f"holdout_{j}")
+        dur = h.get("duration_s")
+        h["duration_txt"] = f"{float(dur):.0f}" if isinstance(dur, (int, float)) else "?"
+    primary = holdouts[0] if holdouts else {}
     rows = []
     for s in stages:
-        rows.append({"stage": s.get("stage"), "data_used": s.get("data_used", ""), "model": s.get("model", ""),
-                     "rmse": f"{s.get('rmse_mv', float('nan')):.1f}", "max": f"{s.get('max_abs_mv', float('nan')):.1f}",
-                     "cap": "n/a" if s.get("capacity_error_pct") is None else f"{s.get('capacity_error_pct'):+.2f}",
-                     "pass": bool(s.get("pass"))})
-    png = Path(study_json).parent / "study_overlay.png"
+        row = {"stage": s.get("stage"), "data_used": s.get("data_used", ""), "model": s.get("model", ""), **_metrics(s)}
+        per = _as_list(s.get("holdouts"))
+        row["holdouts"] = [{"label": h.get("label") or (holdouts[j]["label"] if j < len(holdouts) else f"holdout_{j + 1}"),
+                            "n_samples": h.get("n_samples"), **_metrics(h)} for j, h in enumerate(per)]
+        rows.append(row)
+    folder = Path(study_json).parent
+    png = folder / "study_overlay.png"
     plot = base64.b64encode(png.read_bytes()).decode("ascii") if png.exists() else None
+    extra_plots = []
+    for j, h in enumerate(holdouts[1:], 2):
+        p = folder / f"study_overlay_{j}.png"
+        if p.exists():
+            extra_plots.append({"label": h.get("label"), "plot": base64.b64encode(p.read_bytes()).decode("ascii")})
     c = d.get("criteria") or {}
-    return {"label": d.get("label", ""), "created": d.get("created_utc", ""), "rows": rows, "plot": plot,
-            "first_pass": d.get("first_stage_passing") or "none", "path": str(study_json),
+    first_pass = d.get("first_stage_passing") or "none"
+    # hold-outs the first passing stage does NOT meet (shown next to the tables and in the limitations)
+    missed = [h["label"] for r in rows if r["stage"] == first_pass for h in r["holdouts"] if not h["pass"]]
+    return {"label": d.get("label", ""), "created": d.get("created_utc", ""), "rows": rows, "plot": plot, "extra_plots": extra_plots,
+            "first_pass": first_pass, "path": str(study_json),
             "criteria": f"RMSE <= {c.get('rmse_mv')} mV, max |error| <= {c.get('max_abs_mv')} mV, |capacity error| <= {c.get('capacity_pct')} % (SOC 10-90 %)",
-            "holdout": d.get("holdout") or {}}
+            "holdout": primary, "holdouts": holdouts, "n_holdouts": len(holdouts), "first_pass_missed": missed,
+            "citation": _data_citation(folder / "provenance.json")}
+
+
+# Full citations (authors, title, DOI, licence) of the datasets an identification study may cite; docs/references.md is the source.
+_DATA_CITATIONS = {
+    "10.5281/zenodo.7235858": (
+        "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: "
+        "measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. "
+        "doi 10.5281/zenodo.7235858, licence CC BY 4.0. Paper: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "
+        "\"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\", "
+        "ACS Applied Energy Materials 5 (2022) 13367-13376, doi 10.1021/acsaem.2c02047."),
+}
+
+
+def _data_citation(provenance_json: Path) -> Optional[str]:
+    """Citation of the measurement data behind a study (CC BY 4.0 attribution), from the provenance.json next to it."""
+    if not provenance_json.exists():
+        return None
+    p = _load_json(provenance_json)
+    doi = p.get("doi")
+    if doi in _DATA_CITATIONS:
+        return _DATA_CITATIONS[doi]
+    parts = [str(p[k]) for k in ("dataset",) if p.get(k)]
+    if doi:
+        parts.append(f"doi {doi}")
+    if p.get("paper_doi"):
+        parts.append(f"paper doi {p['paper_doi']}")
+    return ", ".join(parts) or None
+
+
+def _as_list(x) -> list:
+    """jsonencode writes a 1-element MATLAB struct array as an object: normalise to a list of dicts."""
+    if x is None:
+        return []
+    if isinstance(x, dict):
+        return [x]
+    return [v for v in x if isinstance(v, dict)]
+
+
+def _num(x) -> float:
+    return float("nan") if x is None else float(x)
 
 
 # ----------------------------------------------------------------------------- contexts
@@ -315,6 +377,9 @@ def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None) -> list
     if ident and "synthetic" in (ident.get("label") or "").lower():
         out.append("The identification study shown is the pipeline's self-validation on a synthetic cell with known parameters, "
                    "not an identification of the real M50T; it only demonstrates the method and the stage table format.")
+    if ident and ident.get("first_pass_missed"):
+        out.append(f"Plant identification: stage {ident['first_pass']} meets the criteria on the primary hold-out but not on "
+                   f"{', '.join(ident['first_pass_missed'])}; the identified plant is not shown to meet the criteria on those records.")
     if any(r["tier"] == "B" for r in runs):
         out.append("Actuator: the harness applies FET permissions through an ideal switch one tick later (REQ-ACT-DELAY-01, team "
                    "assumption); real driver delays and residual currents are not modelled. Temperature is a fixed input (no thermal model).")
