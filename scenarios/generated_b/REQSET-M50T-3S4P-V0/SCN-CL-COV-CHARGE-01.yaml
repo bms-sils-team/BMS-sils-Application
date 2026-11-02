@@ -2,7 +2,6 @@ id: SCN-CL-COV-CHARGE-01
 tier: B
 verifies:
 - REQ-COV-TRIP-01
-- REQ-COV-SAFE-01
 expect: trip_latched
 segments: []
 faults: []
@@ -10,34 +9,42 @@ generator:
   family: CL
   variant: COV-CHARGE
   seed: 0
-  generator_version: 0.1.0
-title: 'closed loop: top group above the COV threshold while charging at 0.4C, charge
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
+title: 'closed loop: top group above the COV threshold while charging at 0.3C, charge
   FET cut'
-notes: The top group starts near full so OCV + R0*I exceeds the COV threshold from
-  t=0; after the cutoff the voltage stays above the recovery level (latched by design).
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). The top group starts at
+  SOC 0.984: OCV + R0*I = 4.2101 V at t = 0 (>= 4.2 V + 10 mV) at 0.3C; the other
+  groups at SOC 0.84 (4.090 V); after the cutoff the top group relaxes to OCV 4.1703
+  V, above the 4.1 V recovery level (latched by design). Verifies the trip requirement
+  only (DUT behaviour); the outcome bound is verified by SCN-CL-COV-SAFE-01. Predicted
+  plant envelope status: inside the S3 envelope.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
     r0_pct: 0
     ocv_pct: 0
   initial_soc:
-  - - 0.99
-    - 0.99
-    - 0.99
-    - 0.99
-  - - 0.93
-    - 0.93
-    - 0.93
-    - 0.93
-  - - 0.93
-    - 0.93
-    - 0.93
-    - 0.93
+  - - 0.984
+    - 0.984
+    - 0.984
+    - 0.984
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
 stimulus:
   mode: plant
   stop_time_s: 12.0
@@ -45,4 +52,4 @@ stimulus:
     t:
     - 0.0
     i_a:
-    - 8.0
+    - 5.832

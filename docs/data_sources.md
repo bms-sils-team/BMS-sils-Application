@@ -20,7 +20,7 @@ were dropped. Survey artefact: `reports/zenodo_survey_2026-10-31.json`.
 | record | institution, year | cell (record text) | content | size | license | our use |
 |---|---|---|---|---|---|---|
 | [7235858](https://zenodo.org/records/7235858) | Imperial (Kirkaldy et al.), 2022 | **M50T** ("LG M50T, LG GBM50T2170") | 25 °C RPTs of the cycle-ageing study: C/10 (pseudo-OCV), GITT pulses with relaxation, hybrid pulses; processed | 0.85 GB, 1 zip | CC BY 4.0 | **identification (S1–S5)** |
-| [10637534](https://zenodo.org/records/10637534) | Imperial (Kirkaldy et al.), 2024 | **M50T** ("LG M50T, LG GBM50T2170") | full ageing study, 40 cells, 10/25/40 °C; Expt 4 = WLTP drive-cycle ageing (raw Biologic .mpr) | 49.4 GB total; **Expt 4 zip ≈ 11.4 GB** | CC BY 4.0 | **validation hold-out (Expt 4, 25 °C first cycles)**; Expt 5 not needed (7235858 covers the 25 °C RPTs) |
+| [10637534](https://zenodo.org/records/10637534) | Imperial (Kirkaldy et al.), 2024 | **M50T** ("LG M50T, LG GBM50T2170") | full ageing study, 40 cells, 10/25/40 °C; Expt 4 = WLTP drive-cycle ageing (raw Biologic .mpr) | 49.4 GB total; **Expt 4 zip ≈ 11.4 GB** | CC BY 4.0 | **identification hold-outs H5-H12** (Expt 4 set 1: first drive cycles and charges of cells D, E at 25 °C, B at 10 °C, F at 40 °C), their RPT0 C/10 capacity references, and the RPT0 records of the 8 Expt 4 cells in the 25-cell spread; Expt 5 not needed (7235858 covers the 25 °C RPTs) |
 | [6421061](https://zenodo.org/records/6421061) | Imperial (Marzook et al.), 2022 | **M50T** ("Base Cooled LG M50T") | cell cooling coefficient measurements (thermal characterisation, base cooling) | 0.11 GB (M50.zip + 30Q.zip + ReadMe) | CC BY 4.0 | optional: thermal parameters if a thermal model is attempted later |
 | [23627601](https://zenodo.org/records/23627601) | Oxford Brookes (Mori et al.), 2026 | **M50T** ("laboratory data on LG M50T cells") | PINN digital-twin release incl. laboratory M50T data, model and inference code | 0.92 GB | CC BY 4.0 | optional: extra validation profiles once the data format is inspected |
 | [23538218](https://zenodo.org/records/23538218) | Imperial (Asheruddin et al.), 2026 | Molicel P45B (+ analysis outputs of the M50T dataset) | P45B RPT/ageing CSVs; degradation-mode analysis outputs for the Kirkaldy M50T set | 0.24 GB | CC BY 4.0 | reference only (no new M50T measurements) |
@@ -51,26 +51,100 @@ and 0/1/3 mΩ interconnects — the only M50T **module** measurement set (1S4P v
 | `zenodo_23627601/` (optional) | `Battery_Digital_Twin.zip`, `README.md` | 0.92 GB | extra M50T laboratory profiles for validation |
 | `zenodo_4032561/`, `zenodo_17348838/` | all CSV | 5.5 MB | cross-generation sanity checks |
 
-## Data on disk, 2026-11-01
+## Data on disk, 2026-11-02
 
-State of `C:\Work\BMS_SILS\data\` as reported by `python tools/verify_data.py` (17 present,
-17 hash OK, 4 missing, 1 pending, 0 errors; the manifest holds the SHA-256 of every present file):
+State of `C:\Work\BMS_SILS\data\` as reported by `python tools/verify_data.py` after the
+manifest update of 2026-11-02 (23 present, 23 hash OK, 0 missing, 0 pending, 0 errors, exit 0;
+the manifest holds the SHA-256 of every present file). The optional thermal, digital-twin and
+Mendeley archives were downloaded on 2026-11-02 between 01:36 and 01:51 local time (download
+log `data\_downloads_watch.log`: MD5 equal to Zenodo for `M50.zip` and `Battery_Digital_Twin.zip`;
+the Mendeley archive is checked by its zip CRC only, Mendeley publishes no checksum); none of them
+is used by the platform yet:
 
 | folder | present | verified | still to download |
 |---|---|---|---|
 | `zenodo_7235858/` | `Battery Degradation Data.zip` (850,389,987 B) extracted to `Battery Degradation Data\` (Timeseries Data from RPTs, Extracted Data - Main, Extracted Data - Degradation Modes, example notebook) | SHA-256 `c669d13c6512ed7daa72e7c96217ed3b2a6423152fe74cf8b0ff4482adc43094`, equal to the `.zip.sha256` sidecar and the manifest | nothing |
-| `zenodo_10637534/` | `experiment_metadata.xlsx` (21,913 B), `Battery_Degradation_Data_example_notebook.ipynb` (16,008 B; not identical to the notebook of the same name inside the 7235858 archive) | both hashed in the manifest | `Expt 4 - Drive Cycle Aging (Control).zip` (11.38 GB; browser download in progress, see the `.watch.log` next to it) |
+| `zenodo_10637534/` | `Expt 4 - Drive Cycle Aging (Control).zip` (11,376,117,549 B, 1170 entries, 32.1 GB uncompressed), partly extracted (see below); `experiment_metadata.xlsx` (21,913 B), `Battery_Degradation_Data_example_notebook.ipynb` (16,008 B; not identical to the notebook of the same name inside the 7235858 archive) | zip: MD5 equal to Zenodo, SHA-256 `9148274d9dc2279e6da7893a2bbf067277fad859db8887f3b9cb42c84395cc01`, equal to the `.zip.sha256` sidecar and the manifest; the other two hashed in the manifest | nothing (Expt 5 not needed) |
 | `zenodo_4032561/` | `LGM50_cell02..04.csv` | hashed | nothing |
 | `zenodo_17348838/` | `VZ1_041_021_CVUT_D_0001..0009_v1.csv`, `ReadMeFile_v1.txt` | hashed | nothing |
-| `zenodo_6421061/` | `ReadMe.txt` | hashed | `M50.zip` (optional) |
-| `zenodo_23627601/` | folder absent | | `Battery_Digital_Twin.zip`, `README.md` (optional) |
-| `mendeley_zh58byr53c/` | folder absent | | record archive (file name not yet known; the manifest entry is a placeholder reported as "pending") |
+| `zenodo_6421061/` | `M50.zip` (90,006,795 B, extracted to `M50\`), `ReadMe.txt` | hashed | nothing |
+| `zenodo_23627601/` | `Battery_Digital_Twin.zip` (921,344,286 B, not extracted), `README.md`, `LICENSE.txt` (data CC BY 4.0, code MIT) | hashed | nothing |
+| `mendeley_zh58byr53c/` | `Full factorial design of experiments dataset for parallel-connected lithium-ion cells imbalanced performance investigation.zip` (758,227,888 B, extracted next to it) | hashed (zip CRC checked) | nothing |
 
 What is already used from this: the Imperial RPT time series feed the loaders in
 `engine/+bms_engine/+data/` and the real-data identification (`docs/identification_m50t.md`,
 outputs in `runs/ident_m50t_cellD/` and `runs/ident_m50t_spread/`); the Chen 2020 and CTU 2025
 CSVs feed the cross-check loaders and `engine/tests/test_data_crosscheck.m`. Every loaded record
 carries the SHA-256 of its file and the citation (`rec.sha256`, `rec.source`).
+
+### Expt 4 (Zenodo 10637534): extracted members, converter, loaders
+
+Citation: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion battery
+degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells",
+J. Power Sources 603 (2024) 234185, https://doi.org/10.1016/j.jpowsour.2024.234185; data
+https://doi.org/10.5281/zenodo.10637534 (CC BY 4.0). Cell LG M50T. Expt 4 = WLTP class 3
+drive-cycle ageing over 0-100 % SoC: cells A B C at 10 degC (rig 2), D E at 25 degC, F G H at
+40 degC (rig 5); RPTs at 25 degC.
+
+Extracted on 2026-11-02 next to the zip, at the in-archive paths under
+`zenodo_10637534\Expt 4 - Drive Cycle Aging (Control)\` (each member's size and CRC32 equal to
+the archive; the raw files are never modified):
+
+| member | content |
+|---|---|
+| `Processed Timeseries Data\` (all 280 CSV, 1,115,852,317 B) | RPT time series of cells A..H, same layout and columns as 7235858 (`<test> Voltage Curves\cell X\Expt 4 - cell X - RPT<k> - <test> data.csv`) |
+| `Settings\`, `Summary Data\` (all) | cycler program (`.mps`), WLTP current profile, Performance Summary per cell (C/10 capacity, 0.1 s resistance per RPT), per-cycle and per-set summaries |
+| `Raw Data\Degradation Cycling\Set 1\` (9 of the Set 1 `.mpr`, 848,722,387 B) | cell B (10 degC) parts 1-2, cell D (25 degC) parts 1-3, cell E (25 degC) parts 1-2, cell F (40 degC) parts 1-2 |
+
+Not extracted: Sets 2..9, the Set 1 files of cells A C G H, `Raw Data\Performance Checks\` (raw
+RPTs; the processed RPT CSVs cover them).
+
+Converter: `python tools/convert_mpr.py <file.mpr> [...]` (galvani 0.5.0) writes
+`zenodo_10637534\derived\<same relative path>.csv` (columns `t_s, i_a, v_v, temp_c, ns,
+half_cycle, flags, row`; A, V, s, degC, +charge/-discharge) and a `.json` sidecar (source path,
+source SHA-256 and size, galvani version, file start time, row counts, every dropped-row rule
+with its count and the step blocks where it applies, sign check). Rules: `nan`;
+`v_out_of_range` (v outside [2.0, 4.4] V; the program's safety limits are 2.45 / 4.25 V);
+`fault_step` (remaining rows of a step whose rows are at least 50 % out of range);
+`time_not_increasing` (after rounding to 0.1 ms). All 9 files are converted (478,208,460 B of CSV
+plus 9 `.json` sidecars).
+
+| .mpr (Set 1) | rows | kept | SHA-256 (first 16) |
+|---|---|---|---|
+| `... 10degC - cell B_CC2` | 1,109,075 | all | `e341a17c1929c354` |
+| `... 10degC - cell B  (part 2)_CC2` | 830,644 | all | `275e82dc5f975c4d` |
+| `... 25degC - cell D_CE1` | 391,770 | 107,261 | `2cccab16f04d514c` |
+| `... 25degC - cell D (part 2)_CE1` | 836,927 | all | `e8ed6577d58918c6` |
+| `... 25degC - cell D (part 3)_CE1` | 1,541,518 | all | `464bb5f6f3913f6f` |
+| `... 25degC - cell E_CE2` | 1,143,737 | all | `d2085a2f2dffda3a` |
+| `... 25degC - cell E  (part 2)_CE2` | 874,029 | all | `f28644a8dc68c605` |
+| `... 40degC - cell F_CE3` | 1,135,213 | all | `c89845d0c3e47ac2` |
+| `... 40degC - cell F  (part 2)_CE3` | 880,574 | all | `de174032cf2d16cc` |
+
+Data quirks found while converting (2026-11-02):
+- Cell D part 1 ends in a lead fault: from t = 129,127.39 s (row 107,261, at the end of the
+  4th drive-cycle step, the cell at 3.07 V and still discharging) the voltage alternates
+  between -0.16 V and 10.16 V while the program races through its loop (steps 5/8 in 3-row
+  blocks), then rest step 11 logs out-of-range readings mixed with in-range noise until the file
+  ends 56.7 h later (t = 333,073.8 s). `v_out_of_range` drops 238,148 rows
+  and `fault_step` 46,361 (all in that rest step, |i| < 7 mA); nothing else in the 9 files is
+  dropped, and no file has NaN or non-increasing time.
+- The step numbers differ between parts (part 1: 0 rest, 1 CC 1.5 A, 2 CV 4.2 V to 50 mA, 3 rest
+  4 h, 4 rest 30 s, 5 CC -5 A for 250 mAh, 6 WLTP "urban profile" to 2.5 V, 8 CC 1.5 A, 9 CV;
+  parts 2/3 renumber these), so segments are found by step behaviour, not by step number.
+- Part 1 of every cell starts with two short loops before the programmed ones: the WLTP step
+  stops after one pass (3600 s, at about 3.95 V) and the recharge is CC only (no CV, no rest);
+  the third pre-discharge runs at -150 mA instead of -5 A. The `.mps` in `Settings\` is the
+  "(new)" program and does not show these edits.
+- Part files have their own start time (sidecar `start_datetime`); the gaps between parts are
+  hours to days (cell D: part 1 ends 2020-07-27 06:04, part 2 starts 12:40).
+
+Loaders (MATLAB, `engine/+bms_engine/+data/`): `imperial_expt4_drive(cell, Segment = ...)`
+returns `first_discharge` / `first_charge` / `first_full_discharge` / `first_full_charge` of
+a cell from the derived CSVs (checked by `engine/tests/test_data_expt4.m`);
+`imperial_rpt("expt4", cell, rpt, test)` reads the processed RPT CSVs;
+`imperial_bol_cells(IncludeExpt4 = true)` lists the 8 Expt 4 cells with their ageing
+temperature.
 
 `tools/verify_data.py` usage: `python tools/verify_data.py` (hash every present file against the
 manifest; mismatches exit 1, missing files do not), `--no-hash` (presence and size only),
@@ -85,6 +159,7 @@ resumable download instead, e.g. `tools/fetch_data.py` (Range resume + retries +
 Rules
 - Keep the original archive file names; do not rename or re-encode raw files.
 - Converted/derived files go to `<folder>/derived/` and are regenerated by
-  `engine/+bms_engine/+data/*.m`; they are also ignored by git.
+  `tools/convert_mpr.py` (Bio-Logic .mpr) or `engine/+bms_engine/+data/*.m`; they are also
+  ignored by git. Archive members may be extracted next to the archive at their in-archive path.
 - Record the SHA-256 of each downloaded archive in `data_manifest.yaml` (`sha256:` field)
   after the first download so every team member can verify their copy.

@@ -2,15 +2,24 @@ function rec = imperial_rpt(soc_range, cell_id, rpt, test, opts)
 %IMPERIAL_RPT Load one RPT time series of the Imperial LG M50T degradation dataset.
 %   rec = bms_engine.data.imperial_rpt(soc_range, cell_id, rpt, test)
 %   rec = bms_engine.data.imperial_rpt("0-100", "A", 0, "GITT25", Root = "...")
+%   rec = bms_engine.data.imperial_rpt("expt4", "D", 0, "0.1C")
 %
-%   Dataset: Kirkaldy et al., Zenodo 7235858 (CC BY 4.0), "Battery Degradation Data",
-%   folder "Timeseries Data from RPTs". Raw files are read in place and never modified.
+%   Datasets (CC BY 4.0, Kirkaldy et al.; raw files are read in place and never modified):
+%   - "0-100" / "0-30": Zenodo 7235858, "Battery Degradation Data", folder "Timeseries Data
+%     from RPTs/<range>% SoC/<test folder>/<Cell|cell> X/Expt <n> - cell X - RPT<k> - ...csv"
+%   - "expt4": Zenodo 10637534 (doi 10.5281/zenodo.10637534; paper doi
+%     10.1016/j.jpowsour.2024.234185), "Expt 4 - Drive Cycle Aging (Control)/Processed
+%     Timeseries Data/<test folder>/cell X/Expt 4 - cell X - RPT<k> - ...csv" (WLTP drive-cycle
+%     ageing; cells A B C aged at 10 degC, D E at 25 degC, F G H at 40 degC; same columns)
 %
-%   soc_range  "0-100" (Expt 5, cells A..H) or "0-30" (Expt 1, cells A B D E F J K L M)
+%   soc_range  "0-100" (Expt 5, cells A..H), "0-30" (Expt 1, cells A B D E F J K L M) or
+%              "expt4" (Expt 4, cells A..H)
 %   cell_id    cell letter, e.g. "A"
 %   rpt        reference performance test index, integer >= 0 (RPT0 = beginning of life)
 %   test       "0.1C" | "0.5C" | "GITT25" | "GITT5" | "HYB0.5C" | "HYB1C"
-%   opts.Root  dataset root (default data_root()/zenodo_7235858/Battery Degradation Data)
+%   opts.Root  dataset root; default data_root()/zenodo_7235858/Battery Degradation Data for
+%              "0-100" / "0-30" and data_root()/zenodo_10637534/Expt 4 - Drive Cycle Aging
+%              (Control) for "expt4"
 %
 %   rec.t       time [s], column, rebased so that t(1) = 0
 %   rec.i       current [A], column, +charge / -discharge (file column is mA, discharge negative)
@@ -22,7 +31,8 @@ function rec = imperial_rpt(soc_range, cell_id, rpt, test, opts)
 %               (warning bms_engine:data:nonMonotoneTime); rec.t is strictly increasing
 %   rec.t0_file first time stamp of the file [s] (before rebasing)
 %   rec.file    full path of the CSV; rec.sha256 hex digest of the file bytes
-%   rec.source  struct: doi, record, licence, expt, cell, rpt, test
+%   rec.source  struct: doi, record, licence, expt, cell, rpt, test, soc_range
+%               (doi 10.5281/zenodo.7235858, or 10.5281/zenodo.10637534 for "expt4")
 %
 %   Sampling is irregular (1 s on the 0.1C/0.5C records, 0.1 s during pulses, jittered stamps
 %   down to 0.002 s apart); callers must not assume a regular grid. A scan of all 865 files
@@ -30,18 +40,26 @@ function rec = imperial_rpt(soc_range, cell_id, rpt, test, opts)
 %   Error ids: missingFile, cannotOpen, missingColumn, unexpectedUnit, badColumns, emptyRecord.
 
 arguments
-    soc_range (1, 1) string {mustBeMember(soc_range, ["0-100", "0-30"])}
+    soc_range (1, 1) string {mustBeMember(soc_range, ["0-100", "0-30", "expt4"])}
     cell_id (1, 1) string
     rpt (1, 1) double {mustBeInteger, mustBeNonnegative}
     test (1, 1) string {mustBeMember(test, ["0.1C", "0.5C", "GITT25", "GITT5", "HYB0.5C", "HYB1C"])}
-    opts.Root (1, 1) string = fullfile(bms_engine.data.data_root(), "zenodo_7235858", "Battery Degradation Data")
+    opts.Root (1, 1) string = ""
 end
 
 cell_id = upper(strtrim(cell_id));
+root = opts.Root;
+if root == ""
+    root = default_root(soc_range);
+end
 [range_dir, expt, cell_prefix] = range_info(soc_range);
 [test_dir, suffix] = test_info(test);
 fname = sprintf("Expt %d - cell %s - RPT%d - %s.csv", expt, cell_id, rpt, suffix);
-base = fullfile(opts.Root, "Timeseries Data from RPTs", range_dir, test_dir);
+if soc_range == "expt4"
+    base = fullfile(root, "Processed Timeseries Data", test_dir);
+else
+    base = fullfile(root, "Timeseries Data from RPTs", range_dir, test_dir);
+end
 file = fullfile(base, cell_prefix + " " + cell_id, fname);
 if ~isfile(file)
     % the folder names differ in case between the two experiments ("Cell A" vs "cell A");
@@ -108,9 +126,25 @@ rec.n_dropped = n_dropped;
 rec.n_backstep = n_backstep;
 rec.file = file;
 rec.sha256 = sha256_file(file);
-rec.source = struct("doi", "10.5281/zenodo.7235858", "record", "Zenodo 7235858", ...
+if soc_range == "expt4"
+    doi = "10.5281/zenodo.10637534";
+    record = "Zenodo 10637534";
+else
+    doi = "10.5281/zenodo.7235858";
+    record = "Zenodo 7235858";
+end
+rec.source = struct("doi", doi, "record", record, ...
     "licence", "CC BY 4.0", "expt", expt, "cell", cell_id, "rpt", rpt, "test", test, ...
     "soc_range", soc_range);
+end
+
+
+function root = default_root(soc_range)
+if soc_range == "expt4"
+    root = fullfile(bms_engine.data.data_root(), "zenodo_10637534", "Expt 4 - Drive Cycle Aging (Control)");
+else
+    root = fullfile(bms_engine.data.data_root(), "zenodo_7235858", "Battery Degradation Data");
+end
 end
 
 
@@ -119,6 +153,10 @@ if soc_range == "0-100"
     range_dir = "0-100% SoC";
     expt = 5;
     cell_prefix = "Cell";
+elseif soc_range == "expt4"
+    range_dir = "";             % Expt 4 has no SoC-range level in its folder tree
+    expt = 4;
+    cell_prefix = "cell";
 else
     range_dir = "0-30% SoC";
     expt = 1;

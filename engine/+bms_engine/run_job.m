@@ -48,6 +48,10 @@ try
     in = sv(in, "cell_temp_bp_k", cell.temp_bp_k(:)');
     in = sv(in, "cell_ocv_v", reshape(cell.ocv_v, numel(cell.soc_bp), numel(cell.temp_bp_k)));
     in = sv(in, "cell_r0_ohm", reshape(cell.r0_ohm, numel(cell.soc_bp), numel(cell.temp_bp_k)));
+    % one RC pair in every cell: identified R1/tau1 (1xN, replicated over temperature by
+    % m50t_cell_params), or the negligible placeholder of a stage without RC dynamics
+    in = sv(in, "cell_r1_ohm", cell.r1_table_ohm);
+    in = sv(in, "cell_tau1_s", cell.tau1_table_s);
     in = sv(in, "cell_v_range", cell.v_range_v(:)');
     in = sv(in, "sim_temperature_k", job.pack.temperature_c + 273.15);
     % temperature seen by the DUT: fixed pack temperature, or a (t, c) profile in the stimulus
@@ -200,6 +204,10 @@ try
     result.cell_stage = cell.stage;
     result.cell_source = string(cell.source);
     result.cell_capacity_ah = cell.capacity_ah;
+    result.cell_has_rc = logical(cell.has_rc);
+    if isfield(cell, "file_sha256")
+        result.cell_file_sha256 = cell.file_sha256;   % the exact plant-file bytes simulated
+    end
     if isfield(cell, "validity")
         result.cell_validity = cell.validity;
     end

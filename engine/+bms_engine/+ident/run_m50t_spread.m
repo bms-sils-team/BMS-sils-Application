@@ -3,28 +3,40 @@ function spread = run_m50t_spread(opts)
 %   spread = bms_engine.ident.run_m50t_spread()
 %   spread = bms_engine.ident.run_m50t_spread(OutDir = "runs/ident_m50t_spread")
 %
-%   For every cell returned by bms_engine.data.imperial_bol_cells (17 expected: 8 in the
-%   "0-100" range = Expt 5, 9 in the "0-30" range = Expt 1) the RPT0 (beginning of life) data
-%   is fitted the same way as stages S1..S3 of the identification study:
+%   For every cell returned by bms_engine.data.imperial_bol_cells(IncludeExpt4 = true) (25
+%   expected: 8 in the "0-100" range = Expt 5 and 9 in the "0-30" range = Expt 1 of Zenodo
+%   7235858, 8 of Expt 4 = soc_range "expt4" of Zenodo 10637534) the RPT0 (beginning of life)
+%   data is fitted the same way as stages S1..S3 of the identification study:
 %     S1  fit_ocv on the RPT0 0.1C discharge          -> capacity_ah (C/10)
-%     S2  fit_pulses on the RPT0 25-pulse GITT        -> R0(SOC), interpolated at SOC 0.5
-%     S3  relaxation fit of the same pulses           -> R1(SOC), tau1(SOC) at SOC 0.5
-%   Imperial's own extracted values ("Extracted Data - Main", RPT0 row: C/10 Capacity (mA.h)
-%   and 0.1s Resistance (Ohms), taken from the pulse near 52 % SOC) are read for comparison.
+%     S2  fit_pulses on the RPT0 25-pulse GITT        -> R0(onset SOC), interpolated at SOC 0.5
+%     S3  relaxation fit of the same pulses           -> R1, tau1 (relaxation SOC, saturation
+%                                                        factor) interpolated at SOC 0.5
+%   Imperial's own extracted values (RPT0 row: C/10 Capacity and 0.1s Resistance, from the
+%   pulse near 52 % SOC) are read for comparison: Expt 1/5 from "Extracted Data - Main",
+%   Expt 4 from "Summary Data/Performance Summary/Expt 4 - cell X (<T>degC) - Processed
+%   Data.csv".
 %
-%   Files: OutDir/spread.json (per-cell table, summary statistics, citation), spread.csv
+%   Files: OutDir/spread.json (per-cell table, summary statistics, citations), spread.csv
 %   (per-cell table) and spread_hist.png (histograms of capacity, R0, R1, tau1 coloured by
 %   experiment). The summary holds mean, std, min, max, n and percent deviation
-%   (100 * std / mean) for capacity and R0 (also R1 and tau1), for "0-100", "0-30" and "all".
-%   These numbers are the measured basis for the per-cell PercentDeviation inputs of the pack.
+%   (100 * std / mean) for capacity and R0 (also R1 and tau1), for the groups "Expt 5 (0-100)",
+%   "Expt 1 (0-30)", "Expt 4" and "all". With opts.PlantFile (default
+%   engine/plant/m50t_spread.json; "" to skip) the "all" percent deviations are written as the
+%   plant spread file {n_cells, capacity_pct_std, r0_pct_std, r1_pct_std, tau1_pct_std, source,
+%   created_utc, groups}. These numbers are the measured basis for the per-cell
+%   PercentDeviation inputs of the pack.
 %
-%   opts.Cells (string array of "<range>:<id>", e.g. ["0-100:D", "0-30:A"]) restricts the run.
+%   opts.Cells (string array of "<range>:<id>", e.g. ["0-100:D", "expt4:E"]) restricts the run.
+%   opts.IncludeExpt4 (default true) adds the Expt 4 cells.
 
 arguments
     opts.OutDir (1, 1) string = fullfile(bms_engine.repo_root(), "runs", "ident_m50t_spread")
     opts.Root (1, 1) string = fullfile(bms_engine.data.data_root(), "zenodo_7235858", "Battery Degradation Data")
     opts.Cells string = strings(0, 1)
     opts.Soc (1, 1) double = 0.5
+    opts.IncludeExpt4 (1, 1) logical = true
+    opts.RootExpt4 (1, 1) string = fullfile(bms_engine.data.data_root(), "zenodo_10637534", "Expt 4 - Drive Cycle Aging (Control)")
+    opts.PlantFile (1, 1) string = fullfile(bms_engine.repo_root(), "engine", "plant", "m50t_spread.json")
 end
 
 t_start = tic;
@@ -32,7 +44,7 @@ out_dir = opts.OutDir;
 if ~isfolder(out_dir)
     mkdir(out_dir);
 end
-cells = bms_engine.data.imperial_bol_cells(Root = opts.Root);
+cells = bms_engine.data.imperial_bol_cells(Root = opts.Root, IncludeExpt4 = opts.IncludeExpt4, RootExpt4 = opts.RootExpt4);
 if ~isempty(opts.Cells)
     keys = string({cells.soc_range}) + ":" + string({cells.cell_id});
     cells = cells(ismember(keys, opts.Cells));
@@ -45,7 +57,11 @@ for k = 1:n
     c = cells(k);
     tk = tic;
     r = struct("soc_range", c.soc_range, "expt", c.expt, "cell_id", c.cell_id, "ageing_temp_c", NaN);
-    c10 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "0.1C", Root = opts.Root);
+    root_c = opts.Root;
+    if c.soc_range == "expt4"
+        root_c = opts.RootExpt4;
+    end
+    c10 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "0.1C", Root = root_c);
     [~, ~, cap] = bms_engine.ident.fit_ocv(c10);
     r.capacity_ah = cap;
     r.c10_file_charge_ah = c10.q_ah(end);
@@ -53,14 +69,14 @@ for k = 1:n
     r.r0_min_mohm = NaN; r.r0_max_mohm = NaN; r.r1_min_mohm = NaN; r.r1_max_mohm = NaN;
     r.tau1_min_s = NaN; r.tau1_max_s = NaN; r.relax_rmse_max_mv = NaN; r.soc_near_imperial = NaN; r.r0_near_imperial_mohm = NaN;
     if c.has_gitt25
-        g25 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "GITT25", Root = opts.Root);
+        g25 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "GITT25", Root = root_c);
         [pulses, info] = bms_engine.data.imperial_gitt_pulses(g25, cap);
-        fp = bms_engine.ident.fit_pulses(pulses, FitRC = true);
+        fp = bms_engine.ident.fit_pulses(pulses, FitRC = true, CapacityAh = cap);
         r.n_pulses = info.n_pulses;
         r.v_before_first = info.v_before_first;
         r.r0_mohm = 1e3 * interp1(fp.soc_bp, fp.r0_ohm, opts.Soc, "linear", "extrap");
-        r.r1_mohm = 1e3 * interp1(fp.soc_bp, fp.r1_ohm, opts.Soc, "linear", "extrap");
-        r.tau1_s = interp1(fp.soc_bp, fp.tau1_s, opts.Soc, "linear", "extrap");
+        r.r1_mohm = 1e3 * interp1(fp.soc_rc_bp, fp.r1_ohm, opts.Soc, "linear", "extrap");
+        r.tau1_s = interp1(fp.soc_rc_bp, fp.tau1_s, opts.Soc, "linear", "extrap");
         r.r0_min_mohm = 1e3 * min(fp.r0_ohm); r.r0_max_mohm = 1e3 * max(fp.r0_ohm);
         r.r1_min_mohm = 1e3 * min(fp.r1_ohm); r.r1_max_mohm = 1e3 * max(fp.r1_ohm);
         r.tau1_min_s = min(fp.tau1_s); r.tau1_max_s = max(fp.tau1_s);
@@ -70,7 +86,7 @@ for k = 1:n
         r.soc_near_imperial = fp.soc_bp(j);
         r.r0_near_imperial_mohm = 1e3 * fp.r0_ohm(j);
     end
-    [r.imperial_capacity_ah, r.imperial_r0_mohm, r.ageing_temp_c] = imperial_extracted(opts.Root, c);
+    [r.imperial_capacity_ah, r.imperial_r0_mohm, r.ageing_temp_c] = imperial_extracted(opts.Root, opts.RootExpt4, c);
     r.capacity_dev_pct = 100 * (r.capacity_ah / r.imperial_capacity_ah - 1);
     r.r0_dev_pct = 100 * (r.r0_near_imperial_mohm / r.imperial_r0_mohm - 1);
     r.elapsed_s = toc(tk);
@@ -81,15 +97,18 @@ for k = 1:n
 end
 
 % ---- summary statistics by experiment and overall
-groups = struct("name", ["0-100", "0-30", "all"], "expt", [5, 1, NaN]);
+groups = struct("name", ["Expt 5 (0-100)", "Expt 1 (0-30)", "Expt 4", "all"], "expt", [5, 1, 4, NaN]);
 summary = struct([]);
-for g = 1:3
-    if g < 3
-        m = string({rows.soc_range}) == groups.name(g);
+for g = 1:numel(groups.name)
+    if ~isnan(groups.expt(g))
+        m = [rows.expt] == groups.expt(g);
     else
         m = true(1, numel(rows));
     end
-    s = struct("group", groups.name(g), "n", nnz(m));
+    if ~any(m)
+        continue
+    end
+    s = struct("group", groups.name(g), "expt", groups.expt(g), "n", nnz(m));
     s.capacity_ah = stats([rows(m).capacity_ah]);
     s.r0_mohm = stats([rows(m).r0_mohm]);
     s.r1_mohm = stats([rows(m).r1_mohm]);
@@ -105,14 +124,31 @@ end
 
 % ---- files
 spread = struct("label", "M50T cell-to-cell spread (S5), Imperial BoL cells RPT0", ...
-    "dataset", "Kirkaldy et al., Battery Degradation Data, Zenodo 7235858 (CC BY 4.0), doi 10.5281/zenodo.7235858; paper doi 10.1021/acsaem.2c02047", ...
-    "method", sprintf("S1 fit_ocv(RPT0 0.1C) -> capacity; S2/S3 fit_pulses(RPT0 25-pulse GITT) -> R0, R1, tau1 interpolated at SOC %.2f; Imperial values from 'Extracted Data - Main' RPT0 row", opts.Soc), ...
+    "dataset", "Kirkaldy et al., Battery Degradation Data, Zenodo 7235858 (CC BY 4.0), doi 10.5281/zenodo.7235858; paper doi 10.1021/acsaem.2c02047" + ...
+        "; Expt 4 cells: Kirkaldy et al., Zenodo 10637534 (CC BY 4.0), doi 10.5281/zenodo.10637534; paper doi 10.1016/j.jpowsour.2024.234185", ...
+    "method", sprintf("S1 fit_ocv(RPT0 0.1C) -> capacity; S2/S3 fit_pulses(RPT0 25-pulse GITT, saturation factor and relaxation SOC) -> R0, R1, tau1 interpolated at SOC %.2f; Imperial values from the RPT0 row of 'Extracted Data - Main' (Expt 1/5) or the Performance Summary (Expt 4)", opts.Soc), ...
     "soc_eval", opts.Soc, "n_cells", numel(rows), "cells", rows, "summary", summary, ...
     "created_utc", string(datetime("now", "TimeZone", "UTC", "Format", "yyyy-MM-dd'T'HH:mm:ss'Z'")), "elapsed_s", toc(t_start));
 fid = fopen(fullfile(out_dir, "spread.json"), "w", "n", "UTF-8");
 fwrite(fid, jsonencode(spread, "PrettyPrint", true), "char");
 fclose(fid);
 writetable(struct2table(rows), fullfile(out_dir, "spread.csv"));
+if strlength(opts.PlantFile) > 0
+    a = summary(string({summary.group}) == "all");
+    gs = struct([]);
+    for s = summary
+        gs = [gs, struct("group", s.group, "n", s.n, "capacity_pct_std", s.capacity_ah.pct_dev, "r0_pct_std", s.r0_mohm.pct_dev, ...
+            "r1_pct_std", s.r1_mohm.pct_dev, "tau1_pct_std", s.tau1_s.pct_dev)]; %#ok<AGROW>
+    end
+    pf = struct("n_cells", a.n, "capacity_pct_std", a.capacity_ah.pct_dev, "r0_pct_std", a.r0_mohm.pct_dev, ...
+        "r1_pct_std", a.r1_mohm.pct_dev, "tau1_pct_std", a.tau1_s.pct_dev, ...
+        "source", sprintf("RPT0 spread of %d Imperial LG M50T BoL cells (Expt 1, 5: Zenodo 7235858; Expt 4: Zenodo 10637534; CC BY 4.0), 100 * std / mean, R0/R1/tau1 at SOC %.2f, bms_engine.ident.run_m50t_spread", a.n, opts.Soc), ...
+        "created_utc", spread.created_utc, "groups", {num2cell(gs)});
+    fid = fopen(opts.PlantFile, "w", "n", "UTF-8");
+    fwrite(fid, jsonencode(pf, "PrettyPrint", true), "char");
+    fclose(fid);
+    fprintf("[run_m50t_spread] plant spread file -> %s\n", opts.PlantFile);
+end
 plot_hist(rows, fullfile(out_dir, "spread_hist.png"), opts.Soc);
 fprintf("[run_m50t_spread] %d cells in %.1f s -> %s\n", numel(rows), spread.elapsed_s, out_dir);
 end
@@ -128,17 +164,22 @@ s = struct("mean", mean(x), "std", std(x), "min", min(x), "max", max(x), "pct_de
 end
 
 
-function [cap_ah, r0_mohm, temp_c] = imperial_extracted(root, c)
-%IMPERIAL_EXTRACTED RPT0 C/10 capacity and 0.1 s resistance from Imperial's "Extracted Data - Main" CSV.
+function [cap_ah, r0_mohm, temp_c] = imperial_extracted(root, root4, c)
+%IMPERIAL_EXTRACTED RPT0 C/10 capacity and 0.1 s resistance from Imperial's extracted-data CSV
+%   ("Extracted Data - Main" for Expt 1/5, the Performance Summary for Expt 4).
 cap_ah = NaN;
 r0_mohm = NaN;
 temp_c = NaN;
-if c.soc_range == "0-100"
-    sub = "0-100% SoC";
+if c.soc_range == "expt4"
+    d = dir(fullfile(root4, "Summary Data", "Performance Summary", sprintf("Expt 4 - cell %s (*degC) - Processed Data.csv", c.cell_id)));
 else
-    sub = "0-30% SoC";
+    if c.soc_range == "0-100"
+        sub = "0-100% SoC";
+    else
+        sub = "0-30% SoC";
+    end
+    d = dir(fullfile(root, "Extracted Data - Main", sub, sprintf("Expt %d - cell %s (*degC) - Extracted Data.csv", c.expt, c.cell_id)));
 end
-d = dir(fullfile(root, "Extracted Data - Main", sub, sprintf("Expt %d - cell %s (*degC) - Extracted Data.csv", c.expt, c.cell_id)));
 if isempty(d)
     return
 end
@@ -167,7 +208,7 @@ end
 
 function plot_hist(rows, file, soc)
 %PLOT_HIST Small multiples: capacity, R0, R1, tau1 histograms, one fixed colour per experiment.
-col = struct("e5", [42 120 214] / 255, "e1", [235 104 52] / 255);     % blue: Expt 5 (0-100), orange: Expt 1 (0-30)
+col = struct("e5", [42 120 214] / 255, "e1", [235 104 52] / 255, "e4", [46 160 110] / 255);     % blue: Expt 5, orange: Expt 1, green: Expt 4
 fig = figure("Visible", "off", "Color", "white", "Position", [100 100 1000 640]);
 try
     fig.Theme = "light";
@@ -176,6 +217,8 @@ end
 tl = tiledlayout(fig, 2, 2, "TileSpacing", "compact", "Padding", "compact");
 title(tl, sprintf("LG M50T cell-to-cell spread at beginning of life (Imperial, %d cells, RPT0)", numel(rows)), "FontWeight", "normal");
 is5 = [rows.expt] == 5;
+is4 = [rows.expt] == 4;
+is1 = [rows.expt] == 1;
 panels = {"capacity_ah", "C/10 capacity [Ah]"; "r0_mohm", sprintf("R0 at %.0f %% SOC [mOhm]", 100 * soc); ...
     "r1_mohm", sprintf("R1 at %.0f %% SOC [mOhm]", 100 * soc); "tau1_s", sprintf("tau1 at %.0f %% SOC [s]", 100 * soc)};
 for p = 1:4
@@ -187,21 +230,24 @@ for p = 1:4
         edges = edges(1) + [-0.5 0.5];
     end
     hold(ax, "on");
-    % stacked counts per bin: Expt 5 at the bottom, Expt 1 on top (two fixed colours, no blending)
+    % stacked counts per bin: Expt 5, Expt 1, Expt 4 (three fixed colours, no blending)
     n5 = histcounts(x(is5 & ok), edges);
-    n1 = histcounts(x(~is5 & ok), edges);
+    n1 = histcounts(x(is1 & ok), edges);
+    n4 = histcounts(x(is4 & ok), edges);
     centers = 0.5 * (edges(1:end - 1) + edges(2:end));
-    hb = bar(ax, centers, [n5; n1]', 1, "stacked", "EdgeColor", "white", "LineWidth", 1);
+    hb = bar(ax, centers, [n5; n1; n4]', 1, "stacked", "EdgeColor", "white", "LineWidth", 1);
     hb(1).FaceColor = col.e5;
     hb(2).FaceColor = col.e1;
+    hb(3).FaceColor = col.e4;
     hb(1).DisplayName = "Expt 5 (0-100 % SoC range)";
     hb(2).DisplayName = "Expt 1 (0-30 % SoC range)";
+    hb(3).DisplayName = "Expt 4 (WLTP drive cycle)";
     xline(ax, mean(x(ok)), "-", "Color", [0.32 0.32 0.31], "LineWidth", 1, "HandleVisibility", "off");
     title(ax, sprintf("mean %.4g, std %.3g (%.2f %% of mean), n = %d", mean(x(ok)), std(x(ok)), 100 * std(x(ok)) / mean(x(ok)), nnz(ok)), ...
         "FontWeight", "normal", "FontSize", 9);
     xlabel(ax, panels{p, 2});
     ylabel(ax, "cells");
-    ax.YAxis.TickValues = 0:1:max(1, max(n5 + n1));
+    ax.YAxis.TickValues = 0:1:max(1, max(n5 + n1 + n4));
     ax.XLim = [edges(1) - 0.5 * (edges(2) - edges(1)), edges(end) + 0.5 * (edges(2) - edges(1))];
     grid(ax, "on");
     ax.GridAlpha = 0.15;

@@ -2,7 +2,6 @@ id: SCN-CL-CUV-DISCHARGE-01
 tier: B
 verifies:
 - REQ-CUV-TRIP-01
-- REQ-CUV-SAFE-01
 expect: trip_latched
 segments: []
 faults: []
@@ -10,34 +9,43 @@ generator:
   family: CL
   variant: CUV-DISCHARGE
   seed: 0
-  generator_version: 0.1.0
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
 title: 'closed loop: lowest group below the CUV threshold while discharging at 1C,
   discharge FET cut'
-notes: The lowest group starts nearly empty; the ohmic drop at 1C pulls it below the
-  threshold until the cutoff.
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). The bottom group starts
+  at SOC 0.010: OCV - R0*|I| = 2.4804 V at t = 0 (<= 2.5 V - 10 mV) at 1C; the other
+  groups at SOC 0.08 (3.014 V); after the cutoff the bottom group relaxes to OCV 2.6318
+  V, below the 2.7 V recovery level (latched by design). Verifies the trip requirement
+  only (DUT behaviour); the outcome bound is verified by SCN-CL-CUV-SAFE-01. Predicted
+  plant envelope status: outside the S3 envelope (SOC 0.007..0.080 outside [0.1, 1]);
+  recorded as run information only, the trip verdicts do not depend on it.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
     r0_pct: 0
     ocv_pct: 0
   initial_soc:
-  - - 0.02
-    - 0.02
-    - 0.02
-    - 0.02
-  - - 0.12
-    - 0.12
-    - 0.12
-    - 0.12
-  - - 0.12
-    - 0.12
-    - 0.12
-    - 0.12
+  - - 0.01
+    - 0.01
+    - 0.01
+    - 0.01
+  - - 0.08
+    - 0.08
+    - 0.08
+    - 0.08
+  - - 0.08
+    - 0.08
+    - 0.08
+    - 0.08
 stimulus:
   mode: plant
   stop_time_s: 10.0
@@ -45,4 +53,4 @@ stimulus:
     t:
     - 0.0
     i_a:
-    - -20.0
+    - -19.44

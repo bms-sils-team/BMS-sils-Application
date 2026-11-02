@@ -60,7 +60,8 @@ fprintf("(b) PASS  C/10 capacity %.5f Ah (Imperial 4.87888, file %.5f); C/2 capa
 [p5, info5] = bms_engine.data.imperial_gitt_pulses(g5, cap_c10);
 assert(info25.n_pulses == 25, "(c) expected 25 pulses in GITT25, found %d", info25.n_pulses);
 assert(info5.n_pulses == 5, "(c) expected 5 pulses in GITT5, found %d", info5.n_pulses);
-assert(isequal(sort(fieldnames(p25)), sort(["soc"; "i_pulse"; "v_before"; "v_step"; "t_relax"; "v_relax"])), "(c) pulse fields");
+assert(isequal(sort(fieldnames(p25)), sort(["soc"; "i_pulse"; "v_before"; "v_step"; "t_relax"; "v_relax"; "duration_s"])), "(c) pulse fields");
+assert(isequal([p25.duration_s], info25.duration_s(:)'), "(c) pulse duration_s must equal info.duration_s");
 assert(all([p25.i_pulse] < -2.4 & [p25.i_pulse] > -2.6), "(c) GITT25 pulse currents not about -2.5 A");
 assert(all(diff([p25.soc]) < 0) && p25(1).soc == 1, "(c) GITT25 SOC must start at 1 and fall");
 assert(all([p25.soc] > -0.02), "(c) GITT25 SOC fell below 0: %.3f (capacity mismatch?)", min([p25.soc]));

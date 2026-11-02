@@ -115,7 +115,10 @@ def run_job_engine(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, canc
     out_dir.mkdir(parents=True, exist_ok=True)
     eng, kind = get_engine()
     t0 = time.monotonic()
-    future = eng.bms_engine.run_job(Path(job_file).resolve().as_posix(), out_dir.resolve().as_posix(), nargout=1, background=True)
+    # nargout=0: the result is read from result.json below. Returning the struct through the engine
+    # fails ("only scalar structs can be returned") once it holds a struct array such as the plant
+    # validity evidence list.
+    future = eng.bms_engine.run_job(Path(job_file).resolve().as_posix(), out_dir.resolve().as_posix(), nargout=0, background=True)
     while not future.done():
         if cancel is not None and cancel.is_set():
             future.cancel()

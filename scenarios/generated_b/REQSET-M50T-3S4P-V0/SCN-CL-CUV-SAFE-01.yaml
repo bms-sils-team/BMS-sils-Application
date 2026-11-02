@@ -1,0 +1,56 @@
+id: SCN-CL-CUV-SAFE-01
+tier: B
+verifies:
+- REQ-CUV-SAFE-01
+expect: bound_holds
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: CUV-SAFE
+  seed: 0
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
+title: 'closed loop: discharging with the bottom group below the CUV threshold; the
+  min group voltage must stay within the outcome bound (system-level claim, plant-dependent)'
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). Outcome claim on the continuous
+  plant log at 0.6C discharge, the largest rate up to 0.5C inside the S3 envelope
+  (raised from 0.5C: no SOC reached the condition with margin at that rate): the bottom
+  group starts at SOC 0.005 (OCV - R0*|I| = 2.4884 V at t = 0), the others at 0.07;
+  the CUV trip and the actuator must keep the group voltage within the bound. Predicted
+  plant envelope status: outside the S3 envelope (SOC 0.003..0.070 outside [0.1, 1]),
+  so the plant validity gate makes the outcome bound INCONCLUSIVE (PLANT_OUT_OF_VALIDITY).'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S3
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc:
+  - - 0.005
+    - 0.005
+    - 0.005
+    - 0.005
+  - - 0.07
+    - 0.07
+    - 0.07
+    - 0.07
+  - - 0.07
+    - 0.07
+    - 0.07
+    - 0.07
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -11.664

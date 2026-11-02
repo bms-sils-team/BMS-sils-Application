@@ -44,8 +44,12 @@ for k = 1:25
     [vv, ss] = bms_engine.ident.ecm_simulate(truth, tt, ii, soc_now);
     vv = vv + noise_mv * 1e-3 * randn(size(vv));
     v_before = interp1(truth.soc_bp, truth.ocv_v, soc_now) + noise_mv * 1e-3 * randn;   % rested before the pulse
+    % same contract as imperial_gitt_pulses: the relaxation starts at the first rest sample
+    % e = numel(tp) + 1 (current held from sample k to k + 1, as ecm_simulate integrates), and
+    % the pulse duration is t(e) - t(onset)
+    e = numel(tp) + 1;
     p = struct("soc", soc_now, "i_pulse", i_p, "v_before", v_before, "v_step", vv(2), ...
-        "t_relax", tt(numel(tp):end) - tt(numel(tp)), "v_relax", vv(numel(tp):end));
+        "t_relax", tt(e:end) - tt(e), "v_relax", vv(e:end), "duration_s", tt(e) - tt(1));
     pulses = [pulses, p]; %#ok<AGROW>
     soc_now = ss(end);
 end
@@ -102,4 +106,26 @@ assert(isequal(size(p3.ocv_v), [numel(p3.soc_bp), numel(p3.temp_bp_k)]) && isequ
 r0_err = max(abs(interp1(p3.soc_bp, p3.r0_ohm(:, 1), truth.soc_bp(3:end-2)) ./ truth.r0_ohm(3:end-2) - 1));
 fprintf("S3 R0(SOC) recovered within %.1f %% (SOC 0.1..0.9); first passing stage %s\n", 100 * r0_err, study.first_stage_passing);
 assert(r0_err < 0.05, "R0 recovery error %.1f %% > 5 %%", 100 * r0_err);
+% RC pair (method corrections 2026-11-02: saturation factor 1 / (1 - exp(-Tp / tau1)) and
+% R1 / tau1 at the relaxation SOC): the truth must be recovered within 5 % (R1) and 10 % (tau1)
+in_core = truth.soc_bp >= 0.1 - 1e-9 & truth.soc_bp <= 0.9 + 1e-9;
+r1_err = max(abs(interp1(p3.soc_bp, p3.r1_ohm, truth.soc_bp(in_core)) ./ truth.r1_ohm(in_core) - 1));
+tau_err = max(abs(interp1(p3.soc_bp, p3.tau1_s, truth.soc_bp(in_core)) ./ truth.tau1_s(in_core) - 1));
+fprintf("S3 R1(SOC) recovered within %.2f %%, tau1(SOC) within %.2f %% (SOC 0.1..0.9); saturation factor %.3f..%.3f, capacity of the SOC axis %.4f Ah (%s)\n", ...
+    100 * r1_err, 100 * tau_err, study.pulse_fit.sat_factor_min, study.pulse_fit.sat_factor_max, study.pulse_fit.capacity_ah, study.pulse_fit.capacity_source);
+assert(r1_err < 0.05, "R1 recovery error %.2f %% > 5 %%", 100 * r1_err);
+assert(tau_err < 0.10, "tau1 recovery error %.2f %% > 10 %%", 100 * tau_err);
+% region metrics and the capacity / empty-window contract of validate_ecm
+assert(isfile(fullfile(out_dir, "study_regions.csv")), "study_regions.csv missing");
+rg = readtable(fullfile(out_dir, "study_regions.csv"), "TextType", "string");
+assert(height(rg) == 3 * 2 * numel(study.stages) && all(ismember(["bottom", "core", "top"], unique(rg.region))), "study_regions.csv: 3 regions x 2 hold-outs x stages");
+core3 = study.stages(4).holdouts(1).regions(2);
+assert(core3.region == "core" && abs(core3.rmse_mv - study.stages(4).rmse_mv) < 1e-9, "core region metrics must equal the window metrics");
+m_fit = bms_engine.ident.validate_ecm(truth, struct("t", th, "i", ih, "v", vh, "soc0", 0.90, "capacity_ah", truth.capacity_ah, ...
+    "capacity_ref_is_fit", true, "capacity_ref_source", "test"));
+assert(isnan(m_fit.capacity_error_pct) && ~m_fit.capacity_applicable && m_fit.pass_capacity, "capacity error must be n/a when the reference is the fitting capacity");
+m_empty = bms_engine.ident.validate_ecm(truth, struct("t", t2, "i", 0 * i2, "v", v2, "soc0", 0.97));
+assert(m_empty.window_empty && isnan(m_empty.rmse_mv) && isnan(m_empty.max_abs_mv) && ~m_empty.pass, "empty SOC window must give NaN metrics and no pass");
+env_syn = bms_engine.ident.derive_envelope(study, "S3");
+assert(~env_syn.empty && env_syn.core_included && env_syn.current_c_rate(1) <= 0 && env_syn.current_c_rate(2) >= 0, "synthetic S3 envelope must include the core and 0 C");
 fprintf("identification self-test PASS -> %s\n", out_dir);

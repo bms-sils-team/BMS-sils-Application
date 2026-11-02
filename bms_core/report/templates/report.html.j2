@@ -17,6 +17,7 @@
   td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
   .badge { display:inline-block; padding:1px 7px; border-radius:10px; font-size:.78rem; font-weight:600; color:#fff; }
   .PASS { background:var(--pass); } .FAIL { background:var(--fail); } .INCONCLUSIVE { background:var(--inc); } .NOTCOVERED { background:#777; }
+  .env-inside { background:var(--pass); } .env-outside, .env-unvalidated, .env-unknown { background:var(--inc); } .env-na { background:#777; }
   .st-approved { background:var(--pass); } .st-assumed { background:var(--inc); } .st-undefined { background:#777; } .st-rejected, .st-superseded { background:var(--fail); }
   .summary { display:flex; gap:14px; flex-wrap:wrap; margin:12px 0; }
   .tile { border:1px solid var(--line); border-radius:8px; padding:10px 14px; min-width:120px; background:var(--soft); }
@@ -57,8 +58,8 @@
 
 {% if identification %}
 <h2>1b. Plant model identification ({{ identification.label }})</h2>
-<div class="muted">{{ identification.created }} · {% if identification.n_holdouts > 1 %}primary hold-out <code>{{ identification.holdout.get('label', 'holdout') }}</code>{% else %}hold-out{% endif %}: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_txt', '?') }} s from SOC {{ identification.holdout.get('soc0', '?') }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
-{% if identification.citation %}<div class="muted">Data: {{ identification.citation }}</div>{% endif %}
+<div class="muted">{{ identification.created }} · {% if identification.n_holdouts > 1 %}primary hold-out <code>{{ identification.holdout.get('label', 'holdout') }}</code>{% else %}hold-out{% endif %}: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_txt', '?') }} s from SOC {{ identification.holdout.get('soc0_txt', identification.holdout.get('soc0', '?')) }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
+{% if identification.citations %}<div class="muted">Data (CC BY 4.0 attribution):<ul>{% for c in identification.citations %}<li>{{ c }}</li>{% endfor %}</ul></div>{% elif identification.citation %}<div class="muted">Data: {{ identification.citation }}</div>{% endif %}
 {% if identification.first_pass_missed %}<div class="muted">{{ identification.first_pass }} does not meet the criteria on: {% for m in identification.first_pass_missed %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %} (see the per hold-out table).</div>{% endif %}
 <table>
 <tr><th>stage</th><th>data added</th><th>model</th><th class="num">RMSE [mV]{% if identification.n_holdouts > 1 %} (primary){% endif %}</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
@@ -69,16 +70,25 @@
 </table>
 {% if identification.plot %}<img class="plot" alt="identification overlay" src="data:image/png;base64,{{ identification.plot }}">{% endif %}
 {% if identification.n_holdouts > 1 %}
-<h3>Per hold-out ({{ identification.n_holdouts }} hold-outs: {% for h in identification.holdouts %}<code>{{ h.label }}</code> {{ h.get('n_samples', '?') }} samples, {{ h.get('duration_txt', '?') }} s from SOC {{ h.get('soc0', '?') }}{% if not loop.last %}; {% endif %}{% endfor %})</h3>
+<h3>Per hold-out ({{ identification.n_holdouts }} hold-outs: {% for h in identification.holdouts %}{% if h.get('id') %}{{ h.id }} {% endif %}<code>{{ h.label }}</code> {{ h.get('n_samples', '?') }} samples, {{ h.get('duration_txt', '?') }} s from SOC {{ h.get('soc0_txt', h.get('soc0', '?')) }}{% if not loop.last %}; {% endif %}{% endfor %})</h3>
 <table>
 <tr><th>stage</th><th>hold-out</th><th class="num">samples</th><th class="num">RMSE [mV]</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
 {% for s in identification.rows %}{% for h in s.holdouts %}
-<tr><td><code>{{ s.stage }}</code></td><td><code>{{ h.label }}</code></td><td class="num">{{ h.n_samples if h.n_samples is not none else '' }}</td><td class="num">{{ h.rmse }}</td><td class="num">{{ h.max }}</td><td class="num">{{ h.cap }}</td>
+<tr><td><code>{{ s.stage }}</code></td><td>{% if h.id %}{{ h.id }} {% endif %}<code>{{ h.label }}</code></td><td class="num">{{ h.n_samples if h.n_samples is not none else '' }}</td><td class="num">{{ h.rmse }}</td><td class="num">{{ h.max }}</td><td class="num">{{ h.cap }}</td>
 <td><span class="badge {{ 'PASS' if h.pass else 'FAIL' }}">{{ 'met' if h.pass else 'not met' }}</span></td></tr>
 {% endfor %}{% endfor %}
 </table>
-{% for e in identification.extra_plots %}<img class="plot" alt="identification overlay on hold-out {{ e.label }}" src="data:image/png;base64,{{ e.plot }}">{% endfor %}
+{% for e in identification.extra_plots %}<div class="muted">Overlay: hold-out <code>{{ e.label }}</code></div><img class="plot" alt="identification overlay on hold-out {{ e.label }}" src="data:image/png;base64,{{ e.plot }}">{% endfor %}
 {% endif %}
+{% for env in identification.envelopes %}
+<h3>Derived validity envelope {{ env.stage }} (<code>{{ env.file }}</code>)</h3>
+<div class="muted">{% if env.empty %}empty: no hold-out meets the criteria{% else %}SOC {{ env.soc }}, current {{ env.current }} C per cell, temperature {{ env.temperature }} degC{% endif %} · rule: {{ env.rule }}{% if env.excluded %} · not counted: {{ env.excluded|join(', ') }}{% endif %}</div>
+{% if env.regions %}<div class="muted">Counted hold-outs per SOC region (the rule is a union: one passing pair validates its region): {% for r in env.regions %}{{ r.region }} {{ r.pass|length }} of {{ r.n }} pass{% if r.pass %} ({{ r.pass|join(', ') }}){% endif %}{% if r.fail %}, fail {{ r.fail|join(', ') }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. Regions where every counted hold-out passes: {{ env.strict_regions|join(', ') if env.strict_regions else 'none' }}.</div>{% endif %}
+{% if env.evidence %}<table>
+<tr><th>hold-out</th><th>region</th><th class="num">RMSE [mV]</th><th class="num">max |err| [mV]</th><th class="num">duration [s]</th><th>C-rate</th></tr>
+{% for v in env.evidence %}<tr><td>{{ v.holdout }}</td><td>{{ v.region }}</td><td class="num">{{ v.rmse }}</td><td class="num">{{ v.max }}</td><td class="num">{{ v.duration }}</td><td>{{ v.c_rate }}</td></tr>
+{% endfor %}</table>{% endif %}
+{% endfor %}
 {% endif %}
 
 <h2>2. Traceability (requirement × scenario)</h2>
@@ -115,11 +125,24 @@
 
 {% if runs %}
 <h2>4. Runs (Tier A / Tier B closed loop)</h2>
+{% set tb_runs = runs|selectattr('tier', 'equalto', 'B')|list %}
+{% if tb_runs %}
+<table>
+<tr><th>run</th><th>scenario</th><th>expect</th><th>verdict</th><th>cell stage</th><th>plant envelope</th></tr>
+{% for r in tb_runs %}
+<tr><td><code>{{ r.run_id }}</code></td><td><code>{{ r.scenario.id }}</code></td><td>{{ r.scenario.expect }}{% if r.designed_outcome_met is not none %} <span class="muted">({{ 'designed outcome met' if r.designed_outcome_met else 'designed outcome NOT met' }})</span>{% endif %}</td>
+<td><span class="badge {{ r.verdict }}">{{ r.verdict }}</span></td><td>{{ r.engine.cell_stage }}</td>
+<td>{% if r.envelope %}<span class="badge env-{{ r.envelope.status|replace('/', '') }}">{{ r.envelope.status }}</span> <span class="muted">{{ r.envelope.summary|replace(r.envelope.status ~ ' (', '(', 1) }}</span>{% endif %}</td></tr>
+{% endfor %}
+</table>
+<div class="muted">The plant envelope is run information: it gates only the plant-dependent outcome bounds (CHK-PLANT-VALIDITY appears only on runs that verify an outcome requirement); DUT-behaviour verdicts are not gated.</div>
+{% endif %}
 {% for r in runs %}
 <h3><span class="badge {{ r.verdict }}">{{ r.verdict }}</span> {{ r.scenario.id }} · {{ r.run_id }} · tier {{ r.tier }}</h3>
 <div class="muted">{{ r.created }} · basis {{ r.basis }} · expect {{ r.scenario.expect }} · verifies {{ r.scenario.verifies|join(', ') }}</div>
 <div class="muted">DUT {{ r.dut.dll }} (sha {{ r.dut.sha }}{% if r.dut.entry %}, entry {{ r.dut.entry }}{% endif %}){% if r.dut.compiler %} · {{ r.dut.compiler }} {{ r.dut.flags }}{% endif %}
 {% if r.tier == 'B' %} · model {{ r.engine.model }} (sha {{ r.engine.model_sha }}) · MATLAB {{ r.engine.matlab }} · cell stage {{ r.engine.cell_stage }} · {{ r.engine.ticks }} ticks, sim {{ '%.1f'|format(r.engine.sim_wall_s or 0) }} s{% endif %}</div>
+{% if r.envelope %}<div class="muted">plant envelope: {{ r.envelope.summary }}</div>{% endif %}
 {% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
 {% if r.plot %}<img class="plot" alt="signals of {{ r.scenario.id }}" src="data:image/png;base64,{{ r.plot }}">{% endif %}
 <table>

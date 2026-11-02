@@ -30,6 +30,7 @@ if str(ROOT) not in sys.path:
 from bms_core.dut_config import derive_dut_config  # noqa: E402
 from bms_core.evidence import run_suite  # noqa: E402
 from bms_core.generator import generate  # noqa: E402
+from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant  # noqa: E402
 from bms_core.harness_a import DutConfig  # noqa: E402
 from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2  # noqa: E402
 from bms_core.report import build_report  # noqa: E402
@@ -107,8 +108,10 @@ def get_runner() -> JobRunner:
 def _init_state() -> None:
     s = st.session_state
     s.setdefault("reqset_path", ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
-    s.setdefault("pack", {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": "S0",
-                          "seed": 1, "capacity_spread_pct": 1.0, "r0_spread_pct": 2.0})
+    if "pack" not in s:
+        spread = load_spread()
+        s["pack"] = {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": default_stage(),
+                     "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"]}
     s.setdefault("dut_choice", list(DUT_CHOICES)[0])
     s.setdefault("dut_params", None)
     s.setdefault("selected_specs", [])
@@ -163,14 +166,23 @@ def _run_dirs() -> list[Path]:
 # ----------------------------------------------------------------------------- pages
 def page_pack() -> None:
     st.header("① Pack & cell")
-    st.caption("LG INR21700-M50T cell (parameter stage S0 = datasheet baseline until the identified tables arrive). "
-               "Ns x Np pack with per-cell deviations and per-group initial SOC; temperature is a fixed input (decision ②).")
+    st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1..S4 = stages identified on public M50T data "
+               "(engine/plant/m50t_<stage>.json). Ns x Np pack with per-cell deviations and per-group initial SOC; "
+               "temperature is a fixed input (decision ②).")
     p = st.session_state.pack
     c1, c2, c3, c4 = st.columns(4)
     p["ns"] = c1.number_input("Ns (series groups)", 1, 16, int(p["ns"]))
     p["np"] = c2.number_input("Np (parallel cells)", 1, 8, int(p["np"]))
     p["temperature_c"] = c3.number_input("Cell temperature [°C]", -40.0, 80.0, float(p["temperature_c"]), step=1.0)
-    p["cell_stage"] = c4.selectbox("Cell parameter stage", ["S0"], index=0, help="S1..S4 appear once the identification study has run")
+    stages = available_stages()
+    current = p["cell_stage"] if p["cell_stage"] in stages else default_stage()
+    p["cell_stage"] = c4.selectbox("Cell parameter stage", stages, index=stages.index(current),
+                                   help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default S3)")
+    stage_plant = load_stage_plant(p["cell_stage"], temperature_c=float(p["temperature_c"]))
+    v = stage_plant.validity or {}
+    st.caption(f"Stage {p['cell_stage']}: {stage_plant.capacity_ah:.3f} Ah per cell ({stage_plant.source}); validity envelope "
+               f"SOC {v.get('soc')}, current {v.get('current_c_rate')} C, temperature {v.get('temperature_c')} °C. "
+               "Outside it only the plant-dependent outcome bounds become INCONCLUSIVE; trip verdicts are not gated.")
     soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", ",".join(str(x) for x in p["initial_soc"]))
     try:
         p["initial_soc"] = [float(x) for x in soc_text.split(",") if x.strip()]

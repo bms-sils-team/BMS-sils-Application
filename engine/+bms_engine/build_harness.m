@@ -8,12 +8,20 @@ function h = build_harness(ns, np, dut, opts)
 %   The model is STATIC: every run-specific value is a workspace variable, set through
 %   Simulink.SimulationInput.setVariable by run_job (no set_param at run time), which
 %   keeps a later MATLAB Compiler packaging cheap. Variables the model references:
-%     cell_capacity_ah, cell_soc_bp, cell_temp_bp_k, cell_ocv_v, cell_r0_ohm, cell_v_range,
-%     sim_temperature_k, pack_soc_<k>, pack_dev_cap_<k>, pack_dev_r0_<k>, pack_dev_ocv_<k>
+%     cell_capacity_ah, cell_soc_bp, cell_temp_bp_k, cell_ocv_v, cell_r0_ohm, cell_r1_ohm,
+%     cell_tau1_s, cell_v_range, sim_temperature_k,
+%     pack_soc_<k>, pack_dev_cap_<k>, pack_dev_r0_<k>, pack_dev_ocv_<k>
 %     (k = 1..ns, np x 1 vectors), temp_ts (timeseries, degC), dut_thresholds (1x12 single),
 %     dut_delays (1x12 uint32), i_request_ts (timeseries, +charge), use_plant (0/1),
 %     syn_<s>_ts (timeseries), inj_<s>_type/_t0/_t1/_value/_step, inj_<s>_noise_ts
 %     for s in {vmax, vmin, i, temp}, stop_time_s, ts_s.
+%   cell_ocv_v, cell_r0_ohm, cell_r1_ohm, cell_tau1_s are N x M tables over cell_soc_bp
+%   (N) and cell_temp_bp_k (M); the same SOC/temperature breakpoints serve the OCV and
+%   the resistance/time-constant tables. Every cell has one RC pair (library
+%   bms_pack_<np>p_rc1); a stage without RC dynamics gets a negligible R1 (1e-6 Ohm,
+%   tau1 1 s, see m50t_cell_params). R1ThermalCellPercentDeviation /
+%   Tau1ThermalCellPercentDeviation exist on the assembly but are not wired (library
+%   default zeros): R1/Tau1 are identical in all cells.
 %
 %   Signal path per DUT input: plant measurement (or synthetic) -> ZOH(ts_s) ->
 %   fault injector (tick rate) -> logged (exactly what the DUT saw) -> single -> C Caller.
@@ -38,7 +46,8 @@ lib = bms_engine.build_pack_library(np, bms_engine.m50t_cell_params("S0"));
 
 sig = struct("ns", ns, "np", np, "entry", string(dut.entry), ...
     "sources", string(dut.sources(:)'), "include_dirs", string(dut.include_dirs(:)'), ...
-    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.1.4");
+    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.2.0", ...
+    "pack_library", lib.name);
 if isfile(file) && isfile(side) && ~opts.Rebuild
     old = jsondecode(fileread(side));
     if isequal(jsonencode(old), jsonencode(sig))
@@ -89,6 +98,8 @@ for k = 1:ns
         "ResistanceSOCBreakpointsCell", "cell_soc_bp", ...
         "ResistanceTemperatureBreakpointsCell", "cell_temp_bp_k", ...
         "R0ThermalCell", "cell_r0_ohm", ...
+        "R1ThermalCell", "cell_r1_ohm", ...
+        "Tau1ThermalCell", "cell_tau1_s", ...
         "VoltageRangeCell", "cell_v_range", ...
         "SimulationTemperatureCell", "sim_temperature_k", ...
         "BatteryCapacityCellPercentDeviation", sprintf("pack_dev_cap_%d", k), ...
@@ -283,6 +294,8 @@ assignin(mws, "cell_soc_bp", cell.soc_bp(:)');
 assignin(mws, "cell_temp_bp_k", cell.temp_bp_k(:)');
 assignin(mws, "cell_ocv_v", reshape(cell.ocv_v, numel(cell.soc_bp), numel(cell.temp_bp_k)));
 assignin(mws, "cell_r0_ohm", reshape(cell.r0_ohm, numel(cell.soc_bp), numel(cell.temp_bp_k)));
+assignin(mws, "cell_r1_ohm", cell.r1_table_ohm);
+assignin(mws, "cell_tau1_s", cell.tau1_table_s);
 assignin(mws, "cell_v_range", cell.v_range_v(:)');
 assignin(mws, "sim_temperature_k", 298.15);
 assignin(mws, "temp_ts", timeseries(25 * ones(101, 1), (0:0.1:10)'));

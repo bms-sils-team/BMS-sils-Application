@@ -1,4 +1,4 @@
-function [soc_bp, ocv_v, capacity_ah] = fit_ocv(rec, opts)
+function [soc_bp, ocv_v, capacity_ah, info] = fit_ocv(rec, opts)
 %FIT_OCV Pseudo-OCV(SOC) table and capacity from a low-rate (C/10 or slower) record.
 %   [soc_bp, ocv_v, capacity_ah] = bms_engine.ident.fit_ocv(rec)
 %   rec.t [s], rec.i [A] (+charge/-discharge), rec.v [V]; a full discharge (or charge).
@@ -13,29 +13,38 @@ function [soc_bp, ocv_v, capacity_ah] = fit_ocv(rec, opts)
 %   Charge record anchoring: a CC-CV charge to the upper cut-off ends at SOC 1 by the SOC
 %   convention of this repository, so the charge curve is anchored at its END,
 %   soc = 1 - (dq(end) - dq) / cap, with cap = the DISCHARGE capacity. A charge record that
-%   does not start at the lower cut-off (a "partial" charge, e.g. the 0.3C charge of the
-%   Imperial GITT files that starts from a rested 2.92 V) therefore covers only the upper part
-%   of the SOC axis; below its first point the averaged OCV falls back to the discharge curve.
-%   The returned capacity is the mean of the two capacities only when the charge is full (its
-%   IR-corrected start voltage within opts.PartialToleranceV of the discharge cut-off
-%   voltage); for a partial charge the discharge capacity is returned unchanged.
+%   moves less than the whole capacity (a "partial" charge) therefore covers only the upper
+%   part of the SOC axis; below its first point the averaged OCV falls back to the discharge
+%   curve.
+%   Full or partial is decided by charge: the charge is FULL when the Ah it moves are at least
+%   opts.FullChargeFraction (default 0.98) x the C/10 discharge capacity of rec. (Before
+%   2026-11-02 the start voltage was compared with the discharge cut-off; that classified the
+%   0.3C charge of the Imperial GITT files, which starts from a rested 2.99 V right after a
+%   discharge to the cut-off and moves 99.3 % of the capacity, as partial.) The returned
+%   capacity is the mean of the two capacities only when the charge is full; for a partial
+%   charge the discharge capacity is returned unchanged. The fourth output says which:
+%   [soc_bp, ocv_v, capacity_ah, info] with info.charge_full, info.charge_ah,
+%   info.discharge_ah, info.charge_fraction (NaN fields without a charge record).
 
 arguments
     rec struct
     opts.NumBreakpoints (1, 1) double = 21
     opts.R0Correction (1, 1) double = 0
     opts.ChargeRecord = []
-    opts.PartialToleranceV (1, 1) double = 0.05
+    opts.FullChargeFraction (1, 1) double = 0.98
 end
 
 [soc_d, v_d, cap_d] = curve(rec, opts.R0Correction, "discharge", NaN);
 capacity_ah = cap_d;
+info = struct("charge_full", NaN, "charge_ah", NaN, "discharge_ah", cap_d, "charge_fraction", NaN);
 soc_bp = linspace(0, 1, opts.NumBreakpoints);
 ocv_v = interp1(soc_d, v_d, soc_bp, "linear", "extrap");
 if ~isempty(opts.ChargeRecord)
     [soc_c, v_c, cap_c] = curve(opts.ChargeRecord, opts.R0Correction, "charge", cap_d);
-    v_cut = v_d(1);                              % IR-corrected discharge cut-off voltage (SOC 0)
-    partial = v_c(1) > v_cut + opts.PartialToleranceV;
+    partial = cap_c < opts.FullChargeFraction * cap_d;
+    info.charge_full = ~partial;
+    info.charge_ah = cap_c;
+    info.charge_fraction = cap_c / cap_d;
     ocv_c = interp1(soc_c, v_c, soc_bp, "linear", NaN);
     covered = ~isnan(ocv_c);
     ocv_v(covered) = 0.5 * (ocv_v(covered) + ocv_c(covered));

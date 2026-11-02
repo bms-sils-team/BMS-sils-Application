@@ -3,7 +3,8 @@
 Flow: ScenarioSpec (tier B) + DUT descriptor + DUT params -> job.json -> MATLAB
 bms_engine.run_job (batch adapter) -> signals.csv / plant.csv / result.json ->
 oracle (tick checks at Tier B tolerance, reference trace, physical cutoff, outcome
-bounds) -> run record. MATLAB never judges.
+bounds, plant validity gate on the outcome bounds only) -> run record (with the run's
+plant envelope as run information). MATLAB never judges.
 """
 
 from __future__ import annotations
@@ -15,11 +16,11 @@ from pathlib import Path
 from typing import Optional
 
 from bms_core import __version__
-from bms_core.evidence.suite import reconcile
+from bms_core.evidence.suite import designed_outcome_met, reconcile
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
-from bms_core.oracle.plant_validity import evaluate_plant_validity
+from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
 from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec
@@ -27,7 +28,7 @@ from bms_core.scenarios import ScenarioSpec
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
 HARNESS_FAULT = {"offset": "offset", "noise": "noise", "frozen": "frozen", "dropout_nan": "nan_dropout", "quantize": "quantize"}
-DEFAULT_PACK = {"ns": 3, "np": 4, "cell_stage": "S0", "initial_soc": 0.5, "temperature_c": 25.0,
+DEFAULT_PACK = {"ns": 3, "np": 4, "cell_stage": "S3", "initial_soc": 0.5, "temperature_c": 25.0,
                 "deviation": {"capacity_pct": 0, "r0_pct": 0, "ocv_pct": 0}}
 
 
@@ -70,14 +71,45 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     }
 
 
+def run_plant_envelope(out_dir: Path, plant: Optional[dict] = None) -> Optional[dict]:
+    """Envelope status of an exported run (result.json: cell_stage / cell_validity / cell_capacity_ah,
+    job.json: pack, plant.csv). None when the engine recorded no validity information."""
+    out_dir = Path(out_dir)
+    res_file, job_file = out_dir / "result.json", out_dir / "job.json"
+    if not (res_file.exists() and job_file.exists()):
+        return None
+    res = json.loads(res_file.read_text(encoding="utf-8", errors="replace"))
+    if "cell_validity" not in res:
+        return None
+    job = json.loads(job_file.read_text(encoding="utf-8"))
+    if plant is None and (out_dir / "plant.csv").exists():
+        plant = load_plant_csv(out_dir / "plant.csv")
+    env = evaluate_plant_validity(res.get("cell_validity"), res.get("cell_capacity_ah"), job, plant,
+                                  stage=res.get("cell_stage") or (job.get("pack") or {}).get("cell_stage"))
+    env["summary"] = envelope_summary(env)
+    return env
+
+
 def judge_tier_b(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple[str, list[CheckResult]]:
     """Judge an exported Tier B run folder (signals.csv, plant.csv) against the scenario's requirements."""
+    verdict, checks, _ = judge_tier_b_full(spec, rs, out_dir)
+    return verdict, checks
+
+
+def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple[str, list[CheckResult], Optional[dict]]:
+    """As judge_tier_b, plus the run's plant envelope (run information for the run record and the report).
+
+    The cell-model envelope gates only the plant-dependent checks (kind ``outcome``):
+    see bms_core/oracle/plant_validity.py and docs/architecture.md, "Plant validity gate".
+    """
+    out_dir = Path(out_dir)
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     slog = SignalLog.from_csv(out_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(out_dir / "plant.csv") if (out_dir / "plant.csv").exists() else None
     act = next((req_by_id[r.id] for r in rs.requirements if r.kind == "actuator" and r.usable), None)
     checks: list[CheckResult] = []
     trip_reqs = []
+    outcome_ids: list[str] = []
     for rid in spec.verifies:
         lr = rs.by_id(rid)
         r = req_by_id[rid]
@@ -93,6 +125,7 @@ def judge_tier_b(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple
         elif r["kind"] == "fail_safe":
             checks += evaluate_fail_safe_requirement(r, slog)
         elif r["kind"] == "outcome":
+            outcome_ids.append(rid)
             if plant is None:
                 checks.append(CheckResult("CHK-OUTCOME-BOUND", rid, INCONCLUSIVE, reason_code="MISSING_SIGNAL", reason="plant.csv"))
             else:
@@ -108,14 +141,10 @@ def judge_tier_b(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple
         except ValueError as e:
             checks.append(CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
                                       reason_code="REQ_AMBIGUOUS", reason=str(e)))
-    res_file = out_dir / "result.json"
-    job_file = out_dir / "job.json"
-    if res_file.exists() and job_file.exists() and "cell_validity" in json.loads(res_file.read_text(encoding="utf-8", errors="replace")):
-        res = json.loads(res_file.read_text(encoding="utf-8", errors="replace"))
-        job = json.loads(job_file.read_text(encoding="utf-8"))
-        checks += evaluate_plant_validity(res.get("cell_validity"), res.get("cell_capacity_ah"), job, plant, list(spec.verifies))
+    env = run_plant_envelope(out_dir, plant)
+    checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
-    return aggregate(checks), checks
+    return aggregate(checks), checks, env
 
 
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
@@ -135,8 +164,9 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     else:
         engine = run_job_batch(job_file, out_dir, timeout_s=timeout_s, cancel=cancel)
     status = engine.get("engine_status")
+    envelope = None
     if status == "ok":
-        verdict, checks = judge_tier_b(spec, rs, out_dir)
+        verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir)
     else:
         verdict = INCONCLUSIVE
         code = {"cancelled": "CANCELLED", "timeout": "SIMULATION_TIMEOUT"}.get(status, "SIMULATION_ERROR")
@@ -155,7 +185,10 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                 "params_sha256": hashlib.sha256(json.dumps(dut_params, sort_keys=True).encode()).hexdigest()},
         "engine": engine,
         "harness": {"bms_core": __version__, "ts_s": rs.ts_s, "adapter": adapter},
-        "results": {"verdict": verdict, "basis": sorted({c.basis for c in checks}), "checks": [c.to_dict() for c in checks]},
+        "results": {"verdict": verdict, "basis": sorted({c.basis for c in checks}), "checks": [c.to_dict() for c in checks],
+                    # run information, not a check: gates only the outcome checks (CHK-PLANT-VALIDITY appears only then)
+                    "plant_envelope": envelope,
+                    "designed_outcome_met": designed_outcome_met(spec.expect, checks)},
         "artifacts": {"job": "job.json", "signals_csv": "signals.csv", "plant_csv": "plant.csv", "engine_result": "result.json"},
     }
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")

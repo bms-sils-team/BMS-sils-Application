@@ -7,21 +7,28 @@ version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
-  initial_soc: [[0.99, 0.99, 0.99, 0.99], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
+  cell_stage: S3
+  initial_soc: [[0.98, 0.98, 0.98, 0.98], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
   temperature_c: 25.0
   deviation: {capacity_pct: [[0, 1, -1, 0.5], [0, 0, 0, 0], [0, 0, 0, 0]], r0_pct: 0, ocv_pct: 0}
 stimulus:
   mode: plant
   stop_time_s: 12.0
-  request: {t: [0.0], i_a: [8.0]}      # +charge, 0.4C of the 20 Ah pack
+  request: {t: [0.0], i_a: [8.0]}      # +charge, 0.41C of the 19.44 Ah S3 pack (4 x 4.860 Ah)
 segments: []
 faults: []
 generator: {family: CL, variant: COV-CHARGE, seed: 0}
 notes: >
-  Demo scenario (plan 4, step 4). Group 1 starts at 99 % SOC so that OCV + R0*I exceeds
-  4.20 V from t=0 with the S0 baseline cell; the oracle derives the expected trip tick
-  from the logged group voltage (onset + N - 1), checks the charge FET, the physical
-  current cutoff one tick later (REQ-ACT-DELAY-01) and that no group ever reaches the
-  4.25 V outcome bound. After the cutoff the voltage stays above 4.10 V, so no recovery
-  is expected (latched).
+  Demo scenario (plan 4, step 4). Group 1 starts at 98 % SOC so that OCV + R0*I exceeds
+  4.20 V from t=0; the oracle derives the expected trip tick from the logged group voltage
+  (onset + N - 1), checks the charge FET, the physical current cutoff one tick later
+  (REQ-ACT-DELAY-01) and the 4.25 V outcome bound on the plant log. After the cutoff the
+  voltage stays above 4.10 V, so no recovery is expected (latched).
+  Change 2026-11-02: stage S0 -> S3 (default identified stage). With the S3 table
+  (engine/plant/m50t_s3.json as of 2026-11-02, 2 A per cell) group 1 at SOC 0.98 gives
+  OCV + R0*I = 4.215 V at t = 0 (4.211 V at 0.978) and relaxes to OCV 4.16 V after the
+  cutoff; groups 2 and 3 sit at 4.153 V and 4.138 V. The 0.41C charge is outside the
+  S3 current envelope, so the plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE
+  (PLANT_OUT_OF_VALIDITY) while the COV trip checks are judged as before; the generated
+  SCN-CL-COV-SAFE-01 carries the outcome claim at a current inside the envelope when the
+  stage allows one.

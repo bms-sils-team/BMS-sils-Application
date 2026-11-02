@@ -209,12 +209,15 @@ def identification_context(study_json: Optional[Path]) -> Optional[dict]:
         h.setdefault("label", "holdout" if j == 1 else f"holdout_{j}")
         dur = h.get("duration_s")
         h["duration_txt"] = f"{float(dur):.0f}" if isinstance(dur, (int, float)) else "?"
+        soc0 = h.get("soc0")
+        h["soc0_txt"] = f"{float(soc0):.4g}" if isinstance(soc0, (int, float)) else "?"
     primary = holdouts[0] if holdouts else {}
     rows = []
     for s in stages:
         row = {"stage": s.get("stage"), "data_used": s.get("data_used", ""), "model": s.get("model", ""), **_metrics(s)}
         per = _as_list(s.get("holdouts"))
         row["holdouts"] = [{"label": h.get("label") or (holdouts[j]["label"] if j < len(holdouts) else f"holdout_{j + 1}"),
+                            "id": h.get("id") or (holdouts[j].get("id") if j < len(holdouts) else None) or "",
                             "n_samples": h.get("n_samples"), **_metrics(h)} for j, h in enumerate(per)]
         rows.append(row)
     folder = Path(study_json).parent
@@ -229,11 +232,46 @@ def identification_context(study_json: Optional[Path]) -> Optional[dict]:
     first_pass = d.get("first_stage_passing") or "none"
     # hold-outs the first passing stage does NOT meet (shown next to the tables and in the limitations)
     missed = [h["label"] for r in rows if r["stage"] == first_pass for h in r["holdouts"] if not h["pass"]]
+    citations = _data_citations(folder / "provenance.json")
     return {"label": d.get("label", ""), "created": d.get("created_utc", ""), "rows": rows, "plot": plot, "extra_plots": extra_plots,
             "first_pass": first_pass, "path": str(study_json),
             "criteria": f"RMSE <= {c.get('rmse_mv')} mV, max |error| <= {c.get('max_abs_mv')} mV, |capacity error| <= {c.get('capacity_pct')} % (SOC 10-90 %)",
             "holdout": primary, "holdouts": holdouts, "n_holdouts": len(holdouts), "first_pass_missed": missed,
-            "citation": _data_citation(folder / "provenance.json")}
+            "citations": citations, "citation": " ".join(citations) or None,
+            "envelopes": _derived_envelopes(folder)}
+
+
+def _derived_envelopes(folder: Path) -> list[dict]:
+    """Validity envelopes written by bms_engine.ident.derive_envelope (envelope_s<k>.json next to the study), with the
+    evidence pairs and, per SOC region, which counted hold-outs pass and fail (the rule is a union, so both are shown)."""
+    out = []
+    for f in sorted(folder.glob("envelope_s*.json")):
+        try:
+            e = _load_json(f)
+        except (OSError, ValueError):
+            continue
+        evidence = []
+        for v in _as_list(e.get("evidence")):
+            evidence.append({"holdout": v.get("holdout", "?"), "region": v.get("region", "?"),
+                             "rmse": f"{_num(v.get('rmse_mv')):.2f}", "max": f"{_num(v.get('max_abs_mv')):.2f}",
+                             "duration": f"{_num(v.get('duration_s')):.0f}",
+                             "c_rate": f"{_num(v.get('c_rate_min')):+.3f}..{_num(v.get('c_rate_max')):+.3f}"})
+        regions = []
+        for reg in ("bottom", "core", "top"):
+            counted = [a for a in _as_list(e.get("assessed")) if a.get("region") == reg
+                       and "no samples" not in str(a.get("reason", "")) and _num(a.get("duration_s")) >= 60]
+            if not counted:
+                continue
+            regions.append({"region": reg, "n": len(counted),
+                            "pass": [a.get("holdout", "?") for a in counted if a.get("passes")],
+                            "fail": [a.get("holdout", "?") for a in counted if not a.get("passes")]})
+        strict = [r["region"] for r in regions if not r["fail"]]
+        out.append({"stage": e.get("stage", f.stem), "file": f.name, "empty": bool(e.get("empty")),
+                    "soc": _fmt_range(e.get("soc")), "current": _fmt_range(e.get("current_c_rate")),
+                    "temperature": _fmt_range(e.get("temperature_c")), "rule": e.get("rule", ""),
+                    "evidence": evidence, "regions": regions, "strict_regions": strict,
+                    "excluded": [f"{x.get('holdout', '?')} ({x.get('reason', '')})" for x in _as_list(e.get("excluded"))]})
+    return out
 
 
 # Full citations (authors, title, DOI, licence) of the datasets an identification study may cite; docs/references.md is the source.
@@ -244,23 +282,46 @@ _DATA_CITATIONS = {
         "doi 10.5281/zenodo.7235858, licence CC BY 4.0. Paper: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "
         "\"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\", "
         "ACS Applied Energy Materials 5 (2022) 13367-13376, doi 10.1021/acsaem.2c02047."),
+    "10.5281/zenodo.10637534": (
+        "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., data of \"Lithium-ion battery degradation: comprehensive "
+        "cycle ageing data and analysis for commercial 21700 cells\" [data set]. Zenodo. doi 10.5281/zenodo.10637534, licence "
+        "CC BY 4.0. Paper: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., \"Lithium-ion battery degradation: "
+        "comprehensive cycle ageing data and analysis for commercial 21700 cells\", Journal of Power Sources 603 (2024) 234185, "
+        "doi 10.1016/j.jpowsour.2024.234185."),
 }
 
 
-def _data_citation(provenance_json: Path) -> Optional[str]:
-    """Citation of the measurement data behind a study (CC BY 4.0 attribution), from the provenance.json next to it."""
+def _data_citations(provenance_json: Path) -> list[str]:
+    """Citations of every measurement data set behind a study (CC BY 4.0 attribution), from the provenance.json next to it:
+    its `datasets` array (one entry per DOI, with what it was used for) or, for older studies, the single `doi`."""
     if not provenance_json.exists():
-        return None
+        return []
     p = _load_json(provenance_json)
-    doi = p.get("doi")
-    if doi in _DATA_CITATIONS:
-        return _DATA_CITATIONS[doi]
-    parts = [str(p[k]) for k in ("dataset",) if p.get(k)]
-    if doi:
-        parts.append(f"doi {doi}")
-    if p.get("paper_doi"):
-        parts.append(f"paper doi {p['paper_doi']}")
-    return ", ".join(parts) or None
+    entries = _as_list(p.get("datasets")) or [{"doi": p.get("doi"), "paper_doi": p.get("paper_doi"), "dataset": p.get("dataset")}]
+    out = []
+    for ds in entries:
+        doi = ds.get("doi")
+        if doi in _DATA_CITATIONS:
+            txt = _DATA_CITATIONS[doi]
+        else:
+            parts = [str(ds[k]) for k in ("dataset",) if ds.get(k)]
+            if doi:
+                parts.append(f"doi {doi}")
+            if ds.get("paper_doi"):
+                parts.append(f"paper doi {ds['paper_doi']}")
+            if ds.get("licence"):
+                parts.append(f"licence {ds['licence']}")
+            txt = ", ".join(parts)
+        if txt and ds.get("use"):
+            txt += f" Used for: {ds['use']}."
+        if txt:
+            out.append(txt)
+    return out
+
+
+def _data_citation(provenance_json: Path) -> Optional[str]:
+    """All data citations of a study as one string (kept for callers that expect a single text)."""
+    return " ".join(_data_citations(provenance_json)) or None
 
 
 def _as_list(x) -> list:
@@ -296,6 +357,27 @@ def _suite_context(path: Path) -> dict:
             "by_family": fam_rows, "rows": rows, "traceability": d.get("traceability", {})}
 
 
+def _run_envelope(rec: dict) -> Optional[dict]:
+    """Plant envelope of a Tier B run record: results.plant_envelope, or (records written
+    before the dependency-aware gate) the run-level CHK-PLANT-VALIDITY check."""
+    from bms_core.oracle.plant_validity import envelope_summary
+
+    if rec.get("tier") != "B":
+        return None
+    res = rec.get("results", {}) or {}
+    env = res.get("plant_envelope")
+    if env:
+        return {"status": env.get("status", "?"), "stage": env.get("stage") or "", "summary": env.get("summary") or envelope_summary(env),
+                "issues": env.get("issues") or [], "declared": env.get("declared"), "basis": env.get("basis", "")}
+    for c in res.get("checks", []):
+        if c.get("check_id") == "CHK-PLANT-VALIDITY":
+            status = "inside" if c.get("verdict") == "PASS" else ("outside" if c.get("reason_code") == "PLANT_OUT_OF_VALIDITY" else "unvalidated")
+            env = {"status": status, "measured": c.get("measured") or {}, "issues": [c["reason"]] if status != "inside" and c.get("reason") else []}
+            return {"status": status, "stage": "", "summary": envelope_summary(env) + " (older record: from CHK-PLANT-VALIDITY)",
+                    "issues": env["issues"], "declared": c.get("expected"), "basis": c.get("basis", "")}
+    return {"status": "n/a", "stage": "", "summary": "n/a (no envelope recorded)", "issues": [], "declared": None, "basis": ""}
+
+
 def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
     rec_path = run_dir / "run_record.json"
     if not rec_path.exists():
@@ -317,6 +399,7 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
             "engine": {"status": eng.get("engine_status", ""), "model": eng.get("model", ""), "model_sha": _short(eng.get("model_sha256")),
                        "matlab": env.get("matlab_version", ""), "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
                        "cell_stage": eng.get("cell_stage", ""), "ticks": eng.get("ticks")},
+            "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
             "coverage": coverage_rows(eng.get("coverage")), "coverage_html": str(run_dir / "coverage" / "coverage.html") if (run_dir / "coverage" / "coverage.html").exists() else ""}
 
@@ -362,6 +445,37 @@ def _kill_context(path: Optional[Path]) -> Optional[dict]:
                                                             "entry": b.get("entry", ""), "counts": b.get("counts", {})}, "rows": rows}
 
 
+def _fmt_range(v) -> str:
+    try:
+        return f"[{float(v[0]):g}, {float(v[1]):g}]"
+    except (TypeError, ValueError, IndexError):
+        return "?"
+
+
+def _envelope_limitation(runs: list[dict]) -> Optional[str]:
+    """Limitations line on the plant validity envelope of the Tier B runs (None without Tier B runs)."""
+    tb = [r for r in runs if r["tier"] == "B" and r.get("envelope")]
+    if not tb:
+        return None
+    outside = [r for r in tb if r["envelope"]["status"] != "inside"]
+    declared = {}
+    for r in tb:
+        e = r["envelope"]
+        if e.get("declared") and (e.get("stage") or r["engine"].get("cell_stage")):
+            declared.setdefault(e.get("stage") or r["engine"].get("cell_stage"), e["declared"])
+    decl = "; ".join(f"{st} SOC {_fmt_range(d.get('soc'))}, current {_fmt_range(d.get('current_c_rate'))} C, "
+                     f"temperature {_fmt_range(d.get('temperature_c'))} C" for st, d in sorted(declared.items()))
+    head = (f"Plant validity envelope{' (' + decl + ')' if decl else ''}: "
+            + (f"{len(outside)} of {len(tb)} closed-loop run(s) left it or have no validated envelope "
+               f"({', '.join(r['scenario'].get('id', '?') for r in outside)}). " if outside
+               else f"all {len(tb)} closed-loop run(s) stayed inside it. "))
+    return head + ("The envelope gates only plant-dependent claims: outcome bounds on true plant quantities are INCONCLUSIVE "
+                   "(PLANT_OUT_OF_VALIDITY) outside it, while DUT-behaviour verdicts (trip and recovery timing, FET and fault "
+                   "mask, fail-safe, reference trace), judged on the logged DUT inputs, and the physical cutoff (actuator model) "
+                   "stand. Outside the envelope the simulated voltages are less accurate, so the DUT inputs of those runs are "
+                   "a less faithful picture of a real pack, not wrongly judged.")
+
+
 def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None) -> list[str]:
     out = []
     if rs_ctx:
@@ -372,14 +486,33 @@ def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None) -> list
                    f"assumptions, not against an approved specification.")
     stages = sorted({r["engine"].get("cell_stage") for r in runs if r["tier"] == "B" and r["engine"].get("cell_stage")})
     if stages:
-        out.append(f"Plant: Tier B runs use the M50T cell parameter stage(s) {', '.join(stages)}. S0 is a datasheet-only baseline "
-                   f"(linear OCV, scalar R0) that is not identified or validated; voltage levels and timings are indicative only.")
+        txt = f"Plant: Tier B runs use the M50T cell parameter stage(s) {', '.join(stages)}."
+        if "S0" in stages:
+            txt += (" S0 is a datasheet-only baseline (linear OCV, scalar R0) that is not identified or validated; voltage levels "
+                    "and timings are indicative only.")
+        if any(s != "S0" for s in stages):
+            txt += (" The identified stages come from public LG M50T measurements at 25 C (docs/identification_m50t.md); the "
+                    "temperature axis is not identified.")
+        out.append(txt)
+    env_line = _envelope_limitation(runs)
+    if env_line:
+        out.append(env_line)
     if ident and "synthetic" in (ident.get("label") or "").lower():
         out.append("The identification study shown is the pipeline's self-validation on a synthetic cell with known parameters, "
                    "not an identification of the real M50T; it only demonstrates the method and the stage table format.")
     if ident and ident.get("first_pass_missed"):
         out.append(f"Plant identification: stage {ident['first_pass']} meets the criteria on the primary hold-out but not on "
                    f"{', '.join(ident['first_pass_missed'])}; the identified plant is not shown to meet the criteria on those records.")
+    for env in (ident or {}).get("envelopes") or []:
+        if env.get("stage") != ident.get("first_pass") or not env.get("regions"):
+            continue
+        per_region = "; ".join(f"{r['region']} {len(r['pass'])} of {r['n']} pass" + (f" (fail {', '.join(r['fail'])})" if r["fail"] else "")
+                               for r in env["regions"])
+        strict = ", ".join(env["strict_regions"]) or "none"
+        out.append(f"Plant validity envelope {env['stage']} (SOC {env['soc']}, current {env['current']} C) is the union of passing "
+                   f"(hold-out, SOC region) pairs, a lenient rule: counted hold-outs per region: {per_region}. SOC regions where every "
+                   f"counted hold-out meets the criteria: {strict}. The C-rate bounds come from the passing pairs together, so a run "
+                   f"'inside' the box can combine a SOC and a current that no single hold-out covered.")
     if any(r["tier"] == "B" for r in runs):
         out.append("Actuator: the harness applies FET permissions through an ideal switch one tick later (REQ-ACT-DELAY-01, team "
                    "assumption); real driver delays and residual currents are not modelled. Temperature is a fixed input (no thermal model).")

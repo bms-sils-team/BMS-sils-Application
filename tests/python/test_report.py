@@ -145,3 +145,40 @@ def test_report_identification_section_multi_holdout(tmp_path):
     assert "1800 s from SOC 0.9" in html2 and "1800.4" not in html2
     assert "S3 does not meet the criteria on: <code>cc_0p5c</code>" in html2
     assert "not shown to meet the criteria on those records" in html2
+
+
+def _tier_b_record(run_dir: Path, scenario_id: str, verdict: str, results_extra: dict, checks: list, expect="trip_latched", stage="S3") -> Path:
+    run_dir.mkdir(parents=True)
+    rec = {"run_id": run_dir.name, "created_utc": "2026-11-02T00:00:00+00:00", "tier": "B",
+           "scenario": {"id": scenario_id, "expect": expect, "verifies": ["REQ-COV-TRIP-01"], "pack": {}, "stimulus": {}, "faults": []},
+           "reqset": {}, "dut": {"entry": "bms_dut_step_v2", "sources": ["dut/x.c"], "sources_sha256": "ab" * 32},
+           "engine": {"engine_status": "ok", "cell_stage": stage, "ticks": 121},
+           "harness": {"ts_s": 0.1}, "results": {"verdict": verdict, "basis": ["assumed"], "checks": checks, **results_extra}}
+    (run_dir / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
+    return run_dir
+
+
+def test_report_plant_envelope_column_and_limitation(tmp_path):
+    env_out = {"status": "outside", "stage": "S3", "basis": "hold-outs H1-H3",
+               "declared": {"soc": [0.1, 1.0], "current_c_rate": [-0.5, 0.0], "temperature_c": [25, 25]},
+               "measured": {"soc": [0.986, 0.987], "c_rate": [0.0, 0.3], "temperature_c": [25.0, 25.0]},
+               "issues": ["current +0.00..+0.30 C outside [-0.5, +0] C"], "summary": "outside (S3), SOC 0.986..0.987, +0.00..+0.30 C, 25 degC: current +0.00..+0.30 C outside [-0.5, +0] C"}
+    env_in = dict(env_out, status="inside", issues=[], summary="inside (S3), SOC 0.500..0.501, -0.30..+0.00 C, 25 degC")
+    trip = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-COV-TRIP-01", "verdict": "PASS", "reason_code": "OK"}]
+    r1 = _tier_b_record(tmp_path / "RUN-1", "SCN-CL-COV-CHARGE-01", "PASS", {"plant_envelope": env_out, "designed_outcome_met": None}, trip)
+    r2 = _tier_b_record(tmp_path / "RUN-2", "SCN-CL-UT-RAMP-01", "PASS", {"plant_envelope": env_in, "designed_outcome_met": None}, trip)
+    demo_checks = trip + [{"check_id": "CHK-PLANT-VALIDITY", "req_id": "REQ-COV-SAFE-01", "verdict": "INCONCLUSIVE",
+                           "reason_code": "PLANT_OUT_OF_VALIDITY", "reason": "current +1.00..+1.00 C outside [-0.5, +0] C",
+                           "measured": {"c_rate": [0.0, 1.0]}, "expected": env_out["declared"]}]
+    r3 = _tier_b_record(tmp_path / "RUN-3", "SCN-CL-OCC-VALIDITY-DEMO-01", "INCONCLUSIVE", {"designed_outcome_met": True}, demo_checks,
+                        expect="out_of_validity")      # older record: no results.plant_envelope
+    html = build_report(out=tmp_path / "r.html", runs=[r1, r2, r3], reqset=M50T).read_text(encoding="utf-8")
+    assert "<th>plant envelope</th>" in html
+    assert 'class="badge env-outside">outside</span>' in html and 'class="badge env-inside">inside</span>' in html
+    assert "current +0.00..+0.30 C outside [-0.5, +0] C" in html
+    assert "older record: from CHK-PLANT-VALIDITY" in html and "designed outcome met" in html
+    assert "Plant validity envelope (S3 SOC [0.1, 1], current [-0.5, 0] C, temperature [25, 25] C): 2 of 3 closed-loop run(s)" in html
+    assert "SCN-CL-COV-CHARGE-01, SCN-CL-OCC-VALIDITY-DEMO-01" in html
+    assert "The envelope gates only plant-dependent claims" in html
+    assert "S0 is a datasheet-only baseline" not in html and "identified stages come from public LG M50T measurements" in html
+    assert "{{" not in html

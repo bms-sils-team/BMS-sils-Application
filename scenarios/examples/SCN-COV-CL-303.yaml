@@ -7,14 +7,14 @@ version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   initial_soc: [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
   temperature_c: 25.0
   deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0}
 stimulus:
   mode: plant
   stop_time_s: 60.0
-  request: {t: [0.0], i_a: [12.0]}      # +charge, 0.6C, below the 12.22 A OCC limit
+  request: {t: [0.0], i_a: [12.0]}      # +charge, 0.62C of the 19.44 Ah S3 pack, below the 12.22 A OCC limit
 segments: []
 faults:
   - {type: frozen, signal: max_group_voltage_v, t0_tick: 20, t1_tick: 600}
@@ -28,3 +28,12 @@ notes: >
   on the plant log and still holds within 60 s; a longer run would expose the gap there.
   A frozen value within 2 mV of the threshold would instead give INCONCLUSIVE
   (ONSET_AMBIGUOUS): inside the Tier B tolerance band the oracle refuses to judge.
+  Change 2026-11-02: stage S0 -> S3 (default identified stage); the initial SOCs are kept
+  because they still meet the design with the S3 table (engine/plant/m50t_s3.json as of
+  2026-11-02, 3 A per cell): group 1 at SOC 0.95 gives OCV + R0*I = 4.1898 V at t = 0
+  (10.2 mV below 4.20 V) and, with the OCV slope above SOC 0.95, crosses 4.20 V after
+  about 35 s of charge (earlier if the plant adds RC dynamics); the value frozen at t = 2 s
+  is about 4.190 V, well outside the 2 mV band. Group 2 starts 20 mV below and does not
+  reach 4.20 V within 60 s. The 0.62C charge is outside the S3 current envelope, so the
+  plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE (PLANT_OUT_OF_VALIDITY); the
+  DUT-behaviour verdict of REQ-COV-TRIP-01 (no trip on what it saw) is judged as before.

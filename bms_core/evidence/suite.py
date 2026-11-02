@@ -39,15 +39,38 @@ DESIGNED_INCONCLUSIVE = {
 }
 
 
+# INCONCLUSIVE results that are the designed outcome AND must stay INCONCLUSIVE: a scenario
+# built to show that the oracle refuses to judge (the plant validity demo drives the cell
+# model outside its validated envelope on purpose). They are annotated as designed, never
+# turned into PASS; the plant validity gate (bms_core/oracle/plant_validity.py) is what
+# produces them, on the plant-dependent outcome checks only.
+DESIGNED_INCONCLUSIVE_KEPT = {
+    "out_of_validity": {"CHK-PLANT-VALIDITY": {"PLANT_OUT_OF_VALIDITY"}, "CHK-OUTCOME-BOUND": {"PLANT_OUT_OF_VALIDITY"}},
+}
+
+
 def reconcile(checks: list[CheckResult], expect: str) -> list[CheckResult]:
     designed = DESIGNED_INCONCLUSIVE.get(expect, {})
+    kept = DESIGNED_INCONCLUSIVE_KEPT.get(expect, {})
     out = []
     for c in checks:
         if c.verdict == INCONCLUSIVE and c.reason_code in designed.get(c.check_id, set()):
             c = replace(c, verdict=PASS, reason_code="NOT_REACHED_BY_DESIGN",
                         reason=f"designed outcome of a '{expect}' scenario: {c.reason}")
+        elif c.verdict == INCONCLUSIVE and c.reason_code in kept.get(c.check_id, set()):
+            c = replace(c, reason=f"designed outcome of a '{expect}' scenario (stays INCONCLUSIVE): {c.reason}")
         out.append(c)
     return out
+
+
+def designed_outcome_met(expect: str, checks: list[CheckResult]) -> Optional[bool]:
+    """For scenarios whose designed outcome is a kept INCONCLUSIVE (``out_of_validity``):
+    True when the run produced it, False when it did not (e.g. the run stayed inside a
+    widened envelope, so the demonstration did not happen); None for every other class."""
+    kept = DESIGNED_INCONCLUSIVE_KEPT.get(expect)
+    if kept is None:
+        return None
+    return any(c.verdict == INCONCLUSIVE and c.reason_code in kept.get(c.check_id, set()) for c in checks)
 
 
 @dataclass

@@ -28,7 +28,9 @@ function [pulses, info] = imperial_gitt_pulses(rec, capacity_ah, opts)
 %               info.v_before_first should be about 4.17-4.19 V)
 %
 %   pulses is a struct array with exactly the fit_pulses fields: soc, i_pulse, v_before,
-%   v_step, t_relax, v_relax. info holds n_pulses, onset_idx, end_idx, before_idx,
+%   v_step, t_relax, v_relax, duration_s (pulse duration Tp = t(end) - t(onset), the same
+%   value as info.duration_s; fit_pulses needs it for the RC saturation factor and the
+%   relaxation SOC). info holds n_pulses, onset_idx, end_idx, before_idx,
 %   duration_s, ah_discharged (from the first onset to each onset), dt_step_s (time from the
 %   last rest sample to the onset sample), v_before_first, i_pulse_nominal_a,
 %   idx_range = [first onset, numel(rec.t)], t_range_s, capacity_ah.
@@ -103,7 +105,8 @@ assert(~isempty(onset), "bms_engine:data:noPulses", "no discharge pulse onset fo
 % charge moved (Ah, +charge) by trapezoid integration; Ah discharged = q(onset1) - q(k)
 q = [0; cumsum(0.5 * (i(1:end - 1) + i(2:end)) .* diff(t))] / 3600;
 m = numel(onset);
-pulses = repmat(struct("soc", NaN, "i_pulse", NaN, "v_before", NaN, "v_step", NaN, "t_relax", [], "v_relax", []), 1, m);
+pulses = repmat(struct("soc", NaN, "i_pulse", NaN, "v_before", NaN, "v_step", NaN, "t_relax", [], "v_relax", [], ...
+    "duration_s", NaN), 1, m);
 end_idx = zeros(m, 1);
 dur = zeros(m, 1);
 ah_dis = zeros(m, 1);
@@ -132,6 +135,7 @@ for k = 1:m
     pulses(k).v_step = v(s);
     pulses(k).t_relax = relax_t(:);
     pulses(k).v_relax = relax_v(:);
+    pulses(k).duration_s = dur(k);
 end
 
 info = struct();

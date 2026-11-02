@@ -9,15 +9,20 @@ generator:
   family: CL
   variant: UT-RAMP
   seed: 0
-  generator_version: 0.1.0
-title: 'closed loop: temperature sensor ramps below the UT threshold while discharging;
-  both FETs cut'
-notes: Mirror of the OT case in the cold direction.
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
+title: 'closed loop: temperature sensor ramps below the UT threshold while discharging
+  at 0.5C; both FETs cut'
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). Mirror of the OT case
+  in the cold direction. Predicted plant envelope status: inside the S3 envelope.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
@@ -31,7 +36,7 @@ stimulus:
     t:
     - 0.0
     i_a:
-    - -10.0
+    - -9.72
   temperature:
     t:
     - 0.0

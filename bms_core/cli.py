@@ -295,7 +295,8 @@ def cmd_suite_b(args) -> int:
     for k, spec in enumerate(specs, 1):
         run_dir = ROOT / "runs" / _next_run_id(ROOT / "runs")
         print(f"[{k}/{len(specs)}] {spec.id} ...", flush=True)
-        rec = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout, coverage=not args.no_coverage)
+        rec = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout, coverage=not args.no_coverage,
+                         adapter=args.adapter)
         checks = rec["results"]["checks"]
         sr.results.append(ScenarioResult(
             scenario_id=spec.id, family=spec.generator.get("family", "CL"), variant=spec.generator.get("variant", "?"),
@@ -335,6 +336,9 @@ def cmd_run_b(args) -> int:
           f"{eng.get('ticks', '?')} ticks, sim {eng.get('sim_wall_s', float('nan')):.1f} s, total {eng.get('wall_s', float('nan')):.1f} s)")
     for c in record["results"]["checks"]:
         print(f"  {c['check_id']:28s} {c['verdict']:12s} {c['reason_code']}")
+    env = record["results"].get("plant_envelope")
+    if env:
+        print(f"  plant envelope: {env.get('summary', env.get('status'))}")
     print(f"  -> {out_dir / 'run_record.json'}")
     return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
 
@@ -472,7 +476,7 @@ def main(argv=None) -> int:
     gb.add_argument("--ns", type=int, default=3)
     gb.add_argument("--np", type=int, default=4)
     gb.add_argument("--temperature", type=float, default=25.0)
-    gb.add_argument("--cell-stage", default="S0")
+    gb.add_argument("--cell-stage", default="S3", help="cell parameter stage (engine/plant/m50t_<stage>.json; S0 = datasheet baseline)")
     gb.add_argument("--out")
     gb.set_defaults(fn=cmd_generate_b)
 
@@ -484,6 +488,8 @@ def main(argv=None) -> int:
     sb.add_argument("--out")
     sb.add_argument("--timeout", type=int, default=1200)
     sb.add_argument("--no-coverage", action="store_true")
+    sb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
+                    help="as for run-b; engine = one private MATLAB engine for the whole suite (shut down at the end)")
     sb.set_defaults(fn=cmd_suite_b)
 
     rb = sub.add_parser("run-b", help="run one Tier B (closed-loop MATLAB) scenario and write a run record")

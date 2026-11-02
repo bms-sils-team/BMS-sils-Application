@@ -219,6 +219,13 @@ def test_update_on_real_manifest_fills_expt4_zip(tmp_path):
     (root / "zenodo_10637534").mkdir(parents=True)
     (root / "zenodo_10637534" / "Expt 4 - Drive Cycle Aging (Control).zip").write_bytes(b"stand-in")
     text = (REPO / "docs" / "data_manifest.yaml").read_bytes().decode("utf-8").replace("\r\n", "\n")
+    # the real manifest already holds the archive hash (filled on 2026-11-02): restore the
+    # pre-download state of that one entry so the update path is exercised on the real layout
+    real = {d["folder"]: d for d in yaml.safe_load(text)["datasets"]}["zenodo_10637534"]
+    entry = {f["name"]: f for f in real["files"]}["Expt 4 - Drive Cycle Aging (Control).zip"]
+    if entry.get("sha256"):
+        assert text.count(str(entry["sha256"])) == 1
+        text = text.replace(f"sha256: {entry['sha256']}", "sha256: null", 1)
     rep = vd.verify(yaml.safe_load(text), root)
     new_text, n = vd.update_manifest_text(text, rep, date="2026-11-02")
     assert n == 1

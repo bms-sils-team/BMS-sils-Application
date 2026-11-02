@@ -7,14 +7,14 @@ version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   initial_soc: 0.60
   temperature_c: 25.0
   deviation: {capacity_pct: 0, r0_pct: [[0, 2, -2, 1], [0, 0, 0, 0], [1, -1, 0, 0]], ocv_pct: 0}
 stimulus:
   mode: plant
   stop_time_s: 10.0
-  request: {t: [0.0], i_a: [-30.0]}     # -discharge, 1.5C of the 20 Ah pack, beyond the 26.19 A OCD limit at 25 C
+  request: {t: [0.0], i_a: [-30.0]}     # -discharge, 1.54C of the 19.44 Ah S3 pack, beyond the 26.19 A OCD limit at 25 C
 segments: []
 faults: []
 generator: {family: CL, variant: OCD-DISCHARGE, seed: 0}
@@ -24,3 +24,8 @@ notes: >
   current cut, the recovery condition (>= -1.0 A) holds and OCD clears after 10 ticks;
   the still-pending request then flows again (CHK-PHYS-RESUME) and the loop re-trips:
   a trip/recover cycle that the reference trace follows tick by tick.
+  Change 2026-11-02: stage S0 -> S3 (default identified stage). The OCD condition is on
+  the current, so the initial SOC stays 0.60 (S3: about 3.61 V per group under load at
+  t = 0). The 1.54C discharge is outside the S3 current envelope, so the plant validity
+  gate makes REQ-CUV-SAFE-01 INCONCLUSIVE (PLANT_OUT_OF_VALIDITY) while the OCD trip and
+  physical cutoff/resume checks are judged as before.

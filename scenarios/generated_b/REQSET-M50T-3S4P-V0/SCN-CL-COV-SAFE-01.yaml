@@ -1,0 +1,54 @@
+id: SCN-CL-COV-SAFE-01
+tier: B
+verifies:
+- REQ-COV-SAFE-01
+expect: bound_holds
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: COV-SAFE
+  seed: 0
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
+title: 'closed loop: charging with the top group above the COV threshold; the max
+  group voltage must stay within the outcome bound (system-level claim, plant-dependent)'
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). Outcome claim on the continuous
+  plant log at 0.3C charge, the largest rate up to 0.3C inside the S3 envelope: the
+  top group starts at SOC 0.984 (OCV + R0*I = 4.2101 V at t = 0), the others at 0.84;
+  the COV trip and the actuator must keep the group voltage within the bound. Predicted
+  plant envelope status: inside the S3 envelope, so the outcome bound is judged.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S3
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+  initial_soc:
+  - - 0.984
+    - 0.984
+    - 0.984
+    - 0.984
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 5.832

@@ -9,17 +9,22 @@ generator:
   family: CL
   variant: OT-RAMP
   seed: 0
-  generator_version: 0.1.0
-title: 'closed loop: temperature sensor ramps through the OT threshold while charging;
-  both FETs cut'
-notes: The temperature profile is what the DUT sees (the plant stays at the pack temperature);
-  OT must trip N ticks after the step above the threshold and inhibit both directions;
-  it stays latched.
+  generator_version: 0.2.0
+  plant:
+    stage: S3
+    source: m50t_s3.json
+    capacity_ah: 4.86
+title: 'closed loop: temperature sensor ramps through the OT threshold while charging
+  at 0.3C; both FETs cut'
+notes: 'Stage S3 (m50t_s3.json, 4.860 Ah per cell, Np = 4). The temperature profile
+  is what the DUT sees (the plant stays at the pack temperature); OT must trip N ticks
+  after the step above the threshold and inhibit both directions; it stays latched.
+  Predicted plant envelope status: inside the S3 envelope.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S0
+  cell_stage: S3
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
@@ -33,7 +38,7 @@ stimulus:
     t:
     - 0.0
     i_a:
-    - 6.0
+    - 5.832
   temperature:
     t:
     - 0.0

@@ -1,6 +1,6 @@
 # Download manifest for the M50T plant-model datasets (survey: docs/data_sources.md, 2026-10-31). Fill `sha256` after the first
 # verified download; `python tools/verify_data.py` checks every entry and `--update` fills the null ones for files present.
-verified: "2026-11-01: tools/verify_data.py --update filled 0 entries; sha256 of present files checked, null entries are not yet downloaded"
+verified: "2026-11-02: tools/verify_data.py --update filled 3 entries (M50.zip, Battery_Digital_Twin.zip, README.md; md5 equal to Zenodo in the download log); Mendeley archive and 23627601 LICENSE.txt added by hand from their SHA-256; sha256 of every present file checked"
 datasets:
   - folder: zenodo_7235858
     doi: 10.5281/zenodo.7235858
@@ -12,7 +12,7 @@ datasets:
       - name: "Battery Degradation Data.zip"
         size_bytes: 850389987
         sha256: c669d13c6512ed7daa72e7c96217ed3b2a6423152fe74cf8b0ff4482adc43094
-    cite: "Imperial College London, 2022. Zenodo. https://doi.org/10.5281/zenodo.7235858"
+    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858 ; paper ACS Applied Energy Materials 5 (2022) 13367-13376, https://doi.org/10.1021/acsaem.2c02047"
 
   - folder: zenodo_10637534
     doi: 10.5281/zenodo.10637534
@@ -22,16 +22,21 @@ datasets:
     role: validation-holdout
     files:
       - name: "Expt 4 - Drive Cycle Aging (Control).zip"   # 0-100 % SoC drive-cycle ageing, 10/25/40 C
-        size_bytes: ~11400000000
-        sha256: null
+        size_bytes: 11376117549
+        sha256: 9148274d9dc2279e6da7893a2bbf067277fad859db8887f3b9cb42c84395cc01
       - name: experiment_metadata.xlsx
         size_bytes: 21913
         sha256: a5239ba396fe5878e4450a42f39c6e825658113d41ec37a646b82b248bcc4f6a
       - name: Battery_Degradation_Data_example_notebook.ipynb
         size_bytes: 16008
         sha256: b62e5ce53fb60adb42a5d8e0ea25dc12a3dc6d2e7cd19991105e0943476e03d9
-    notes: "Raw Biologic .mpr; convert with python galvani. Expt 5 (10.4 GB) is NOT needed: 7235858 covers the same 25 C RPT data."
-    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2024). J. Power Sources 603, 234185. https://doi.org/10.1016/j.jpowsour.2024.234185 ; data https://doi.org/10.5281/zenodo.10637534"
+    extracted:   # archive members unpacked next to the zip at their in-archive paths (2026-11-02); raw files never modified
+      - "Expt 4 - Drive Cycle Aging (Control)/Processed Timeseries Data/ (all 280 CSV, 1,115,852,317 B; RPT time series of cells A..H)"
+      - "Expt 4 - Drive Cycle Aging (Control)/Settings/ and Summary Data/ (all members)"
+      - "Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/ (9 .mpr, 848,722,387 B: cell B 10 C parts 1-2, D 25 C parts 1-3, E 25 C parts 1-2, F 40 C parts 1-2; size and CRC32 equal to the archive)"
+    derived: "derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/<name>.csv + .json from tools/convert_mpr.py 1.0.0 (galvani 0.5.0); each .json holds the source sha256"
+    notes: "Raw Bio-Logic .mpr, converted with tools/convert_mpr.py (galvani 0.5.0). Used: identification hold-outs H5-H12 (Expt 4 set 1, cells B D E F), their RPT0 C/10 capacity references and the RPT0 records of the 8 Expt 4 cells in the 25-cell spread. Expt 5 (10.4 GB) is NOT needed: 7235858 covers the same 25 C RPT data."
+    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2024). Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells. J. Power Sources 603, 234185. https://doi.org/10.1016/j.jpowsour.2024.234185 ; data https://doi.org/10.5281/zenodo.10637534"
 
   - folder: mendeley_zh58byr53c
     doi: 10.17632/zh58byr53c.2
@@ -40,9 +45,9 @@ datasets:
     cell: LG INR21700-M50T + Samsung 50E, 4-cell parallel ladder
     role: module-validation
     files:
-      - name: "(record archive)"
-        size_bytes: null
-        sha256: null
+      - name: "Full factorial design of experiments dataset for parallel-connected lithium-ion cells imbalanced performance investigation.zip"   # 2026-11-02; verified by zip CRC only (no publisher checksum)
+        size_bytes: 758227888
+        sha256: 1a2b578859bc83bf71a32f5ad0df8841001ec8cb5c2b2c810818cbe746c20fa1
     cite: "Piombo G. et al. (2024). Data in Brief. https://doi.org/10.17632/zh58byr53c.2"
 
   - folder: zenodo_4032561
@@ -83,7 +88,7 @@ datasets:
     cell: LG INR21700-M50T (base-cooled cell cooling coefficient tests)
     role: optional-thermal
     files:
-      - {name: M50.zip, size_bytes: ~110000000, sha256: null}
+      - {name: M50.zip, size_bytes: 90006795, sha256: 960ac78db8005d6b33072bbafdea95eb473057037ac5df85cbd99cf690a8cbb9}
       - {name: ReadMe.txt, size_bytes: 427, sha256: 521bf43ae6065a3c9ec795505dc4b78e05f2a8dc311ea52be5134c055c819f4b}
     cite: "Marzook M.W. et al. (2022). Cell Cooling Coefficient Data for Base Cooled LG M50T & Samsung 30Q. Zenodo. https://doi.org/10.5281/zenodo.6421061"
 
@@ -94,8 +99,9 @@ datasets:
     cell: LG INR21700-M50T (laboratory data inside a digital-twin release)
     role: optional-validation
     files:
-      - {name: Battery_Digital_Twin.zip, size_bytes: ~920000000, sha256: null}
-      - {name: README.md, size_bytes: null, sha256: null}
+      - {name: Battery_Digital_Twin.zip, size_bytes: 921344286, sha256: 1996af1c9e34e5dc77b9d73e99e0181076fcb3c21edd896271ab500944913b0c}
+      - {name: README.md, size_bytes: 1639, sha256: 8581f3a34a42a70c44625c1f1932749aee11958f478c98849363ce610991a9a2}
+      - {name: LICENSE.txt, size_bytes: 1385, sha256: a5b8480b32878da829141b3acad16c36cd445f6f6d7e2f71b134b82d44232fcb}   # data CC BY 4.0, code MIT
     cite: "Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin. Zenodo. https://doi.org/10.5281/zenodo.23627601"
 
 deferred:

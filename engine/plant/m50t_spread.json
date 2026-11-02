@@ -1,0 +1,43 @@
+{
+  "n_cells": 25,
+  "capacity_pct_std": 0.387047930265327,
+  "r0_pct_std": 1.5819131087622111,
+  "r1_pct_std": 2.8566681098049549,
+  "tau1_pct_std": 2.7525982966429039,
+  "source": "RPT0 spread of 25 Imperial LG M50T BoL cells (Expt 1, 5: Zenodo 7235858; Expt 4: Zenodo 10637534; CC BY 4.0), 100 * std / mean, R0/R1/tau1 at SOC 0.50, bms_engine.ident.run_m50t_spread",
+  "created_utc": "2026-11-02T00:11:16Z",
+  "groups": [
+    {
+      "group": "Expt 5 (0-100)",
+      "n": 8,
+      "capacity_pct_std": 0.32480080788556326,
+      "r0_pct_std": 1.0373274445580174,
+      "r1_pct_std": 1.8042283404238169,
+      "tau1_pct_std": 1.9135120090649562
+    },
+    {
+      "group": "Expt 1 (0-30)",
+      "n": 9,
+      "capacity_pct_std": 0.418723801482808,
+      "r0_pct_std": 0.96268821949097816,
+      "r1_pct_std": 3.3328813907083719,
+      "tau1_pct_std": 3.2473441077639915
+    },
+    {
+      "group": "Expt 4",
+      "n": 8,
+      "capacity_pct_std": 0.44025581138233266,
+      "r0_pct_std": 2.2068378738399534,
+      "r1_pct_std": 3.3516611062353889,
+      "tau1_pct_std": 3.0469938059142039
+    },
+    {
+      "group": "all",
+      "n": 25,
+      "capacity_pct_std": 0.387047930265327,
+      "r0_pct_std": 1.5819131087622111,
+      "r1_pct_std": 2.8566681098049549,
+      "tau1_pct_std": 2.7525982966429039
+    }
+  ]
+}
