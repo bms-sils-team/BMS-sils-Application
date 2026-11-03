@@ -3,7 +3,7 @@
 Every document, dataset and standard the platform's requirements, plant model, methods or
 evidence refer to. Keep this list current when a new source is used; reports cite from here.
 
-## 1. Cell specification (confidential; not in the repository)
+## 1. Cell specification (in the repository: `references/LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pdf`)
 
 - LG Chem, *INR21700 M50T Product Specification*, Rev. 0, 2018-07-16 (document no. LRB-PS-CY18.2Wh-M50T).
   Used for: capacity (5.0 Ah), charge/discharge voltage limits (4.20 V / 2.50 V), protection references

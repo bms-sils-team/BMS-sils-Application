@@ -6,4 +6,5 @@
 *.mat binary
 *.dll binary
 *.png binary
+*.pdf binary
 *.svg text

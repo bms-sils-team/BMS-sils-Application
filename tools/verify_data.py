@@ -11,6 +11,9 @@ Usage (from the repository root):
   python tools/verify_data.py --update              # also fill sha256/size of present files with sha256: null
   python tools/verify_data.py --data-root D:/data --manifest docs/data_manifest.yaml
 
+The default data root is the environment variable BMS_SILS_DATA when it is set and not empty
+(as in bms_engine.data.data_root), else <repo>/../data.
+
 The manifest is read with PyYAML but rewritten line by line, so its comments and layout are
 kept. Entries whose name is written in parentheses, e.g. "(record archive)", are placeholders
 for files whose names are not yet known and are reported as such.
@@ -20,6 +23,7 @@ from __future__ import annotations
 import argparse
 import datetime as _dt
 import hashlib
+import os
 import re
 import sys
 from dataclasses import dataclass, field
@@ -31,6 +35,12 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MANIFEST = REPO_ROOT / "docs" / "data_manifest.yaml"
 DEFAULT_DATA_ROOT = REPO_ROOT.parent / "data"
 CHUNK = 8 * 1024 * 1024
+
+
+def default_data_root() -> Path:
+    """BMS_SILS_DATA when set and not empty (as bms_engine.data.data_root), else <repo>/../data."""
+    env = os.environ.get("BMS_SILS_DATA", "").strip()
+    return Path(env) if env else DEFAULT_DATA_ROOT
 
 
 def sha256_of(path: Path) -> str:
@@ -390,14 +400,16 @@ def set_verified_note(text: str, date: str, n_updated: int) -> str:
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
-    ap.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT)
+    ap.add_argument("--data-root", type=Path, default=None,
+                    help=f"data root (default: BMS_SILS_DATA if set and not empty, else {DEFAULT_DATA_ROOT})")
     ap.add_argument("--update", action="store_true", help="fill sha256/size of present files that have sha256: null")
     ap.add_argument("--no-hash", action="store_true", help="skip hashing (sizes and presence only)")
     args = ap.parse_args(argv)
+    data_root = args.data_root if args.data_root is not None else default_data_root()
 
     manifest = load_manifest(args.manifest)
-    rep = verify(manifest, args.data_root, hash_present=not args.no_hash)
-    print(format_report(rep, args.data_root))
+    rep = verify(manifest, data_root, hash_present=not args.no_hash)
+    print(format_report(rep, data_root))
     if args.update:
         raw = args.manifest.read_bytes()
         newline = "\r\n" if b"\r\n" in raw else "\n"      # keep the existing line endings of the file

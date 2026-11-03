@@ -20,8 +20,6 @@ reports/*.html
 data/
 *.mpr
 *.mpt
-# --- confidential: LG M50T product specification PDF (see references/M50T_SPEC_REFERENCE.md) ---
-references/*.pdf
 # --- python ---
 __pycache__/
 *.pyc

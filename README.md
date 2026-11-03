@@ -66,7 +66,7 @@ py -3.12 -m bms_core run scenarios\examples\SCN-COV-TIM-INTERRUPT-01.yaml --reqs
 #    -> runs\RUN-<date>-<n>\run_record.json, signals.csv
 
 # 5. Evaluate an existing tick log (e.g. exported by MATLAB) against one requirement
-py -3.12 -m bms_core replay testsixtures\spike_s6\signals_COV.csv --reqset requirements\REQSET-POC-ILLUSTRATIVE.yaml --req REQ-COV-TRIP-01-ILL
+py -3.12 -m bms_core replay tests\fixtures\spike_s6\signals_COV.csv --reqset requirements\REQSET-POC-ILLUSTRATIVE.yaml --req REQ-COV-TRIP-01-ILL
 
 # 6. Regenerate the scenario snapshot and run the whole generated suite (one verdict per line in the .jsonl)
 py -3.12 -m bms_core generate --reqset requirements\REQSET-POC-ILLUSTRATIVE.yaml --req REQ-COV-TRIP-01-ILL REQ-CUV-TRIP-02-ILL REQ-OCC-TRIP-01-ILL REQ-OCD-TRIP-01-ILL REQ-FS-INPUT-01
@@ -133,6 +133,48 @@ Closed-loop PoC examples (MATLAB R2026a, from this folder):
 results = run_bms_scenario("ALL");   % COV, CUV, OCC, OCD -> Output/<SCENARIO>/
 ```
 
+## Working together (branches and pull requests)
+
+The repository is private on a free GitHub account, and on that plan GitHub cannot
+protect `main`. The team therefore keeps one rule by hand: **nobody pushes to `main`
+directly. Every change reaches `main` through a pull request (PR) that another team
+member has looked at.**
+
+1. Start from the latest `main` and create a branch for one topic:
+   ```powershell
+   git switch main
+   git pull
+   git switch -c <your-name>/<topic>       # for example  seongbin/report-layout
+   ```
+2. Change, test, then commit only the files you meant to change (never `runs/`, `build/`,
+   data or other ignored files):
+   ```powershell
+   py -3.12 -m pytest tests/python -q      # plus the MATLAB tests of the part you changed
+   git status                              # shows what changed
+   git add <file> <file>
+   git commit -m "Short description of the change"
+   ```
+3. Push the branch:
+   ```powershell
+   git push -u origin <your-name>/<topic>
+   ```
+   GitHub then shows **Compare & pull request** on the repository page. Open the PR, write
+   what you changed and how you tested it, and ask a teammate to review it.
+4. After the review, merge on GitHub (**Merge pull request**) and delete the branch with the
+   button on the PR page. Then update your own copy:
+   ```powershell
+   git switch main
+   git pull
+   git branch -d <your-name>/<topic>
+   ```
+
+- If `main` moved on while you worked, bring it into your branch before merging:
+  `git switch main`, `git pull`, `git switch <your-name>/<topic>`, `git merge main`; fix
+  any conflicts, test again and push.
+- Never use `git push --force` on `main`, and never commit passwords or tokens.
+- Prefer windows to commands? GitHub Desktop does the same steps (Current branch > New
+  branch, Commit, Push origin, Create Pull Request).
+
 ## Layout
 
 ```
@@ -151,7 +193,8 @@ engine/         +bms_engine (build_pack_library, build_harness, run_job, m50t_ce
                 plant/ (m50t_s3.json, m50t_s4.json: identified cell parameter stages with derived validity envelope; m50t_spread.json: cell-to-cell spread),
                 harness/ (generated .slx + lib/, git-ignored), tests/ (smoke_tier_b.m, test_data_*.m, test_ident_*.m, jobs/)
 legacy/         previous per-function PoC code and builders (reference only)
-references/     M50T spec notes, safety-standards tailoring notes (PDF is git-ignored: confidential)
+references/     LG M50T product specification (PDF, Rev. 0), its extracted values (M50T_SPEC_REFERENCE.md),
+                safety-standards tailoring notes
 docs/           dut_interface.md, architecture.md, demo_script.md, standards_evidence_map.yaml (rendered into every report),
                 data_sources.md + data_manifest.yaml (public datasets, kept outside the repo in ../data),
                 identification_m50t.md (real-data identification: data per stage, hold-outs, results, limitations, re-run)
@@ -175,11 +218,59 @@ runs/, build/, Output/, slcov_output/   generated, git-ignored
   slot mapping untested (`wrapper_cuv_index_swap` survived until the switch).
 - Public datasets are CC BY 4.0: cite DOI + authors + paper (see `docs/data_sources.md`).
 
-## Data (not in git)
+## Public measurement data (not in git)
 
-See `docs/data_sources.md` and `docs/data_manifest.yaml`. Download into
-`..\data\<record_id>\` (about 12.3 GB for the recommended set) and check the copies with
-`py -3.12 tools\verify_data.py`. On 2026-11-01 the identification set (Zenodo 7235858, 0.85 GB,
-extracted) and the cross-check CSVs are present and hashed. By 2026-11-02 the Expt 4 drive-cycle archive
-(Zenodo 10637534, 11,376,117,549 B) is downloaded, its MD5 is equal to Zenodo's, and the members used as hold-outs are
-extracted next to it (see `docs/data_sources.md`). The optional thermal (Zenodo 6421061), digital-twin (Zenodo 23627601) and Mendeley module archives were downloaded on 2026-11-02 and are hashed in the manifest; none of them is used yet.
+**Running the app needs none of it.** The identified cell parameters are committed in
+`engine/plant/`, so the closed loop, the scenario generators, Tier A, the report, the UI and
+the Python tests run without the raw data (the few tests that read raw files skip
+themselves when the files are missing). Download the data to look at the measurements or to
+re-run the identification and its MATLAB tests.
+
+Why the data is not in the repository:
+- **Size.** The identification set is about 13 GB to download (the Expt 4 archive alone is
+  11.4 GB) and about 19 GB on disk after extraction. GitHub refuses files over 100 MB and
+  recommends keeping repositories small, and every clone would have to carry all of it.
+- **The originals are archived already.** Every dataset is published under CC BY 4.0 with a
+  DOI on Zenodo or Mendeley Data, which keep the files permanently. The repository records
+  the name, size and SHA-256 of every file we use (`docs/data_manifest.yaml`), so any copy
+  can be checked against exactly the files our results come from. CC BY 4.0 requires
+  attribution: cite the datasets as listed in `docs/references.md`.
+
+| folder (in the data root) | dataset | files | download | used for |
+|---|---|---|---|---|
+| `zenodo_7235858` | [Zenodo 7235858](https://zenodo.org/records/7235858): Imperial College London, LG M50T reference performance tests (Kirkaldy et al. 2022) | `Battery Degradation Data.zip` | 0.85 GB | identification (C/10, GITT, pulses), hold-outs H1-H4 |
+| `zenodo_10637534` | [Zenodo 10637534](https://zenodo.org/records/10637534): Imperial College London, LG M50T cycle ageing, Expt 4 drive cycles (Kirkaldy et al. 2024) | `Expt 4 - Drive Cycle Aging (Control).zip`, `experiment_metadata.xlsx`, example notebook | 11.4 GB | drive-cycle and charge hold-outs H5-H12, 25-cell spread |
+| `zenodo_23627601` | [Zenodo 23627601](https://zenodo.org/records/23627601): Oxford Brookes University, motorsport battery digital twin with LG M50 laboratory profiles (Mori et al. 2026) | `Battery_Digital_Twin.zip`, `README.md`, `LICENSE.txt` | 0.92 GB | hold-outs H13-H27 |
+| `zenodo_4032561` | [Zenodo 4032561](https://zenodo.org/records/4032561): LG M50 parameterisation data (Chen et al. 2020) | 3 CSV | 1.8 MB | cross-check; LG M50 reference of the Oxford cell-type decision |
+| `zenodo_17348838` | [Zenodo 17348838](https://zenodo.org/records/17348838): Czech Technical University in Prague, LG M50LT WLTC data (Klusoňová et al. 2025) | 9 CSV, readme | 3.7 MB | cross-check |
+| `zenodo_6421061` (optional) | [Zenodo 6421061](https://zenodo.org/records/6421061): cell cooling coefficient data of base-cooled LG M50T and Samsung 30Q cells (Marzook et al. 2022) | `M50.zip`, `ReadMe.txt` | 0.09 GB | a later thermal model |
+| `mendeley_zh58byr53c` (optional) | [Mendeley Data zh58byr53c v2](https://data.mendeley.com/datasets/zh58byr53c/2): parallel-connected cells, 1S4P modules of LG M50T and other cells (Piombo et al. 2024) | one "Download All" zip | 0.76 GB | the planned 1S4P module check |
+
+Get it with one command, from the repository root:
+
+```powershell
+py -3.12 tools\get_data.py --dry-run        # what would be downloaded and the disk space needed; changes nothing
+py -3.12 tools\get_data.py                  # the identification set: download, check, extract, convert
+py -3.12 tools\get_data.py --set small      # only the two small cross-check sets (5.5 MB): a quick test
+py -3.12 tools\get_data.py --set all        # also the optional thermal and Mendeley module data
+py -3.12 tools\get_data.py --source E:\BMS_SILS\data   # copy from a teammate's copy instead of downloading
+```
+
+- **Where it goes.** The data root is the folder `data` next to the repository folder: for a
+  clone in `C:\Work\BMS_SILS\bms_sils` it is `C:\Work\BMS_SILS\data`. To use another folder,
+  set the environment variable `BMS_SILS_DATA` once, for example
+  `setx BMS_SILS_DATA "D:\BMS_SILS_data"`, then open a new terminal and restart MATLAB
+  (MATLAB and the tools all read it; `--data-root` alone affects only that one run).
+- **It is slow, and it resumes.** Zenodo often serves well under 1 MB/s per connection, so the
+  11.4 GB archive can take hours. After a network drop or a shutdown, run the same command
+  again: it continues where it stopped. Copying from a teammate's disk with `--source` is much
+  faster; every copied file is checked against the manifest.
+- **Everything is checked.** Downloads are checked against the MD5 published by Zenodo and
+  every file against the SHA-256 in `docs/data_manifest.yaml`; a second run does nothing.
+  `py -3.12 tools\verify_data.py` checks the whole folder at any time.
+- Converting the Expt 4 `.mpr` files needs `galvani`: `py -3.12 -m pip install --user galvani`.
+- Prefer a browser? The record pages above have a download button per file. Put each file
+  into its folder and run `py -3.12 tools\get_data.py`: it checks, extracts and converts what
+  is there and downloads only what is missing.
+
+What is in every file, what is extracted and why: `docs/data_sources.md`.

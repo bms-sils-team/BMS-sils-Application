@@ -4,9 +4,9 @@ Source document: `LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pd
 
 ## Document handling
 
-- The source document is marked **CONFIDENTIAL**.
-- Keep it as a local project reference unless redistribution permission is
-  confirmed. Do not commit it to a public repository by default.
+- The PDF is kept in this repository next to this summary. The team uses a copy that is
+  publicly available on the web; the project lead approved committing it on 2026-11-02.
+  Its pages still carry LG Chem's original "CONFIDENTIAL" marking.
 - Document number: `LRB-PS-CY18.2Wh-M50T`
 - Date / revision: 2018-07-16 / Rev. 0
 - Model: LG Chem INR21700 M50T 18.2 Wh

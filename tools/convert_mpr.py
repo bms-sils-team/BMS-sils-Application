@@ -9,7 +9,9 @@ Output: for a source file <data root>/<dataset>/<relative path>/<name>.mpr the c
   <data root>/<dataset>/derived/<relative path>/<name>.csv    (the time series)
   <data root>/<dataset>/derived/<relative path>/<name>.json   (sidecar: provenance and filters)
 The raw file is only read. A conversion is skipped when both outputs exist and the sidecar
-records the same source SHA-256 and converter version (use --force to redo it).
+records the same source SHA-256 and converter version (use --force to redo it). The data root
+is --data-root, else the environment variable BMS_SILS_DATA when set and not empty, else
+<repo>/../data.
 
 CSV columns (header line, then one row per kept sample):
   t_s         time since the start of the file [s], rounded to 0.1 ms, strictly increasing
@@ -52,7 +54,7 @@ import numpy as np
 
 CONVERTER_VERSION = "1.0.0"
 REPO_ROOT = Path(__file__).resolve().parents[1]
-DEFAULT_DATA_ROOT = REPO_ROOT.parent / "data"
+DEFAULT_DATA_ROOT = REPO_ROOT.parent / "data"   # used when BMS_SILS_DATA is not set (default_data_root)
 V_MIN = 2.0
 V_MAX = 4.4
 FAULT_FRACTION = 0.5
@@ -219,6 +221,12 @@ def _num(x):
 
 
 # ---------------------------------------------------------------- file handling
+def default_data_root() -> Path:
+    """BMS_SILS_DATA when set and not empty (as bms_engine.data.data_root), else <repo>/../data."""
+    env = os.environ.get("BMS_SILS_DATA", "").strip()
+    return Path(env) if env else DEFAULT_DATA_ROOT
+
+
 def sha256_of(path: Path, chunk: int = 8 << 20) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -388,8 +396,8 @@ def convert(src: Path, out_csv: Path, out_json: Path, data_root: Path | None = N
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("files", nargs="+", type=Path, help=".mpr file(s)")
-    ap.add_argument("--data-root", type=Path, default=DEFAULT_DATA_ROOT,
-                    help=f"public data root (default {DEFAULT_DATA_ROOT})")
+    ap.add_argument("--data-root", type=Path, default=None,
+                    help=f"public data root (default: BMS_SILS_DATA if set and not empty, else {DEFAULT_DATA_ROOT})")
     ap.add_argument("--out", type=Path, default=None, help="output CSV path (single input only)")
     ap.add_argument("--force", action="store_true", help="convert even when the outputs are up to date")
     ap.add_argument("--v-min", type=float, default=V_MIN)
@@ -398,6 +406,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     if args.out is not None and len(args.files) != 1:
         ap.error("--out needs exactly one input file")
+    data_root = args.data_root if args.data_root is not None else default_data_root()
     n_err = 0
     for src in args.files:
         try:
@@ -407,8 +416,8 @@ def main(argv: list[str] | None = None) -> int:
                 out_csv = args.out
                 out_json = out_csv.with_suffix(".json")
             else:
-                out_csv, out_json = derived_paths(src, args.data_root)
-            convert(src, out_csv, out_json, data_root=args.data_root, force=args.force,
+                out_csv, out_json = derived_paths(src, data_root)
+            convert(src, out_csv, out_json, data_root=data_root, force=args.force,
                     v_min=args.v_min, v_max=args.v_max, fault_fraction=args.fault_fraction)
         except Exception as e:  # report every file, fail at the end
             n_err += 1
