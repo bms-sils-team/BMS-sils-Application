@@ -1,0 +1,7 @@
+[run_m50t_study] loading Imperial records for 0-100 cell D ...
+[run_m50t_study] 6 records loaded in 6.1 s
+[run_m50t_study] Expt 4 records loaded, 14.9 s so far
+[bms_engine] identification study M50T (Imperial 0-100 cell D, RPT0): 5 stages x 12 hold-outs, first passing stage (primary GITT 5-pulse (BoL, cell D)): S3 -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+[run_m50t_study] m50t_cell_params('S3') loads: capacity 4.8600 Ah, 21 SOC x 3 T, validity SOC 0.10..1.00, C -1.319..+0.482
+[run_m50t_study] m50t_cell_params('S4') loads: capacity 4.8436 Ah, 21 SOC x 3 T, validity SOC 0.10..1.00, C +0.000..+0.312
+[run_m50t_study] done in 74.5 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD

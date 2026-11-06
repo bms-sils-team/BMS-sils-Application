@@ -1,0 +1,20 @@
+suite: 174 scenarios, DUT bms_dut_v2.dll sha af6ca54e0c10, reqset REQSET-M50T-3S4P-V0
+  family    PASS  FAIL  INCONCL
+  COMB         6     0        0
+  CYCLE        6     0        0
+  FS          11     0        1
+  INT         12     0        0
+  REC         42     0        0
+  SENS        30     0        6
+  THR         30     0        0
+  TIM         30     0        0
+  total      167     0        7
+  INCONCLUSIVE SCN-COV-SENS-DROPOUTMNAN-01        NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  INCONCLUSIVE SCN-CUV-SENS-DROPOUTMNAN-01        NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  INCONCLUSIVE SCN-FS-INPUT-AFTER-01              REQ_UNDEFINED
+  INCONCLUSIVE SCN-OCC-SENS-DROPOUTMNAN-01        NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  INCONCLUSIVE SCN-OCD-SENS-DROPOUTMNAN-01        NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  INCONCLUSIVE SCN-OT-SENS-DROPOUTMNAN-01         NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  INCONCLUSIVE SCN-UT-SENS-DROPOUTMNAN-01         NOT_REACHED_BY_DESIGN,REQ_UNDEFINED
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\A_stale_after_failed_build\suite_result.json
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\A_stale_after_failed_build\suite_result.jsonl

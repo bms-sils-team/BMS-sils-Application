@@ -1,15 +1,17 @@
 % Plant / identification consistency: the closed loop must simulate the model that was
-% identified. Runs one plant-mode job on the 3S4P harness with the identified stage S3
-% (OCV + R0 + one RC pair, engine/plant/m50t_s3.json read at run time), zero cell
-% deviation, every cell at SOC 0.6 and DUT thresholds/delays so wide that nothing trips,
-% then replays the logged per-cell current (pack current / Np) through
-% bms_engine.ident.ecm_simulate on the same S3 tables from the same SOC and compares the
-% logged group voltages (plant.csv) with it.
+% identified. Runs one plant-mode job on the 3S4P harness with the SHIPPED stage (the stage
+% named by engine/plant/shipped_stage.json, fallback S3; engine/plant/m50t_<stage>.json read
+% at run time: OCV + R0 + n_rc RC pairs [+ one-state hysteresis]), zero cell deviation,
+% every cell at SOC 0.6 and DUT thresholds/delays so wide that nothing trips, then replays
+% the logged per-cell current (pack current / Np) through bms_engine.ident.ecm_simulate on
+% the same tables from the same SOC (and hysteresis state) and compares the logged group
+% voltages (plant.csv) with it.
 %   Request profile (pack current, +charge): 60 s at -1C, 120 s rest, 60 s at +0.3C,
 %   120 s rest, then the first 300 s of the WLTP class 3 cell current profile of
 %   Zenodo 10637534 (Expt 4 Settings) scaled to Np cells (skipped if the file is missing).
 % Contract: max |v_group - v_ecm| <= 3 mV on every group; RMSE and max are reported per
-% segment and written to runs/plant_rc_consistency/consistency.json (+ overlay PNG).
+% segment and written to runs/plant_rc_consistency/consistency.json (+ overlay PNG), with
+% the stage, the plant file and its SHA-256 (the exact bytes simulated).
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_plant_rc_consistency.m')"
 
@@ -18,13 +20,23 @@ addpath(fullfile(repo, "engine"));
 fprintf("MATLAB %s\n", version);
 TOL_MAX_V = 3e-3;
 stage = "S3";
+stage_basis = "fallback S3 (engine/plant/shipped_stage.json absent)";
+shipped_file = fullfile(repo, "engine", "plant", "shipped_stage.json");
+if isfile(shipped_file)
+    shipped = jsondecode(fileread(shipped_file));
+    assert(isfield(shipped, "stage") && strlength(string(shipped.stage)) > 0, "%s names no stage", shipped_file);
+    stage = upper(string(shipped.stage));
+    stage_basis = "engine/plant/shipped_stage.json";
+end
 ns = 3;
 np = 4;
 soc0 = 0.6;
 ts = 0.1;
 
 cell = bms_engine.m50t_cell_params(stage);
-assert(cell.has_rc, "stage %s has no RC pair", stage);
+assert(isfield(cell, "file_sha256"), "stage %s is not an identified plant file", stage);
+fprintf("stage %s (%s): n_rc %d, hysteresis %s, plant file %s, SHA-256 %s\n", stage, stage_basis, ...
+    cell.n_rc, cell.hysteresis.model, cell.file, cell.file_sha256);
 cap = cell.capacity_ah;
 c1_pack = np * cap;   % 1C of the pack [A]
 
@@ -53,7 +65,7 @@ end
 job = struct();
 job.id = "JOB-PLANT-RC-CONSISTENCY";
 job.pack = struct("ns", ns, "np", np, "cell_stage", stage, "initial_soc", soc0, "temperature_c", 25.0, ...
-    "deviation", struct("capacity_pct", 0, "r0_pct", 0, "ocv_pct", 0));
+    "deviation", struct("capacity_pct", 0, "r0_pct", 0, "ocv_pct", 0, "rc_pct", 0, "tau_pct", 0));
 job.dut = struct("entry", "bms_dut_step_v2", ...
     "sources", {{"dut/examples/protection_v2/bms_protection_v2.c"}}, ...
     "include_dirs", {{"dut/interface"}}, ...
@@ -76,36 +88,40 @@ t_job = tic;
 res = bms_engine.run_job(job_file, out_dir);
 wall_job = toc(t_job);
 assert(res.engine_status == "ok", "run_job failed: %s", res.error);
-assert(res.cell_stage == stage && res.cell_has_rc, "result.json: stage %s, has_rc %d", res.cell_stage, res.cell_has_rc);
+assert(res.cell_stage == stage && res.cell_n_rc == cell.n_rc, "result.json: stage %s, n_rc %d", res.cell_stage, res.cell_n_rc);
 % the run simulated the same plant-file bytes the reference below is built from
 assert(isfield(res, "cell_file_sha256") && res.cell_file_sha256 == cell.file_sha256, ...
     "plant file %s changed between the reference and the run", cell.file);
 
-% ---- the harness really wires the RC tables
+% ---- the harness really wires the RC and hysteresis tables
 h = res.model;
 g1 = h + "/Group 1";
-assert(get_param(g1, "R1ThermalCell") == "cell_r1_ohm" && get_param(g1, "Tau1ThermalCell") == "cell_tau1_s", ...
-    "harness %s does not wire R1ThermalCell/Tau1ThermalCell", h);
+wiring = ["R1ThermalCell", "cell_r1_ohm"; "Tau1ThermalCell", "cell_tau1_s"; "R2ThermalCell", "cell_r2_ohm"; ...
+    "Tau2ThermalCell", "cell_tau2_s"; "MaximumHysteresisVoltageThermalCell", "cell_hyst_max_v"; ...
+    "InstantaneousHysteresisVoltageThermalCell", "cell_hyst_inst_v"; "HysteresisRateThermalCell", "cell_hyst_rate"; ...
+    "hysteresisState", "pack_hyst_1"; "R1ThermalCellPercentDeviation", "pack_dev_rc_1"; "Tau2ThermalCellPercentDeviation", "pack_dev_tau_1"];
+for w = 1:size(wiring, 1)
+    assert(string(get_param(g1, wiring(w, 1))) == wiring(w, 2), "harness %s: %s is not wired to %s", h, wiring(w, 1), wiring(w, 2));
+end
 
 S = readtable(fullfile(out_dir, "signals.csv"));
 assert(all(S.status == 0), "DUT reported invalid input");
 assert(all(S.charge_enable == 1) && all(S.discharge_enable == 1) && all(S.fault_mask == 0), "a protection tripped");
 
-% ---- reference: ECM driven by the logged per-cell current, same SOC, S3 tables at 25 C
+% ---- reference: ECM driven by the logged per-cell current, same SOC and hysteresis state,
+% the stage tables at 25 C (the plant-file struct goes to ecm_simulate as it is)
 P = readtable(fullfile(out_dir, "plant.csv"));
 t = P.t;
 i_pack = P.i_pack_a;
 % logged pack current is +charge (same sign as the request): check before using it
 cc = corrcoef(i_pack, P.i_cmd_a);
 assert(cc(1, 2) > 0.99,"logged pack current sign does not follow the request");
-temp_k = 298.15;
-tcol = @(tab) interp1(cell.temp_bp_k(:), tab', temp_k)';   % N x M -> N x 1 at 25 C
-p = struct("capacity_ah", cap, "soc_bp", cell.soc_bp(:)', ...
-    "ocv_v", tcol(cell.ocv_v)', "r0_ohm", tcol(cell.r0_ohm)', ...
-    "r1_ohm", tcol(cell.r1_table_ohm)', "tau1_s", tcol(cell.tau1_table_s)', "has_rc", true);
+p = cell;
+p.temperature_k = 298.15;
 [v_ecm, soc_ecm] = bms_engine.ident.ecm_simulate(p, t, i_pack / np, soc0);
-p0 = p;
-p0.has_rc = false;
+p0 = p;                                   % no dynamics: OCV + R0 only
+p0.n_rc = 0;
+p0.hysteresis = struct("model", "none");
 v_ecm_norc = bms_engine.ident.ecm_simulate(p0, t, i_pack / np, soc0);
 
 vg = [P.v_group_1, P.v_group_2, P.v_group_3];
@@ -115,7 +131,7 @@ max_all = max(abs(err(:)));
 rc_effect = max(abs(v_ecm - v_ecm_norc));
 fprintf("samples %d, t 0..%.1f s, SOC %.4f -> %.4f (min %.4f), per-cell current %.3f..%.3f A\n", ...
     numel(t), t(end), soc_ecm(1), soc_ecm(end), min(soc_ecm), min(i_pack / np), max(i_pack / np));
-fprintf("ALL: RMSE %.4f mV, max |err| %.4f mV (tolerance %.1f mV); RC branch effect in the reference: max %.1f mV\n", ...
+fprintf("ALL: RMSE %.4f mV, max |err| %.4f mV (tolerance %.1f mV); RC + hysteresis effect in the reference: max %.1f mV\n", ...
     1e3 * rmse_all, 1e3 * max_all, 1e3 * TOL_MAX_V, 1e3 * rc_effect);
 seg_out = struct("name", {}, "t0", {}, "t1", {}, "rmse_mv", {}, "max_abs_mv", {}, "max_rc_effect_mv", {});
 for k = 1:numel(segments)
@@ -132,12 +148,14 @@ for g = 1:ns
     fprintf("  group %d: RMSE %.4f mV, max %.4f mV\n", g, 1e3 * sqrt(mean(err(:, g) .^ 2)), 1e3 * max(abs(err(:, g))));
 end
 
-summary = struct("stage", stage, "cell_source", string(cell.source), "capacity_ah", cap, ...
+summary = struct("stage", stage, "stage_basis", stage_basis, "cell_source", string(cell.source), "capacity_ah", cap, ...
+    "n_rc", cell.n_rc, "hysteresis_model", string(cell.hysteresis.model), ...
     "soc0", soc0, "ns", ns, "np", np, "wltp_included", has_wltp, "samples", numel(t), ...
     "rmse_mv", 1e3 * rmse_all, "max_abs_mv", 1e3 * max_all, "tolerance_max_mv", 1e3 * TOL_MAX_V, ...
     "max_rc_effect_mv", 1e3 * rc_effect, "segments", seg_out, ...
     "job_wall_s", wall_job, "sim_wall_s", res.sim_wall_s, "harness_built", res.harness_built, ...
-    "model_sha256", res.model_sha256, "plant_file_sha256", cell.file_sha256);
+    "pack_library", string(res.pack_library), "model_sha256", res.model_sha256, ...
+    "plant_file", string(cell.file), "plant_file_sha256", cell.file_sha256);
 fid = fopen(fullfile(out_dir, "consistency.json"), "w", "n", "UTF-8");
 fwrite(fid, jsonencode(summary, "PrettyPrint", true), "char");
 fclose(fid);
@@ -154,7 +172,7 @@ try
     ax1 = subplot(2, 1, 1);
     plot(ax1, t, vg(:, 1), "-", "Color", c_plant, "LineWidth", 1.2, "DisplayName", "closed loop (group 1)");
     hold(ax1, "on");
-    plot(ax1, t, v_ecm, "--", "Color", c_ecm, "LineWidth", 1.0, "DisplayName", "ecm\_simulate (S3)");
+    plot(ax1, t, v_ecm, "--", "Color", c_ecm, "LineWidth", 1.0, "DisplayName", "ecm\_simulate (" + stage + ")");
     ylabel(ax1, "Group voltage [V]");
     legend(ax1, "Location", "best");
     grid(ax1, "on");

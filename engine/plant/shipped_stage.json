@@ -1,0 +1,150 @@
+{
+  "stage": "S5",
+  "validity_empty": false,
+  "coverage_by_stage": {
+    "S1": 0,
+    "S2": 0,
+    "S3": 0,
+    "S4": 0,
+    "S5": 0.20066968048153058,
+    "S6": 0.20066873398486207
+  },
+  "n_validated_bins_by_stage": {
+    "S1": 0,
+    "S2": 0,
+    "S3": 0,
+    "S4": 0,
+    "S5": 1,
+    "S6": 1
+  },
+  "h1_pass_stages": [
+    "S3",
+    "S5"
+  ],
+  "basis": "S5 has the largest validated coverage, 0.200670 (1 validated bin); next S6 0.200669 (1 validated bin), 9.5e-07 lower",
+  "rule": "rule 3 (2026-11-02): ship the stage whose strict-per-bin v2 map has the largest coverage = sum over validated bins of 0.1 x (c_rate_hi - c_rate_lo), ties to the lower stage number; if no stage validates any bin, ship the first stage that meets the criteria on H1 with validity.empty = true",
+  "derived_by": "bms_engine.ident.select_shipped_stage",
+  "rule4_sensitivity": {
+    "basis": "Rule-4 sensitivity (2026-11-02): the strict per-bin maps (rule 2, bms_engine.ident.derive_validity_map) and the rule-3 decision (bms_engine.ident.select_shipped_stage) recomputed for three counted sets that differ only in the Oxford Brookes cells: as_decided = the recorded decision of oxford_cell_type.json (counted: 0036), no_oxford_counted (none of 0036, 0047, 0048), all_oxford_counted (0036, 0047, 0048). Everything else is unchanged: criteria RMSE <= 20 mV, max |error| <= 50 mV, |capacity error| <= 3 % where the reference is independent; >= 60 s of a counted hold-out in a bin; the aged, other-temperature and capacity flags. Reported next to the recorded decision: it never changes the counted flags, the maps or the shipped stage (S5).",
+    "cases": [
+      {
+        "case": "as_decided",
+        "oxford_counted": [
+          "0036"
+        ],
+        "shipped_stage": "S5",
+        "empty": false,
+        "coverage": {
+          "S0": 0,
+          "S1": 0,
+          "S2": 0,
+          "S3": 0,
+          "S4": 0,
+          "S5": 0.20066968048153058,
+          "S6": 0.20066873398486207
+        },
+        "validated_bins": {
+          "S0": [],
+          "S1": [],
+          "S2": [],
+          "S3": [],
+          "S4": [],
+          "S5": [
+            {
+              "soc_lo": 0.30000000000000004,
+              "soc_hi": 0.4,
+              "c_rate_lo": -1.497853611508144,
+              "c_rate_hi": 0.50884319330716177
+            }
+          ],
+          "S6": [
+            {
+              "soc_lo": 0.2,
+              "soc_hi": 0.30000000000000004,
+              "c_rate_lo": -1.4972994994367841,
+              "c_rate_hi": 0.5093878404118366
+            }
+          ]
+        }
+      },
+      {
+        "case": "no_oxford_counted",
+        "oxford_counted": [],
+        "shipped_stage": "S6",
+        "empty": false,
+        "coverage": {
+          "S0": 0,
+          "S1": 0,
+          "S2": 0,
+          "S3": 0,
+          "S4": 0,
+          "S5": 0.18015484255545475,
+          "S6": 0.54045642071663846
+        },
+        "validated_bins": {
+          "S0": [],
+          "S1": [],
+          "S2": [],
+          "S3": [],
+          "S4": [],
+          "S5": [
+            {
+              "soc_lo": 0.30000000000000004,
+              "soc_hi": 0.4,
+              "c_rate_lo": -1.31897958882051,
+              "c_rate_hi": 0.48256883673403733
+            }
+          ],
+          "S6": [
+            {
+              "soc_lo": 0.2,
+              "soc_hi": 0.30000000000000004,
+              "c_rate_lo": -1.3190604731336373,
+              "c_rate_hi": 0.48248784954083751
+            },
+            {
+              "soc_lo": 0.30000000000000004,
+              "soc_hi": 0.4,
+              "c_rate_lo": -1.31897958882051,
+              "c_rate_hi": 0.48256883673403733
+            },
+            {
+              "soc_lo": 0.4,
+              "soc_hi": 0.5,
+              "c_rate_lo": -1.3189391157999246,
+              "c_rate_hi": 0.48252834313743742
+            }
+          ]
+        }
+      },
+      {
+        "case": "all_oxford_counted",
+        "oxford_counted": [
+          "0036",
+          "0047",
+          "0048"
+        ],
+        "shipped_stage": "S3",
+        "empty": true,
+        "coverage": {
+          "S0": 0,
+          "S1": 0,
+          "S2": 0,
+          "S3": 0,
+          "S4": 0,
+          "S5": 0,
+          "S6": 0
+        },
+        "validated_bins": {
+          "S0": [],
+          "S1": [],
+          "S2": [],
+          "S3": [],
+          "S4": [],
+          "S5": [],
+          "S6": []
+        }
+      }
+    ]
+  }
+}

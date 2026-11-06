@@ -1,0 +1,117 @@
+{
+  "tolerance_max_mv": 1,
+  "ns": 3,
+  "np": 4,
+  "soc0": 0.6,
+  "capacity_ah": 5,
+  "wltp_included": true,
+  "stop_time_s": 1080,
+  "cases": [
+    {
+      "name": "rc1",
+      "n_rc": 1,
+      "hysteresis": "none",
+      "rc_pct": 0,
+      "tau_pct": 0,
+      "h0": 0,
+      "samples": 21603,
+      "max_abs_mv": 0.0010229013840401535,
+      "rmse_mv": 0.00026366693265603039,
+      "max_rc2_effect_mv": 0,
+      "max_hyst_effect_mv": 0,
+      "max_dev_effect_mv": 0,
+      "h_range": [
+        0,
+        0
+      ],
+      "sim_wall_s": 7181.141553,
+      "job_wall_s": 7190.6459801,
+      "harness_built": false
+    },
+    {
+      "name": "rc2",
+      "n_rc": 2,
+      "hysteresis": "none",
+      "rc_pct": 0,
+      "tau_pct": 0,
+      "h0": 0,
+      "samples": 21603,
+      "max_abs_mv": 0.00078316497598152068,
+      "rmse_mv": 0.0001956302804131796,
+      "max_rc2_effect_mv": 41.998071908211813,
+      "max_hyst_effect_mv": 0,
+      "max_dev_effect_mv": 0,
+      "h_range": [
+        0,
+        0
+      ],
+      "sim_wall_s": 16.1647466,
+      "job_wall_s": 16.9193017,
+      "harness_built": false
+    },
+    {
+      "name": "rc1_hyst",
+      "n_rc": 1,
+      "hysteresis": "oneStateModel",
+      "rc_pct": 0,
+      "tau_pct": 0,
+      "h0": 0,
+      "samples": 21604,
+      "max_abs_mv": 0.001023051810378206,
+      "rmse_mv": 0.00026374618060004249,
+      "max_rc2_effect_mv": 0,
+      "max_hyst_effect_mv": 18.120789353084366,
+      "max_dev_effect_mv": 0,
+      "h_range": [
+        -0.63212055882854457,
+        0.22904083796848795
+      ],
+      "sim_wall_s": 14.9338775,
+      "job_wall_s": 15.6512862,
+      "harness_built": false
+    },
+    {
+      "name": "rc2_hyst",
+      "n_rc": 2,
+      "hysteresis": "oneStateModel",
+      "rc_pct": 0,
+      "tau_pct": 0,
+      "h0": -0.5,
+      "samples": 21603,
+      "max_abs_mv": 0.00079744922709679145,
+      "rmse_mv": 0.00019660073767258503,
+      "max_rc2_effect_mv": 41.998071908211813,
+      "max_hyst_effect_mv": 23.678680415310183,
+      "max_dev_effect_mv": 0,
+      "h_range": [
+        -0.82600047960387568,
+        0.17093381386207751
+      ],
+      "sim_wall_s": 14.863889,
+      "job_wall_s": 15.4827397,
+      "harness_built": false
+    },
+    {
+      "name": "rc2_hyst_dev",
+      "n_rc": 2,
+      "hysteresis": "oneStateModel",
+      "rc_pct": 20,
+      "tau_pct": -25,
+      "h0": 0.4,
+      "samples": 21604,
+      "max_abs_mv": 0.0014718503957844575,
+      "rmse_mv": 0.00032412073605764372,
+      "max_rc2_effect_mv": 61.717500257783882,
+      "max_hyst_effect_mv": 14.700305162870464,
+      "max_dev_effect_mv": 31.988301688421483,
+      "h_range": [
+        -0.51280134289084889,
+        0.4
+      ],
+      "sim_wall_s": 15.7123896,
+      "job_wall_s": 16.2788391,
+      "harness_built": false
+    }
+  ],
+  "instantaneous_rejected": "bms_engine:runJob:instantaneousHysteresis"
+}

@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-PARALLEL-GROUP-HETERO-INSTANTANEOUS",
+  "engine_status": "error",
+  "error": "stage S6: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1",
+  "error_identifier": "bms_engine:runJob:instantaneousHysteresis",
+  "error_report": "다음 사용 중 오류가 발생함: assert\nstage S6: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1\n\n오류 발생: bms_engine.run_job (63번 라인)\n    assert(np == 1 || cell.hysteresis.model == \"none\" || all(cell.hysteresis.instantaneous_v == 0), ...\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: test_parallel_group_equivalence>run_one (223번 라인)\nres = bms_engine.run_job(job_file, out_dir);\n      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: test_parallel_group_equivalence (163번 라인)\nres_i = run_one(job_i, fullfile(out_root, \"instantaneous_rejected\"));\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: run (100번 라인)\nevalin('caller', strcat(scriptStem, ';'));\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "wall_s": 0.1555288
+}

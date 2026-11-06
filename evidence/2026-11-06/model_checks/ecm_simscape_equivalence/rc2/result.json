@@ -1,0 +1,57 @@
+{
+  "job_id": "JOB-ECM-SIMSCAPE-RC2",
+  "engine_status": "ok",
+  "error": "",
+  "model": "bms_harness_3s4p",
+  "model_file": "C:\\Work\\BMS_SILS\\bms_sils\\engine\\harness\\bms_harness_3s4p.slx",
+  "model_sha256": "0609adad5dc8d333137fa7244a03282c8afe2af395924ed9fc189aacd51ae8c8",
+  "harness_built": false,
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": "C:\\Work\\BMS_SILS\\bms_sils\\dut\\examples\\protection_v2\\bms_protection_v2.c",
+    "sources_sha256": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+  },
+  "cell_stage": "SYN_RC2",
+  "cell_source": "file:C:\\Users\\hyuns\\AppData\\Local\\Temp\\tpae34f852_a9d9_4b52_9a35_e69f4494f06e\\m50t_syn_rc2.json",
+  "cell_capacity_ah": 5,
+  "cell_has_rc": true,
+  "cell_n_rc": 2,
+  "cell_hysteresis_model": "none",
+  "pack_library": "bms_pack_4p_rc2h",
+  "cell_file": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\tpae34f852_a9d9_4b52_9a35_e69f4494f06e\\m50t_syn_rc2.json",
+  "cell_source_citation": "synthetic plant for test_ecm_simscape_equivalence (no measured data)",
+  "cell_file_sha256": "6085567eb43165925975c1453c613da66d782d8bc86ac401cc9da2702ba737a1",
+  "cell_validity": {},
+  "ticks": 10801,
+  "ts_s": 0.1,
+  "stop_time_s": 1080,
+  "solver": {
+    "name": "ode23t",
+    "max_step_s": 0.05
+  },
+  "sim_wall_s": 16.1647466,
+  "wall_s": 16.8367219,
+  "env": {
+    "matlab_release": "2026a",
+    "matlab_version": "26.1.0.3346908 (R2026a) Update 5",
+    "toolboxes": {
+      "MATLAB": "26.1",
+      "Simulink": "26.1",
+      "Simscape": "26.1",
+      "SimscapeBattery": "26.1",
+      "SimscapeElectrical": "26.1",
+      "SimulinkCoverage": "26.1",
+      "SimulinkTest": "26.1",
+      "EmbeddedCoder": "26.1",
+      "MATLABCoder": "26.1"
+    },
+    "host": "HYUNJJU",
+    "os": "win64",
+    "compiler": "Microsoft Visual C++ 2022 (C)",
+    "captured_utc": "2026-11-06T07:38:25Z"
+  },
+  "artifacts": {
+    "signals_csv": "signals.csv",
+    "plant_csv": "plant.csv"
+  }
+}

@@ -1,0 +1,66 @@
+{
+  "stage": "S5",
+  "stage_basis": "engine/plant/shipped_stage.json",
+  "cell_source": "file:C:\\Work\\BMS_SILS\\bms_sils\\engine\\plant\\m50t_s5.json",
+  "capacity_ah": 4.8600276716430111,
+  "n_rc": 2,
+  "hysteresis_model": "none",
+  "soc0": 0.6,
+  "ns": 3,
+  "np": 4,
+  "wltp_included": true,
+  "samples": 13202,
+  "rmse_mv": 0.00021145752271294115,
+  "max_abs_mv": 0.00044464194726145934,
+  "tolerance_max_mv": 3,
+  "max_rc_effect_mv": 43.952134338772986,
+  "segments": [
+    {
+      "name": "discharge_1C",
+      "t0": 0,
+      "t1": 60,
+      "rmse_mv": 0.00032321931731182723,
+      "max_abs_mv": 0.00044464194726145934,
+      "max_rc_effect_mv": 43.952134338772986
+    },
+    {
+      "name": "rest_1",
+      "t0": 60,
+      "t1": 180,
+      "rmse_mv": 0.00017648140987311744,
+      "max_abs_mv": 0.00044464194726145934,
+      "max_rc_effect_mv": 43.952134338772986
+    },
+    {
+      "name": "charge_0p3C",
+      "t0": 180,
+      "t1": 240,
+      "rmse_mv": 0.00020885193693323103,
+      "max_abs_mv": 0.0002209881837522687,
+      "max_rc_effect_mv": 8.6693315641621638
+    },
+    {
+      "name": "rest_2",
+      "t0": 240,
+      "t1": 360,
+      "rmse_mv": 0.0002345087673096071,
+      "max_abs_mv": 0.00024479050919623546,
+      "max_rc_effect_mv": 7.2465467426048313
+    },
+    {
+      "name": "wltp_300s",
+      "t0": 360,
+      "t1": 660,
+      "rmse_mv": 0.00018522169184917906,
+      "max_abs_mv": 0.00024315072666425408,
+      "max_rc_effect_mv": 11.613758777887284
+    }
+  ],
+  "job_wall_s": 49.9308664,
+  "sim_wall_s": 36.5518772,
+  "harness_built": false,
+  "pack_library": "bms_pack_4p_rc2h",
+  "model_sha256": "0609adad5dc8d333137fa7244a03282c8afe2af395924ed9fc189aacd51ae8c8",
+  "plant_file": "C:\\Work\\BMS_SILS\\bms_sils\\engine\\plant\\m50t_s5.json",
+  "plant_file_sha256": "2c56cb6aaec3a33f6ec02ca20f626eac469183e23be8c70e36cba98226480ae4"
+}

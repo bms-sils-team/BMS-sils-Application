@@ -1,0 +1,415 @@
+[
+ {
+  "verdict": "OK_WITH_FIXES",
+  "summary": "리뷰어 2(문서·출처·리포트) 작업을 마쳤습니다. 코드, plant 파일, 시나리오, lead의 README 두 섹션은 건드리지 않았습니다(섹션 해시와 plant SHA-256이 작업 전후 같음). git 작업도 하지 않았습니다. 스크립트는 C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfG_r2 에 있습니다.\n\n결론: 문서의 숫자는 출력 파일과 맞습니다. 막는 문제는 없습니다. 다만 코드나 시나리오 쪽에서 고칠 것이 남아 있습니다. 중간 심각도 2건은 (1) 리포트가 positive control을 positive control로 표시하지 않는 것, (2) 예제 301·302 notes의 reason code가 틀린 것입니다.\n\n1. 숫자 대조(스크립트)\n- num_check.py: README, identification_m50t.md(1, 3.4, 3.7, 3.9, 6절), architecture.md, demo_script.md, standards map의 주장 53개가 출력 파일에서 계산한 값과 글자 그대로 일치합니다.\n- runs_facts.py, cov_check.py: README Closed-loop 행과 demo 5, 8, 8a, 8b, 9단계의 run별 값을 확인했습니다(tick, 전압, SOC/C-rate, reason, wall_s 합 180.976 s, coverage 70/42/64/8). 겹치는 13개 시나리오의 CSV가 바이트 단위로 같고, 시나리오 해시는 생성된 10개와 303만 바뀌었습니다. S3v1의 303 statement는 77에서 57로 줄었고, 생성 시나리오의 envelope 예측 11개가 모두 맞았습니다.\n- 확인 범위: Tier A의 174개, 0 FAIL, 7 INCONCLUSIVE, v1 FAIL 38, kill 14/14, spread 표, 입력 35개(서로 다른 파일 29개), 맞음.\n- check303.py: RUN-20261102-0014에서 303 notes의 값을 모두 독립적으로 재현했습니다.\n\n2. 303 notes: 다시 실행해도 낡지 않는 문구를 제안했습니다. run id 대신 plant 파일에 값을 묶는 방식입니다. 문구를 고치면 시나리오 해시가 바뀝니다. report --latest는 id와 해시가 같은 run만 중복에서 빼므로, 303만 따로 다시 돌리면 15 run, 8/0/7로 이중 집계됩니다. 그래서 301·302·303을 한 번에 고치고 suite 전체를 다시 돌리는 절차를 findings에 적었습니다.\n\n3. 인용\n- 네 인용의 저자와 제목은 Zenodo API 사본과 같습니다.\n- 다음 위치 모두 엔진 문자열과 글자까지 같습니다: provenance, plant 파일 6개, runs 사본 7개, spread 2개, study README, 문서 3개.\n- data_manifest.yaml의 cite 4개는 엔진 문자열로 맞췄습니다(CRLF 유지).\n- 리포트 1b는 아직 다릅니다(render.py, 차이를 정확히 기록함).\n- CC BY 4.0 라이선스 링크가 어디에도 없어서 문서에 추가했습니다.\n\n4. 리포트\n- 맞는 것: 상단 8/0/6, 요구사항별 traceability(COV-TRIP 4, OCC-TRIP 2, OCD-TRIP 3 PASS, COV-SAFE 4 INCONCLUSIVE, CUV-SAFE 1 PASS / 2 INCONCLUSIVE), 1c 맵, rule-4 표.\n- 문제: positive control 표시가 없음, 1c의 'Stage SPREAD' 행(glob 버그), limitations 문장의 reason code.\n- shipped_stage.json의 basis 문장('0.2007 (1 bins)')은 select_shipped_stage에서 고치는 것이 맞습니다. 이 문장은 shipped_stage.json에만 있습니다. 그래서 재생성과 test_ident_m50t_real만 다시 하면 되고 closed-loop 재실행은 필요 없습니다.\n\n5. reason code: 문서와 run 결과는 일관됩니다. 예외는 301·302 notes와 리포트 limitations 문장입니다.\n\n6. lead 섹션과 PDF 결정\n- 사실 오류는 없습니다. 크기 19.43 GB(du), 13 GB와 5.5 MB 숫자, BMS_SILS_DATA 처리, MD5/SHA 검사 모두 맞습니다.\n- PDF의 문서 번호, 날짜, 값 11개와 쪽 번호, 전류 한계, 13쪽 모두의 CONFIDENTIAL 표시를 확인했습니다.\n- 공개 사본도 있습니다: https://asset.conrad.com/media10/add/160267/c1/-/en/002114679DS01/datenblatt-2114679-lg-chem-inr21700-50t-spezial-akku-21700-flat-top-li-ion-36-v-5000-mah.pdf , https://aws.robu.in/wp-content/uploads/2021/11/DATASHEET-LGM50T.pdf\n- 다만 PDF에는 Ah 용량이 없습니다. 그래서 references.md를 고쳤고, 엔진 S0 문자열은 finding으로 남겼습니다.\n- 표현이 부정확한 곳 2개('every file we use', GitHub Desktop 'Publish branch')는 finding으로만 적었습니다.\n\n7. 새로 clone한 팀원 기준으로 고친 것\n- README: MATLAB cd 경로와 clone 폴더, R2026a 전체 경로, runs/와 리포트 HTML이 git에 없다는 점, --identification 조건, PYTHONPATH 안내.\n- demo_script: fresh clone pre-flight 안내, 6단계 40을 60으로.\n- Tier A 시간: README의 2 ms와 architecture의 1 ms가 서로 달랐습니다. 직접 측정한 2.7 ms/100 tick으로 맞췄습니다.\n\n테스트: pytest 320 passed, 2 skipped(네트워크 테스트 2개). 수정 직후와 마지막에 두 번 돌렸습니다. YAML 3개가 파싱되고, verify_data --no-hash는 23개 present입니다.",
+  "findings": [
+   {
+    "severity": "medium",
+    "file": "bms_core/report/render.py (+ templates/report.html.j2; reports/report_demo.html)",
+    "line": "run table, run section, traceability, limitations",
+    "issue": "리포트가 positive control을 positive control로 표시하지 않습니다. REQ-CUV-SAFE-01이 '1 PASS'로 나오는데, 이 PASS는 CUV 한계(2.0 V)에서 약 1.4 V 떨어진 SOC 0.35에서 나온 것입니다. 게이트의 inside 경로를 보여 줄 뿐, 전압 한계 근처의 근거가 아닙니다. 시나리오 notes에는 이 경고가 있지만 리포트에는 시나리오 제목도 notes도 나오지 않습니다.",
+    "evidence": "report_demo.html 텍스트에서 'positive control'은 7절 standards map(정적 YAML) 한 곳에만 나옵니다. 4절 run 표: 'RUN-20261102-0009 | SCN-CL-OCD-VALIDITY-INSIDE-01 | trip | PASS | S5 | inside (S5)'. 2절: REQ-CUV-SAFE-01 1 PASS / 2 INCONCLUSIVE, 'SCN-CL-OCD-VALIDITY-INSIDE-01 (PASS)'. 측정 최저 group 전압 3.4154 V, 기준 2.0 V. 시나리오 notes: 'a PASS here is not evidence about the bound near the voltage limits'. 6절에는 '13 of 14 closed-loop run(s) left it'만 있고, 안쪽에 남은 한 run이 positive control이라는 말이 없습니다.",
+    "fix": "render.py와 템플릿을 고칩니다. generator.variant가 *-VALIDITY-INSIDE이거나 제목에 'positive control'이 있는 시나리오를 run 표, run 절, traceability 셀에 'positive control (gate inside path; bound far from the limit)'로 표시합니다. limitations에는 다음 한 줄을 넣습니다: 'The only outcome claim judged inside the map is the positive control SCN-CL-OCD-VALIDITY-INSIDE-01 (SOC 0.35, lowest group 3.415 V against the 2.0 V CUV bound): it shows the gate inside path, not margin at the voltage limit.' 그다음 report_demo.html을 다시 만듭니다.",
+    "fixed": false
+   },
+   {
+    "severity": "medium",
+    "file": "scenarios/examples/SCN-COV-CL-301.yaml, scenarios/examples/SCN-OCD-CL-302.yaml",
+    "line": "301 notes 26-34, 302 notes 26-30",
+    "issue": "301과 302 notes는 outcome bound를 'outside the S3 current envelope ... INCONCLUSIVE (PLANT_OUT_OF_VALIDITY)'라고 씁니다. 하지만 기록된 run의 reason은 PLANT_UNVALIDATED입니다(S3의 strict map이 비어 있음). 301은 demo 5단계에서 쓰는 시나리오라, 발표 중 YAML을 열면 결과와 다르게 보입니다. 301 notes의 t=0 전압도 예전 S3 표의 값입니다.",
+    "evidence": "RUN-20261102-0012(301)와 0013(302): CHK-OUTCOME-BOUND와 CHK-PLANT-VALIDITY의 reason은 PLANT_UNVALIDATED이고 envelope는 unvalidated입니다. 301 plant.csv 첫 샘플은 4.2160 / 4.1542 / 4.1393 V인데 notes는 4.215 / 4.153 / 4.138 V입니다. 예전 v1 lenient box(+0.4825 C)에서도 0.41C는 안쪽이었고, S3v1 suite의 301은 PASS였습니다. 그래서 'outside the S3 current envelope' 문장은 v1 때도 맞지 않았습니다. 302의 'about 3.61 V'는 맞습니다(3.608 V).",
+    "fix": "(시나리오를 고치는 쪽에서) 301의 'Change 2026-11-02' 문단을 다음으로 바꿉니다: 'With the S3 table (engine/plant/m50t_s3.json, 2 A per cell) group 1 at SOC 0.98 gives OCV + R0*I = 4.216 V at t = 0 and relaxes to OCV 4.16 V after the cutoff; groups 2 and 3 sit at 4.154 V and 4.139 V. The strict validity map of S3 is empty (no SOC bin is validated by every counted hold-out), so the plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE (PLANT_UNVALIDATED) while the COV trip checks are judged as before; the generated SCN-CL-COV-SAFE-01 carries the outcome claim on the shipped stage.' 302는 다음으로 바꿉니다: 'The strict validity map of S3 is empty, so the plant validity gate makes REQ-CUV-SAFE-01 INCONCLUSIVE (PLANT_UNVALIDATED) while the OCD trip and physical cutoff/resume checks are judged as before.' 두 파일 모두 version을 1.0.1로 올리고 Change 줄을 넣습니다. 303과 함께 한 번에 고치고 suite 전체를 다시 돌립니다(다음 finding 참고).",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "scenarios/examples/SCN-COV-CL-303.yaml",
+    "line": "notes 33-40, 50-52",
+    "issue": "notes가 'RUN-20261102-0012 of runs/SUITE-B-20261102-103443'를 세 번 인용합니다. 그 run은 runs/_obsolete_S5_prefix_2026-11-02/로 옮겨졌고, 지금의 runs/RUN-20261102-0012는 301입니다. run id를 인용하는 방식은 다시 실행할 때마다 낡습니다.",
+    "evidence": "check303.py로 RUN-20261102-0014(새 303)를 직접 확인했습니다. tick 19 값 4.19286301 V가 tick 20..299(280 tick) 동안 유지되고 threshold보다 7.14 mV 낮습니다. top group은 10.15 s에 4.20 V에 도달하고 4.21455 V로 끝납니다. group 2 최댓값은 4.19961 V입니다. min group은 29.9 s에 4.18657 V이고 여유는 6.29 mV입니다. DUT가 min > max를 본 tick은 0개이고 status는 0입니다. t=0 전압은 4.1911 / 4.1810 / 4.1659 V이고 reason은 PLANT_UNVALIDATED입니다. notes의 값은 모두 맞고 인용 위치만 낡았습니다.",
+    "fix": "제안 문구입니다. (a) 'Values of the v1.1.0 run on the current S3 file (RUN-20261102-0012 of runs/SUITE-B-20261102-103443, signals.csv and plant.csv):'를 'Expected values on the S3 plant file engine/plant/m50t_s3.json (a run names it by result.json cell_file_sha256; every run of v1.1.x on that file has given them, with byte-identical signals.csv and plant.csv; see the run of SCN-COV-CL-303 in the latest Tier B suite):'로 바꿉니다. (b) v1.1.1 Change 줄은 'Change 2026-11-02 (v1.1.1): notes only (the values above; the outcome bound reason code is PLANT_UNVALIDATED because the S3 map is empty).'로 바꾸고, 'Change 2026-11-03 (v1.1.2): notes only (values tied to the plant file instead of a run id).'를 추가합니다. (c) 'equal to the first plant sample of RUN-20261102-0012'를 'equal to the first plant.csv sample of a run'으로 바꿉니다. version은 1.1.2로 올립니다. 절차: notes를 고치면 scenario sha256이 바뀌므로 README 9a의 suite-b 명령으로 suite 전체를 다시 돌려야 합니다. run-b로 303만 돌리면 안 됩니다. render._counted_by_suite는 id와 sha가 모두 같은 RUN-*만 빼므로, 새 sha의 303 run이 suite의 옛 기록과 따로 집계됩니다(15 run, 8/0/7, REQ-COV-SAFE-01 INCONCLUSIVE 5). 기존 SUITE-B-20261102-182412와 RUN-20261102-0001..0014는 D처럼 _obsolete 폴더로 옮깁니다. 그다음 README(Closed loop 행, MATLAB adapters 행, generator 행, 9a 주석)와 demo 5, 8, 8a, 8b, 9단계의 id를 한 번 갱신합니다. 선택 사항: notes가 해시에 포함되어 있어서, notes만 고쳐도 매번 재실행이 필요하다는 점은 lead가 판단할 일입니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/report/render.py",
+    "line": "284-306 (_DATA_CITATIONS), _data_citations",
+    "issue": "리포트 1b의 데이터 인용 4개가 엔진, plant 파일, 문서의 문자열과 다릅니다. 같은 리포트의 1c(plant 파일 source)는 엔진 문자열을 그대로 보여 주므로, 한 리포트 안에 두 가지 형식이 섞여 있습니다.",
+    "evidence": "cite_1b.py 결과: 4개 모두 엔진 문자열과 일치하지 않습니다. 공통 차이: 'https://doi.org/'가 'doi '로, '. Licence'가 ', licence'로 쓰였습니다. 10637534는 'Offer G.'가 아니라 'Offer G.J.'로 쓰였습니다(Zenodo creators: 'Offer, Gregory'). 23627601은 저자 뒤에 '(Oxford Brookes University)'가 끼어 있고 'licence CC BY 4.0 (data; code MIT)'로 쓰였습니다.",
+    "fix": "_data_citations에서 provenance.json의 datasets[].citation(엔진 문자열, 역할과 paper doi 포함)이 있으면 그대로 씁니다. 이 경우 역할이 중복되므로 ' Used for:'는 붙이지 않습니다. _DATA_CITATIONS는 예전 study를 위한 대체용으로만 남기고, 엔진 형식과 'Offer G.'로 고칩니다. 1b 줄에 'https://creativecommons.org/licenses/by/4.0/' 링크를 덧붙이면 CC BY 4.0의 3(a)(1)(C)도 리포트에서 충족됩니다. 엔진 문자열에 링크를 넣으면 모든 plant 파일 바이트가 바뀌므로 권하지 않습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/+ident/select_shipped_stage.m (engine/plant/shipped_stage.json basis)",
+    "line": "73",
+    "issue": "'S5 has the largest validated coverage 0.2007 (1 bins)'는 바꿔 쓰는 것이 맞습니다. 이유는 둘입니다. (1) S6도 0.2007로 반올림되기 때문에, 6번째 유효숫자로 갈린 결정이 동률처럼 읽힙니다. 같은 1c 표는 0.200670과 0.200669를 따로 보여 줍니다. (2) '1 bins'는 문법이 틀렸습니다.",
+    "evidence": "coverage S5 0.20066968048153058, S6 0.20066873398486207, 차이 9.5e-07(tie tolerance는 1e-12). 이 basis 문자열은 engine/plant/shipped_stage.json과 runs/ident_m50t_cellD/shipped_stage.json에만 있습니다(grep). stage 파일, run 기록, 생성 시나리오, 문서에는 없습니다. run 기록이 해시로 기록하는 것은 m50t_<stage>.json뿐입니다. test_ident_synthetic.m 72행은 동률일 때 contains(d1.basis, 'tied')를 검사합니다.",
+    "fix": "73행을 예를 들어 다음처럼 바꿉니다: pl = @(n) repmat('s', 1, n ~= 1); dec.basis = sprintf('%s has the largest validated coverage, %.8f (%d validated bin%s)', names(win), cov(win), nval(win), pl(nval(win))); 그리고 tie 그룹 밖의 차순위를 덧붙입니다: rest = setdiff(cand, tied); if ~isempty(rest), [~, kn] = max(cov(rest)); nx = rest(kn); dec.basis = dec.basis + sprintf('; next %s %.8f (%d bin%s), %.2g lower', names(nx), cov(nx), nval(nx), pl(nval(nx)), cov(win) - cov(nx)); end. 기존 'tied with' 절은 그대로 둡니다. 결과 예: 'S5 has the largest validated coverage, 0.20066968 (1 validated bin); next S6 0.20066873 (1 bin), 9.5e-07 lower'. 이후 run_m50t_study를 기본값으로 다시 생성하면 shipped_stage.json만 바뀝니다(spread는 영향 없음). test_ident_m50t_real을 다시 돌리고 report_demo.html을 재생성합니다. closed-loop 재실행은 필요 없습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/report/render.py",
+    "line": "696",
+    "issue": "1c에 'Stage SPREAD (m50t_spread.json) — no validity declared: every outcome claim on this stage is PLANT_UNVALIDATED' 행이 나옵니다. m50t_spread.json은 stage가 아닙니다.",
+    "evidence": "render.py 696행의 folder.glob('m50t_s*.json')이 m50t_spread.json까지 잡습니다. generator_b.available_stages는 같은 일을 re.fullmatch(r'm50t_(s\\d+)\\.json')로 하므로 이 문제가 없습니다.",
+    "fix": "glob 결과를 re.fullmatch(r'm50t_s\\d+\\.json', f.name)로 거릅니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/report/render.py",
+    "line": "~777 (limitations 'Plant validity envelope' 문장)",
+    "issue": "limitations 문장이 '13 of 14 closed-loop run(s) left it or have no validated envelope'라고 13개를 묶은 다음, 'INCONCLUSIVE (PLANT_OUT_OF_VALIDITY) outside it'로 코드 하나만 씁니다. 그중 301, 302, 303은 PLANT_UNVALIDATED입니다.",
+    "evidence": "RUN-20261102-0012/0013/0014의 reason은 PLANT_UNVALIDATED이고, 0003/0005/0007은 PLANT_OUT_OF_VALIDITY입니다. 문서(architecture 188-196행, identification 3.7절)는 두 코드를 구분합니다.",
+    "fix": "문장을 'INCONCLUSIVE (PLANT_OUT_OF_VALIDITY outside a non-empty map, PLANT_UNVALIDATED for a stage with an empty map)'로 고칩니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/m50t_cell_params.m",
+    "line": "94, 100",
+    "issue": "S0 기준 셀의 source가 'M50T spec Rev.0 (2018-07-16): capacity 5.0 Ah'라고 씁니다. 그런데 저장소의 Rev.0 PDF에는 Ah 용량이 없습니다.",
+    "evidence": "PyMuPDF로 PDF 13쪽 전체 텍스트를 추출했습니다(wfG_r2/spec_pdf.txt). 2.1절은 에너지 18.2 Wh(nominal)와 17.6 Wh(minimum), 2.2절은 3.63 V입니다. 전류는 mA로만 나옵니다: 0.3C (1,455mA), 0.2C (970mA), 0.7C (3,395mA)로, 1C = 4,850 mA에 해당합니다. 'mAh'나 'Ah'로 된 용량은 없습니다. 18.2 Wh / 3.63 V = 5.01 Ah입니다. S0는 출하 stage가 아니고, 요구사항 임계값은 mA 값에서 유도됩니다(recommend.py).",
+    "fix": "문자열을 'M50T spec Rev.0 (2018-07-16): 18.2 Wh at 3.63 V (5.0 Ah nominal), 2.50-4.20 V, AC impedance <= 25 mOhm' 정도로 고칩니다. S0는 코드 안에 있는 stage라 plant 파일 재생성이나 현재 run에는 영향이 없습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "docs/references.md",
+    "line": "9-14",
+    "issue": "1절이 PDF를 'Used for: capacity (5.0 Ah)'라고 썼지만, PDF에는 Ah 용량이 없습니다.",
+    "evidence": "위 finding의 PDF 텍스트와 같습니다. lead의 M50T_SPEC_REFERENCE.md도 용량은 적지 않았습니다(이 점은 PDF와 일치).",
+    "fix": "PDF가 실제로 주는 값으로 고쳤습니다: 에너지 18.2/17.6 Wh, 3.63 V, mA로 된 전류 한계(1C = 4,850 mA), 전압과 보호 기준, 임피던스. 그리고 'It states no capacity in Ah (18.2 Wh / 3.63 V = 5.01 Ah); the 5.0 Ah of the S0 datasheet baseline is a nominal value'를 넣었습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "docs/references.md, docs/data_sources.md, README.md (Key rules)",
+    "line": "references 40-43, data_sources 11-14, README 244-246",
+    "issue": "CC BY 4.0 표기가 완전하지 않았습니다. 엔진 문자열, 리포트, 문서 어디에도 라이선스 링크(URI)가 없었습니다(4.0의 3(a)(1)(C)). 수정했다는 표시(derived)는 identification 문서에만 있었습니다.",
+    "evidence": "cite_check.py로 확인한 결과, 모든 위치의 인용이 'Licence CC BY 4.0'으로 이름만 적고 링크는 없습니다. 저자, 제목, 연도, DOI는 Zenodo API 사본(wfE_zenodo_verify)과 일치합니다. 23627601의 LICENSE.txt에 있는 copyright 줄은 creators 4명과 같습니다.",
+    "fix": "세 곳에 https://creativecommons.org/licenses/by/4.0/ 링크를 넣고, 'say that the results are derived from the data' 문장을 추가했습니다. 엔진과 plant의 인용 문자열은 다른 문서와 똑같이 유지되도록 그대로 두었습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "docs/data_manifest.yaml",
+    "line": "15, 39, 64, 109 (cite)",
+    "issue": "cite 필드 4개가 엔진 문자열이 아니었습니다. 10637534는 dataset이 아니라 논문 인용(Offer G.J., 논문 제목)이었고, 나머지 셋은 라이선스 끝맺음과 형식이 달랐습니다.",
+    "evidence": "수정 전 cite_check.py: MISS 4건. 수정 후: problems 0.",
+    "fix": "4개를 '<엔진 문자열> Paper: <저널>, <doi>'로 맞췄습니다(23627601은 코드 MIT 한 문장). 한 줄 안에서만 바꿔 CRLF 115줄이 그대로이고 lone LF는 0입니다. yaml.safe_load OK, verify_data --no-hash 23 present, test_get_data와 test_verify_data를 포함한 pytest 통과. cite를 읽는 도구는 없습니다(grep).",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "README.md, docs/architecture.md",
+    "line": "README 22, architecture 11",
+    "issue": "Tier A 속도가 서로 달랐습니다. README는 '~2 ms per 100-tick scenario', architecture 그림은 '~1 ms per scenario'였습니다. 근거가 되는 출력 파일은 없습니다.",
+    "evidence": "tierA_timing.py로 M50T 174개 시나리오를 메모리에서만 돌렸습니다(파일 쓰기 없음, runs/ 폴더 수 46 그대로). harness만 2.71 ms/100 tick(시나리오당 2.99 ms), oracle 포함 3.7..4.0 ms/scenario였습니다. 결과는 167 PASS / 7 INCONCLUSIVE로 README와 같습니다.",
+    "fix": "README는 '~3 ms per 100-tick scenario (2.7 ms measured on 2026-11-03 over the 174 M50T scenarios; about 4 ms per scenario with the oracle)', architecture는 '~3 ms per 100-tick scenario'로 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "README.md",
+    "line": "53-58, 138, 148-151",
+    "issue": "새로 clone한 팀원이 막히는 부분이 있었습니다. (a) clone 명령은 BMS-sils-Application 폴더를 만드는데, matlab -batch 줄은 cd('C:/Work/BMS_SILS/bms_sils')로 고정되어 있습니다. (b) bare matlab은 PATH에 있는 다른 release(예: R2025a)를 띄울 수 있습니다. (c) runs/와 reports/*.html은 git에 없어서 clone에는 run, suite, identification 출력이 없습니다. (d) 10단계의 --identification 파일은 9a' 이후에만 있습니다. (e) 'set PYTHONPATH=<engine dist>' 안내는 3단계의 PYTHONPATH를 덮어씁니다. 실제로는 adapters/engine.py가 dist를 직접 추가합니다.",
+    "evidence": "batch.py: DEFAULT_MATLAB은 R2026a 전체 경로이고 BMS_MATLAB_EXE로 바꿀 수 있습니다. engine.py 26-33행: matlab.engine import에 실패하면 ENGINE_DIST를 sys.path에 넣습니다. render.build_report: identification 경로가 없으면 1b를 생략합니다. .gitignore 16, 18, 44행.",
+    "fix": "Prerequisites 아래에 경로와 MATLAB 실행 파일, git에 없는 출력에 대한 안내 문단을 넣었습니다. 10단계 주석과 MATLAB engine 문단도 고쳤습니다. lead 섹션 해시는 그대로입니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "docs/demo_script.md",
+    "line": "12-18, step 6",
+    "issue": "(a) 발표 준비 절차가 demo 노트북의 runs/와 reports/report_demo.html이 있다고 가정했습니다. fresh clone에는 둘 다 없고, RUN id는 날마다 다시 매겨집니다. (b) 6단계의 '40 scenarios'가 틀렸습니다. UI에서 M50T의 THR + TIM을 생성하면 60개입니다.",
+    "evidence": "scenarios/generated/REQSET-M50T-3S4P-V0에서 COV/CUV/OCC/OCD/OT/UT의 THR/TIM은 60개입니다. app의 generate는 applicable_trips 6채널에 각 5개씩 만듭니다.",
+    "fix": "pre-flight 아래에 fresh clone 안내 문단을 넣었습니다(README 9a, 9b, 10 실행, run id는 step 8의 suite 기준, 시나리오 id로 찾기, 9a는 identification 출력 필요). suite id를 한 번 더 적지 않도록 step 8을 가리키게 했습니다. 6단계는 '60 scenarios (six M50T channels) in under a second'로 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "README.md, section 'Public measurement data (not in git)' (lead 섹션, 편집 안 함)",
+    "line": "'The repository records the name, size and SHA-256 of every file we use'",
+    "issue": "표현이 약간 넓습니다. manifest는 내려받는 23개 파일(아카이브, CSV)의 이름, 크기, SHA-256을 기록합니다. 실제로 읽는 아카이브 멤버(Expt 4 Processed CSV, Set 1 .mpr 9개, Oxford 멤버 83개)는 개별 SHA-256이 없습니다. 이들은 아카이브 해시와 추출 시 size/CRC32로 확인하고, 읽은 record마다 SHA-256이 출력에 남습니다.",
+    "evidence": "docs/data_manifest.yaml에는 files 23개와 extracted 설명만 있습니다. 나머지 사실은 모두 확인했습니다: 크기, ident 세트 13.18 GB 다운로드와 디스크 19.428 GB(du), small 5.51 MB, BMS_SILS_DATA(get_data.py, verify_data.py, data_root.m), MD5/SHA-256 검사, CC BY 4.0과 DOI.",
+    "fix": "'every file we download'로 바꾸거나 'members are checked by size and CRC32 against the archive'를 덧붙이는 것을 lead에게 제안합니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "README.md, section 'Working together' (lead 섹션, 편집 안 함)",
+    "line": "GitHub Desktop 문장",
+    "issue": "아직 push하지 않은 새 branch에서는 GitHub Desktop 버튼이 'Push origin'이 아니라 'Publish branch'로 나옵니다. 나머지 절차와 'GitHub Free private repo는 main을 보호할 수 없다'는 문장은 맞습니다.",
+    "evidence": "GitHub의 보호 branch는 GitHub Free에서는 public repo에만 있고, private repo는 Pro/Team 이상에서 쓸 수 있습니다.",
+    "fix": "'(Current branch > New branch, Commit, Publish branch / Push origin, Create Pull Request)'로 고치는 것을 제안합니다. 선택 사항: 저장소 owner가 GitHub Student Developer Pack으로 GitHub Pro를 받으면 private repo에서도 main 보호 규칙을 켤 수 있다는 점을 덧붙일 수 있습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "runs/ident_m50t_cellD/logs/ (근거 위치)",
+    "line": "",
+    "issue": "identification 문서가 인용하는 마지막 test_ident_m50t_real PASS 줄과 정본 재생성 로그가 세션 scratchpad(임시 폴더)에만 있습니다.",
+    "evidence": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE\\a8b\\test_ident_m50t_real.log ('committed plant reproduced byte for byte; 300 s'), C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE\\a7.log. 문서 6절은 'not copied to runs/'라고 밝히고 있습니다.",
+    "fix": "두 로그를 runs/ident_m50t_cellD/logs/에 test_ident_m50t_real_canonical.log, ident_m50t_canonical_regeneration.log 같은 이름으로 복사하고, 6절에 경로를 적습니다(runs/는 git 밖이므로 로컬 근거입니다).",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "runs/suite_b_S5_2026-11-02.log, runs/coverage_S5_2026-11-02.log",
+    "line": "",
+    "issue": "옮겨진 이전 S5 suite의 콘솔 로그가 runs/에 남아 있습니다. 거기 나오는 run id는 지금 다른 시나리오의 id입니다(예: 로그의 RUN-20261102-0011은 301인데, 지금의 0011은 SCN-CL-UT-RAMP-01).",
+    "evidence": "D 결과 issues와 runs/ 목록. 둘 다 로컬 출력이고 git에는 없습니다.",
+    "fix": "runs/_obsolete_S5_prefix_2026-11-02/로 옮깁니다(삭제가 아니라 이동).",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/generator_b.py",
+    "line": "132",
+    "issue": "shipped_stage() docstring이 아직 '{stage, coverage_by_stage, rule, created_utc}'라고 씁니다. 이제 shipped_stage.json에는 created_utc가 없고, n_validated_bins_by_stage, h1_pass_stages, basis, derived_by, rule4_sensitivity가 있습니다.",
+    "evidence": "engine/plant/shipped_stage.json의 키. 엔진 에이전트도 같은 점을 보고했습니다(Python 소유자 파일).",
+    "fix": "docstring을 현재 키 목록으로 고칩니다.",
+    "fixed": false
+   }
+  ],
+  "tests": [
+   {
+    "command": "python312 -P -X utf8 scratchpad/wfG_r2/num_check.py . (README, identification 1/3.4/3.7/3.9/6, architecture, demo, standards map vs study.json, checks.json, provenance.json, oxford_cell_type.json, spread.json, shipped_stage.json, plant files, study_holdouts.csv, study_bins.csv, consistency.json, equivalence.json, parallel summary.json)",
+    "result": "53 of 53 claims found verbatim (before and after the edits). Also confirmed: no-Oxford-case C-rate extremes from H11 (min) and H12 (max); S5/S6 bin extremes from cell 0036 (H13/H15); 3.9 tau values at relaxation SOC 0.6294/0.7941/0.8353; 3.8 spread table; identified_from 35 inputs (fit 3, hold-out 27, reference 5), 29 distinct."
+   },
+   {
+    "command": "python312 -I scratchpad/wfG_r2/runs_facts.py . and cov_check.py . (runs/SUITE-B-20261102-182412, RUN-20261102-0001..0014, _obsolete_S5_prefix and _obsolete_S3v1 runs, reports/coverage/coverage_union.json)",
+    "result": "8 PASS / 6 INCONCLUSIVE / 0 FAIL; 14/14 cell_file_sha256 = committed plant files; sum wall_s 180.976 s (first job 79.28 s, others 5.01..13.03 s); union 70/89, 42/56, 64/98, 8/43, n_runs 14; 13 shared scenarios: same checks and coverage, byte-identical signals.csv and plant.csv, only the 10 generated and 303 scenario hashes changed; S3v1: 12 runs same coverage, 303 statement 77 -> 57; obsolete suites 7/6 and 9/4; old hashes b9dc865b (S5) / b064e645 (S3)."
+   },
+   {
+    "command": "python312 -I scratchpad/wfG_r2/check303.py runs/RUN-20261102-0014 (+ 301/302 plant.csv first samples)",
+    "result": "Every 303 notes value reproduced (4.19286301 V held 280 ticks, 7.14 mV below; 4.20 V at 10.15 s; end 4.21455 V; group 2 max 4.19961 V; min group 4.18657 V at 29.9 s, margin 6.29 mV; 0 ticks min > max; t=0 4.1911/4.1810/4.1659 V). 301 t=0 4.2160/4.1542/4.1393 V; 302 t=0 3.608 V."
+   },
+   {
+    "command": "python312 -P generated notes 'Predicted plant envelope status' vs recorded plant_envelope.status",
+    "result": "11 of 11 match (10 outside, positive control inside)"
+   },
+   {
+    "command": "python312 -P -X utf8 scratchpad/wfG_r2/cite_check.py . (engine citation.m strings vs provenance citation/datasets[]/dataset, engine/plant s1..s6 source, runs m50t_s0..s6, m50t_spread and spread.json citation, study README, references.md, data_sources.md, identification_m50t.md, report text, manifest cite); zen_meta.py on the saved Zenodo API records",
+    "result": "Before edits: 4 MISS (manifest cite fields). After: problems 0. Zenodo creators and titles equal the engine strings (Offer, Gregory J on 7235858; Offer, Gregory on 10637534)."
+   },
+   {
+    "command": "python312 -I scratchpad/wfG_r2/cite_1b.py . report_demo.txt (report section 1b only)",
+    "result": "4 of 4 differ from the engine strings: 'doi ' and ', licence' format, Offer G.J. on 10637534, '(Oxford Brookes University)' insertion on 23627601 (code finding, not fixed)."
+   },
+   {
+    "command": "python312 -P scratchpad/wfG_r2/pdf_text.py references/LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pdf; WebSearch 'LRB-PS-CY18.2Wh-M50T'",
+    "result": "13 pages, 13 'CONFIDENTIAL' markings; document no., date, Rev 0 and all 11 table values with their pages plus the current limits (p7) of M50T_SPEC_REFERENCE.md confirmed; no Ah capacity in the document; public copies found (conrad.com asset PDF, robu.in DATASHEET-LGM50T.pdf)."
+   },
+   {
+    "command": "du -sb of the five ident folders in C:\\Work\\BMS_SILS\\data (read-only); get_data.py SETS/argparse; data_root.m; verify_data.py default_data_root",
+    "result": "19.428 GB on disk (about 19 GB as stated); ident download 13.18 GB; small set 5,514,099 B; BMS_SILS_DATA honoured by MATLAB and the tools; MD5 + SHA-256 checks present."
+   },
+   {
+    "command": "python312 -P scratchpad/wfG_r2/tierA_timing.py . (in memory, no files written)",
+    "result": "174 M50T scenarios: 167 PASS / 7 INCONCLUSIVE; 3.7..4.0 ms per scenario with the oracle; harness only 2.71 ms per 100 ticks; runs/ folder count unchanged (46)."
+   },
+   {
+    "command": "python312 tools/verify_data.py --no-hash; yaml.safe_load on docs/standards_evidence_map.yaml, docs/data_manifest.yaml, scenarios/examples/SCN-COV-CL-303.yaml",
+    "result": "23 present, 0 missing, 0 errors; all three parse; manifest keeps 115 CRLF line ends, 0 lone LF."
+   },
+   {
+    "command": "sh scratchpad/wfG_r2/lead_sections.sh README.md (sha256 of 'Working together' and 'Public measurement data' sections, before vs after); sha256sum engine/plant/*.json",
+    "result": "Lead sections identical before and after all edits; plant files unchanged (s1 b0a5b4b4, s2 599b6ad2, s3 2ae497bc, s4 469ff701, s5 e0a81648, s6 696ebff6, spread b6e4d1d4, shipped f5cbcbc2); HEAD e1db124."
+   },
+   {
+    "command": "C:\\Users\\hyuns\\AppData\\Local\\Programs\\Python\\Python312\\python.exe -m pytest tests/python -q -p no:cacheprovider (repo root, after the manifest edit and again at the end)",
+    "result": "320 passed, 2 skipped (the two network tests of test_get_data.py) both times."
+   }
+  ],
+  "numbers": "Suite runs/SUITE-B-20261102-182412: 14 scenarios, 8 PASS / 6 INCONCLUSIVE / 0 FAIL; plant SHA in all 14 result.json = committed (S5 e0a81648, S3 2ae497bc); wall_s sum 180.976 s (first 79.28 s, others 5.01..13.03 s); coverage union 70/89, 42/56, 64/98, 8/43 (14 runs); S3v1 81/47/66/10; 303 statement 57 (old 77). Positive control RUN-20261102-0009: SOC 0.3472..0.35, C-rate -1.415..0, min group 3.4154 V vs 2.0 V, CHK-PLANT-VALIDITY PASS. Traceability: COV-TRIP-01 4 PASS, OCC-TRIP-01 2 PASS, OCD-TRIP-01 3 PASS, COV-SAFE-01 4 INCONCLUSIVE, CUV-SAFE-01 1 PASS / 2 INCONCLUSIVE. Coverage S5 0.20066968 vs S6 0.20066873 (difference 9.5e-07); rule-4: none counted -> S6 3 bins 0.5405 (S5 0.1802), all counted -> S3 empty. 303: 4.19286 V held 280 ticks, 10.15 s, 4.2145 V, min 4.18657 V, margin 6.29 mV. Scripted doc claims 53/53; envelope predictions 11/11; citation locations 0 mismatches after fixes (report 1b 4/4 differ, code). Ident data on disk 19.428 GB; download 13.18 GB; small set 5.51 MB. Tier A 2.71 ms per 100 ticks (harness), 3.7..4.0 ms per scenario with oracle. pytest 320 passed, 2 skipped."
+ },
+ {
+  "verdict": "PROBLEMS",
+  "summary": "리뷰어 1(코드·정확성) 검토 결과입니다. 저장소 파일은 수정하지 않았고 git도 건드리지 않았습니다. MATLAB은 R2026a 전체 경로로, 한 번에 제 프로세스 하나만 돌렸고 남은 제 프로세스는 없습니다. 지금 떠 있는 MATLAB 3개는 다른 워크플로(capcheck)의 것이라 손대지 않았습니다. 스크립트와 로그는 C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfG_r1 에 있습니다.\n\n결론: 판정 근거가 되는 핵심 주장은 직접 재현해 보니 모두 맞았습니다. 다만 FAIL을 보고서에서 숨길 수 있는 결함 1건(high)이 이번 라운드 코드에 있어 PROBLEMS로 판정합니다.\n\n**직접 재현해서 맞다고 확인한 것**\n1. 결정성: plant를 임시 폴더 두 곳에 새로 생성했습니다. gen1은 Rule4File을 명시했고 gen2는 기본값을 썼습니다. 8개 파일이 gen1, gen2, 커밋본 모두 바이트 단위로 같았습니다(S5 e0a81648…, S3 2ae497bc…).\n   - 커밋된 plant, rule-4 기록(4bb09e01…), runs/ident_m50t_cellD와 runs/ident_m50t_spread 133개 파일은 바뀌지 않았습니다.\n   - data 폴더에는 새로 쓰인 파일이 0개입니다.\n2. 엔진 테스트: test_ident_m50t_real PASS(391 s, 8/8 IDENTICAL, 임시 폴더 삭제 확인), test_parallel_group_equivalence PASS(165 s, 최대 0.0003 mV).\n   - 엔진 테스트 출력은 runs/와 tempname 아래에만 쓰입니다. 예외는 두 가지입니다: gitignore된 Simulink 캐시(run()이 cd하는 engine/tests/slprj, *.slxc)와 아래 low 항목의 Oxford 압축 해제입니다.\n3. rule-4 민감도: CSV 두 개에서 제 스크립트로 다시 계산했습니다. 3개 사례 모두 shipped_stage.json 두 곳과 validity_maps.json에 기록된 값과 같았습니다(최대 차이 4.7e-15).\n   - 기록된 결정(0036만 집계)과 출하 stage S5는 그대로입니다.\n4. positive control RUN-20261102-0009: 2448개 셀 샘플 중 bin 밖은 0개였습니다(SOC 0.047, C-rate 0.083 C 여유).\n   - t=0 전압 3.429394 V가 표값과 같고, 최저 group 전압은 3.415398 V입니다.\n   - trip 체크는 OCD-STEP과 같은 방식으로 판정됩니다(trip 19, recovery 29).\n5. 새 suite: result.json 14개의 plant 해시가 커밋본과 모두 같습니다.\n   - 이전 suite와 겹치는 13개 시나리오는 signals와 plant가 바이트 단위로 같습니다.\n   - 현재 oracle로 14개 run을 다시 판정해도 차이가 0입니다.\n6. 요구사항별 traceability: 제가 따로 짠 집계가 저장된 행렬과 정확히 같습니다.\n   - runs 아래 suite 9개(FAIL 38개인 mutant suite 포함)에서 '시나리오 FAIL인데 검증 요구사항에 FAIL이 없는' 경우는 0건입니다.\n7. 병렬 그룹 테스트: JSON을 직접 읽고 이산화 방식도 다른 Python 재현으로 0.0003 mV까지 일치했습니다. 구분력 assert도 실제로 작동합니다.\n8. run_job 경고: S5 run-b 한 번으로 result.json, run record, CLI 출력, 리포트에 모두 경고가 나오는 것을 확인했습니다. plant.csv와 signals.csv는 0009와 바이트 단위로 같아 전기적 영향이 없습니다.\n9. pytest: 338 passed, 2 skipped(다른 워크플로의 네트워크 테스트). test_get_data.py를 빼면 265 passed입니다.\n\n**문제**\n- [high] _counted_by_suite가 시나리오 id와 해시만 비교합니다. 그래서 같은 시나리오를 다른 DUT로 나중에 돌려 FAIL이 나와도 report --latest의 상단 타일과 traceability에서 빠집니다. 재현 결과 타일은 8/0/6으로 남고, 4절에는 FAIL 배지가 그대로 보입니다.\n- [medium] generate-b --cell-stage S6이 ValueError로 멈춥니다. 원인은 생성기가 히스테리시스 분기 전압과 초기 상태를 무시하는 것입니다.\n  - rule-4에서 Oxford 셀을 하나도 세지 않으면 S6이 출하되므로, 결정 하나만 바뀌어도 기본 경로가 됩니다.\n  - UI는 생성기를 부르지 않습니다. S6을 고를 수는 있지만 상태가 항상 +1로 실행됩니다.\n- [low] 그 밖의 항목은 findings에 있습니다: 병렬 테스트의 로더 공유와 용량 편차 미검출, 스냅샷 테스트의 skip, run id 재사용과 303 notes의 잘못된 run 참조, README의 positive control 단서 누락, 외부 파일 형식에서의 traceability 허점, suite-b 경고 미표시, Oxford 압축 해제가 data 폴더에 쓰는 문제, holdout_dataset_dois 이름 오류, --latest의 suite 선택 순서.\n\n참고로, 제 실수로 C:\\c\\... 아래에 시나리오 파일 1개를 잘못 썼습니다. 파일은 scratchpad로 옮겼고, 빈 폴더 체인은 지웠습니다(다른 내용은 없었습니다).",
+  "findings": [
+   {
+    "severity": "high",
+    "file": "bms_core/report/render.py",
+    "line": "419-429 (_counted_by_suite); 888-889, 902-907 (build_report); 524-526 (_traceability); bms_core/cli.py 371-375 (--latest)",
+    "issue": "리포트의 중복 제거가 시나리오 id와 scenario sha만 비교합니다. run id, DUT 빌드, plant, 실행 시각, 판정은 보지 않습니다. report --latest는 최신 suite와 모든 RUN-* 폴더를 함께 읽으므로, suite에 있는 시나리오를 다른 DUT로 나중에 run-b해서 나온 FAIL이나 엔진 오류(INCONCLUSIVE)가 상단 타일과 traceability에서 사라집니다. 4절에는 FAIL 배지가 보여서 리포트 안에서도 서로 어긋납니다.",
+    "evidence": "trace_adversarial.py로 확인했습니다.\n- RUN-20261102-0008(SCN-CL-OCD-STEP-01)을 복사하고 dut.sources_sha256을 0…0으로, verdict와 CHK-TRIP-LATENCY를 FAIL로 바꿨습니다. scenario sha는 suite와 같습니다.\n- build_report(SUITE-B-20261102-182412 + RUN 14개 + 이 run): 타일 PASS 8 / FAIL 0 / INCONCLUSIVE 6, REQ-OCD-TRIP-01은 PASS 3/0/0. 4절에는 FAIL 배지가 있습니다.\n- 같은 run만 넣으면: 타일 FAIL 1, REQ-OCD-TRIP-01 FAIL 0/1/0.\n- 기존 테스트 test_runs_counted_by_a_loaded_suite_are_not_counted_twice는 sha가 다른 경우만 다룹니다.\n- _counted_by_suite는 이번 미커밋 라운드에서 추가됐습니다(e1db124에는 없음).",
+    "fix": "Tier B suite가 실행한 run id를 기록하고, 그 id만 제외하십시오.\n- ScenarioResult에 run_id 필드(기본값 \"\")를 추가하고, cmd_suite_b(cli.py 314-318)에서 run_id=run_dir.name을 넣습니다.\n- _suite_context에 run_ids 집합, 시나리오별 verdict, dut_dll_sha256을 담습니다.\n- _counted_by_suite는 run_id가 로드된 suite의 run_ids에 있을 때만 True를 돌려줍니다.\n- run id가 없는 예전 suite 파일은 scenario sha, DUT sha(run dut.sources_sha256과 suite dut_dll_sha256), verdict가 모두 같을 때만 제외합니다. 판정이 다른 run은 절대 제외하지 않습니다.\n- '같은 sha, 다른 DUT, FAIL' 테스트를 추가하십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "medium",
+    "file": "bms_core/generator_b.py",
+    "line": "75-93 (StagePlant.v_load/ocv), 105-121 (load_stage_plant), 306-312 (_finish), 315-346 (_cov_design/_cuv_design, raise at 346), 473-538 (_voltage_clear/_inside_design), 629-724 and 606-607 (pack 구성); bms_core/cli.py 261-286",
+    "issue": "생성기는 t=0 조건을 OCV + R0·I로 설계하고, plant 파일의 hysteresis(h·Mmax(SOC))를 무시합니다. 생성하는 pack에 initial_hysteresis_state도 넣지 않습니다. 그래서 S6에서는 CUV 설계가 실패해 traceback(exit 1)으로 멈춥니다. 설계가 통과하더라도 S6 plant 기본 상태가 +1이라 방전 설계가 실제로는 0.25-0.30 V 높게 시작해 조건에 도달하지 못합니다. rule-4 민감도의 no_oxford_counted 사례에서는 S6이 출하되므로, 결정 하나만 바뀌면 인자 없는 기본 generate-b가 멈춥니다.",
+    "evidence": "- generate-b --cell-stage S0..S5: exit 0. S1..S4는 맵이 비어 positive control이 생성되지 않는다는 메시지가 나옵니다.\n- S6: 'ValueError: stage S6: no SOC reaches the CUV threshold 2.5 V - 0.01 V at <= 2C', exit 1. 출력 폴더는 만들어지지 않습니다.\n- S6 표: SOC 0에서 OCVc 2.8506 V, Mmax 151 mV. 방전 분기 2.699 V, 충전 분기 3.002 V. hysteresis.initial_state는 +1입니다.\n- s6_fix_probe.py로 v_load에 h·Mmax를 넣으면(방전 h=-1) 11개 시나리오가 생성됩니다(CUV 그룹 SOC 0.008, 2C, 2.4882 V; positive control은 S6 bin [0.2,0.3)의 SOC 0.25). 그래도 pack에 initial_hysteresis_state가 없어 실제 run은 +1 분기에서 시작합니다.\n- UI(streamlit_app.py 181-185, 358-363): S0..S6을 고를 수 있습니다. 생성기는 부르지 않으므로 멈추지는 않지만, S6 job은 SOC 이력과 상관없이 모든 셀이 h0=+1로 시작하고 UI에 상태를 바꾸거나 보여 주는 곳이 없습니다.\n- S5 재생성은 커밋된 스냅샷 11개와 diff -r가 같았습니다.",
+    "fix": "올바른 수정: (1) load_stage_plant가 hysteresis.model, max_v(soc_bp 기준), initial_state를 StagePlant에 읽어 넣습니다. (2) v_load(soc, i, h)와 ocv(soc, h)에 h·Mmax(soc)를 더합니다. 설계 방향에 따라 h를 고릅니다: 방전 설계(CUV-DISCHARGE, CUV-SAFE, OCD-STEP, OCD-VALIDITY-INSIDE)는 -1, 충전 설계(COV-*, OCC-*)는 +1입니다. _finish의 latch 판단과 _voltage_clear, _inside_design도 같은 h를 씁니다. (3) hysteresis.model이 none이 아닌 stage에서만 pack['initial_hysteresis_state']에 같은 h를 넣고 notes에 적습니다. S5에서는 엔진이 '무시됨' 경고를 내므로 넣지 않습니다. (4) GEN_VERSION을 올리고, hysteresis 픽스처로 test_generator_b 테스트를 추가합니다.\n당장의 대안: generate_closed_loop에서 hysteresis가 있는 stage면 이유를 밝힌 ValueError를 내고, cmd_generate_b에서 이를 잡아 'ERROR: …'를 출력하고 exit 2로 끝냅니다(traceback 없이). UI에는 S6 선택 시 사용되는 초기 hysteresis 상태를 캡션으로 보여 주십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/tests/test_parallel_group_equivalence.m",
+    "line": "45, 204-215 (cell_tables via m50t_cell_params); 37 (TOL 1 mV)",
+    "issue": "참조 솔버는 Simscape와 ecm_simulate 코드와는 독립적입니다. 하지만 표를 plant와 같은 로더 bms_engine.m50t_cell_params로 읽어서, 로더의 결함(표 방향, 25 degC 열 복제, hysteresis 벡터 확장)은 양쪽에 똑같이 들어가 테스트가 볼 수 없습니다. 또 1 mV 허용오차로는 용량 편차가 빠진 plant를 잡지 못합니다.",
+    "evidence": "pg_replay.py(JSON을 직접 읽고 전류를 명시적으로 푸는 다른 이산화, dt 2 ms)로 이 테스트 출력을 재현했습니다: 최대 0.0003 mV, RMSE 0.0001 mV. 제 run의 hetero_s6 plant.csv는 A 에이전트 run과 바이트 단위로 같습니다.\nplant 결함을 흉내 낸 변형과 plant의 최대 차이:\n- equal split 70.99 mV, no hysteresis 20.71 mV (테스트 값과 같음)\n- h0 부호 반전 7.79, rate 시간 단위 28.08, RC1만 19.88\n- rc+tau 편차 무시 3.35, rc만 2.17, tau만 1.44, ocv 편차 1.38, r0 편차 2.70\n- SOC 행렬 전치 350.18 mV\n- 용량 편차 무시 0.33 mV: 잡지 못함\n즉 구분력 assert는 실제로 작동하지만, 용량 편차 배선은 검증되지 않습니다.",
+    "fix": "cell_tables가 jsondecode(fileread(cell.file))에서 직접 표를 만들게 하거나, 로더 출력과 원본 JSON이 같다는 assert를 넣으십시오. 용량 편차를 더 크게(예: ±5 %) 주거나 고율 방전 구간을 늘리고, 용량 편차를 뺀 참조와 1 mV 이상 차이 나야 한다는 assert를 추가하십시오. README의 'independent group solver' 표현에는 로더를 공유한다는 점을 덧붙이십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/cli.py",
+    "line": "51-54 (_next_run_id); scenarios/examples/SCN-COV-CL-303.yaml 33-34, 39, 52",
+    "issue": "run id를 '그날 RUN 폴더 수 + 1'로 정해서, 폴더를 옮기면 id가 다시 쓰입니다. 그 결과 303 notes가 'RUN-20261102-0012 of runs/SUITE-B-20261102-103443'을 인용하지만, 그 suite는 runs/_obsolete_S5_prefix_2026-11-02/로 옮겨졌고 지금 runs/RUN-20261102-0012는 SCN-COV-CL-301입니다. 같은 날 중간 번호 폴더가 지워지면 다음 id가 기존 폴더와 겹치고, run_tier_b의 mkdir(exist_ok=True) 때문에 다른 run의 증거를 덮어씁니다.",
+    "evidence": "runs/RUN-20261102-0012/run_record.json의 scenario는 SCN-COV-CL-301 1.0.0이고, _obsolete_S5_prefix_2026-11-02/RUN-20261102-0012는 SCN-COV-CL-303 1.1.0입니다. notes의 값은 RUN-20261102-0014(303 v1.1.1)가 재현합니다(D 확인). UI JobRunner(streamlit_app.py 91-93)도 같은 방식을 씁니다. 이 로직 자체는 e1db124부터 있었습니다.",
+    "fix": "303 notes가 runs/_obsolete_S5_prefix_2026-11-02/RUN-20261102-0012 경로나 RUN-20261102-0014를 가리키게 고치십시오. notes를 바꾸면 해시가 바뀌므로 303을 다시 돌려야 합니다. _next_run_id는 runs/와 runs/_obsolete*/에 있는 그날 최대 번호 + 1로 정하고, 폴더가 이미 있으면 거부하게 하십시오(UI도 같은 함수 사용).",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "tests/python/test_generated_b_snapshot.py",
+    "line": "27-34",
+    "issue": "이번 라운드에서 두 가지가 바뀌었습니다. 첫째, 생성기 버전이 다르면 FAIL이 아니라 skip이라서 GEN_VERSION만 올리고 재생성하지 않아도 CI가 통과합니다. 둘째, 출하 stage(default_stage())가 아니라 스냅샷에 기록된 stage로 재생성해서, 출하 stage가 S6로 바뀌어도 S5 스냅샷이 그대로 통과합니다.",
+    "evidence": "앞선 라운드에서 실제로 0.3.0 스냅샷이 'skipped'로 남았습니다(B 결과의 3 skipped). 코드: versions != {GEN_VERSION}이면 pytest.skip, cell_stage=stages.pop().",
+    "fix": "버전이 다르면 FAIL로 처리하십시오(재생성 안내 메시지 포함). 스냅샷 stage가 generator_b.default_stage()와 같다는 assert를 추가하고 그 stage로 생성하십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "README.md",
+    "line": "30 ('Closed loop on S5' 행)",
+    "issue": "positive control의 CUV outcome bound를 'PASS, lowest group voltage 3.4154 V >= 2.0 V'로만 적었습니다. 시나리오 notes, demo_script(23행), architecture.md(228-231행)에 있는 단서, 즉 SOC 0.35에서는 bound가 1.4 V 떨어져 있어 전압 한계 근처의 여유에 대한 증거가 아니라는 점이 빠졌습니다. 리포트 traceability에서도 REQ-CUV-SAFE-01의 PASS 1건이 이 run에서 나옵니다.",
+    "evidence": "pc_check.py: t=0에서 OCV(0.35) 3.612451 + R0 26.6264 mOhm × (-6.875 A) = 3.429394 V, 최저 3.415398 V. CUV bound는 2.0 V입니다.",
+    "fix": "README 30행의 positive control 문장 뒤에 '(far from the 2.0 V bound: this shows the gate's inside path, not margin at the voltage limit)'을 추가하십시오. lead 소유 섹션이 아닌 행입니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/evidence/trace.py",
+    "line": "81-99 (requirement_verdicts), 119-147 (TraceMatrix.add), 62-63 (_aggregate)",
+    "issue": "외부 파일이나 손으로 만든 파일에서는 FAIL이 숨거나 낮아질 수 있습니다. 현재 producer는 이런 체크를 만들지 않으므로 실제 suite에는 영향이 없습니다.",
+    "evidence": "trace_adversarial.py 사례:\n- (4) req_id가 빈 FAIL 체크 + A를 지정한 PASS 체크 → A PASS(시나리오는 FAIL).\n- (4c) X를 지정한 INCONCLUSIVE 관측 + 빈 req_id의 FAIL → A는 FAIL이 아니라 INCONCLUSIVE(not assessed).\n- (5) 검증 대상이 아닌 X를 지정한 FAIL → 관측으로만 남고, 리포트 X 행 상태는 'NOT COVERED'.\n- (1c) 'A;B'처럼 다른 구분자 → 존재하지 않는 'A;B'의 관측.\n- (6) 소문자 'fail' → INCONCLUSIVE.\nproducer 확인: 빈 req_id는 verifies가 빈 CHK-ENGINE뿐입니다. REQ-FS-AFTER-01 관측(checks.py 424, reference_model.py 213)은 항상 INCONCLUSIVE입니다. 쉼표 목록, 공백, CHK-ENGINE, not-assessed, 예전 형식 파일은 의도대로 동작합니다.",
+    "fix": "requirement_verdicts에서 검증 요구사항을 하나도 지정하지 않은 FAIL 체크(빈 req_id이거나 verifies 밖의 id만 지정)를 모든 검증 요구사항에 FAIL로 반영하십시오(basis 'unattributed FAIL'). verdict는 대문자로 정규화하고, 관측 FAIL이 있는 행은 'NOT COVERED' 대신 'FAIL (observed)'로 표시하십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/cli.py",
+    "line": "308-320 (cmd_suite_b)",
+    "issue": "engine 경고와 pack_initial_hysteresis_state_ignored는 run-b 콘솔에만 나오고 suite-b 콘솔에는 나오지 않습니다. run record와 리포트에는 남습니다.",
+    "evidence": "run-b 출력에 'engine: pack.initial_hysteresis_state ignored …'와 'engine warning: …'가 있습니다. cmd_suite_b는 verdict와 reason code만 출력합니다.",
+    "fix": "cmd_suite_b에서 각 run 뒤에 cmd_run_b 355-360행과 같은 engine_notes 출력을 넣으십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/+data/oxford2026.m",
+    "line": "66 (opts.Extract = true), 118-120; run_m50t_study.m 214; engine/tests/test_data_oxford.m 44-48",
+    "issue": "Oxford CSV 멤버가 없으면 기본값 Extract=true 때문에 data 루트(읽기 전용 입력)의 아카이브 옆에 압축을 풉니다. 그 상태에서는 test_data_oxford와 run_m50t_study가 runs/나 임시 폴더 밖, data 폴더에 씁니다.",
+    "evidence": "코드 경로를 확인했습니다. 이번 세션에서는 멤버가 모두 있어 data 폴더에 새로 쓰인 파일이 0개입니다(find -newer). A 에이전트도 같은 점을 밝혔습니다.",
+    "fix": "run_m50t_study와 테스트에서 Extract=false로 호출하고, 멤버가 없으면 tools/get_data.py를 안내하는 오류를 내십시오. 또는 압축 해제 위치를 runs/ 아래 캐시로 옮기십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/+ident/run_m50t_study.m",
+    "line": "856 (plant_identity)",
+    "issue": "identified_from.holdout_dataset_dois에 10.5281/zenodo.4032561(Chen, rule-4 기준 데이터, hold-out 아님)이 들어갑니다(datasets(2:end)). 결정성 identity는 데이터 입력의 SHA-256만 담고, 생성 코드나 MATLAB 릴리스는 담지 않습니다. 그래서 '코드와 데이터가 같으면 같은 바이트'라는 주장에서 '같은 코드'를 파일만 보고 확인할 수 없습니다.",
+    "evidence": "m50t_s5.json identified_from.holdout_dataset_dois = [10637534, 23627601, 4032561]. inputs는 35개, 서로 다른 파일 29개입니다.",
+    "fix": "hold-out 데이터셋만 나열하거나 필드 이름을 other_dataset_dois로 바꾸십시오. 원하면 engine/+bms_engine/+ident/*.m 파일들의 SHA-256(결정적)과 jsonencode가 쓰는 MATLAB 릴리스 이름을 identity에 추가하십시오. 바이트가 바뀌므로 재생성과 테스트 기대값 갱신이 필요합니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/cli.py",
+    "line": "372-374 (cmd_report --latest)",
+    "issue": "기존 코드(e1db124)의 문제입니다. --latest가 SUITE-* 이름을 문자열로 정렬해 마지막 것을 고르므로, 'SUITE-B-…'가 시간과 상관없이 모든 Tier A 'SUITE-2026…'보다 뒤에 옵니다. Tier B suite 다음에 돌린 Tier A suite는 --latest 리포트에 들어가지 않습니다. 위 high 항목과 겹치면 무엇이 집계되는지 파악하기가 더 어렵습니다.",
+    "evidence": "정렬 결과 'SUITE-20261103-120000' < 'SUITE-B-20261102-182412' (trace_adversarial.py 12번 출력).",
+    "fix": "suite_result.json의 created_utc(또는 폴더 mtime)로 최신을 고르거나, Tier A와 Tier B 각각의 최신 suite를 모두 넣으십시오.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/oracle/plant_validity.py",
+    "line": "185-189 (_charge_fraction), 284-301 (_evaluate_map)",
+    "issue": "문서에 적힌 근사(architecture.md 145-148)입니다. 게이트는 셀 C-rate와 SOC를 팩 전류의 균등 분배와 stage 용량으로 계산합니다. 그룹 안에 셀별 편차(UI 기본값으로 그려지고, σ는 최대 20 %)나 셀별 초기 SOC가 있으면 실제 셀 전류가 달라집니다. 그래서 bin C-rate 경계 몇 % 안쪽 run은 '안'으로 판정되는데 실제 셀은 밖일 수 있고, 그 run의 outcome bound가 판정됩니다.",
+    "evidence": "positive control은 편차가 0이라 균등 분배가 정확합니다(제 재계산과 일치). 나머지 S5 run은 SOC 때문에 이미 밖이라 현재 판정에는 영향이 없습니다. 병렬 그룹 테스트에서는 휴지 중 순환 전류가 10.0 A(약 2 C)까지 나옵니다.",
+    "fix": "pack에 0이 아닌 편차나 그룹 내 SOC 차이가 있으면 C-rate 여유를 요구하십시오. 예: R0 편차에 비례한 최악 셀 전류로 검사합니다. 또는 그런 run은 envelope 요약에 'approximate (unequal cells)'를 표시하십시오.",
+    "fixed": false
+   }
+  ],
+  "tests": [
+   {
+    "command": "matlab R2026a -batch run scratchpad/wfG_r1/det_regen.m (run_m50t_study + run_m50t_spread x2 into wfG_r1/gen1, gen2 with OutDir/PlantDir/PlantFile; gen1 Rule4File explicit, gen2 default)",
+    "result": "EXIT=0. GEN1 372.2 s, GEN2 331.6 s. 8/8 gen1==gen2, 8/8 gen1==committed. GUARD: committed plant + rule-4 record unchanged. Java user.dir follows MATLAB cd."
+   },
+   {
+    "command": "sha256sum engine/plant/* vs gen1/gen2; diff of runs/ident_m50t_cellD + runs/ident_m50t_spread (133 files) and the rule-4 record before/after",
+    "result": "8/8 SAME (S5 e0a816485b56…, S3 2ae497bc3947…); everything unchanged; OutDir/oxford_cell_type.json is a byte copy"
+   },
+   {
+    "command": "matlab R2026a -batch run('engine/tests/test_ident_m50t_real.m')",
+    "result": "PASS, exit 0, 391 s (test 376 s): (b) 8/8 IDENTICAL, (a) engine/plant and the rule-4 decision unchanged; rule-4 recompute agrees; temp folder removed"
+   },
+   {
+    "command": "matlab R2026a -batch run('engine/tests/test_parallel_group_equivalence.m')",
+    "result": "PASS, exit 0, 165 s: max 0.0003 mV, RMSE 0.0001 mV, convergence 0.0012 mV, equal split 70.994 mV, no hysteresis 20.712 mV, circulating 10.008 A; instantaneous 5 mV refused; S5 ignored flag + warnings array; hetero_s6 plant/signals byte-identical to the earlier run"
+   },
+   {
+    "command": "python -P wfG_r1/pg_replay.py repo pg_A/hetero_s6 2 (independent replay, JSON read directly, explicit-current discretisation)",
+    "result": "max 0.0003 mV / RMSE 0.0001 mV; variants (mV): equal split 70.99, no hyst 20.71, h0 flipped 7.79, rate per hour 28.08, RC1 only 19.88, no rc+tau dev 3.35, no rc dev 2.17, no tau dev 1.44, no ocv dev 1.38, no r0 dev 2.70, no capacity dev 0.33 (not caught), SOC transposed 350.18"
+   },
+   {
+    "command": "python -I wfG_r1/r4_recompute.py repo (rules 2/3 from study_bins.csv + study_holdouts.csv)",
+    "result": "1890 bin rows, per-bin pass flags 0 mismatches; as_decided S5, no_oxford S6, all_oxford S3 empty: AGREE in engine/plant/shipped_stage.json, runs/.../shipped_stage.json and validity_maps.json; max diff 4.66e-15; decision 0036 counted, 0047/0048 uncertain"
+   },
+   {
+    "command": "python -I wfG_r1/pc_check.py repo (RUN-20261102-0009 envelope and checks vs RUN-20261102-0008)",
+    "result": "204 x 12 = 2448 cell samples, 0 outside (closed trapezoid, forward ZOH, half-open SOC); SOC 0.347249..0.350000, C-rate -1.414601..0; margins 0.047249 / 0.083253 C; t=0 3.429394 V = OCV + R0*I; min 3.415398 V; trip checks identical to OCD-STEP (trip 19, recovery 29, cutoff, resume, trace) + CHK-OUTCOME-BOUND PASS + CHK-PLANT-VALIDITY PASS"
+   },
+   {
+    "command": "python -I inline: 14 result.json cell_file_sha256 vs engine/plant; signals/plant vs runs/_obsolete_S5_prefix_2026-11-02",
+    "result": "14/14 equal to the committed files; 13/13 shared scenarios byte-identical; suite verdict/sha equal the run records"
+   },
+   {
+    "command": "python -P inline: judge_tier_b_full on RUN-20261102-0001..0014 with the current scenario files (sha checked)",
+    "result": "0 different (verdict, every check id/req/verdict/reason, envelope status): 8 PASS, 6 INCONCLUSIVE"
+   },
+   {
+    "command": "python -I wfG_r1/trace_indep.py repo (independent per-requirement aggregation over all 9 suite_result.json)",
+    "result": "equals the stored matrix of SUITE-B-20261102-182412 exactly; no scenario FAIL without a verified-requirement FAIL in any suite (mutant suite 38 FAIL: OT 8/19/0, UT 8/19/0, COV 28/1/0, OCD 28/1/0); PASS-vs-scenario differences come only from REQ-FS-AFTER-01 observations or gated outcome checks"
+   },
+   {
+    "command": "python -P wfG_r1/trace_adversarial.py wfG_r1/adv (trace.py cases + build_report cases)",
+    "result": "comma list with spaces, list form, CHK-ENGINE, not-assessed, old-format files: as designed; empty-req_id FAIL / FAIL naming a non-verified id / ';' separator / lowercase verdicts can hide or downgrade a FAIL (foreign files only); suite + 14 runs + a later FAIL run (same sha, other DUT): tiles 8/0/6, REQ-OCD-TRIP-01 PASS 3/0/0 (FAIL hidden); the run alone: FAIL 1"
+   },
+   {
+    "command": "python -P -m bms_core generate-b --reqset requirements/REQSET-M50T-3S4P-V0.yaml --cell-stage S0..S6 --out wfG_r1/genb_<stage>",
+    "result": "S0..S5 exit 0 (S1..S4: no positive control, empty maps); S6 exit 1, ValueError in _cuv_design, nothing written; fresh S5 == committed snapshot (diff -r, 11 files)"
+   },
+   {
+    "command": "python -P wfG_r1/s6_fix_probe.py (v_load with h0*Mmax by direction)",
+    "result": "11 scenarios: CUV group SOC 0.008 at 2C (2.4882 V), positive control at SOC 0.25 in S6 bin [0.2, 0.3); pack still lacks initial_hysteresis_state (the plant default +1 would start about 0.28 V higher)"
+   },
+   {
+    "command": "python -P -m bms_core run-b wfG_r1/hyst/SCN-REVIEW-HYST-IGNORED-S5.yaml --reqset ... --out wfG_r1/hyst/runs --adapter batch --no-coverage",
+    "result": "RUN-20261103-0001 PASS (69.0 s); console prints 'engine: pack.initial_hysteresis_state ignored (cell stage S5 has no hysteresis model)' and the engine warning"
+   },
+   {
+    "command": "python -P wfG_r1/hyst_check.py run report_hyst.html",
+    "result": "result.json flag true, warnings a 1-element JSON array; run record engine.warnings list, flag bool true; report shows both notes; plant.csv and signals.csv byte-identical to RUN-20261102-0009"
+   },
+   {
+    "command": "find C:/Work/BMS_SILS/data -newer wfG_r1/marker_start",
+    "result": "0 files"
+   },
+   {
+    "command": "C:/Users/hyuns/AppData/Local/Programs/Python/Python312/python.exe -m pytest tests/python -q -rs (repo root)",
+    "result": "338 passed, 2 skipped (the two network tests of test_get_data.py); with --ignore=tests/python/test_get_data.py: 265 passed"
+   }
+  ],
+  "numbers": "Plant SHA-256 (gen1 = gen2 = committed): s1 b0a5b4b4…, s2 599b6ad2…, s3 2ae497bc…, s4 469ff701…, s5 e0a81648…, s6 696ebff6…, spread b6e4d1d4…, shipped f5cbcbc2…; rule-4 record 4bb09e01… unchanged. Regeneration GEN1 372.2 s, GEN2 331.6 s. test_ident_m50t_real PASS 391 s; test_parallel_group_equivalence PASS 165 s (0.0003 mV, equal split 70.994, no hyst 20.712, circ 10.008 A). Independent replay 0.0003 mV; capacity-deviation variant 0.33 mV (below the 1 mV tolerance). Rule 4: S5 0.2006696805 / S6 0.2006687340 (as decided, S5 ships); no Oxford: S6 0.5404564207 (S5 0.1801548426); all Oxford: S3 empty; max diff 4.66e-15. Positive control: 2448 cell samples 0 outside, SOC 0.347249..0.350000, C -1.414601..0, margins 0.047249 / 0.083253 C, t0 3.429394 V, min 3.415398 V, trip 19 / recovery 29. Suite: 14/14 plant SHA equal, 13/13 byte-identical, 14/14 re-judged identically (8 PASS / 6 INCONCLUSIVE / 0 FAIL). Hidden-FAIL demo: tiles 8/0/6 with the extra FAIL run vs FAIL 1 without the suite. S6: OCVc(0) 2.8506 V, Mmax(0) 151.4 mV, initial_state +1. pytest 338 passed, 2 skipped (265 without test_get_data.py)."
+ }
+]

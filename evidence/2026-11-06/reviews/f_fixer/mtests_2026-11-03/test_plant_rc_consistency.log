@@ -1,0 +1,16 @@
+MATLAB 26.1.0.3346908 (R2026a) Update 5
+stage S5 (engine/plant/shipped_stage.json): n_rc 2, hysteresis none, plant file C:\Work\BMS_SILS\bms_sils\engine\plant\m50t_s5.json, SHA-256 2c56cb6aaec3a33f6ec02ca20f626eac469183e23be8c70e36cba98226480ae4
+WLTP: 300 s from C:\Work\BMS_SILS\data\zenodo_10637534\Expt 4 - Drive Cycle Aging (Control)\Settings\WLTP_c3_LGM50_(av 1,62A dis, 0,53A cha),tab-delim.txt (per cell -3.074..1.348 A)
+[°æ°í: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-PLANT-RC-CONSISTENCY ok: 6601 ticks, sim 39.8 s, total 49.5 s -> C:\Work\BMS_SILS\bms_sils\runs\plant_rc_consistency
+samples 13202, t 0..660.0 s, SOC 0.6000 -> 0.5819 (min 0.5819), per-cell current -4.860..1.458 A
+ALL: RMSE 0.0002 mV, max |err| 0.0004 mV (tolerance 3.0 mV); RC + hysteresis effect in the reference: max 44.0 mV
+  discharge_1C      0.0..  60.0 s  RMSE 0.0003 mV  max 0.0004 mV  (RC effect 44.0 mV)
+  rest_1           60.0.. 180.0 s  RMSE 0.0002 mV  max 0.0004 mV  (RC effect 44.0 mV)
+  charge_0p3C     180.0.. 240.0 s  RMSE 0.0002 mV  max 0.0002 mV  (RC effect 8.7 mV)
+  rest_2          240.0.. 360.0 s  RMSE 0.0002 mV  max 0.0002 mV  (RC effect 7.2 mV)
+  wltp_300s       360.0.. 660.0 s  RMSE 0.0002 mV  max 0.0002 mV  (RC effect 11.6 mV)
+  group 1: RMSE 0.0002 mV, max 0.0004 mV
+  group 2: RMSE 0.0002 mV, max 0.0004 mV
+  group 3: RMSE 0.0002 mV, max 0.0004 mV

@@ -1,0 +1,439 @@
+{
+  "dataset": "Kirkaldy et al., Battery Degradation Data, Zenodo 7235858 (CC BY 4.0)",
+  "doi": "10.5281/zenodo.7235858",
+  "paper_doi": "10.1021/acsaem.2c02047",
+  "datasets": [
+    {
+      "doi": "10.5281/zenodo.7235858",
+      "use": "fitting (Expt 5 cell D RPT0) and hold-outs H1-H4",
+      "paper_doi": "10.1021/acsaem.2c02047",
+      "licence": "CC BY 4.0"
+    },
+    {
+      "doi": "10.5281/zenodo.10637534",
+      "use": "hold-outs H5-H12 (Expt 4 set 1) and their RPT0 capacity references",
+      "paper_doi": "10.1016/j.jpowsour.2024.234185",
+      "licence": "CC BY 4.0"
+    }
+  ],
+  "cell": {
+    "soc_range": "0-100",
+    "expt": 5,
+    "cell": "D",
+    "type": "LG M50T (GBM50T2170)"
+  },
+  "sign_convention": "current +charge / -discharge (A); file column mA; Expt 5 time ranges are file time (s) = t0_file + rebased t; Expt 4 time ranges are the loader's continuous time over the part files (part 1: file time)",
+  "fitting": [
+    {
+      "role": "fit:c10_dis (S1, S3/S4 OCV)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.1C Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 0.1C discharge data.csv",
+      "sha256": "36e9d9d67e87650ad211f4d34629f5eaf6dc22c14f91e8fb75c7ac7a771e3f5b",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        35005
+      ],
+      "t_file_range_s": [
+        17410.020826931581,
+        52412.596489464631
+      ],
+      "t_rec_range_s": [
+        0,
+        35002.575662533054
+      ],
+      "n_samples": 35005
+    },
+    {
+      "role": "fit:gitt (S2 R0, S3 RC): rest before the first onset .. record end",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 25-pulse GITT 0.5C discharge data.csv",
+      "sha256": "9bffee10dfc48b0eb443f6863e7ab0a0917e5cf40d2f748e4812dcae4c66fba6",
+      "test": "GITT25",
+      "rpt": 0,
+      "idx_range": [
+        5881,
+        181637
+      ],
+      "t_file_range_s": [
+        11922.093243570009,
+        128312.5853839773
+      ],
+      "t_rec_range_s": [
+        11922.093243570009,
+        128312.5853839773
+      ],
+      "n_samples": 175757
+    },
+    {
+      "role": "fit:c10_chg (S4): 0.3C CC-CV charge segment of the GITT5 file",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 5-pulse GITT 0.5C discharge data.csv",
+      "sha256": "12c274f79d0ac140bb53e0eece98fc8ee87124ad39b662be6a81725dcf9c56f8",
+      "test": "GITT5",
+      "rpt": 0,
+      "idx_range": [
+        13,
+        15314
+      ],
+      "t_file_range_s": [
+        120.13001253089169,
+        21356.104227614589
+      ],
+      "t_rec_range_s": [
+        120.13001253089169,
+        21356.104227614589
+      ],
+      "n_samples": 15302
+    }
+  ],
+  "holdouts": [
+    {
+      "role": "holdout:H1 GITT 5-pulse (BoL, cell D): pulse segment of the GITT5 file",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 5-pulse GITT 0.5C discharge data.csv",
+      "sha256": "12c274f79d0ac140bb53e0eece98fc8ee87124ad39b662be6a81725dcf9c56f8",
+      "test": "GITT5",
+      "rpt": 0,
+      "idx_range": [
+        15315,
+        106370
+      ],
+      "t_file_range_s": [
+        21356.354227640666,
+        64480.684725858271
+      ],
+      "t_rec_range_s": [
+        21356.354227640666,
+        64480.684725858271
+      ],
+      "n_samples": 91056
+    },
+    {
+      "role": "holdout:H2 0.5C discharge (BoL, cell D)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.5C Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 0.5C discharge data.csv",
+      "sha256": "8fe0ed71119e575e9b9d79df3d4e0a0be22caef28e953fd195ec502ce8e63d59",
+      "test": "0.5C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        6896
+      ],
+      "t_file_range_s": [
+        8998.9624525744,
+        15892.0167992364
+      ],
+      "t_rec_range_s": [
+        0,
+        6893.054346662
+      ],
+      "n_samples": 6896
+    },
+    {
+      "role": "holdout:H3 Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/Hybrid CC-Pulse Voltage Curves/Cell D/Expt 5 - cell D - RPT1 - Hybrid CC-Pulse 0.5C discharge data.csv",
+      "sha256": "63d10b4d8980f915d9064d0e3a80649428f8a92ed8b5f56ff488e663e24c1e1a",
+      "test": "HYB0.5C",
+      "rpt": 1,
+      "idx_range": [
+        1,
+        66002
+      ],
+      "t_file_range_s": [
+        9127.9304590655665,
+        15695.068789512166
+      ],
+      "t_rec_range_s": [
+        0,
+        6567.1383304466
+      ],
+      "n_samples": 66002
+    },
+    {
+      "role": "holdout:H4 charge 0.3C partial (BoL, Expt 5 cell D): initial charge of the GITT25 file",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 25-pulse GITT 0.5C discharge data.csv",
+      "sha256": "9bffee10dfc48b0eb443f6863e7ab0a0917e5cf40d2f748e4812dcae4c66fba6",
+      "test": "GITT25",
+      "rpt": 0,
+      "idx_range": [
+        13,
+        5880
+      ],
+      "t_file_range_s": [
+        120.13601253091474,
+        11921.9932435597
+      ],
+      "t_rec_range_s": [
+        120.13601253091474,
+        11921.9932435597
+      ],
+      "n_samples": 5868
+    },
+    {
+      "role": "holdout:H5 charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.mpr",
+      "sha256": "2cccab16f04d514c66b40f9f01a913c2905663b3d8eb72205b7b3065d986daae",
+      "test": "Expt 4 set 1 first_charge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.csv)",
+      "rpt": null,
+      "idx_range": [
+        6253,
+        8342
+      ],
+      "t_file_range_s": [
+        28182.6853,
+        30270.3894
+      ],
+      "t_rec_range_s": [
+        0,
+        2087.704099999999
+      ],
+      "n_samples": 2090
+    },
+    {
+      "role": "holdout:H6 drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.mpr",
+      "sha256": "2cccab16f04d514c66b40f9f01a913c2905663b3d8eb72205b7b3065d986daae",
+      "test": "Expt 4 set 1 first_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.csv)",
+      "rpt": null,
+      "idx_range": [
+        2444,
+        6252
+      ],
+      "t_file_range_s": [
+        24378.3752,
+        28182.6813
+      ],
+      "t_rec_range_s": [
+        0,
+        3804.3061000000016
+      ],
+      "n_samples": 3809
+    },
+    {
+      "role": "holdout:H7 drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell E_CE2.mpr",
+      "sha256": "d2085a2f2dffda3aab450f29cf45a8f807c3c5f9bdcc0fb914cda0e7a9a34fca",
+      "test": "Expt 4 set 1 first_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell E_CE2.csv)",
+      "rpt": null,
+      "idx_range": [
+        2443,
+        6251
+      ],
+      "t_file_range_s": [
+        24359.6832,
+        28164.0453
+      ],
+      "t_rec_range_s": [
+        0,
+        3804.3621000000021
+      ],
+      "n_samples": 3809
+    },
+    {
+      "role": "holdout:H8 drive cycle at 10 degC (Expt 4 cell B)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 2 - 10degC - cell B_CC2.mpr",
+      "sha256": "e341a17c1929c35405359f20a905cde919e587335d823e5d3c5abf1602703e63",
+      "test": "Expt 4 set 1 first_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 2 - 10degC - cell B_CC2.csv)",
+      "rpt": null,
+      "idx_range": [
+        2443,
+        6251
+      ],
+      "t_file_range_s": [
+        24365.9372,
+        28170.3313
+      ],
+      "t_rec_range_s": [
+        0,
+        3804.3941000000013
+      ],
+      "n_samples": 3809
+    },
+    {
+      "role": "holdout:H9 drive cycle at 40 degC (Expt 4 cell F)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 40degC - cell F_CE3.mpr",
+      "sha256": "c89845d0c3e47ac266c0503639b935efb2619d76e6901501e9986fa133fd1a25",
+      "test": "Expt 4 set 1 first_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 40degC - cell F_CE3.csv)",
+      "rpt": null,
+      "idx_range": [
+        2453,
+        6261
+      ],
+      "t_file_range_s": [
+        24463.2652,
+        28267.6333
+      ],
+      "t_rec_range_s": [
+        0,
+        3804.3680999999997
+      ],
+      "n_samples": 3809
+    },
+    {
+      "role": "holdout:H10 charge 0.3C CC-CV full (Expt 4 cell D, set 1)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.mpr",
+      "sha256": "2cccab16f04d514c66b40f9f01a913c2905663b3d8eb72205b7b3065d986daae",
+      "test": "Expt 4 set 1 first_full_charge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.csv)",
+      "rpt": null,
+      "idx_range": [
+        42339,
+        56045
+      ],
+      "t_file_range_s": [
+        64242.2131,
+        77943.3497
+      ],
+      "t_rec_range_s": [
+        0,
+        13701.136600000005
+      ],
+      "n_samples": 13707
+    },
+    {
+      "role": "holdout:H11 drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.mpr",
+      "sha256": "2cccab16f04d514c66b40f9f01a913c2905663b3d8eb72205b7b3065d986daae",
+      "test": "Expt 4 set 1 first_full_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell D_CE1.csv)",
+      "rpt": null,
+      "idx_range": [
+        17129,
+        42338
+      ],
+      "t_file_range_s": [
+        39047.0759,
+        64242.2051
+      ],
+      "t_rec_range_s": [
+        0,
+        25195.129199999996
+      ],
+      "n_samples": 25210
+    },
+    {
+      "role": "holdout:H12 drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell E_CE2.mpr",
+      "sha256": "d2085a2f2dffda3aab450f29cf45a8f807c3c5f9bdcc0fb914cda0e7a9a34fca",
+      "test": "Expt 4 set 1 first_full_discharge (derived CSV C:/Work/BMS_SILS/data/zenodo_10637534/derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/NDK - LG M50 deg - exp 4 - rig 5 - 25degC - cell E_CE2.csv)",
+      "rpt": null,
+      "idx_range": [
+        17097,
+        42540
+      ],
+      "t_file_range_s": [
+        38998.1079,
+        64426.7351
+      ],
+      "t_rec_range_s": [
+        0,
+        25428.627199999995
+      ],
+      "n_samples": 25444
+    }
+  ],
+  "references": [
+    {
+      "role": "reference:H3 capacity (RPT1 0.1C discharge, C/10 capacity after 78 cycles)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.1C Voltage Curves/Cell D/Expt 5 - cell D - RPT1 - 0.1C discharge data.csv",
+      "sha256": "ddad15b7623ed5e1f6bf6559f367f74e03c5aa9e2fdc8010f90297640ca0bd23",
+      "test": "0.1C",
+      "rpt": 1,
+      "idx_range": [
+        1,
+        33536
+      ],
+      "t_file_range_s": [
+        8229.3343908723909,
+        41762.969983634539
+      ],
+      "t_rec_range_s": [
+        0,
+        33533.635592762148
+      ],
+      "n_samples": 33536
+    },
+    {
+      "role": "reference:H5/H6/H10/H11 capacity (Expt 4 cell D RPT0 0.1C)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Processed Timeseries Data/0.1C Voltage Curves/cell D/Expt 4 - cell D - RPT0 - 0.1C discharge data.csv",
+      "sha256": "b774df3bb59d01d0c25e24d138a6829e575df68a0fdb22996562e9fd8b9b59e3",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        34895
+      ],
+      "t_file_range_s": [
+        17267.9948201857,
+        52160.886477509048
+      ],
+      "t_rec_range_s": [
+        0,
+        34892.891657323344
+      ],
+      "n_samples": 34895
+    },
+    {
+      "role": "reference:H7/H12 capacity (Expt 4 cell E RPT0 0.1C)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Processed Timeseries Data/0.1C Voltage Curves/cell E/Expt 4 - cell E - RPT0 - 0.1C discharge data.csv",
+      "sha256": "22d7a4f675fe43236304b3180ff48925fe501c68269fc37795e568241ff353c9",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        34946
+      ],
+      "t_file_range_s": [
+        17255.4908195918,
+        52199.39647933816
+      ],
+      "t_rec_range_s": [
+        0,
+        34943.905659746364
+      ],
+      "n_samples": 34946
+    },
+    {
+      "role": "reference:H8 capacity (Expt 4 cell B RPT0 0.1C)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Processed Timeseries Data/0.1C Voltage Curves/cell B/Expt 4 - cell B - RPT0 - 0.1C discharge data.csv",
+      "sha256": "69bca7ca6e139f8a7b384a860bc72f2835596ba525aca75a6c91fe06b3077c1e",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        34990
+      ],
+      "t_file_range_s": [
+        17271.13482033485,
+        52259.130482175387
+      ],
+      "t_rec_range_s": [
+        0,
+        34987.995661840541
+      ],
+      "n_samples": 34990
+    },
+    {
+      "role": "reference:H9 capacity (Expt 4 cell F RPT0 0.1C)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_10637534/Expt 4 - Drive Cycle Aging (Control)/Processed Timeseries Data/0.1C Voltage Curves/cell F/Expt 4 - cell F - RPT0 - 0.1C discharge data.csv",
+      "sha256": "016235d290aac93e00a751b1c78adf795cd901796272c766df17261a9af2f4f1",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        34960
+      ],
+      "t_file_range_s": [
+        17368.636824965939,
+        52325.802485342138
+      ],
+      "t_rec_range_s": [
+        0,
+        34957.165660376195
+      ],
+      "n_samples": 34960
+    }
+  ],
+  "overlap_check": {
+    "pairs_checked": 2,
+    "overlaps": [],
+    "passed": true,
+    "note": "Same file (9bffee10dfc4..., GITT25): 'fit:gitt (S2 R0, S3 RC): rest before the first onset .. record end' file time 11922.1..128312.6 s and 'holdout:H4 charge 0.3C partial (BoL, Expt 5 cell D): initial charge of the GITT25 file' 120.1..11922.0 s are disjoint (gap 0.100 s). Same file (12c274f79d0a..., GITT5): 'fit:c10_chg (S4): 0.3C CC-CV charge segment of the GITT5 file' file time 120.1..21356.1 s and 'holdout:H1 GITT 5-pulse (BoL, cell D): pulse segment of the GITT5 file' 21356.4..64480.7 s are disjoint (gap 0.250 s)."
+  },
+  "created_utc": "2026-11-01T17:01:43Z"
+}

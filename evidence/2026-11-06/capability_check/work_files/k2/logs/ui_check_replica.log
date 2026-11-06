@@ -1,0 +1,4 @@
+team_ok.json                 sources present: yes  entry `bms_dut_step_v2` found: yes
+team_bad.json                sources present: yes  entry `bms_dut_step_v2` found: yes
+team_broken_hal.json         sources present: yes  entry `bms_dut_step_v2` found: yes
+team_broken_noentry.json     sources present: yes  entry `bms_dut_step_v2` found: yes

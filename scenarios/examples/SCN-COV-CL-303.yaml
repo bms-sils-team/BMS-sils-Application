@@ -3,37 +3,54 @@ title: 3S4P closed loop, max group voltage sensor frozen just below COV while ch
 tier: B
 verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
 expect: no_trip
-version: 1.0.0
+version: 1.1.2
 pack:
   ns: 3
   np: 4
   cell_stage: S3
   initial_soc: [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90]]
   temperature_c: 25.0
-  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0}
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
 stimulus:
   mode: plant
-  stop_time_s: 60.0
+  stop_time_s: 29.9                    # 300 ticks (0..299): the sensor stays frozen until the end of the run
   request: {t: [0.0], i_a: [12.0]}      # +charge, 0.62C of the 19.44 Ah S3 pack, below the 12.22 A OCC limit
 segments: []
 faults:
-  - {type: frozen, signal: max_group_voltage_v, t0_tick: 20, t1_tick: 600}
+  - {type: frozen, signal: max_group_voltage_v, t0_tick: 20, t1_tick: 300}
 generator: {family: CL, variant: COV-FROZEN-SENSOR, seed: 0}
 notes: >
-  Group 1 starts about 10 mV below the COV threshold at 12 A (0.6C) and crosses it after
-  roughly half a minute, but the max-group-voltage sensor is frozen from t = 2 s. The DUT
-  only ever sees 4.19 V, so not tripping is correct for what it saw: the oracle reports
-  PASS (no false trip, condition never reached by design) while the plant log carries the
-  real voltage crossing 4.20 V. The system-level bound REQ-COV-SAFE-01 (4.25 V) is checked
-  on the plant log and still holds within 60 s; a longer run would expose the gap there.
-  A frozen value within 2 mV of the threshold would instead give INCONCLUSIVE
-  (ONSET_AMBIGUOUS): inside the Tier B tolerance band the oracle refuses to judge.
-  Change 2026-11-02: stage S0 -> S3 (default identified stage); the initial SOCs are kept
-  because they still meet the design with the S3 table (engine/plant/m50t_s3.json as of
-  2026-11-02, 3 A per cell): group 1 at SOC 0.95 gives OCV + R0*I = 4.1898 V at t = 0
-  (10.2 mV below 4.20 V) and, with the OCV slope above SOC 0.95, crosses 4.20 V after
-  about 35 s of charge (earlier if the plant adds RC dynamics); the value frozen at t = 2 s
-  is about 4.190 V, well outside the 2 mV band. Group 2 starts 20 mV below and does not
-  reach 4.20 V within 60 s. The 0.62C charge is outside the S3 current envelope, so the
-  plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE (PLANT_OUT_OF_VALIDITY); the
-  DUT-behaviour verdict of REQ-COV-TRIP-01 (no trip on what it saw) is judged as before.
+  Group 1 starts 8.9 mV below the COV threshold at 12 A (0.62C) and crosses it after about
+  10 s, but the max-group-voltage sensor is frozen from t = 2 s (tick 20) to the end of the
+  run at the value it read at tick 19. The DUT never sees 4.20 V, so not tripping is correct
+  for what it saw: the oracle reports PASS for REQ-COV-TRIP-01 (no false trip, condition
+  never reached by design) while the plant log carries the real voltage crossing 4.20 V. The
+  system-level bound REQ-COV-SAFE-01 (4.25 V) is checked on the plant log, but the strict
+  validity map of S3 is empty (no SOC bin is validated by every counted hold-out), so the
+  plant validity gate makes it INCONCLUSIVE (PLANT_UNVALIDATED) and only the DUT-behaviour
+  claim is judged. A frozen value within 2 mV of the threshold would instead give
+  INCONCLUSIVE (ONSET_AMBIGUOUS): inside the Tier B tolerance band the oracle refuses to judge.
+  Expected values with the S3 table of engine/plant/m50t_s3.json (every run of v1.1.x on
+  that table has reproduced them byte for byte in signals.csv and plant.csv; a run names the
+  plant file it used by result.json cell_file_sha256; see the run of SCN-COV-CL-303 in the
+  latest Tier B suite): the sensor holds 4.19286 V from
+  tick 20 to the last tick (7.1 mV below the threshold); in the plant log the real top group
+  first reaches 4.20 V at 10.15 s and ends at 4.2145 V, group 2 stays below 4.20 V (4.1996 V
+  at the end), and the real min group ends at 4.18657 V at 29.9 s, 6.29 mV below the frozen
+  value, so the DUT never sees min > max and never goes fail-safe.
+  Change 2026-11-03 (v1.1.2): notes only (values tied to the plant file instead of a run id).
+  Change 2026-11-02 (v1.1.1): notes only (the values above; the outcome bound reason code is
+  PLANT_UNVALIDATED because the S3 map is empty).
+  Change 2026-11-02 (v1.1.0): run shortened from 60 s to 29.9 s and the fault from tick 600
+  to tick 300. The 60 s version, run on the S3 file and one-RC harness of that time
+  (runs/_obsolete_S3v1_2026-11-02/RUN-20261102-0013), let the real min group rise above the
+  frozen max-group value before the end; from then on the DUT saw min > max, went fail-safe
+  and opened both FETs, so the no-trip claim became FAILSAFE_BEFORE_CONDITION and the
+  scenario no longer showed the observability gap it was designed for (it was designed on
+  the datasheet plant without RC dynamics). A 29.9 s run keeps the design: the DUT sees a
+  consistent frozen max and the plant shows the hidden crossing.
+  Earlier change 2026-11-02: stage S0 -> S3; the initial SOCs are kept because they still
+  meet the design with the current S3 table (engine/plant/m50t_s3.json at 3 A per cell:
+  OCV + R0*I = 4.1911 / 4.1810 / 4.1659 V for groups 1 / 2 / 3 at t = 0, equal to the first
+  plant.csv sample of a run). If the plant parameters change (a new shipped stage or
+  a refit), recheck that the min group stays below the frozen value until the end of the run.

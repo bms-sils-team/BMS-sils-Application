@@ -1,0 +1,24 @@
+extracted members: 83 files, all under data/laboratory/lg_m50, extensions .csv .json .txt
+profile                                  cell       n   dur_s    i_min    i_max    q_Ah  v_rest   v_end  T_max
+lg_m50_lab_01_a123_150min                0036    4215    4212   -7.280   -0.454  4.5206  4.1811  2.4999   32.6
+lg_m50_lab_02_lg_hg2_240min              0036    8324    8322   -7.279    2.014  4.5639  4.1883  2.5000   30.4
+lg_m50_lab_03_panasonic_18650pf_480min   0036   18600   18598   -7.278    2.477  4.6141  4.1724  2.5000   27.8
+lg_m50_lab_04_tu_berlin_240min           0036    7105    7103   -7.274    0.797  4.5250  4.1637  2.4998   29.4
+lg_m50_lab_05_uniform_rw_150min          0036    4652    4650   -7.275    0.039  4.5385  4.1702  2.4998   31.8
+lg_m50_lab_01_a123_150min                0047    4405    4402   -7.277   -0.455  4.7547  4.1842  2.4997   29.3
+lg_m50_lab_02_lg_hg2_240min              0047    8701    8699   -7.280    2.016  4.8232  4.1860  2.4995   27.8
+lg_m50_lab_03_panasonic_18650pf_480min   0047   19600   19598   -7.278    2.474  4.8588  4.1803  2.4994   25.9
+lg_m50_lab_04_tu_berlin_240min           0047    7493    7491   -7.278    0.795  4.7909  4.1754  2.4995   27.3
+lg_m50_lab_05_uniform_rw_150min          0047    4881    4879   -7.276    0.042  4.7688  4.1782  2.4998   28.5
+lg_m50_lab_01_a123_150min                0048    4404    4402   -7.279   -0.455  4.7550  4.1841  2.4997   32.4
+lg_m50_lab_02_lg_hg2_240min              0048    8682    8681   -7.277    2.013  4.8145  4.1869  2.4999   30.1
+lg_m50_lab_03_panasonic_18650pf_480min   0048   19484   19482   -7.277    2.474  4.8355  4.1806  2.4998   27.4
+lg_m50_lab_04_tu_berlin_240min           0048    7491    7489   -7.276    0.793  4.7899  4.1769  2.5000   29.5
+lg_m50_lab_05_uniform_rw_150min          0048    4881    4879   -7.278    0.038  4.7692  4.1792  2.4998   31.3
+rule 4 (M50T identity v1 (rule 4, fixed 2026-11-02 before any model evaluation on these records)):
+  E_T 4.7433 Ah, E_M 4.8894 Ah, rho 0.9784, V_T 4.1844 V, V_M 4.1849 V, check D used 0
+  cell 0036: Q_c 4.6141 Ah, d -0.884 -> M50T (counted 1)
+  cell 0047: Q_c 4.8588 Ah, d 0.791 -> uncertain (counted 0)
+  cell 0048: Q_c 4.8355 Ah, d 0.631 -> uncertain (counted 0)
+recorded decision reproduced (C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD\oxford_cell_type.json, created 2026-11-02T00:32:59Z)
+test_data_oxford PASS

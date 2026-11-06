@@ -8,7 +8,7 @@
         ▼                                  │
 [bms_core: requirements · generator · oracle · evidence · report] ◀──────┘
         │
-        └─────▶ [DUT DLL via ctypes] (Tier A, tick level, ~1 ms per scenario)
+        └─────▶ [DUT DLL via ctypes] (Tier A, tick level, ~3 ms per 100-tick scenario)
 ```
 
 **Rule: MATLAB never judges.** The engine simulates, logs what the DUT saw and did, and
@@ -23,12 +23,57 @@ and the logs only (an import-ban test and DUT-vs-requirement mismatch tests enfo
 | recommendation | `bms_core/recommend.py`, `bms_core/dut_config.py` | datasheet-derived thresholds with source/derivation/assumptions; DUT config derived from a requirement set at given conditions |
 | scenarios | `bms_core/scenarios.py`, `generator.py`, `generator_b.py` | spec format (symbolic float32 values, faults), Tier A families, closed-loop families |
 | harness A | `bms_core/harness_a/dll_runner.py` | ctypes driver for v1/v2 DUT DLLs (auto-detected), float32-exact stimulus |
-| harness B | `engine/+bms_engine/` | pack library (Simscape Battery, Detailed cells, per-cell deviation), static harness with sensor-fault injector, bidirectional FET model, v2 C Caller, Simulink Coverage, CSV export |
+| harness B | `engine/+bms_engine/` | pack library (Simscape Battery, Detailed cells with two RC pairs and the one-state OCV hysteresis, library `bms_pack_<np>p_rc2h`; per-cell deviation of capacity, R0, OCV, RC resistances and RC time constants), static harness (builder 0.3.0) with sensor-fault injector, bidirectional FET model, v2 C Caller, Simulink Coverage, CSV export |
 | oracle | `bms_core/oracle/` | event checks (trip/recovery latency, FET, mask), fail-safe check, reference-model trace, physical cutoff/resume, outcome bounds, plant validity gate |
-| evidence | `bms_core/evidence/` | suite runs, traceability, mutation kill matrix |
+| evidence | `bms_core/evidence/` | suite runs, per-requirement traceability (`trace.py`), mutation kill matrix |
 | report | `bms_core/report/` | self-contained HTML with plots, coverage, limitations, standards evidence map |
 | UI | `app/streamlit_app.py` | 7 pages, background MATLAB worker with cancel |
-| plant identification | `engine/+bms_engine/+ident/` | ECM simulate, OCV/R0/RC fits, hold-out validation, incremental study S0..S4 |
+| plant identification | `engine/+bms_engine/+ident/` | ECM simulate (0-2 RC pairs, one-state hysteresis), OCV/R0/RC/hysteresis fits, hold-out validation per SOC bin, incremental study S0..S6, strict validity maps, shipped-stage decision |
+
+**Simscape plant settings that matter for the evidence (R2026a).** The cell block is the
+Battery Equivalent Circuit with `RCPairs = "rc2"` and `HysteresisModel = "oneStateModel"`;
+stages without a second pair or without hysteresis get negligible placeholders (R = 1e-7 Ohm,
+tau 1 s; hysteresis voltages 0 V), so one library serves every stage. Two R2026a behaviours
+constrain the harness: (1) with the hysteresis model in a parallel group, the default
+zero-crossing detection chatters on `abs` / `sign` of the cell currents at rest and stops the
+run, even when the hysteresis voltages are 0, so the harness sets
+`ZeroCrossControl = DisableAll` (every run prints a Simscape warning about it); (2) a nonzero
+instantaneous hysteresis voltage cannot be initialised in a parallel group (Np > 1): transient
+initialisation fails at the first rest, so `run_job` rejects that combination
+(`bms_engine:runJob:instantaneousHysteresis`) and identified hysteresis uses
+`instantaneous_v = 0`. The equivalence of the harness with `bms_engine.ident.ecm_simulate` is
+checked by `engine/tests/test_ecm_simscape_equivalence.m` (5 cases, worst max 0.0015 mV,
+`runs/ecm_simscape_equivalence/equivalence.json`) and, on the shipped stage, by
+`engine/tests/test_plant_rc_consistency.m` (max 0.0004 mV, `runs/plant_rc_consistency/consistency.json`).
+`ecm_simulate` extrapolates the SOC tables linearly while Simscape holds the nearest value, so
+the two agree only while the stage's SOC breakpoints span 0..1 (true for every plant file).
+Both tests use identical cells in each group, where every cell carries I_pack / Np by
+construction. The parallel split itself is checked by
+`engine/tests/test_parallel_group_equivalence.m`: the S6 stage (two RC pairs, one-state
+hysteresis) on 3S4P with per-cell initial SOC (0.12..0.62 inside one group), initial hysteresis
+state (-1..+1) and deviations of capacity (-5..+5 %), R0, OCV, RC resistance and RC time
+constant, 600 s of rest / -1C / rest / +0.5C / rest / -2C / rest, against an independent group
+solver written outside Simscape (per step of at most 2 ms the cell currents of a group solve "equal
+terminal voltage, sum = group current"). The solver reads its tables from the plant JSON itself,
+not through `bms_engine.m50t_cell_params`, and the test asserts that the tables this loader hands to
+the plant equal the JSON (orientation, every temperature column, RC rows, hysteresis vectors), so a
+loader defect cannot hide on both sides. The logged group voltages agree to max 0.0003 mV
+(tolerance 1 mV) while an equal current split would differ by 67.92 mV, a model without the
+hysteresis by 20.71 mV, and a model without any one deviation type by 1.33..2.70 mV (each asserted
+above the tolerance, so a plant that dropped one would fail); circulating currents at rest reach
+10.01 A (`runs/parallel_group_equivalence/summary.json`, rerun 2026-11-06 with the same numbers as
+the run of 2026-11-03). The same test checks
+that the instantaneous-hysteresis rejection holds for a heterogeneous group.
+
+**Run information from the engine (not verdicts).** Besides the logs, `run_job` writes engine
+facts to `result.json`: the plant file and its SHA-256 (`cell_file`, `cell_file_sha256`), the
+stage, model and solver data, and `warnings`, a JSON array of sentences that is present only when
+there is one. Today one case writes a warning: a job that gives `pack.initial_hysteresis_state`
+for a stage without a hysteresis model runs normally (the state has no electrical effect) and
+`result.json` records `pack_initial_hysteresis_state_ignored: true` plus the sentence
+(`test_parallel_group_equivalence.m` checks this on S5). The run record carries both in its
+`engine` section; the report's run section, the app's results page and `python -m bms_core run-b`
+show them, marked as run information. They never change a check.
 
 ## Verdict semantics
 
@@ -48,36 +93,100 @@ and the logs only (an import-ban test and DUT-vs-requirement mismatch tests enfo
   comparison), recovery on the M-th consecutive recovery-qualifying tick, counters reset
   on any non-qualifying tick; fail-safe on an invalid input tick.
 
+**Traceability is per requirement** (`bms_core/evidence/trace.py`; `suite_result.json`
+`traceability` with its rule in `traceability_basis`, Tier A and Tier B). The verdict of
+requirement R in scenario S aggregates only the checks of S whose `req_id` names R (a
+comma-separated `req_id`, as on CHK-ENGINE, CHK-REQ-USABLE, CHK-TRACE-REFMODEL and
+CHK-PLANT-VALIDITY, names each of its requirements), with the same FAIL > INCONCLUSIVE > PASS
+rule. The scenario verdict still aggregates every check. So in a scenario that verifies a trip
+requirement and an outcome bound, the trip requirement is PASS when its trip checks pass even
+though the gated outcome bound, and with it the scenario, is INCONCLUSIVE. Edge rules:
+- a requirement in `verifies` that no check names was not assessed by that scenario: it counts as
+  INCONCLUSIVE and as `not_assessed`;
+- checks that name a requirement the scenario does not verify (the REQ-FS-AFTER-01 observations
+  after a fail-safe tick) are recorded as `observed` and change no count;
+- a scenario stored without checks, or whose checks name no requirement at all (older or
+  hand-written files), gives each verified requirement the scenario verdict
+  (`scenario_verdict_used`), or FAIL when one of its checks failed;
+- a FAIL check that names no verified requirement (an empty `req_id`, or only ids outside
+  `verifies`), or a scenario recorded as FAIL without any FAIL check, cannot be attributed and is
+  a FAIL of every verified requirement ("unattributed FAIL"), so a scenario FAIL always shows on
+  the requirements it verifies;
+- verdicts are read case-insensitively, `req_id` lists may also be separated by semicolons or
+  spaces, and a check verdict other than PASS / FAIL / INCONCLUSIVE counts as INCONCLUSIVE.
+
+The report recomputes the matrix from the checks stored in every suite result and run record, so
+suite files written before this rule render per requirement too (a suite file without any checks
+falls back to its stored matrix). A requirement that no scenario verifies but an observation
+failed on shows as "FAIL (observed)", not "NOT COVERED". `report --latest` loads the suite with
+the latest `created_utc` (Tier A or B; not the last folder name, since "SUITE-B-..." sorts after
+every "SUITE-2026...") and every `RUN-*` folder, and counts a run only once when that suite
+already contains the same execution: a Tier B suite file names the run folder of each result
+(`run_id`, written from 2026-11-03 on), and only that folder with the same scenario hash and
+verdict is the suite's own; for an older suite file without run ids the scenario hash, the DUT
+hash and the verdict must all match. A later run of a suite scenario with another DUT or another
+verdict, e.g. a FAIL, is always counted on its own. Run folder ids (`RUN-<day>-<n>`,
+`bms_core/run_ids.py`) are one more than the highest number of the day in `runs/` and
+`runs/_obsolete*/` and the folder is created exclusively, so moving or deleting runs never makes
+a later run reuse an id or write into another run's folder.
+
 ## Plant validity gate
 
-Code: `bms_core/oracle/plant_validity.py` (`evaluate_plant_validity` = pure envelope
-evaluation, `gate_plant_dependent` = applying it), called from `judge_tier_b_full` in
-`bms_core/tier_b.py`.
+Code path: `bms_core/tier_b.py` `judge_tier_b_full` -> `run_plant_envelope` (reads the
+run's `result.json`: `cell_stage`, `cell_capacity_ah`, `cell_validity`; `job.json`: pack;
+`plant.csv`) -> `bms_core/oracle/plant_validity.py` `evaluate_plant_validity` (pure
+evaluation; `_evaluate_map` for a v2 map, the box branch for v1) -> `gate_plant_dependent`
+(applies the status to the outcome checks only). The run record keeps the result as
+`results.plant_envelope`.
 
-**What the envelope is.** Every identified cell parameter stage
-(`engine/plant/m50t_<stage>.json`) declares `validity`: the SOC range, the per-cell C-rate
-range (relative to the stage capacity, negative = discharge) and the temperature range.
-`bms_engine.ident.derive_envelope` computes it from the hold-outs, never from the fitting data
-(docs/identification_m50t.md section 8): each hold-out is split into the SOC regions bottom
-(< 0.1), core (0.1..0.9) and top (> 0.9); a (hold-out, region) pair passes when it holds at
-least 60 s of samples, RMSE <= 20 mV, max |error| <= 50 mV and, where it applies, the
-capacity criterion; only non-aged 25 degC hold-outs count. The SOC range is the union of the
-passing regions, the C-rate range is the min / max over all passing pairs (extended to 0) and
-the temperature is fixed at [25 25] (not identified). The `evidence` array lists the passing
-pairs and `basis` every pair that failed. The rule is lenient: one passing pair validates a
-region and the C-rate bounds come from the pairs together, so "inside" means inside that
-box, not that a hold-out covered the same SOC and current. For S3 the core region passes on 4
-of 9 counted hold-outs; no SOC region passes on every counted hold-out. S0 (datasheet
-baseline) declares no envelope (`validity` is empty, the datasheet window is kept only as
-`operating_window`), so outcome bounds on S0 runs are PLANT_UNVALIDATED.
+**What the validity is (v2 map, rule "strict-per-bin v2", fixed 2026-11-02).** Every
+identified cell parameter stage (`engine/plant/m50t_<stage>.json`) declares `validity`,
+computed from hold-outs, never from the fitting data (docs/identification_m50t.md). The
+model SOC of every hold-out sample comes from Coulomb counting; the SOC axis is cut into
+bins of width 0.1; for each (hold-out, bin) with at least 60 s of samples the RMSE and max
+|error| over that bin are computed, and the pair passes when RMSE <= 20 mV and max <= 50 mV.
+A bin is validated when at least one counted hold-out has 60 s in it and every counted
+hold-out with 60 s in it passes there (counted: not aged, 25 degC chamber, cell confirmed as
+M50T, capacity criterion passing where independent). Its C-rate range is the min / max
+per-cell C-rate (current / model capacity, negative = discharge) of the counted hold-outs'
+samples in that bin (charge limit 0 when none charges there). The plant file carries
+`validity.map = [{soc_lo, soc_hi, c_rate_lo, c_rate_hi, n_counted, holdouts}]` (validated
+bins only), `validity.rule`, `validity.basis` (every failing counted (hold-out, bin) pair),
+`validity.empty` (no bin validated), `validity.temperature_c` ([25 25], temperature not
+identified) and, for reference only, `validity.legacy_union_box` (the lenient union box of
+the earlier rule, never used by the gate). The closed loop uses the shipped stage
+(`engine/plant/shipped_stage.json`: the stage whose map has the largest coverage = sum over
+validated bins of 0.1 x C-rate range width; ties to the lower stage; if no stage validates a
+bin, the first stage meeting the criteria on H1 with `validity.empty = true`). S0 (datasheet
+baseline) declares no validity (its datasheet window is only an operating window for scenario
+design), so outcome bounds on S0 runs are PLANT_UNVALIDATED. Older plant files and results
+with a v1 box (`soc`, `current_c_rate`, `temperature_c`, optional `empty`) are still evaluated
+as a box.
 
-**What it measures for a run.** From the engine's `result.json` (stage, capacity,
-validity), the job (pack, initial SOC per cell, temperature) and `plant.csv`: per-cell
-C-rate min/max of the pack current, SOC min/max by Coulomb counting from the emptiest and
-fullest cell, and the fixed pack temperature (no thermal model; a temperature profile in
-the stimulus only changes what the DUT's sensor reports). Status: `inside`, `outside`,
-`unvalidated` (no envelope declared, or an empty derived envelope) or `unknown` (no plant
-log).
+**What it measures for a run.** From the job and `plant.csv`: per group, the SOC of every
+distinct initial cell SOC of that group (a scalar, a per-group list cycled over Ns, or Ns x
+Np rows) Coulomb-counted with the pack current shared equally by the Np cells and the stage
+capacity; the per-cell C-rate (pack current / (stage capacity x Np)); the fixed pack
+temperature (no thermal model; a temperature profile in the stimulus only changes what the
+DUT's sensor reports). v2 map: the run is `inside` when every plant sample of every group
+lies in a validated bin (edges closed, tolerance 1e-6 on SOC and C-rate; the engine's bins are
+half-open [lo, hi), so a sample exactly on the edge between a validated and an unvalidated bin
+counts as inside) with its C-rate in
+that bin's range, and the temperature is in `temperature_c`; otherwise `outside`, and the
+issues and `results.plant_envelope.first_violation` give the first violating sample (time,
+group, initial SOC, SOC, C-rate, why: SOC in no validated bin, or C-rate outside the range of
+the bins holding that SOC) with the number of samples of that cell outside. v1 box: SOC
+min / max from the emptiest and fullest cell and C-rate min / max must lie in the box.
+The equal split is exact only for identical cells, and `plant.csv` logs no cell current. When the
+cells of a parallel group start at different SOCs or have different OCV deviations, currents
+circulate between them even at zero pack current, so the per-cell C-rate is not bounded by the
+log: such a run is never shown `inside` (status `unknown`, gated as PLANT_UNVALIDATED, the
+reason in the issues). When they differ only in capacity, R0, RC resistance or time constant
+(e.g. SCN-CL-COV-NSNP-SPREAD-01, or the deviations the app draws), the status is kept and
+`results.plant_envelope.approximation` (also in the summary and in the CHK-PLANT-VALIDITY
+reason) says that the per-cell C-rate and SOC are the equal split.
+Status: `inside`, `outside`, `unvalidated` (no validity declared, an empty map or an empty
+box) or `unknown` (no plant log, or unequal cells as above).
 
 **What it gates, and why only that.**
 
@@ -106,23 +215,68 @@ error from the hold-outs (tens of mV against a 50 mV gap between the 4.20 V trip
 **Rules.**
 
 - Outside the envelope (or unvalidated / unknown): every PASS or FAIL CHK-OUTCOME-BOUND
-  becomes INCONCLUSIVE with reason PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED), keeping its
-  expected / measured values as evidence and naming the ungated result in the reason; one
-  run-level CHK-PLANT-VALIDITY (req_id = the outcome requirement ids) is INCONCLUSIVE with
-  the declared and measured envelope. An outcome check that is already INCONCLUSIVE (no
-  plant log, undefined bound) keeps its own reason.
+  becomes INCONCLUSIVE, keeping its expected / measured values as evidence and naming the
+  ungated result in the reason; one run-level CHK-PLANT-VALIDITY (req_id = the outcome
+  requirement ids) is INCONCLUSIVE with the declared and measured envelope. The reason code
+  says why: PLANT_OUT_OF_VALIDITY when the run leaves a non-empty map (or a v1 box), i.e. the
+  stage is validated somewhere but not where the run went; PLANT_UNVALIDATED when the stage has
+  an empty or missing map (S3 under the strict rule, S0, which declares no validity) or no
+  envelope could be evaluated (status `unknown`). An outcome check that is already INCONCLUSIVE
+  (no plant log, undefined bound) keeps its own reason.
 - Inside: CHK-PLANT-VALIDITY PASS for those ids, and the outcome checks are judged.
 - A scenario without outcome requirements gets no CHK-PLANT-VALIDITY: an envelope status is
   not evidence about the DUT and is never a PASS check. Its status (inside / outside,
   measured SOC / C-rate / temperature, issues, stage, basis) is run information: run record
   `results.plant_envelope`, the plant envelope column of the report's run table and a line
   in the report's limitations.
-- The closed-loop generator (`bms_core/generator_b.py`) follows this split: trip scenarios
-  verify only trip requirements; SCN-CL-COV-SAFE-01 / SCN-CL-CUV-SAFE-01 verify the outcome
-  bounds with currents inside the stage envelope when it allows them (otherwise the nominal
-  current, and the notes predict the INCONCLUSIVE); SCN-CL-OCC-VALIDITY-DEMO-01 verifies an
-  outcome bound at a 1C charge, outside the derived S3 (+0.48C) and S4 (+0.31C) envelopes
-  (`expect: out_of_validity`).
+- The closed-loop generator (`bms_core/generator_b.py`, version 0.3.2, default stage = the
+  shipped stage, fallback S3) follows this split: trip scenarios verify only trip
+  requirements; SCN-CL-COV-SAFE-01 / SCN-CL-CUV-SAFE-01 verify the outcome bounds. With a v2
+  map the generator tries the nominal rate (0.3C charge / 0.5C discharge), then each bin's
+  limit and lower rates in 0.05C steps, and moves the condition group further into the
+  condition and the other groups further away from it until every group's predicted
+  trajectory (full request over the run, and at rest after the cutoff) lies in validated
+  bins; when no such design exists it keeps the nominal rate and the notes state that the
+  claim will be INCONCLUSIVE. The notes name where the rate comes from (nominal, reduced or
+  raised) and the predicted status separately, so they never call a run inside and outside at
+  once. SCN-CL-OCC-VALIDITY-DEMO-01 verifies an outcome bound at a 1C charge (raised above the
+  largest validated charge rate if a map validates 1C), outside the stage's validity
+  (`expect: out_of_validity`). SCN-CL-COV-NSNP-SPREAD-01 draws per-cell capacity, R0, RC
+  resistance and RC time constant deviations from engine/plant/m50t_spread.json (job fields
+  `pack.deviation.capacity_pct / r0_pct / rc_pct / tau_pct`, `ocv_pct` 0). On a stage with the
+  one-state OCV hysteresis (S6; since generator 0.3.2) every design uses the hysteresis branch of
+  its current direction: the voltage at t = 0 is OCV + Mmax(SOC) + R0*I when charging and
+  OCV - Mmax(SOC) - R0*|I| when discharging, the rested voltage after a cutoff OCV +- Mmax, and the
+  job starts every cell on that branch (`pack.initial_hysteresis_state` +1 or -1; the plant file's
+  default is +1), which the request keeps. Stages without hysteresis get no such field and the
+  same designs as before; `generate-b --cell-stage` works on every stage S0..S6 (an error during
+  the generation stops it with a message and exit code 2, writing nothing). The COV and CUV
+  designs (trip and outcome) raise their rate at most to the current trip of their direction,
+  OCC when charging and OCD when discharging, less twice its Tier B tolerance
+  (`current_trip_limit`): beyond it that trip would cut the current before the voltage condition
+  held for its N ticks, and the reference trace, which models only the verified requirement,
+  would report the correct DUT as FAIL. A channel whose condition no SOC reaches at t = 0 below
+  that limit is left out and the generator log says why. On the identified S6 that is the CUV
+  channel: OCV - Mmax - R0*|I| reaches 2.49 V only at 2C (-38.88 A on 3S4P), while the OCD trip
+  is at -26.19 A (1.34C per cell). A run of the earlier 2C design on 2026-11-06 showed exactly
+  that failure (OCD trip on tick 19, CUV condition never held for 50 ticks, TRACE_MISMATCH);
+  the 9 scenarios S6 now gets gave 7 PASS, 2 INCONCLUSIVE (both predicted by their notes) and 0 FAIL in the closed
+  loop, each starting at its design voltage (e.g. COV 4.2106 V designed, 4.21062 V in
+  `plant.csv`), in a scratch folder (not `runs/`).
+- Positive control of the gate (since generator 0.3.1): SCN-CL-OCD-VALIDITY-INSIDE-01 verifies the
+  same OCD trip requirement as SCN-CL-OCD-STEP-01 (same expect and stop time, so the trip,
+  cutoff, recovery and re-trip checks are judged as there) plus the CUV outcome bound, with the
+  whole run predicted inside one validated bin: the request is 1.05 x the OCD threshold when that
+  fits the bin's C-rate range (else the middle of the admissible window), every group starts so
+  that its SOC stays at least 0.01 inside the bin's edges, and the current after the trip (0 A)
+  lies in the range too. CHK-PLANT-VALIDITY is then PASS and the outcome bound is judged: the
+  gate's inside path, next to the validity demo's outside path. When no OCD trip fits, the
+  generator tries OCC with the COV bound (SCN-CL-OCC-VALIDITY-INSIDE-01); with an empty map (S3)
+  or when no trip current fits it generates no control, and the generator log (printed by
+  `generate-b`) and the validity demo's notes say why. In the S5 bin [0.3, 0.4) the CUV bound
+  (2.0 V) is far from the cell voltage, so a PASS there shows the gate path, not margin at the
+  voltage limit; the report marks the control as such in its run table, run section and
+  traceability, and its limitations name the outcome claims judged inside the map.
 
 ## Industry context
 
@@ -137,3 +291,22 @@ Every run record carries the DUT source and DLL hashes (reproducible `/Brepro` b
 compiler and flags, requirement-set and scenario hashes, MATLAB version and toolboxes,
 harness model hash, solver settings and seeds. Snapshots of generated scenarios are
 committed per requirement set and checked against a fresh generation by the tests.
+
+**Deterministic plant identity.** The committed plant files (`engine/plant/m50t_s1..s6.json`,
+`shipped_stage.json`, `m50t_spread.json`) hold no wall-clock time and no machine-dependent path,
+so code and data alone fix their bytes. `identified_from` says what produced them: the generator
+(`bms_engine.ident.run_m50t_study` / `run_m50t_spread`), the repo-relative study folder, the
+options, the SHA-256 of every input record (35 inputs of the study: fitting records, hold-outs and
+capacity references; the C/10 and 25-pulse GITT files of the 25 spread cells) and, for the stage
+files, the content of the rule-4 decision (record, criterion version, counted and
+`cell_type_uncertain` cells), not its file hash: the record holds its own creation time and lives
+in the gitignored `runs/`, so the plant bytes do not depend on when or where the decision was
+recorded. Creation times stay in the gitignored study outputs (`study.json`, `provenance.json`,
+`spread.json`). `engine/tests/test_ident_m50t_real.m` regenerates study, spread
+and plant files into a temporary folder and asserts that all 8 plant files equal the committed ones
+byte for byte and that `engine/plant` and the recorded rule-4 decision are unchanged after the
+test. A closed-loop run names its plant by SHA-256 (`result.json` `cell_file_sha256`, copied into
+the run record), so the parameters behind a verdict are identified exactly. A run recorded before
+the plant files lost their wall-clock fields carries the hash of the earlier file; its numbers
+equal those of the committed file (introduction of `docs/identification_m50t.md`), but only a
+rerun records the new hash.

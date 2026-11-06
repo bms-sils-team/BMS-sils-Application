@@ -1,0 +1,67 @@
+{
+ "summary": "docs 담당 작업 C1-C6을 마쳤습니다. 수정 대상은 문서 7개와 SCN-COV-CL-303의 notes·version뿐입니다. 코드, plant 파일, 다른 시나리오, tools/, tests/는 건드리지 않았고 git 작업도 하지 않았습니다. 마지막에 engine/plant 8개 파일의 SHA-256이 엔진 에이전트 기록과 같은지 확인했습니다. 문서에 적은 숫자는 모두 출력 파일에서 직접 다시 확인했습니다(shipped_stage.json, validity_maps.json, study.json, spread.json, provenance.json, study_bins.csv, parallel_group_equivalence/summary.json, consistency.json, RUN-20261102-0012의 signals.csv·plant.csv·run_record.json, m50t_s3.json).\n\nC1 docs/identification_m50t.md\n- 생성 시각: 정본 재생성 기준으로 고쳤습니다. study.json 08:11:50Z, provenance.json 08:09:28Z, spread.json 08:13:51Z, spread 소요 94.3 s.\n- 파일 목록: validity_maps.json이 {maps, rule4_sensitivity} 객체라는 점과 envelope 파일, overlay 그림을 넣었습니다.\n- 재생성이 숫자를 바꾸지 않았다는 점은 직접 검증했습니다. study_holdouts.csv와 study_bins.csv는 이전 생성본과 바이트 단위로 같고, plant 파일의 숫자 리프 차이는 0개입니다.\n- 1절: 인용 4개를 엔진 문자열과 글자까지 같게, 각각 한 줄로 바꿨습니다. \"제목을 콜론까지만 쓴다\"는 틀린 문장은 지웠습니다.\n- 3.4절: rule-4 민감도 표와 평이한 설명을 넣었습니다. 0036을 세지 않으면 C-rate 극값이 H11/H12에서 온다는 점은 study_bins.csv로 확인했습니다.\n- 3.7절과 3.9절: 민감도 문단과 limitation 항목을 넣었습니다.\n- 6절: Rule4File 동작, 결정적 plant identity(입력 35개, 서로 다른 파일 29개), 새 test_ident_m50t_real의 동작(임시 폴더에 쓰고 바이트 비교), 마지막 결과를 적었습니다.\n\nC2 docs/architecture.md\n- 146행 문구를 나눴습니다. 비어 있지 않은 맵을 벗어나면 PLANT_OUT_OF_VALIDITY, 맵이 비었거나 없거나(S3, S0) unknown이면 PLANT_UNVALIDATED입니다. 근거는 gate_plant_dependent 코드입니다.\n- 새로 설명한 것:\n  - 요구사항별 traceability와 그 예외 규칙\n  - positive control(OCD, 안 맞으면 OCC로 대체, 빈 맵이면 생성하지 않음)\n  - result.json의 warnings와 pack_initial_hysteresis_state_ignored\n  - 이질 병렬 그룹 테스트 수치\n  - 결정적 plant identity\n- generator 버전을 0.3.1로 고쳤습니다.\n\nC3 SCN-COV-CL-303.yaml (version 1.1.1, notes만)\n- RUN-20261102-0012로 모든 값을 검증했습니다.\n  - tick 19에 읽힌 4.19286 V가 tick 20부터 끝까지 유지됨(280 tick)\n  - top group은 plant 로그에서 10.15 s에 처음 4.20 V에 도달하고 4.2145 V로 끝남\n  - group 2의 최댓값은 4.1996 V\n  - min group은 29.9 s에 4.18657 V로, 여유 6.29 mV\n  - DUT가 min > max를 본 tick은 0개, fail-safe 없음\n- 기존 notes의 잘못 두 가지도 고쳤습니다.\n  - reason code: 실제로는 PLANT_UNVALIDATED입니다(S3 맵이 비어 있음). 기존 notes에는 PLANT_OUT_OF_VALIDITY로 적혀 있었습니다.\n  - t=0 전압: 예전 S3 표의 4.1898 V와 \"20 mV 낮음\"을, 현재 S3 표로 계산한 값으로 바꿨습니다. 그룹별 4.1911 / 4.1810 / 4.1659 V이고, 첫 plant 샘플과 같습니다.\n- 폐기된 run은 폴더 경로 runs/_obsolete_S3v1_2026-11-02/RUN-20261102-0013으로만 적고, 그 run의 숫자는 남기지 않았습니다.\n\nC4 README와 demo_script\n- README: 요구사항별 traceability, 이질 병렬 그룹 테스트(quick-start 목록 포함), warnings, positive control, rule-4 민감도 한 문장, 결정적 plant 파일, 새 test_ident_m50t_real 동작을 넣었습니다. 일관성 테스트의 plant SHA는 consistency.json에 맞춰 e0a81648로 고쳤습니다. layout도 고쳤습니다.\n- demo_script: step 8b(positive control, inside/outside 비교)를 추가했습니다. step 2 캡션은 현재 validity_text로, step 9와 9a는 요구사항별 traceability, rule-4 민감도, 결정성, 병렬 그룹 내용으로 고쳤습니다. 오래된 \"247 passed\"는 숫자 대신 skip 안내로 바꿨습니다.\n- rerun에 따라 달라지는 숫자는 손대지 않았습니다(suite id, 7/6/0, 13 runs, 커버리지, 145.6 s, 기존 run id).\n- lead가 쓴 두 섹션은 바꾸지 않았습니다. 그 안의 크기와 수치를 manifest와 data 폴더 크기(du, ident 세트 19.43 GB)로 확인했고, 틀린 사실은 없었습니다.\n\nC5\n- references.md와 data_sources.md의 인용을 엔진 문자열과 같게 했습니다. 스크립트로 provenance.json의 문자열과 비교해 세 문서 모두 일치함을 확인했습니다.\n- data_sources.md: get_data.py를 한 번에 받는 방법으로 안내하고, 표의 크기를 manifest 값으로 고쳤습니다(6421061은 0.09 GB, Mendeley는 0.76 GB).\n- standards_evidence_map.yaml: traceability를 요구사항별로 고치고, positive control, rule-4 의존성, 재현 가능한 plant 해시를 넣었습니다.\n\nC6\n- YAML 3개가 파싱됩니다.\n- pytest: 319 passed, 3 skipped. 작업 전과 같습니다.\n- grep 검사 통과:\n  - plant 파일에 created_utc가 있다는 주장 없음\n  - 폐기된 303 숫자 없음\n  - spec을 confidential이나 저장소 밖으로 설명하는 문장 없음\n  - 모호한 \"PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED)\" 표현 없음\n- 바뀐 standards map이 리포트에 들어가는지 scratchpad로 렌더링해 확인했습니다.",
+ "files_written": [
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\identification_m50t.md",
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\architecture.md",
+  "C:\\Work\\BMS_SILS\\bms_sils\\scenarios\\examples\\SCN-COV-CL-303.yaml (notes and version 1.1.1 only)",
+  "C:\\Work\\BMS_SILS\\bms_sils\\README.md (outside the lead's sections 'Working together' and 'Public measurement data (not in git)')",
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\demo_script.md",
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\references.md",
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\data_sources.md",
+  "C:\\Work\\BMS_SILS\\bms_sils\\docs\\standards_evidence_map.yaml",
+  "Scratch only: C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE_docs\\check303.py, C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE_docs\\cmp_plant.py, C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE_docs\\gen_b (generate-b test output), C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE_docs\\report_docs.html"
+ ],
+ "tests": [
+  {
+   "command": "C:\\Users\\hyuns\\AppData\\Local\\Programs\\Python\\Python312\\python.exe -m pytest tests/python -q -rs -p no:cacheprovider (repo root; before and after the edits)",
+   "result": "319 passed, 3 skipped both times. The skips are test_generated_b_snapshot (snapshot from generator 0.3.0, current 0.3.1) and the two network tests of test_get_data.py."
+  },
+  {
+   "command": "python312 -P -c yaml.safe_load on docs/standards_evidence_map.yaml, docs/data_manifest.yaml, scenarios/examples/SCN-COV-CL-303.yaml (+ standards map keys check, ScenarioSpec.load of 303)",
+   "result": "All parse. Standards map keys are unchanged (disclaimer, items[ref, principle, status, evidence]). 303 loads as version 1.1.1."
+  },
+  {
+   "command": "python312 -I scratchpad/wfE_docs/check303.py runs/RUN-20261102-0012 (and runs/_obsolete_S3v1_2026-11-02/RUN-20261102-0013)",
+   "result": "Current run: frozen 4.192863 V (the tick-19 reading) for ticks 20..299; top group first reaches 4.20 V at 10.15 s and ends at 4.214548 V; group 2 max 4.199609 V; min group 4.186573 V at 29.9 s (margin 6.2905 mV); 0 ticks with min > max; status 0. Outcome bound INCONCLUSIVE with PLANT_UNVALIDATED. Obsolete run: fail-safe at tick 426 (only its folder is named in the notes)."
+  },
+  {
+   "command": "python312 -P S3 table check (engine/plant/m50t_s3.json, OCV + R0*3 A at SOC 0.95/0.93/0.90, 25 degC)",
+   "result": "4.19111 / 4.18101 / 4.16586 V, equal to the first plant.csv sample of RUN-20261102-0012."
+  },
+  {
+   "command": "python312 -I scratchpad/wfE_docs/cmp_plant.py wfD_before/engine_plant engine/plant; cmp study_holdouts.csv / study_bins.csv; SHA-256 brute check of the run records' plant hashes",
+   "result": "0 numeric differences in all 8 plant files. Both CSVs byte-identical. The recorded run hashes (S3 b064e645, S5 b9dc865b) equal the pre-regeneration files with created_utc 01:26:12Z, so the recorded runs used the same numbers."
+  },
+  {
+   "command": "PYTHONPATH=repo python312 -P -m bms_core generate-b --reqset requirements/REQSET-M50T-3S4P-V0.yaml --out scratchpad/wfE_docs/gen_b",
+   "result": "11 scenarios, including SCN-CL-OCD-VALIDITY-INSIDE-01 (-27.5 A = -1.415 C per cell, SOC 0.350 in [0.3, 0.4) of S5, whole run predicted inside). Identical (diff -r) to the core agent's scratch generation. The repo snapshot was not touched."
+  },
+  {
+   "command": "python312 -I -X utf8: citation check (provenance.json datasets[].citation cut at 'Licence CC BY 4.0' + '.') against docs/references.md, docs/data_sources.md, docs/identification_m50t.md",
+   "result": "All 4 citations found verbatim in all 3 docs. Creator lists confirmed against the saved Zenodo API records; the survey json keeps at most 4 authors."
+  },
+  {
+   "command": "grep (C6): created_utc / wall-clock claims, obsolete 303 numbers (4.1948, 6.2 mV, 4.1886, 4.2165, 7.85 s, 42.6 s, 4.1898), confidential / not-in-repo spec, 'PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED)', 0.3.0 / 247 passed",
+   "result": "Clean. The only created_utc mentions say the plant files have none and the runs/ outputs do. 'CONFIDENTIAL' appears only in the lead's M50T_SPEC_REFERENCE.md note about the marking. '0.3.0' remains only as the harness builder version, which is correct."
+  },
+  {
+   "command": "PYTHONPATH=repo python312 -P -m bms_core report --reqset requirements/REQSET-M50T-3S4P-V0.yaml --latest --out scratchpad/wfE_docs/report_docs.html",
+   "result": "Renders (1 suite, 13 runs). It contains the new standards map text and the 'Sensitivity of the shipped stage to the rule-4' table."
+  },
+  {
+   "command": "sha256sum engine/plant/*.json vs scratchpad/wfE/plant_sha_after_tests.txt",
+   "result": "8/8 identical: plant files unchanged."
+  }
+ ],
+ "issues": [
+  "Rerun agent: rerun-dependent numbers were left untouched, so update them after the rerun. README status row 'Closed loop on S5' (suite id, 13 scenarios, 7/6/0, coverage union, the 303 entry still 'v1.1.0' with its values) and the MATLAB-adapters row (145.6 s). demo_script steps 5, 8, 8a and 9 (run ids, counts, coverage). The new step 8b says 'its run in the latest Tier B suite': fill in the run id and confirm CHK-PLANT-VALIDITY is PASS and the CUV bound is judged.",
+  "Rerun agent: the committed closed-loop snapshot is still generator 0.3.0 (10 files), so SCN-CL-OCD-VALIDITY-INSIDE-01.yaml does not exist in the repo yet. README (generator row, 9a), architecture.md and demo step 8b describe it with its design values (SOC 0.35, -27.5 A = 1.05 x threshold = -1.415 C per cell, predicted 3.43 V vs 2.0 V). I verified those against my own generate-b run into the scratchpad. Regenerate the snapshot before the suite rerun.",
+  "303 notes now cite RUN-20261102-0012 of runs/SUITE-B-20261102-103443, as the task asked. The engine agent's comparison says the S3 file's numbers did not change; I confirmed 0 numeric differences myself. The rerun agent should still check that the v1.1.1 rerun reproduces 4.19286 V, 10.15 s, 4.2145 V and the 4.18657 V / 6.29 mV margin.",
+  "Correction found while verifying C3: the old 303 notes said the outcome bound is INCONCLUSIVE with PLANT_OUT_OF_VALIDITY, but the recorded reason is PLANT_UNVALIDATED (S3 map empty). The old t=0 design values (4.1898 V, group 2 '20 mV lower') came from the earlier S3 table; the current values are 4.1911 / 4.1810 / 4.1659 V. Both are fixed in the notes.",
+  "Not changed, outside C5 and possibly in use by the get_data workflow: docs/data_manifest.yaml 'cite' fields are not the engine strings. For 10637534 it is the paper citation plus the data DOI; for 23627601 the format differs. Align them later if wanted. The file is CRLF and untouched.",
+  "For the code owner: bms_core/report/render.py _DATA_CITATIONS writes 'Offer G.J.' for 10637534 (Zenodo: 'Offer, Gregory', the engine writes 'Offer G.') and uses a different format ('doi ..., licence ...'). Report section 1b therefore does not match the engine and docs strings. The engine agent also flagged that the bms_core/generator_b.py shipped_stage() docstring still mentions created_utc.",
+  "Evidence gap: the canonical-regeneration log (study 186.8 s) and the final passing test_ident_m50t_real log exist only in the scratchpad: C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE\\a7.log and C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\wfE\\a8b\\test_ident_m50t_real.log. The docs therefore cite the first-v2 log (177.5 s) and spread.json elapsed_s (94.3 s), and quote the final PASS line saying its log was not copied to runs/. If the lead wants file evidence, copy those two logs into runs/ident_m50t_cellD/logs/; I did not write into runs/.",
+  "The lead's README sections were checked against the outputs and nothing was changed. The sizes match docs/data_manifest.yaml, and the identification set measures 19.43 GB on disk (du of the five ident folders, consistent with 'about 19 GB')."
+ ],
+ "key_numbers": "Canonical regeneration timestamps: study.json 2026-11-02T08:11:50Z, provenance.json 08:09:28Z, spread.json 08:13:51Z (spread elapsed_s 94.3 s).\n\nRule-4 sensitivity (from engine/plant/shipped_stage.json):\n- as_decided (0036 counted): S5 ships with [0.3,0.4) -1.4979..+0.5088 C, coverage 0.2007.\n- no_oxford_counted: S6 ships with 3 bins, [0.2,0.3) -1.3191..+0.4825, [0.3,0.4) -1.3190..+0.4826, [0.4,0.5) -1.3189..+0.4825 C, coverage 0.5405 (S5 would have 0.1802). C-rate extremes come from H11/H12.\n- all_oxford_counted: S3 with an empty map, coverage 0.\n\nPlant identity:\n- 35 inputs, 29 distinct files.\n- 8 plant files byte-identical across gen1, gen2, the canonical run and the test.\n- Plant SHA-256: S5 e0a81648..., S3 2ae497bc...\n- consistency.json now records e0a81648.\n\nParallel-group test (runs/parallel_group_equivalence/summary.json):\n- max 0.0003 mV (limit 1 mV)\n- equal split would differ by 70.99 mV, no hysteresis by 20.71 mV\n- circulating current at rest 10.01 A\n\n303 (RUN-20261102-0012):\n- frozen 4.19286 V from tick 20\n- 4.20 V first reached at 10.15 s\n- top group ends at 4.2145 V, group 2 maximum 4.1996 V\n- min group 4.18657 V at 29.9 s, margin 6.29 mV\n- 0 ticks with min > max\n- reason PLANT_UNVALIDATED\n- t=0 voltages 4.1911 / 4.1810 / 4.1659 V\n\nPositive-control design values: -27.5 A = 1.05 x -26.19 A = -1.415 C per cell, SOC 0.350, predicted 3.429 V vs 2 V.\n\npytest: 319 passed, 3 skipped."
+}

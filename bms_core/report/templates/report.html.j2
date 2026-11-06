@@ -59,7 +59,7 @@
 {% if identification %}
 <h2>1b. Plant model identification ({{ identification.label }})</h2>
 <div class="muted">{{ identification.created }} · {% if identification.n_holdouts > 1 %}primary hold-out <code>{{ identification.holdout.get('label', 'holdout') }}</code>{% else %}hold-out{% endif %}: {{ identification.holdout.get('n_samples', '?') }} samples, {{ identification.holdout.get('duration_txt', '?') }} s from SOC {{ identification.holdout.get('soc0_txt', identification.holdout.get('soc0', '?')) }} · criteria: {{ identification.criteria }} · first stage meeting the criteria: <strong>{{ identification.first_pass }}</strong> · <code>{{ identification.path }}</code></div>
-{% if identification.citations %}<div class="muted">Data (CC BY 4.0 attribution):<ul>{% for c in identification.citations %}<li>{{ c }}</li>{% endfor %}</ul></div>{% elif identification.citation %}<div class="muted">Data: {{ identification.citation }}</div>{% endif %}
+{% if identification.citations %}<div class="muted">Data (CC BY 4.0 attribution):<ul>{% for c in identification.citations %}<li>{{ c }}</li>{% endfor %}</ul>{% if identification.licence_url %}Licence CC BY 4.0: <a href="{{ identification.licence_url }}">{{ identification.licence_url }}</a>{% endif %}</div>{% elif identification.citation %}<div class="muted">Data: {{ identification.citation }}</div>{% endif %}
 {% if identification.first_pass_missed %}<div class="muted">{{ identification.first_pass }} does not meet the criteria on: {% for m in identification.first_pass_missed %}<code>{{ m }}</code>{% if not loop.last %}, {% endif %}{% endfor %} (see the per hold-out table).</div>{% endif %}
 <table>
 <tr><th>stage</th><th>data added</th><th>model</th><th class="num">RMSE [mV]{% if identification.n_holdouts > 1 %} (primary){% endif %}</th><th class="num">max |err| [mV]</th><th class="num">capacity err [%]</th><th>criteria</th></tr>
@@ -81,7 +81,9 @@
 {% for e in identification.extra_plots %}<div class="muted">Overlay: hold-out <code>{{ e.label }}</code></div><img class="plot" alt="identification overlay on hold-out {{ e.label }}" src="data:image/png;base64,{{ e.plot }}">{% endfor %}
 {% endif %}
 {% for env in identification.envelopes %}
-<h3>Derived validity envelope {{ env.stage }} (<code>{{ env.file }}</code>)</h3>
+{% if env.superseded %}<h3>Legacy union envelope {{ env.stage }} (<code>{{ env.file }}</code>, reference only)</h3>
+<div class="muted">Superseded by the strict validity map of {{ env.stage }} in section 1c; the plant validity gate never uses this box, and "inside" it does not mean validated.</div>
+{% else %}<h3>Derived validity envelope {{ env.stage }} (<code>{{ env.file }}</code>)</h3>{% endif %}
 <div class="muted">{% if env.empty %}empty: no hold-out meets the criteria{% else %}SOC {{ env.soc }}, current {{ env.current }} C per cell, temperature {{ env.temperature }} degC{% endif %} · rule: {{ env.rule }}{% if env.excluded %} · not counted: {{ env.excluded|join(', ') }}{% endif %}</div>
 {% if env.regions %}<div class="muted">Counted hold-outs per SOC region (the rule is a union: one passing pair validates its region): {% for r in env.regions %}{{ r.region }} {{ r.pass|length }} of {{ r.n }} pass{% if r.pass %} ({{ r.pass|join(', ') }}){% endif %}{% if r.fail %}, fail {{ r.fail|join(', ') }}{% endif %}{% if not loop.last %}; {% endif %}{% endfor %}. Regions where every counted hold-out passes: {{ env.strict_regions|join(', ') if env.strict_regions else 'none' }}.</div>{% endif %}
 {% if env.evidence %}<table>
@@ -91,19 +93,54 @@
 {% endfor %}
 {% endif %}
 
-<h2>2. Traceability (requirement × scenario)</h2>
+{% if plant_validity %}
+<h2>1c. Plant validity map and shipped stage</h2>
+{% if plant_validity.shipped %}<div class="muted">Shipped stage for the closed loop: <strong>{{ plant_validity.shipped.stage }}</strong> · rule: {{ plant_validity.shipped.rule or 'not recorded' }}{% if plant_validity.shipped.created %} · {{ plant_validity.shipped.created }}{% endif %} · <code>{{ plant_validity.shipped.path }}</code></div>
+{% if plant_validity.shipped.coverage %}<table>
+<tr><th>stage</th><th class="num">validity-map coverage (sum of bin width x C-rate range)</th><th class="num">validated bins</th></tr>
+{% for c in plant_validity.shipped.coverage %}<tr><td><code>{{ c.stage }}</code>{% if c.stage == plant_validity.shipped.stage %} <span class="badge PASS">shipped</span>{% endif %}</td><td class="num">{{ c.coverage }}</td><td class="num">{{ c.n_bins }}</td></tr>
+{% endfor %}</table>{% endif %}
+{% if plant_validity.shipped.basis %}<div class="muted">Decision: {{ plant_validity.shipped.basis }}{% if plant_validity.shipped.validity_empty %} (shipped with an empty validity map: every outcome claim is PLANT_UNVALIDATED){% endif %}</div>{% endif %}
+{% set r4 = plant_validity.shipped.rule4_sensitivity %}
+{% if r4 %}<h3>Sensitivity of the shipped stage to the rule-4 cell classification</h3>
+<div class="muted">The rule-4 decision (which Oxford Brookes cells count as M50T hold-outs) is applied as recorded; the other cases are reported next to it and do not change it.{% if r4.basis %} Basis: {{ r4.basis }}{% endif %}</div>
 <table>
-<tr><th>requirement</th><th>title</th><th>basis</th><th>state</th><th class="num">PASS</th><th class="num">FAIL</th><th class="num">INCONCL.</th><th>scenarios</th></tr>
+<tr><th>case</th><th>Oxford cells counted</th><th>shipped stage</th><th>its validated bins (SOC bin, C-rate range per cell)</th><th class="num">its coverage</th></tr>
+{% for c in r4.rows %}<tr><td>{{ c.label }}{% if c.as_decided %} <span class="badge PASS">applied</span>{% endif %}</td><td>{{ c.oxford }}</td><td><code>{{ c.stage }}</code></td><td>{{ c.bins }}</td><td class="num">{{ c.coverage }}</td></tr>
+{% endfor %}</table>{% endif %}
+{% else %}<div class="muted">No shipped-stage decision recorded (engine/plant/shipped_stage.json missing): the closed loop defaults to S3.</div>{% endif %}
+{% for st in plant_validity.stages %}
+<h3>Stage {{ st.stage }} (<code>{{ st.file }}</code>){% if plant_validity.shipped and st.stage == plant_validity.shipped.stage %} · shipped{% endif %}</h3>
+{% if st.kind == 'map' %}
+<div class="muted">validity map, rule {{ st.rule }} · temperature {{ st.temperature }} degC · coverage {{ st.coverage }}{% if st.empty %} · <strong>empty: no SOC bin validated, every outcome claim is PLANT_UNVALIDATED</strong>{% else %} · {{ st.n_validated }} validated bin(s){% endif %}{% if st.legacy_box %} · legacy union box (reference only): {{ st.legacy_box }}{% endif %}</div>
+<table>
+<tr><th>SOC bin</th><th>validated</th><th>C-rate range [C per cell]</th><th class="num">counted hold-outs (&gt;= 60 s)</th><th>hold-outs</th><th>failing counted hold-outs</th><th>reason</th></tr>
+{% for b in st.bins %}<tr><td>{{ b.soc }}</td><td><span class="badge {{ 'PASS' if b.validated else 'FAIL' }}">{{ 'yes' if b.validated else 'no' }}</span></td><td>{{ b.c_rate }}</td><td class="num">{{ b.n_counted }}</td><td class="muted">{{ b.holdouts }}</td><td class="muted">{{ b.failing }}</td><td class="muted">{{ b.reason }}</td></tr>
+{% endfor %}</table>
+<div class="muted">SOC bins as the identification assigns samples: engine bins are [lo, hi) (last bin closed); the gate accepts a sample on either edge within {{ plant_validity.tol_text }} (SOC and C-rate), so a validated bin is checked as the closed interval [lo, hi].</div>
+{% if st.excluded %}<div class="muted">Not counted for this stage: {{ st.excluded|join('; ') }}</div>{% endif %}
+{% if st.basis %}<details><summary>basis (failing counted hold-out / bin pairs)</summary><div class="muted">{{ st.basis }}</div></details>{% endif %}
+{% elif st.kind == 'box' %}
+<div class="muted">v1 validity box{% if st.empty %} (empty){% endif %}: {{ st.box }}, temperature {{ st.temperature }} degC{% if st.rule %} · rule: {{ st.rule }}{% endif %}</div>
+{% else %}<div class="muted">no validity declared: every outcome claim on this stage is PLANT_UNVALIDATED</div>{% endif %}
+{% if st.source %}<div class="muted">Data: {{ st.source }}</div>{% endif %}
+{% endfor %}
+{% endif %}
+
+<h2>2. Traceability (requirement × scenario)</h2>
+<div class="muted">Per requirement: a requirement's verdict in a scenario aggregates only the checks that name it (any FAIL gives FAIL, else any INCONCLUSIVE gives INCONCLUSIVE, else PASS), so an INCONCLUSIVE outcome bound does not make a trip requirement of the same scenario INCONCLUSIVE. Scenario verdicts (sections 3 and 4) aggregate all checks. "not assessed": the scenario lists the requirement in verifies but no check names it; the requirement counts as INCONCLUSIVE in that scenario (included in INCONCL.). A scenario recorded without checks, or whose checks name no requirement, gives each requirement it verifies the scenario verdict. Checks that name a requirement the scenario does not verify are listed as observations and not counted.</div>
+<table>
+<tr><th>requirement</th><th>title</th><th>basis</th><th>state</th><th class="num">PASS</th><th class="num">FAIL</th><th class="num">INCONCL.</th><th class="num">not assessed</th><th>scenarios</th></tr>
 {% for t in trace %}
 <tr><td><code>{{ t.id }}</code></td><td>{{ t.title }}</td><td>{% if t.status %}<span class="badge st-{{ t.status }}">{{ t.status }}</span>{% endif %}</td>
-<td><span class="badge {{ t.state.replace(' ', '') }}">{{ t.state }}</span></td>
-<td class="num">{{ t.PASS }}</td><td class="num">{{ t.FAIL }}</td><td class="num">{{ t.INCONCLUSIVE }}</td>
-<td><details><summary>{{ t.n }} scenario(s)</summary><span class="muted">{{ t.scenarios }}</span></details></td></tr>
+<td><span class="badge {{ t.badge or t.state.replace(' ', '') }}">{{ t.state }}</span></td>
+<td class="num">{{ t.PASS }}</td><td class="num">{{ t.FAIL }}</td><td class="num">{{ t.INCONCLUSIVE }}</td><td class="num">{{ t.not_assessed }}</td>
+<td><details><summary>{{ t.n }} scenario(s)</summary><span class="muted">{{ t.scenarios }}</span></details>{% if t.observed %}<div class="muted">{{ t.observed }}</div>{% endif %}</td></tr>
 {% endfor %}
 </table>
 
 {% if suites %}
-<h2>3. Tier A suites (tick-level, DUT DLL)</h2>
+<h2>3. Suites (Tier A tick-level DUT DLL, Tier B closed loop)</h2>
 {% for s in suites %}
 <h3>{{ s.reqset_id }} · {{ s.n }} scenarios · DUT {{ s.dut_dll }} ({{ s.dut_sha }}, entry {{ s.dut_entry }})</h3>
 <div class="muted">{{ s.created }} · reqset sha {{ s.reqset_sha }} · <code>{{ s.path }}</code></div>
@@ -116,7 +153,7 @@
 <table>
 <tr><th>scenario</th><th>family</th><th>variant</th><th>expect</th><th>verifies</th><th>verdict</th><th>reason codes</th><th>trip tick</th></tr>
 {% for r in s.rows %}
-<tr><td><code>{{ r.scenario_id }}</code></td><td>{{ r.family }}</td><td>{{ r.variant }}</td><td>{{ r.expect }}</td><td class="muted">{{ r.verifies|join(', ') }}</td>
+<tr><td><code>{{ r.scenario_id }}</code>{% if r.positive_control %} <span class="muted">({{ pc_label }})</span>{% endif %}{% if r.run_id %} <span class="muted">{{ r.run_id }}</span>{% endif %}</td><td>{{ r.family }}</td><td>{{ r.variant }}</td><td>{{ r.expect }}</td><td class="muted">{{ r.verifies|join(', ') }}</td>
 <td><span class="badge {{ r.verdict }}">{{ r.verdict }}</span></td><td class="muted">{{ r.reason_codes }}</td><td class="muted">{{ r.trip }}</td></tr>
 {% endfor %}
 </table></details>
@@ -130,7 +167,7 @@
 <table>
 <tr><th>run</th><th>scenario</th><th>expect</th><th>verdict</th><th>cell stage</th><th>plant envelope</th></tr>
 {% for r in tb_runs %}
-<tr><td><code>{{ r.run_id }}</code></td><td><code>{{ r.scenario.id }}</code></td><td>{{ r.scenario.expect }}{% if r.designed_outcome_met is not none %} <span class="muted">({{ 'designed outcome met' if r.designed_outcome_met else 'designed outcome NOT met' }})</span>{% endif %}</td>
+<tr><td><code>{{ r.run_id }}</code></td><td><code>{{ r.scenario.id }}</code>{% if r.positive_control %} <span class="muted">({{ pc_label }})</span>{% endif %}</td><td>{{ r.scenario.expect }}{% if r.designed_outcome_met is not none %} <span class="muted">({{ 'designed outcome met' if r.designed_outcome_met else 'designed outcome NOT met' }})</span>{% endif %}</td>
 <td><span class="badge {{ r.verdict }}">{{ r.verdict }}</span></td><td>{{ r.engine.cell_stage }}</td>
 <td>{% if r.envelope %}<span class="badge env-{{ r.envelope.status|replace('/', '') }}">{{ r.envelope.status }}</span> <span class="muted">{{ r.envelope.summary|replace(r.envelope.status ~ ' (', '(', 1) }}</span>{% endif %}</td></tr>
 {% endfor %}
@@ -138,11 +175,14 @@
 <div class="muted">The plant envelope is run information: it gates only the plant-dependent outcome bounds (CHK-PLANT-VALIDITY appears only on runs that verify an outcome requirement); DUT-behaviour verdicts are not gated.</div>
 {% endif %}
 {% for r in runs %}
-<h3><span class="badge {{ r.verdict }}">{{ r.verdict }}</span> {{ r.scenario.id }} · {{ r.run_id }} · tier {{ r.tier }}</h3>
+<h3><span class="badge {{ r.verdict }}">{{ r.verdict }}</span> {{ r.scenario.id }} · {{ r.run_id }} · tier {{ r.tier }}{% if r.positive_control %} · <span class="muted">{{ pc_label }}</span>{% endif %}</h3>
 <div class="muted">{{ r.created }} · basis {{ r.basis }} · expect {{ r.scenario.expect }} · verifies {{ r.scenario.verifies|join(', ') }}</div>
+{% if r.positive_control %}<div class="muted"><strong>Positive control of the plant validity gate:</strong> the run is designed to stay inside a validated bin of the map, so its outcome bound is judged (the gate's inside path); at this SOC the bound lies far from the cell voltage, so a PASS here is not evidence about margin at the voltage limit.</div>{% endif %}
 <div class="muted">DUT {{ r.dut.dll }} (sha {{ r.dut.sha }}{% if r.dut.entry %}, entry {{ r.dut.entry }}{% endif %}){% if r.dut.compiler %} · {{ r.dut.compiler }} {{ r.dut.flags }}{% endif %}
 {% if r.tier == 'B' %} · model {{ r.engine.model }} (sha {{ r.engine.model_sha }}) · MATLAB {{ r.engine.matlab }} · cell stage {{ r.engine.cell_stage }} · {{ r.engine.ticks }} ticks, sim {{ '%.1f'|format(r.engine.sim_wall_s or 0) }} s{% endif %}</div>
-{% if r.envelope %}<div class="muted">plant envelope: {{ r.envelope.summary }}</div>{% endif %}
+{% if r.envelope %}<div class="muted">plant envelope: {{ r.envelope.summary }}</div>{% if r.envelope.first_violation %}<div class="muted"><strong>{{ r.envelope.first_violation }}</strong></div>{% endif %}{% endif %}
+{% if r.engine.hyst_ignored %}<div class="muted"><strong>initial hysteresis state ignored:</strong> the job sets pack.initial_hysteresis_state, but cell stage {{ r.engine.cell_stage }} has no hysteresis model, so it has no effect on the plant (engine flag pack_initial_hysteresis_state_ignored).</div>{% endif %}
+{% if r.engine.warnings %}<div class="muted">engine warnings ({{ r.engine.warnings|length }}, run information, not verdicts):<ul>{% for w in r.engine.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
 {% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
 {% if r.plot %}<img class="plot" alt="signals of {{ r.scenario.id }}" src="data:image/png;base64,{{ r.plot }}">{% endif %}
 <table>

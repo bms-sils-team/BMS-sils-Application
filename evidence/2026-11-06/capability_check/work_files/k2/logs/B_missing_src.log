@@ -1,0 +1,25 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\__main__.py", line 4, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\cli.py", line 589, in main
+    return args.fn(args)
+           ^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\cli.py", line 344, in cmd_run_b
+    record = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\tier_b.py", line 195, in run_tier_b
+    "sources_sha256": _sha_files([ROOT / s for s in dut_desc["sources"]]),
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\tier_b.py", line 212, in _sha_files
+    h.update(Path(p).read_bytes())
+             ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\hyuns\AppData\Local\Programs\Python\Python312\Lib\pathlib.py", line 1019, in read_bytes
+    with self.open(mode='rb') as f:
+         ^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\hyuns\AppData\Local\Programs\Python\Python312\Lib\pathlib.py", line 1013, in open
+    return io.open(self, mode, buffering, encoding, errors, newline)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+FileNotFoundError: [Errno 2] No such file or directory: 'C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\team_fw\\ok\\Core\\Src\\team_bms_protekt.c'

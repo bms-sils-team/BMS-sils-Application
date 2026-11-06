@@ -1,0 +1,8 @@
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] built harness bms_harness_4s4p (4S4P, bms_dut_step_v2) in 96.4 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_4s4p.slx
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-SCN-COV-CL-301-K2-4S4P ok: 121 ticks, sim 40.1 s, total 153.9 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k2/B_example/RUN-20261103-0001

@@ -1,0 +1,35 @@
+MATLAB 26.1.0.3346908 (R2026a) Update 5
+stage S6: plant file C:\Work\BMS_SILS\bms_sils\engine\plant\m50t_s6.json, SHA-256 1742a87a0c3c62fedd34f4700604fa190b421efb63147e62cde35345f1ad084d, capacity 4.8600 Ah, rate 44.531, Mmax 0.0..151.4 mV
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-PARALLEL-GROUP-HETERO-S6 ok: 6001 ticks, sim 47.4 s, total 73.0 s -> C:\Work\BMS_SILS\bms_sils\runs\parallel_group_equivalence\hetero_s6
+closed loop: 12004 samples, t 0..600.0 s, group voltage 2.8503..3.8867 V, sim 47.4 s, job 73.0 s
+loader check: bms_engine.m50t_cell_params tables equal the plant JSON (25 SOC x 3 T, 2 RC rows, hysteresis vectors)
+reference (steps <= 2 ms, 5.0 s): max |v_group - v_ref| 0.0003 mV, RMSE 0.0001 mV; per group max [0.0001394 9.664e-05 0.0003222] mV
+convergence: reference with steps <= 10 ms differs by 0.0012 mV
+discrimination: equal split (I/Np) 67.923 mV (must be > 1.0), no hysteresis 20.714 mV (must be > 5.0)
+discrimination, one deviation type left out (each must be > 1.0 mV): capacity_pct 1.683 mV, ocv_pct 1.332 mV, r0_pct 2.697 mV, rc_pct 2.158 mV, tau_pct 1.453 mV
+reference cells: SOC 0.0969..0.6200, current -12.806..10.008 A, circulating current at rest up to 10.008 A, h -1.000..1.000
+[bms_engine] run_job JOB-PARALLEL-GROUP-HETERO-INSTANTANEOUS FAILED: stage S6: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1
+다음 사용 중 오류가 발생함: assert
+stage S6: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1
+
+오류 발생: bms_engine.run_job (63번 라인)
+    assert(np == 1 || cell.hysteresis.model == "none" || all(cell.hysteresis.instantaneous_v == 0), ...
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: test_parallel_group_equivalence>run_one (223번 라인)
+res = bms_engine.run_job(job_file, out_dir);
+      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: test_parallel_group_equivalence (163번 라인)
+res_i = run_one(job_i, fullfile(out_root, "instantaneous_rejected"));
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: run (100번 라인)
+evalin('caller', strcat(scriptStem, ';'));
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+instantaneous hysteresis (5 mV) on the heterogeneous 3S4P pack: refused (bms_engine:runJob:instantaneousHysteresis)
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-PARALLEL-GROUP-HYST-IGNORED-S5 WARNING: pack.initial_hysteresis_state is given, but stage S5 has no hysteresis model (hysteresis.model none): the state has no effect on the cell voltage and is ignored.
+[bms_engine] run_job JOB-PARALLEL-GROUP-HYST-IGNORED-S5 ok: 51 ticks, sim 9.4 s, total 9.8 s -> C:\Work\BMS_SILS\bms_sils\runs\parallel_group_equivalence\hysteresis_state_ignored
+S5 job with initial_hysteresis_state: ran (engine ok), ignored flag recorded, warnings = ["pack.initial_hysteresis_state is given, but stage S5 has no hysteresis model (hysteresis.model none): the state has no effect on the cell voltage and is ignored."]
+PASS: heterogeneous 3S4P S6 group matches the independent group solver (max 0.0003 mV, RMSE 0.0001 mV, tolerance 1.0 mV; equal split 67.92 mV, no hysteresis 20.71 mV, each deviation type left out >= 1.33 mV; 156 s) -> C:\Work\BMS_SILS\bms_sils\runs\parallel_group_equivalence

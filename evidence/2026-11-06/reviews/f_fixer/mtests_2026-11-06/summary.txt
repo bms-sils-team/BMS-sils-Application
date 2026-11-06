@@ -1,0 +1,7 @@
+13:46:30 start test_plant_rc_consistency
+13:49:35 test_plant_rc_consistency exit 0 185 s
+13:49:35 start test_ecm_simscape_equivalence
+14:02:22 test_ecm_simscape_equivalence exit 0 767 s
+14:02:22 start smoke_tier_b
+14:04:32 smoke_tier_b exit 0 130 s
+DONE 14:04:32

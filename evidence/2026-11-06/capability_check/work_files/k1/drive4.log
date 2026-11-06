@@ -1,0 +1,8 @@
+[k1 13:19:55] starting a private MATLAB engine (start_matlab, never a shared session)
+[k1 13:20:06] engine pid 7508 up in 11.5 s, MATLAB 26.1.0.3346908 (R2026a) Update 5
+[k1 13:20:06] K1-T-16S8P-CACHED: start (16S8P, stop 4.0 s)
+°æ°í: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 41 ticks, sim 145.6 s, total 170.4 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-16S8P-CACHED
+[k1 13:22:58] K1-T-16S8P-CACHED: INCONCLUSIVE engine=ok built=False run_job 170.3942344 s sim 145.5988663 s driver 171.4 s mem {'max_rss_mb': 3324, 'max_private_mb': 3048, 'min_system_available_mb': 3966, 'min_commit_headroom_mb': 3780, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 3326} 
+[k1 13:22:58] quitting the private engine
+[k1 13:23:16] done; engine ended=True

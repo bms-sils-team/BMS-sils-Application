@@ -1,0 +1,14 @@
+[run_m50t_study] loading Imperial records for 0-100 cell D ...
+[run_m50t_study] 6 records loaded in 5.7 s
+[run_m50t_study] Expt 4 records loaded, 14.8 s so far
+[run_m50t_study] rule-4 decision read from C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD\oxford_cell_type.json (created 2026-11-02T00:32:59Z)
+[run_m50t_study] 15 Oxford hold-outs added (H13..H27), counted cells by rule 4: 0036
+[bms_engine] identification study M50T (Imperial 0-100 cell D, RPT0): 7 stages x 27 hold-outs, first passing stage (primary GITT 5-pulse (BoL, cell D)): S3 -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+[run_m50t_study] shipped stage (rule 3): S5 (S5 has the largest validated coverage 0.2007 (1 bins))
+[run_m50t_study] plant S1: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S2: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S3: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S4: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8436 Ah)
+[run_m50t_study] plant S5: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S6: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] done in 177.5 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD

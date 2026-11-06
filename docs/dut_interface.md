@@ -72,6 +72,20 @@ records embed.
 4. Anything that needs the MCU (HAL calls, interrupts, AFE registers) must be behind
    the entry point or stubbed; the platform does not emulate hardware.
 
+> **Status (capability check of 2026-11-03, details and evidence in `docs/capability_status.md`).**
+> Step 2 describes the target, not today's code. `tools\build_dut_dll.ps1` builds only its three
+> fixed targets, so a team folder is built by hand with the same `cl` flags and passed to Tier A
+> with `--dll`, or compiled by Simulink with its own defaults through `run-b --dut-desc` (Tier B).
+> In Tier A a missing DLL, an empty DLL or a DLL without the entry ends with a traceback or "DUT DLL
+> not found" and exit code 1, the code of a FAIL; an entry with the wrong signature runs and shows up
+> as logic FAILs; a failed rebuild leaves the old DLL in place. In Tier B a build or interface
+> failure is INCONCLUSIVE (SIMULATION_ERROR, no DUT-specific reason code), except a source file
+> missing on disk, which ends with a FileNotFoundError, no run record and exit code 1
+> (`B_missing_src`). Real host code also has
+> to keep all its state in the caller-owned arrays (a variant with static state gave 3 FAILs that
+> depend on the run order) and compare in float32 unless a tolerance is agreed (integer-mV
+> comparisons gave 10 FAILs). Gaps G1-G6, G11, G18.
+
 ## Tier A vs Tier B use of the entry point
 
 - Tier A (Python, ctypes) calls the DLL tick by tick with float32 inputs and exact

@@ -1,0 +1,17 @@
+[k1 13:10:24] starting a private MATLAB engine (start_matlab, never a shared session)
+[k1 13:10:32] engine pid 20628 up in 8.0 s, MATLAB 26.1.0.3346908 (R2026a) Update 5
+[k1 13:10:32] K1-F-T-OFFSET: start (2S4P, stop 14.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-T-OFFSET ok: 141 ticks, sim 37.1 s, total 54.5 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-T-OFFSET
+[k1 13:11:27] K1-F-T-OFFSET: PASS engine=ok built=False run_job 54.4501348 s sim 37.0717377 s driver 54.9 s mem {'max_rss_mb': 2566, 'max_private_mb': 2122, 'min_system_available_mb': 3087, 'min_commit_headroom_mb': 3000, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2581} 
+[k1 13:11:27] K1-T-16S8P: start (16S8P, stop 4.0 s)
+출력 디렉터리 'C:\Work\BMS_SILS\bms_sils\engine\harness\lib'에서 Simulink 라이브러리 'bms_pack_8p_rc2h_lib' 생성 중...
+[bms_engine] built bms_pack_8p_rc2h (Detailed 8P, 2 RC pairs, hysteresis oneStateModel, PercentDeviation) in 47.8 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\lib
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] built harness bms_harness_16s8p (16S8P, bms_dut_step_v2) in 212.1 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_16s8p.slx
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 41 ticks, sim 134.0 s, total 395.0 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-16S8P
+[k1 13:18:02] K1-T-16S8P: INCONCLUSIVE engine=ok built=True run_job 394.9805909 s sim 134.0136625 s driver 395.3 s mem {'max_rss_mb': 4525, 'max_private_mb': 4151, 'min_system_available_mb': 978, 'min_commit_headroom_mb': 303, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 4540} 
+[k1 13:18:02] quitting the private engine
+[k1 13:18:21] done; engine ended=True

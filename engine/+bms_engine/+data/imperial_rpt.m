@@ -4,8 +4,9 @@ function rec = imperial_rpt(soc_range, cell_id, rpt, test, opts)
 %   rec = bms_engine.data.imperial_rpt("0-100", "A", 0, "GITT25", Root = "...")
 %   rec = bms_engine.data.imperial_rpt("expt4", "D", 0, "0.1C")
 %
-%   Datasets (CC BY 4.0, Kirkaldy et al.; raw files are read in place and never modified):
-%   - "0-100" / "0-30": Zenodo 7235858, "Battery Degradation Data", folder "Timeseries Data
+%   Datasets (CC BY 4.0, Kirkaldy et al.; full citations: bms_engine.data.citation("7235858")
+%   and bms_engine.data.citation("10637534"); raw files are read in place and never modified):
+%   - "0-100" / "0-30": Zenodo 7235858, archive "Battery Degradation Data.zip", folder "Timeseries Data
 %     from RPTs/<range>% SoC/<test folder>/<Cell|cell> X/Expt <n> - cell X - RPT<k> - ...csv"
 %   - "expt4": Zenodo 10637534 (doi 10.5281/zenodo.10637534; paper doi
 %     10.1016/j.jpowsour.2024.234185), "Expt 4 - Drive Cycle Aging (Control)/Processed

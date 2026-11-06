@@ -1,0 +1,34 @@
+15:14:42
+K5REGEN start 15:14:53
+MATLAB 26.1.0.3346908 (R2026a) Update 5
+[run_m50t_study] loading Imperial records for 0-100 cell D ...
+[run_m50t_study] 6 records loaded in 6.9 s
+[run_m50t_study] Expt 4 records loaded, 18.0 s so far
+[run_m50t_study] rule-4 decision read from C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD\oxford_cell_type.json (created 2026-11-02T00:32:59Z)
+[run_m50t_study] 15 Oxford hold-outs added (H13..H27), counted cells by rule 4: 0036
+[bms_engine] identification study M50T (Imperial 0-100 cell D, RPT0): 7 stages x 27 hold-outs, first passing stage (primary GITT 5-pulse (BoL, cell D)): S3 -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+[run_m50t_study] shipped stage (rule 3): S5 (S5 has the largest validated coverage, 0.200670 (1 validated bin); next S6 0.200669 (1 validated bin), 9.5e-07 lower)
+[run_m50t_study] rule-4 sensitivity as_decided         Oxford counted [0036]: shipped S5 (empty 0), coverage S0 0.0000, S1 0.0000, S2 0.0000, S3 0.0000, S4 0.0000, S5 0.2007, S6 0.2007
+[run_m50t_study] rule-4 sensitivity no_oxford_counted  Oxford counted []: shipped S6 (empty 0), coverage S0 0.0000, S1 0.0000, S2 0.0000, S3 0.0000, S4 0.0000, S5 0.1802, S6 0.5405
+[run_m50t_study] rule-4 sensitivity all_oxford_counted Oxford counted [0036 0047 0048]: shipped S3 (empty 1), coverage S0 0.0000, S1 0.0000, S2 0.0000, S3 0.0000, S4 0.0000, S5 0.0000, S6 0.0000
+[run_m50t_study] plant S1: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S2: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S3: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S4: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8436 Ah)
+[run_m50t_study] plant S5: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S6: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] done in 236.1 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+K5REGEN STUDY done in 236.3 s: study.json created_utc 2026-11-03T06:18:42Z, shipped S5, out_dir C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+K5REGEN basis: S5 has the largest validated coverage, 0.200670 (1 validated bin); next S6 0.200669 (1 validated bin), 9.5e-07 lower
+K5REGEN recorded rule-4 decision unchanged: 4bb09e01345a8f59353621497cbffe3ee5a01bff80bcad44cd9dba1daaefc804; m50t_spread.json unchanged
+K5REGEN SHA256 engine/plant/m50t_s1.json         96b779c3f5212a07182e422023a531d6cea59c0e9178e6ed09b1176de2239468
+K5REGEN SHA256 engine/plant/m50t_s2.json         e9d0ceba42b6c3435275c95aa6abc88ca0c6cbc6c89aa9e9e5de913d4842c4fc
+K5REGEN SHA256 engine/plant/m50t_s3.json         fadfb07ae23f86f9984ee506f3c309f120e5c14927ec304235f8938ac1a230d1
+K5REGEN SHA256 engine/plant/m50t_s4.json         d077f69bf84959296fcd50d562b8effe4338facda6dce2fce5460425e4aa9188
+K5REGEN SHA256 engine/plant/m50t_s5.json         2c56cb6aaec3a33f6ec02ca20f626eac469183e23be8c70e36cba98226480ae4
+K5REGEN SHA256 engine/plant/m50t_s6.json         1742a87a0c3c62fedd34f4700604fa190b421efb63147e62cde35345f1ad084d
+K5REGEN SHA256 engine/plant/m50t_spread.json     b6e4d1d445c9dc349d53f9b3781a6aed5f2675d2a78daf8016c97876216357f0
+K5REGEN SHA256 engine/plant/shipped_stage.json   6b2e18bba587c628b5b88245f83d68b0c6f3e0179a7ba4cda4b0e00cbadcdc51
+K5REGEN DONE 15:19:19
+EXIT=0
+15:19:27

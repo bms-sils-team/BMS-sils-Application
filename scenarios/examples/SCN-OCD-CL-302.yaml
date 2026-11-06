@@ -3,7 +3,7 @@ title: 3S4P closed loop, discharge over-current trips OCD, discharge FET cut, re
 tier: B
 verifies: [REQ-OCD-TRIP-01, REQ-CUV-SAFE-01]
 expect: trip
-version: 1.0.0
+version: 1.0.1
 pack:
   ns: 3
   np: 4
@@ -26,6 +26,9 @@ notes: >
   a trip/recover cycle that the reference trace follows tick by tick.
   Change 2026-11-02: stage S0 -> S3 (default identified stage). The OCD condition is on
   the current, so the initial SOC stays 0.60 (S3: about 3.61 V per group under load at
-  t = 0). The 1.54C discharge is outside the S3 current envelope, so the plant validity
-  gate makes REQ-CUV-SAFE-01 INCONCLUSIVE (PLANT_OUT_OF_VALIDITY) while the OCD trip and
-  physical cutoff/resume checks are judged as before.
+  t = 0). The strict validity map of S3 is empty (no SOC bin is validated by every counted
+  hold-out), so the plant validity gate makes REQ-CUV-SAFE-01 INCONCLUSIVE
+  (PLANT_UNVALIDATED) while the OCD trip and physical cutoff/resume checks are judged as
+  before.
+  Change 2026-11-03 (v1.0.1): notes only (the outcome bound is INCONCLUSIVE with
+  PLANT_UNVALIDATED because the S3 map is empty, not because of the 1.54C current).

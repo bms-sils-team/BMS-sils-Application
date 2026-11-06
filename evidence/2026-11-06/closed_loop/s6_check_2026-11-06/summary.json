@@ -1,0 +1,228 @@
+[
+ {
+  "id": "SCN-CL-COV-CHARGE-01",
+  "expect": "trip_latched",
+  "verdict": "PASS",
+  "reasons": [
+   "NOT_REACHED_BY_DESIGN"
+  ],
+  "designed_outcome_met": null,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": 4.2106,
+  "plant_v0": [
+   4.21061556290833,
+   4.08883962134772,
+   4.08883962134772
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-COV-NSNP-SPREAD-01",
+  "expect": "trip_latched",
+  "verdict": "PASS",
+  "reasons": [
+   "NOT_REACHED_BY_DESIGN"
+  ],
+  "designed_outcome_met": null,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   4.21049050379083,
+   4.16908172735058,
+   4.14005783838658
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-COV-SAFE-01",
+  "expect": "bound_holds",
+  "verdict": "INCONCLUSIVE",
+  "reasons": [
+   "PLANT_OUT_OF_VALIDITY"
+  ],
+  "designed_outcome_met": null,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": 4.2106,
+  "plant_v0": [
+   4.21061556290833,
+   4.08883962134772,
+   4.08883962134772
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-CUV-DISCHARGE-01",
+  "expect": "trip",
+  "verdict": "FAIL",
+  "reasons": [
+   "CONDITION_NEVER_MET",
+   "TRACE_MISMATCH"
+  ],
+  "designed_outcome_met": null,
+  "h0": -1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": 2.4882,
+  "plant_v0": [
+   2.48823251346239,
+   3.02617963097843,
+   3.02617963097843
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-CUV-SAFE-01",
+  "expect": "bound_holds",
+  "verdict": "INCONCLUSIVE",
+  "reasons": [
+   "PLANT_OUT_OF_VALIDITY"
+  ],
+  "designed_outcome_met": null,
+  "h0": -1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": 2.4882,
+  "plant_v0": [
+   2.48823251346239,
+   3.02617963097843,
+   3.02617963097843
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-OCC-STEP-01",
+  "expect": "trip",
+  "verdict": "PASS",
+  "reasons": [],
+  "designed_outcome_met": null,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.82462460376181,
+   3.82462460376181,
+   3.82462460376181
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-OCC-VALIDITY-DEMO-01",
+  "expect": "out_of_validity",
+  "verdict": "INCONCLUSIVE",
+  "reasons": [
+   "PLANT_OUT_OF_VALIDITY"
+  ],
+  "designed_outcome_met": true,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.86808159477032,
+   3.86808159477032,
+   3.86808159477032
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-OCD-STEP-01",
+  "expect": "trip",
+  "verdict": "PASS",
+  "reasons": [],
+  "designed_outcome_met": null,
+  "h0": -1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.62059927144855,
+   3.62059927144855,
+   3.62059927144855
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-OCD-VALIDITY-INSIDE-01",
+  "expect": "trip",
+  "verdict": "PASS",
+  "reasons": [],
+  "designed_outcome_met": null,
+  "h0": -1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.31957133833076,
+   3.31957133833076,
+   3.31957133833076
+  ],
+  "envelope": "inside"
+ },
+ {
+  "id": "SCN-CL-OT-RAMP-01",
+  "expect": "trip_latched",
+  "verdict": "PASS",
+  "reasons": [
+   "NOT_REACHED_BY_DESIGN"
+  ],
+  "designed_outcome_met": null,
+  "h0": 1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.7786031965794,
+   3.77860319657941,
+   3.77860319657941
+  ],
+  "envelope": "outside"
+ },
+ {
+  "id": "SCN-CL-UT-RAMP-01",
+  "expect": "trip_latched",
+  "verdict": "PASS",
+  "reasons": [
+   "NOT_REACHED_BY_DESIGN"
+  ],
+  "designed_outcome_met": null,
+  "h0": -1,
+  "stage": "S6",
+  "cell_file_sha256": "1742a87a0c3c",
+  "hyst_ignored": null,
+  "warnings": null,
+  "design_v0": null,
+  "plant_v0": [
+   3.6389707063758,
+   3.6389707063758,
+   3.6389707063758
+  ],
+  "envelope": "outside"
+ }
+]

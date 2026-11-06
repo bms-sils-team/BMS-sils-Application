@@ -1,0 +1,6 @@
+suite: 1 scenarios, DUT bms_dut_v2.dll sha db2a10088828, reqset REQSET-M50T-3S4P-V0
+  family    PASS  FAIL  INCONCL
+  CYCLE        1     0        0
+  total        1     0        0
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\A_static_state_alone\suite_result.json
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\A_static_state_alone\suite_result.jsonl

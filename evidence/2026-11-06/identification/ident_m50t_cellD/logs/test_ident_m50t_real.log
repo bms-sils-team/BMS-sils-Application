@@ -1,0 +1,168 @@
+[run_m50t_study] loading Imperial records for 0-100 cell D ...
+[run_m50t_study] 6 records loaded in 5.5 s
+[run_m50t_study] Expt 4 records loaded, 14.3 s so far
+[bms_engine] identification study M50T (Imperial 0-100 cell D, RPT0): 5 stages x 12 hold-outs, first passing stage (primary GITT 5-pulse (BoL, cell D)): S3 -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+[run_m50t_study] m50t_cell_params('S3') loads: capacity 4.8600 Ah, 21 SOC x 3 T, validity SOC 0.10..1.00, C -1.319..+0.482
+[run_m50t_study] m50t_cell_params('S4') loads: capacity 4.8436 Ah, 21 SOC x 3 T, validity SOC 0.10..1.00, C +0.000..+0.312
+[run_m50t_study] done in 71.0 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+    stage                            data_used                                                  model                          rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    capacity_ah    pass     pass_rmse    pass_max    pass_capacity
+    _____    __________________________________________________________    ________________________________________________    _______    __________    _________________    __________________    ___________________    ___________    _____    _________    ________    _____________
+
+    "S0"     "datasheet only: capacity, cut-off voltages, AC impedance"    "linear OCV + scalar R0"                            347.03        603.7           445.23                 NaN                   false                  5       false      false       false          true     
+    "S1"     "+ one C/10 discharge (25 C)"                                 "OCV(SOC) table + scalar R0"                        37.287       55.199           345.18                 NaN                   false               4.86       false      false       false          true     
+    "S2"     "+ GITT pulse drops (0.1 s)"                                  "OCV(SOC) + R0(SOC) tables"                         34.353       52.998           345.18                 NaN                   false               4.86       false      false       false          true     
+    "S3"     "+ GITT relaxation (first 10 min of each rest)"               "OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)"    16.173       32.643           317.88                 NaN                   false               4.86       true       true        true           true     
+    "S4"     "+ 0.3C CC-CV charge (IR-corrected), hysteresis averaged"     "charge/discharge-averaged OCV"                     29.267       80.328            316.8                 NaN                   false             4.8436       false      false       false          true     
+
+S0: datasheet only: capacity, cut-off voltages, AC impedance
+     id                                 label                               rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples
+    _____    ___________________________________________________________    _______    __________    _________________    __________________    ___________________    ____________    _____    _________    ________    _____________    _________
+
+    "H1"     "GITT 5-pulse (BoL, cell D)"                                   347.03        603.7           445.23                   NaN                 false              false        false      false       false          true           91056  
+    "H2"     "0.5C discharge (BoL, cell D)"                                 321.56       513.49           381.91                   NaN                 false              false        false      false       false          true            6896  
+    "H3"     "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)"          287.2        476.4           136.96                7.3833                 true               false        false      false       false          false          66002  
+    "H4"     "charge 0.3C partial (BoL, Expt 5 cell D)"                      169.8       184.95           134.24                   NaN                 false              false        false      false       false          true            5868  
+    "H5"     "charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)"        152.85       180.86           97.014                3.1771                 true               false        false      false       false          false           2090  
+    "H6"     "drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)"             88.854       124.54           101.82                3.1771                 true               false        false      false       false          false           3809  
+    "H7"     "drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)"              89.14       124.89           101.31                3.0828                 true               false        false      false       false          false           3809  
+    "H8"     "drive cycle at 10 degC (Expt 4 cell B)"                       76.421       117.31           157.45                2.9616                 true               false        false      false       false          true            3809  
+    "H9"     "drive cycle at 40 degC (Expt 4 cell F)"                       95.196       131.26           82.921                3.0245                 true               false        false      false       false          false           3809  
+    "H10"    "charge 0.3C CC-CV full (Expt 4 cell D, set 1)"                490.25       759.07           759.09                3.1771                 true               false        false      false       false          false          13707  
+    "H11"    "drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)"    356.08       566.41           442.51                3.1771                 true               false        false      false       false          false          25210  
+    "H12"    "drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)"    357.23       570.29           451.73                3.0828                 true               false        false      false       false          false          25444  
+
+S1: + one C/10 discharge (25 C)
+     id                                 label                               rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples
+    _____    ___________________________________________________________    _______    __________    _________________    __________________    ___________________    ____________    _____    _________    ________    _____________    _________
+
+    "H1"     "GITT 5-pulse (BoL, cell D)"                                   37.287       55.199           345.18                    NaN                false              false        false      false       false          true           91056  
+    "H2"     "0.5C discharge (BoL, cell D)"                                 44.009        59.05           99.157                    NaN                false              false        false      false       false          true            6896  
+    "H3"     "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)"          73.13       209.18            503.4                 4.3771                true               false        false      false       false          false          66002  
+    "H4"     "charge 0.3C partial (BoL, Expt 5 cell D)"                     93.471       103.44           102.78                    NaN                false              false        false      false       false          true            5868  
+    "H5"     "charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)"        56.958       64.504           75.052                0.28874                true               false        false      false       false          true            2090  
+    "H6"     "drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)"              22.82       61.092           70.891                0.28874                true               false        false      false       false          true            3809  
+    "H7"     "drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)"             22.748       60.404           70.327                0.19706                true               false        false      false       false          true            3809  
+    "H8"     "drive cycle at 10 degC (Expt 4 cell B)"                         37.4       106.62           126.46               0.079252                true               false        false      false       false          true            3809  
+    "H9"     "drive cycle at 40 degC (Expt 4 cell F)"                       20.113       44.833           52.029                0.14036                true               false        false      false       true           true            3809  
+    "H10"    "charge 0.3C CC-CV full (Expt 4 cell D, set 1)"                105.85       220.92           291.75                0.28874                true               false        false      false       false          true           13707  
+    "H11"    "drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)"    20.395       140.71           204.18                0.28874                true               false        false      false       false          true           25210  
+    "H12"    "drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)"    19.988       146.79           190.45                0.19706                true               false        false      true        false          true           25444  
+
+S2: + GITT pulse drops (0.1 s)
+     id                                 label                               rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples
+    _____    ___________________________________________________________    _______    __________    _________________    __________________    ___________________    ____________    _____    _________    ________    _____________    _________
+
+    "H1"     "GITT 5-pulse (BoL, cell D)"                                   34.353       52.998           345.18                    NaN                false              false        false      false       false          true           91056  
+    "H2"     "0.5C discharge (BoL, cell D)"                                 40.101       55.021           84.045                    NaN                false              false        false      false       false          true            6896  
+    "H3"     "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)"         68.744       198.43            490.7                 4.3771                true               false        false      false       false          false          66002  
+    "H4"     "charge 0.3C partial (BoL, Expt 5 cell D)"                     91.416       101.14           100.53                    NaN                false              false        false      false       false          true            5868  
+    "H5"     "charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)"        55.029       62.276            72.19                0.28874                true               false        false      false       false          true            2090  
+    "H6"     "drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)"             21.209       55.841           59.961                0.28874                true               false        false      false       false          true            3809  
+    "H7"     "drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)"             21.154       55.139           59.465                0.19706                true               false        false      false       false          true            3809  
+    "H8"     "drive cycle at 10 degC (Expt 4 cell B)"                       35.196       99.534            115.6               0.079252                true               false        false      false       false          true            3809  
+    "H9"     "drive cycle at 40 degC (Expt 4 cell F)"                       19.091       39.731           41.071                0.14036                true               false        true       true        true           true            3809  
+    "H10"    "charge 0.3C CC-CV full (Expt 4 cell D, set 1)"                103.26       214.56           283.27                0.28874                true               false        false      false       false          true           13707  
+    "H11"    "drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)"    18.453       115.74           182.41                0.28874                true               false        false      true        false          true           25210  
+    "H12"    "drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)"    18.104       120.99           165.74                0.19706                true               false        false      true        false          true           25444  
+
+S3: + GITT relaxation (first 10 min of each rest)
+     id                                 label                               rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples
+    _____    ___________________________________________________________    _______    __________    _________________    __________________    ___________________    ____________    _____    _________    ________    _____________    _________
+
+    "H1"     "GITT 5-pulse (BoL, cell D)"                                   16.173       32.643           317.88                    NaN                false              false        true       true        true           true           91056  
+    "H2"     "0.5C discharge (BoL, cell D)"                                 21.998       34.829           153.94                    NaN                false              false        false      false       true           true            6896  
+    "H3"     "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)"         49.669       161.21           440.42                 4.3771                true               false        false      false       false          false          66002  
+    "H4"     "charge 0.3C partial (BoL, Expt 5 cell D)"                     39.403       49.535           50.906                    NaN                false              false        false      false       true           true            5868  
+    "H5"     "charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)"        7.7224       33.196           26.461                0.28874                true               false        true       true        true           true            2090  
+    "H6"     "drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)"             11.412       35.462           56.027                0.28874                true               false        true       true        true           true            3809  
+    "H7"     "drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)"             11.143       34.998           55.674                0.19706                true               false        true       true        true           true            3809  
+    "H8"     "drive cycle at 10 degC (Expt 4 cell B)"                       30.309       79.223              111               0.079252                true               false        false      false       false          true            3809  
+    "H9"     "drive cycle at 40 degC (Expt 4 cell F)"                       7.1392       22.487           40.714                0.14036                true               false        true       true        true           true            3809  
+    "H10"    "charge 0.3C CC-CV full (Expt 4 cell D, set 1)"                49.569       147.44           185.26                0.28874                true               false        false      false       false          true           13707  
+    "H11"    "drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)"    14.809       95.922           154.13                0.28874                true               false        false      true        false          true           25210  
+    "H12"    "drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)"    13.578       96.067           137.03                0.19706                true               false        false      true        false          true           25444  
+
+S4: + 0.3C CC-CV charge (IR-corrected), hysteresis averaged
+     id                                 label                               rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples
+    _____    ___________________________________________________________    _______    __________    _________________    __________________    ___________________    ____________    _____    _________    ________    _____________    _________
+
+    "H1"     "GITT 5-pulse (BoL, cell D)"                                   29.267       80.328            316.8                    NaN                false              false        false      false       false          true           91056  
+    "H2"     "0.5C discharge (BoL, cell D)"                                 36.832       75.959           171.91                    NaN                false              false        false      false       false          true            6896  
+    "H3"     "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)"         68.099       235.88           552.43                 4.0236                true               false        false      false       false          false          66002  
+    "H4"     "charge 0.3C partial (BoL, Expt 5 cell D)"                     26.169       34.822           34.769                    NaN                false              false        false      false       true           true            5868  
+    "H5"     "charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1)"        15.726       45.522           7.6645              -0.050964                true               false        true       true        true           true            2090  
+    "H6"     "drive cycle WLTP (Expt 4 cell D, set 1, 25 degC)"             22.049       48.012           60.772              -0.050964                true               false        false      false       true           true            3809  
+    "H7"     "drive cycle WLTP (Expt 4 cell E, set 1, 25 degC)"             21.679       47.547           60.346               -0.14233                true               false        false      false       true           true            3809  
+    "H8"     "drive cycle at 10 degC (Expt 4 cell B)"                       41.284       91.764           116.13               -0.25974                true               false        false      false       false          true            3809  
+    "H9"     "drive cycle at 40 degC (Expt 4 cell F)"                       14.758       35.037           44.102               -0.19883                true               false        true       true        true           true            3809  
+    "H10"    "charge 0.3C CC-CV full (Expt 4 cell D, set 1)"                26.846       61.523            184.8              -0.050964                true               false        false      false       false          true           13707  
+    "H11"    "drive cycle WLTP to 2.5 V (Expt 4 cell D, set 1, 25 degC)"    33.029       165.52           231.37              -0.050964                true               false        false      false       false          true           25210  
+    "H12"    "drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC)"    31.415       155.33           224.41               -0.14233                true               false        false      false       false          true           25444  
+
+C/10 capacity RPT0 4.8600 Ah, RPT1 4.6562 Ah (-4.19 %); S3 at 50 % SOC: R0 26.30 mOhm, R1 16.43 mOhm, tau1 81.0 s; first passing stage (H1): 'S3'
+[run_m50t_spread] 25 BoL cells
+  0-100 cell A (Expt 5, aged at 10 C): cap 4.8789 Ah (Imperial 4.8789, +0.00 %), R0(50%) 25.95 mOhm, R1 16.77 mOhm, tau1 81.7 s, R0@0.51 25.95 vs Imperial 25.90 mOhm (+0.2 %), 25 pulses, 1.1 s
+  0-100 cell B (Expt 5, aged at 10 C): cap 4.8617 Ah (Imperial 4.8617, +0.00 %), R0(50%) 26.31 mOhm, R1 16.12 mOhm, tau1 78.5 s, R0@0.51 26.32 vs Imperial 26.31 mOhm (+0.0 %), 25 pulses, 0.9 s
+  0-100 cell C (Expt 5, aged at 10 C): cap 4.8844 Ah (Imperial 4.8844, -0.00 %), R0(50%) 25.93 mOhm, R1 15.89 mOhm, tau1 77.4 s, R0@0.51 25.90 vs Imperial 25.91 mOhm (-0.0 %), 25 pulses, 0.8 s
+  0-100 cell D (Expt 5, aged at 25 C): cap 4.8600 Ah (Imperial 4.8600, -0.00 %), R0(50%) 26.30 mOhm, R1 16.43 mOhm, tau1 81.0 s, R0@0.51 26.30 vs Imperial 26.29 mOhm (+0.0 %), 25 pulses, 0.8 s
+  0-100 cell E (Expt 5, aged at 25 C): cap 4.8653 Ah (Imperial 4.8653, -0.00 %), R0(50%) 26.33 mOhm, R1 16.10 mOhm, tau1 79.4 s, R0@0.51 26.31 vs Imperial 26.29 mOhm (+0.1 %), 25 pulses, 0.8 s
+  0-100 cell F (Expt 5, aged at 40 C): cap 4.8364 Ah (Imperial 4.8364, +0.00 %), R0(50%) 26.28 mOhm, R1 16.06 mOhm, tau1 78.6 s, R0@0.50 26.29 vs Imperial 26.24 mOhm (+0.2 %), 25 pulses, 0.7 s
+  0-100 cell G (Expt 5, aged at 40 C): cap 4.8515 Ah (Imperial 4.8515, +0.00 %), R0(50%) 25.61 mOhm, R1 15.90 mOhm, tau1 77.6 s, R0@0.51 25.62 vs Imperial 25.60 mOhm (+0.1 %), 25 pulses, 0.7 s
+  0-100 cell H (Expt 5, aged at 40 C): cap 4.8482 Ah (Imperial 4.8482, +0.00 %), R0(50%) 25.86 mOhm, R1 16.21 mOhm, tau1 78.9 s, R0@0.50 25.86 vs Imperial 25.87 mOhm (-0.1 %), 25 pulses, 0.7 s
+  0-30  cell A (Expt 1, aged at 10 C): cap 4.8679 Ah (Imperial 4.8679, -0.00 %), R0(50%) 25.95 mOhm, R1 16.10 mOhm, tau1 77.1 s, R0@0.51 25.96 vs Imperial 25.91 mOhm (+0.2 %), 25 pulses, 0.7 s
+  0-30  cell B (Expt 1, aged at 10 C): cap 4.8608 Ah (Imperial 4.8608, +0.00 %), R0(50%) 26.33 mOhm, R1 16.49 mOhm, tau1 81.3 s, R0@0.51 26.32 vs Imperial 26.33 mOhm (-0.0 %), 25 pulses, 0.7 s
+  0-30  cell D (Expt 1, aged at 25 C): cap 4.8916 Ah (Imperial 4.8916, -0.00 %), R0(50%) 26.32 mOhm, R1 14.78 mOhm, tau1 72.7 s, R0@0.51 26.35 vs Imperial 26.30 mOhm (+0.2 %), 25 pulses, 0.7 s
+  0-30  cell E (Expt 1, aged at 25 C): cap 4.8551 Ah (Imperial 4.8551, -0.00 %), R0(50%) 26.55 mOhm, R1 16.02 mOhm, tau1 78.2 s, R0@0.51 26.55 vs Imperial 26.55 mOhm (-0.0 %), 25 pulses, 0.7 s
+  0-30  cell F (Expt 1, aged at 25 C): cap 4.8613 Ah (Imperial 4.8613, -0.00 %), R0(50%) 26.60 mOhm, R1 16.70 mOhm, tau1 81.3 s, R0@0.51 26.59 vs Imperial 26.58 mOhm (+0.0 %), 25 pulses, 0.7 s
+  0-30  cell J (Expt 1, aged at 10 C): cap 4.8247 Ah (Imperial 4.8247, -0.00 %), R0(50%) 25.83 mOhm, R1 16.14 mOhm, tau1 79.2 s, R0@0.50 25.83 vs Imperial 25.81 mOhm (+0.1 %), 25 pulses, 0.7 s
+  0-30  cell K (Expt 1, aged at 40 C): cap 4.8568 Ah (Imperial 4.8568, -0.00 %), R0(50%) 26.35 mOhm, R1 16.23 mOhm, tau1 79.3 s, R0@0.51 26.35 vs Imperial 26.31 mOhm (+0.1 %), 25 pulses, 0.7 s
+  0-30  cell L (Expt 1, aged at 40 C): cap 4.8471 Ah (Imperial 4.8472, -0.00 %), R0(50%) 26.15 mOhm, R1 15.98 mOhm, tau1 79.0 s, R0@0.50 26.14 vs Imperial 26.18 mOhm (-0.1 %), 25 pulses, 0.7 s
+  0-30  cell M (Expt 1, aged at 40 C): cap 4.8277 Ah (Imperial 4.8277, -0.00 %), R0(50%) 26.21 mOhm, R1 16.15 mOhm, tau1 79.2 s, R0@0.50 26.21 vs Imperial 26.18 mOhm (+0.1 %), 25 pulses, 0.7 s
+  expt4 cell A (Expt 4, aged at 10 C): cap 4.9059 Ah (Imperial 4.9059, -0.00 %), R0(50%) 27.65 mOhm, R1 14.79 mOhm, tau1 72.7 s, R0@0.51 27.67 vs Imperial 27.61 mOhm (+0.2 %), 25 pulses, 0.7 s
+  expt4 cell B (Expt 4, aged at 10 C): cap 4.8562 Ah (Imperial 4.8562, -0.00 %), R0(50%) 26.69 mOhm, R1 16.11 mOhm, tau1 78.5 s, R0@0.51 26.68 vs Imperial 26.67 mOhm (+0.0 %), 25 pulses, 0.7 s
+  expt4 cell C (Expt 4, aged at 10 C): cap 4.8772 Ah (Imperial 4.8772, +0.00 %), R0(50%) 26.08 mOhm, R1 16.71 mOhm, tau1 81.1 s, R0@0.51 26.06 vs Imperial 26.10 mOhm (-0.2 %), 25 pulses, 0.6 s
+  expt4 cell D (Expt 4, aged at 25 C): cap 4.8460 Ah (Imperial 4.8460, -0.00 %), R0(50%) 26.06 mOhm, R1 16.06 mOhm, tau1 78.3 s, R0@0.50 26.06 vs Imperial 26.01 mOhm (+0.2 %), 25 pulses, 0.6 s
+  expt4 cell E (Expt 4, aged at 25 C): cap 4.8505 Ah (Imperial 4.8505, +0.00 %), R0(50%) 26.12 mOhm, R1 15.94 mOhm, tau1 77.9 s, R0@0.50 26.11 vs Imperial 26.15 mOhm (-0.1 %), 25 pulses, 0.6 s
+  expt4 cell F (Expt 4, aged at 40 C): cap 4.8532 Ah (Imperial 4.8532, -0.00 %), R0(50%) 27.05 mOhm, R1 16.09 mOhm, tau1 78.9 s, R0@0.51 27.05 vs Imperial 27.03 mOhm (+0.1 %), 25 pulses, 0.6 s
+  expt4 cell G (Expt 4, aged at 40 C): cap 4.8385 Ah (Imperial 4.8385, -0.00 %), R0(50%) 26.23 mOhm, R1 16.01 mOhm, tau1 78.2 s, R0@0.50 26.23 vs Imperial 26.26 mOhm (-0.1 %), 25 pulses, 0.6 s
+  expt4 cell H (Expt 4, aged at 40 C): cap 4.8634 Ah (Imperial 4.8634, +0.00 %), R0(50%) 26.11 mOhm, R1 16.16 mOhm, tau1 78.9 s, R0@0.51 26.10 vs Imperial 26.11 mOhm (-0.0 %), 25 pulses, 0.6 s
+  [Expt 5 (0-100)] n=8 capacity 4.8608 +/- 0.0158 Ah (4.8364..4.8844, 0.32 %), R0 26.07 +/- 0.27 mOhm (25.61..26.33, 1.04 %), R1 16.19 +/- 0.29 mOhm (1.80 %), tau1 79.1 +/- 1.5 s (1.9 %)
+  [Expt 1 (0-30)] n=9 capacity 4.8548 +/- 0.0203 Ah (4.8247..4.8916, 0.42 %), R0 26.25 +/- 0.25 mOhm (25.83..26.60, 0.96 %), R1 16.07 +/- 0.54 mOhm (3.33 %), tau1 78.6 +/- 2.6 s (3.2 %)
+  [Expt 4] n=8 capacity 4.8614 +/- 0.0214 Ah (4.8385..4.9059, 0.44 %), R0 26.50 +/- 0.58 mOhm (26.06..27.65, 2.21 %), R1 15.99 +/- 0.54 mOhm (3.35 %), tau1 78.1 +/- 2.4 s (3.0 %)
+  [all] n=25 capacity 4.8588 +/- 0.0188 Ah (4.8247..4.9059, 0.39 %), R0 26.27 +/- 0.42 mOhm (25.61..27.65, 1.58 %), R1 16.08 +/- 0.46 mOhm (2.86 %), tau1 78.6 +/- 2.2 s (2.8 %)
+[run_m50t_spread] plant spread file -> C:\Work\BMS_SILS\bms_sils\engine\plant\m50t_spread.json
+[run_m50t_spread] 25 cells in 18.2 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_spread
+    soc_range    cell_id    ageing_temp_c    capacity_ah    imperial_capacity_ah    capacity_dev_pct    r0_mohm    r1_mohm    tau1_s    r0_near_imperial_mohm    imperial_r0_mohm    r0_dev_pct    n_pulses
+    _________    _______    _____________    ___________    ____________________    ________________    _______    _______    ______    _____________________    ________________    __________    ________
+
+     "0-100"       "A"           10            4.8789              4.8789              7.9374e-05       25.949     16.772     81.723           25.946                 25.899            0.18297       25   
+     "0-100"       "B"           10            4.8617              4.8617              5.9212e-05       26.313     16.124     78.547           26.317                  26.31           0.028488       25   
+     "0-100"       "C"           10            4.8844              4.8844             -3.9104e-05        25.93     15.894     77.428           25.905                 25.911          -0.024773       25   
+     "0-100"       "D"           25              4.86                4.86             -0.00014209       26.302     16.432     80.975           26.297                 26.288           0.035542       25   
+     "0-100"       "E"           25            4.8653              4.8653             -3.4584e-05       26.332       16.1     79.358            26.31                 26.288           0.083935       25   
+     "0-100"       "F"           40            4.8364              4.8364              8.2079e-05       26.282     16.058     78.589           26.286                 26.244            0.15933       25   
+     "0-100"       "G"           40            4.8515              4.8515              0.00012294       25.615     15.903     77.622           25.617                 25.603           0.054658       25   
+     "0-100"       "H"           40            4.8482              4.8482              0.00013462       25.859     16.206     78.868           25.856                 25.875          -0.074116       25   
+     "0-30"        "A"           10            4.8679              4.8679             -1.6323e-05        25.95     16.102     77.128            25.96                 25.911            0.18906       25   
+     "0-30"        "B"           10            4.8608              4.8608              3.2995e-06       26.325     16.494     81.266           26.316                 26.327          -0.039996       25   
+     "0-30"        "D"           25            4.8916              4.8916             -6.7663e-06       26.325     14.779      72.75           26.346                 26.302             0.1648       25   
+     "0-30"        "E"           25            4.8551              4.8551             -0.00013489       26.548     16.025     78.215           26.545                 26.546         -0.0032152       25   
+     "0-30"        "F"           25            4.8613              4.8613              -3.935e-06       26.603     16.702     81.266           26.592                 26.583           0.034022       25   
+     "0-30"        "J"           10            4.8247              4.8247             -0.00041365       25.832     16.143     79.171           25.827                 25.807           0.079022       25   
+     "0-30"        "K"           40            4.8568              4.8568             -0.00022383       26.349     16.233     79.313           26.351                 26.314            0.14254       25   
+     "0-30"        "L"           40            4.8471              4.8472             -0.00035168       26.147      15.98     78.966           26.143                 26.176           -0.12667       25   
+     "0-30"        "M"           40            4.8277              4.8277             -0.00036181       26.214     16.145     79.215           26.208                  26.18            0.10497       25   
+     "expt4"       "A"           10            4.9059              4.9059             -3.0154e-05       27.648     14.794      72.72           27.668                  27.61            0.21158       25   
+     "expt4"       "B"           10            4.8562              4.8562             -2.6048e-05       26.687     16.112     78.497           26.676                 26.673            0.01373       25   
+     "expt4"       "C"           10            4.8772              4.8772               6.188e-05       26.078      16.71     81.121           26.063                 26.103           -0.15447       25   
+     "expt4"       "D"           25             4.846               4.846             -3.3705e-05       26.065     16.064     78.348           26.058                 26.014            0.16928       25   
+     "expt4"       "E"           25            4.8505              4.8505              6.6116e-05       26.117     15.943     77.895           26.111                 26.149             -0.145       25   
+     "expt4"       "F"           40            4.8532              4.8532             -0.00010384        27.05     16.088     78.887            27.05                 27.031           0.069368       25   
+     "expt4"       "G"           40            4.8385              4.8385             -2.9886e-05        26.23      16.01     78.173           26.229                 26.256           -0.10424       25   
+     "expt4"       "H"           40            4.8634              4.8634              0.00012895       26.111     16.161     78.915           26.101                 26.105          -0.015686       25   
+
+[Expt 5 (0-100)] n=8 capacity 4.8608 Ah std 0.0158 (0.32 %) range 4.8364..4.8844; R0 26.07 mOhm std 0.27 (1.04 %) range 25.61..26.33; R1 16.19 mOhm (1.8 %); tau1 79.1 s (1.9 %)
+[Expt 1 (0-30)] n=9 capacity 4.8548 Ah std 0.0203 (0.42 %) range 4.8247..4.8916; R0 26.25 mOhm std 0.25 (0.96 %) range 25.83..26.60; R1 16.07 mOhm (3.3 %); tau1 78.6 s (3.2 %)
+[Expt 4] n=8 capacity 4.8614 Ah std 0.0214 (0.44 %) range 4.8385..4.9059; R0 26.50 mOhm std 0.58 (2.21 %) range 26.06..27.65; R1 15.99 mOhm (3.4 %); tau1 78.1 s (3.0 %)
+[all] n=25 capacity 4.8588 Ah std 0.0188 (0.39 %) range 4.8247..4.9059; R0 26.27 mOhm std 0.42 (1.58 %) range 25.61..27.65; R1 16.08 mOhm (2.9 %); tau1 78.6 s (2.8 %)
+M50T real-data identification test PASS (5 stages x 12 hold-outs, 25 cells)

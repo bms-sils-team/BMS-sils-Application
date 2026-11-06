@@ -178,7 +178,382 @@ def test_report_plant_envelope_column_and_limitation(tmp_path):
     assert "current +0.00..+0.30 C outside [-0.5, +0] C" in html
     assert "older record: from CHK-PLANT-VALIDITY" in html and "designed outcome met" in html
     assert "Plant validity envelope (S3 SOC [0.1, 1], current [-0.5, 0] C, temperature [25, 25] C): 2 of 3 closed-loop run(s)" in html
-    assert "SCN-CL-COV-CHARGE-01, SCN-CL-OCC-VALIDITY-DEMO-01" in html
+    assert ("left it or have no validated envelope (outside a non-empty map or box (PLANT_OUT_OF_VALIDITY): "
+            "SCN-CL-OCC-VALIDITY-DEMO-01, SCN-CL-COV-CHARGE-01). ") in html
+    assert ("INCONCLUSIVE (PLANT_OUT_OF_VALIDITY outside a non-empty map, PLANT_UNVALIDATED for a stage with an empty map or "
+            "no envelope and for a run that cannot be shown inside)") in html
+    # traceability per requirement: the demo run is INCONCLUSIVE, but its REQ-COV-TRIP-01 check passes (the gate names REQ-COV-SAFE-01)
+    assert "SCN-CL-COV-CHARGE-01 (PASS), SCN-CL-OCC-VALIDITY-DEMO-01 (PASS), SCN-CL-UT-RAMP-01 (PASS)" in html
     assert "The envelope gates only plant-dependent claims" in html
     assert "S0 is a datasheet-only baseline" not in html and "identified stages come from public LG M50T measurements" in html
     assert "{{" not in html
+
+
+def _plant_dir_v2(folder: Path, *, empty_s4=False) -> Path:
+    folder.mkdir(parents=True, exist_ok=True)
+    bins = [{"soc_lo": round(k / 10, 1), "soc_hi": round(k / 10 + 0.1, 1), "c_rate_lo": -1.3, "c_rate_hi": 0.48, "n_counted": 3,
+             "holdouts": ["H1", "H6", "H7"]} for k in range(2, 9)]
+    bins.append({"soc_lo": 0.9, "soc_hi": 1.0, "c_rate_lo": -1.0, "c_rate_hi": 0.2, "n_counted": 2, "holdouts": ["H5", "H11"],
+                 "failing": []})
+    s3 = {"stage": "S3", "source": "Kirkaldy N. et al., Zenodo, doi 10.5281/zenodo.7235858, CC BY 4.0", "capacity_ah": 4.86,
+          "has_rc": True, "n_rc": 1,
+          "validity": {"rule": "strict-per-bin v2", "empty": False, "temperature_c": [25, 25], "map": bins,
+                       "bins": [{"soc_lo": 0.0, "soc_hi": 0.1, "validated": False, "n_assessed": 2, "n_failing": 1,
+                                 "holdouts": ["H11", "H12"], "failing": "H11", "reason": "failing: H11 max 96.0 mV"},
+                                {"soc_lo": 0.1, "soc_hi": 0.2, "validated": False, "n_assessed": 3, "n_failing": 2,
+                                 "holdouts": ["H2", "H11", "H12"], "failing": ["H2", "H11"], "reason": "failing: H2 RMSE 22.0 mV; H11"}],
+                       "excluded": [{"holdout": "H13", "reason": "cell type uncertain (rule 4)"}],
+                       "basis": "S3 failing counted pairs: H2 [0.1, 0.2) RMSE 22.0 mV; H11 [0.0, 0.1) max 96 mV",
+                       "legacy_union_box": {"soc": [0.1, 1.0], "current_c_rate": [-1.319, 0.482]}}}
+    s4 = {"stage": "S4", "source": "fixture", "capacity_ah": 4.86, "has_rc": True,
+          "validity": {"rule": "strict-per-bin v2", "empty": True, "temperature_c": [25, 25], "map": [],
+                       "basis": "S4: every bin has a failing counted hold-out"} if empty_s4 else {}}
+    (folder / "m50t_s3.json").write_text(json.dumps(s3), encoding="utf-8")
+    (folder / "m50t_s4.json").write_text(json.dumps(s4), encoding="utf-8")
+    (folder / "shipped_stage.json").write_text(json.dumps({"stage": "S3", "coverage_by_stage": {"S3": 0.1356, "S4": 0.0},
+                                                           "n_validated_bins_by_stage": {"S3": 8, "S4": 0}, "validity_empty": False,
+                                                           "basis": "S3 has the largest validated coverage 0.1356 (8 bins)",
+                                                           "rule": "largest validity-map coverage, ties to the lower stage",
+                                                           "created_utc": "2026-11-02T12:00:00Z"}), encoding="utf-8")
+    return folder
+
+
+def test_report_validity_map_and_shipped_stage(tmp_path):
+    from bms_core.report.render import plant_validity_context
+    pd = _plant_dir_v2(tmp_path / "plant", empty_s4=True)
+    ctx = plant_validity_context(pd)
+    s3 = next(s for s in ctx["stages"] if s["stage"] == "S3")
+    assert ctx["shipped"]["stage"] == "S3" and [c["stage"] for c in ctx["shipped"]["coverage"]] == ["S3", "S4"]
+    assert len(s3["bins"]) == 10 and s3["n_validated"] == 8                       # 8 validated + 2 not validated rows
+    assert [b["validated"] for b in s3["bins"][:3]] == [False, False, True] and s3["bins"][-1]["c_rate"] == "-1.000..+0.200"
+    assert s3["bins"][0]["failing"] == "H11" and s3["bins"][1]["failing"] == "H2, H11" and s3["bins"][1]["n_counted"] == 3
+    env_out = {"status": "outside", "stage": "S3", "basis": "strict-per-bin v2",
+               "declared": {"rule": "strict-per-bin v2", "map": [{"soc_lo": 0.9, "soc_hi": 1.0, "c_rate_lo": -1.0, "c_rate_hi": 0.2,
+                                                                   "n_counted": 2, "holdouts": ["H5", "H11"]}], "temperature_c": [25, 25]},
+               "measured": {"soc": [0.84, 0.986], "c_rate": [0.0, 0.3], "temperature_c": [25.0, 25.0]},
+               "issues": ["first sample outside the validity map at t = 0.00 s, group 1 (initial SOC 0.984): SOC 0.9840, C-rate +0.300 C "
+                          "(C-rate +0.300 C outside [-1.000, +0.200] C in bin [0.90, 1.00]); 101 of 241 samples of that cell outside"],
+               "first_violation": {"t_s": 0.0, "group": 1, "soc0": 0.984, "soc": 0.984, "c_rate": 0.3,
+                                   "reason": "C-rate +0.300 C outside [-1.000, +0.200] C in bin [0.90, 1.00]"}}
+    env_out["summary"] = "outside (S3), SOC 0.840..0.986, +0.00..+0.30 C, 25 degC: " + env_out["issues"][0]
+    trip = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-COV-TRIP-01", "verdict": "PASS", "reason_code": "OK"}]
+    r1 = _tier_b_record(tmp_path / "RUN-1", "SCN-CL-COV-CHARGE-01", "PASS", {"plant_envelope": env_out, "designed_outcome_met": None}, trip)
+    html = build_report(out=tmp_path / "r.html", runs=[r1], reqset=M50T, plant_dir=pd).read_text(encoding="utf-8")
+    assert "1c. Plant validity map and shipped stage" in html and "Shipped stage for the closed loop: <strong>S3</strong>" in html
+    assert "0.1356" in html and "largest validity-map coverage, ties to the lower stage" in html
+    assert "[0.9, 1.0]" in html and "[0.8, 0.9)" in html and "-1.000..+0.200" in html and "H5, H11" in html   # engine bins, last closed
+    assert "engine bins are [lo, hi) (last bin closed); the gate accepts a sample on either edge within 1e-6" in html
+    assert "failing: H2 RMSE 22.0 mV; H11" in html and "<td class=\"muted\">H2, H11</td>" in html          # per-bin failing hold-outs
+    assert "Not counted for this stage: H13 (cell type uncertain (rule 4))" in html
+    assert "Decision: S3 has the largest validated coverage 0.1356 (8 bins)" in html
+    assert "H2 [0.1, 0.2) RMSE 22.0 mV" in html                                    # failing counted pairs (basis)
+    assert "legacy union box (reference only)" in html
+    assert "empty: no SOC bin validated, every outcome claim is PLANT_UNVALIDATED" in html          # S4
+    assert "doi 10.5281/zenodo.7235858, CC BY 4.0" in html                                           # plant data citation kept
+    assert ("first sample outside the validity map: t = 0.00 s, group 1, SOC 0.9840, C-rate +0.300 C "
+            "(C-rate +0.300 C outside [-1.000, +0.200] C in bin [0.90, 1.00])") in html
+    assert "Shipped plant stage S3 (engine/plant/shipped_stage.json" in html and "S3 0.1356, S4 0.0000" in html
+    assert "Plant validity map S3 (strict-per-bin v2): 8 validated SOC bin(s)" in html
+    assert "S3 validity map (strict-per-bin v2): SOC [0.90, 1.00] -1.000..+0.200 C" in html              # declared, from the run
+    assert "{{" not in html and "{%" not in html
+
+
+def test_report_without_shipped_stage_or_plant_files(tmp_path):
+    from bms_core.report.render import plant_validity_context
+    assert plant_validity_context(tmp_path / "missing") is None and plant_validity_context(tmp_path) is None
+    pd = _plant_dir_v2(tmp_path / "plant")
+    (pd / "shipped_stage.json").unlink()
+    html = build_report(out=tmp_path / "r.html", plant_dir=pd).read_text(encoding="utf-8")
+    assert "No shipped-stage decision recorded" in html and "no validity declared" in html          # S4 without validity
+    assert "{{" not in html
+
+
+def test_report_reads_plant_files_without_wall_clock_fields(tmp_path):
+    """engine/plant files are written without wall-clock fields (byte-reproducible): shipped_stage.json without
+    created_utc and plant files without identified_from.created_utc render as before, without a creation time."""
+    from bms_core.report.render import plant_validity_context
+    pd = _plant_dir_v2(tmp_path / "plant", empty_s4=True)
+    ship = json.loads((pd / "shipped_stage.json").read_text(encoding="utf-8"))
+    ship.pop("created_utc")
+    (pd / "shipped_stage.json").write_text(json.dumps(ship), encoding="utf-8")
+    s3 = json.loads((pd / "m50t_s3.json").read_text(encoding="utf-8"))
+    s3["identified_from"] = {"generator": "bms_engine.ident.run_m50t_study", "study_folder": "runs/ident_m50t_cellD"}
+    (pd / "m50t_s3.json").write_text(json.dumps(s3), encoding="utf-8")
+    ctx = plant_validity_context(pd)
+    assert ctx["shipped"]["created"] == "" and ctx["shipped"]["stage"] == "S3" and ctx["shipped"]["rule4_sensitivity"] is None
+    html = build_report(out=tmp_path / "r.html", reqset=M50T, plant_dir=pd).read_text(encoding="utf-8")
+    assert ("Shipped stage for the closed loop: <strong>S3</strong> · rule: largest validity-map coverage, ties to the lower stage "
+            "· <code>") in html
+    assert "Plant validity map S3 (strict-per-bin v2): 8 validated SOC bin(s)" in html and "{{" not in html
+
+
+# rule4_sensitivity as bms_engine.ident.select_shipped_stage writes it (values of engine/plant/shipped_stage.json, 2026-11-02)
+_S5_BIN = {"soc_lo": 0.30000000000000004, "soc_hi": 0.4, "c_rate_lo": -1.497853611508144, "c_rate_hi": 0.50884319330716177}
+_S6_BIN = {"soc_lo": 0.2, "soc_hi": 0.30000000000000004, "c_rate_lo": -1.4972994994367841, "c_rate_hi": 0.5093878404118366}
+_NO_OXFORD_S5 = [{"soc_lo": 0.30000000000000004, "soc_hi": 0.4, "c_rate_lo": -1.31897958882051, "c_rate_hi": 0.48256883673403733}]
+_NO_OXFORD_S6 = [{"soc_lo": 0.2, "soc_hi": 0.30000000000000004, "c_rate_lo": -1.3190604731336373, "c_rate_hi": 0.48248784954083751},
+                 {"soc_lo": 0.30000000000000004, "soc_hi": 0.4, "c_rate_lo": -1.31897958882051, "c_rate_hi": 0.48256883673403733},
+                 {"soc_lo": 0.4, "soc_hi": 0.5, "c_rate_lo": -1.3189391157999246, "c_rate_hi": 0.48252834313743742}]
+_STAGES = ["S0", "S1", "S2", "S3", "S4", "S5", "S6"]
+
+
+def _rule4(*, matlab_shapes: bool = False) -> dict:
+    """matlab_shapes: as jsonencode may write the same content (a 1-element array as an object or a scalar, a logical as
+    0/1, the per-stage coverage as a [{stage, coverage}] struct array)."""
+    cases = [("as_decided", ["0036"], "S5", False, {"S5": 0.20066968048153058, "S6": 0.20066873398486207},
+              {"S5": [_S5_BIN], "S6": [_S6_BIN]}),
+             ("no_oxford_counted", [], "S6", False, {"S5": 0.18015484255545475, "S6": 0.54045642071663846},
+              {"S5": _NO_OXFORD_S5, "S6": _NO_OXFORD_S6}),
+             ("all_oxford_counted", ["0036", "0047", "0048"], "S3", True, {}, {})]
+    out = []
+    for case, oxford, stage, empty, cov, bins in cases:
+        cov = {s: cov.get(s, 0) for s in _STAGES}
+        bins = {s: list(bins.get(s, [])) for s in _STAGES}
+        if matlab_shapes:
+            oxford = oxford[0] if len(oxford) == 1 else oxford
+            bins = {s: b[0] if len(b) == 1 else b for s, b in bins.items()}
+            cov = [{"stage": s, "coverage": v} for s, v in cov.items()]
+            empty = int(empty)
+        out.append({"case": case, "oxford_counted": oxford, "shipped_stage": stage, "empty": empty, "coverage": cov,
+                    "validated_bins": bins})
+    return {"basis": "fixture: maps and rule 3 recomputed for three counted sets of Oxford Brookes cells", "cases": out}
+
+
+def _shipped_s5(folder: Path, **extra) -> Path:
+    """Plant folder of _plant_dir_v2 (S3, S4 files) with the shipped-stage decision of 2026-11-02 (S5), no created_utc."""
+    pd = _plant_dir_v2(folder)
+    (pd / "shipped_stage.json").write_text(json.dumps({
+        "stage": "S5", "validity_empty": False, "basis": "S5 has the largest validated coverage 0.2007 (1 bins)",
+        "rule": "rule 3 (2026-11-02): largest coverage, ties to the lower stage number",
+        "coverage_by_stage": {"S1": 0, "S2": 0, "S3": 0, "S4": 0, "S5": 0.20066968048153058, "S6": 0.20066873398486207},
+        "n_validated_bins_by_stage": {"S1": 0, "S2": 0, "S3": 0, "S4": 0, "S5": 1, "S6": 1}, **extra}), encoding="utf-8")
+    return pd
+
+
+def test_report_rule4_sensitivity_table_and_limitation(tmp_path):
+    from bms_core.report.render import rule4_sensitivity_context
+    ctx = rule4_sensitivity_context(_rule4())
+    assert ctx == rule4_sensitivity_context(_rule4(matlab_shapes=True))           # both shapes read alike
+    rows = {r["case"]: r for r in ctx["rows"]}
+    assert [r["case"] for r in ctx["rows"]] == ["as_decided", "no_oxford_counted", "all_oxford_counted"]
+    assert {k: rows["as_decided"][k] for k in ("label", "oxford", "stage", "n_bins", "bins", "coverage", "empty", "as_decided")} == {
+        "label": "as decided (rule 4 as recorded)", "oxford": "0036", "stage": "S5", "n_bins": 1,
+        "bins": "[0.3, 0.4) -1.498..+0.509 C", "coverage": "0.2007", "empty": False, "as_decided": True}
+    assert (rows["no_oxford_counted"]["oxford"], rows["no_oxford_counted"]["stage"], rows["no_oxford_counted"]["coverage"]) == ("none", "S6", "0.5405")
+    assert rows["no_oxford_counted"]["bins"] == "[0.2, 0.3) -1.319..+0.482 C; [0.3, 0.4) -1.319..+0.483 C; [0.4, 0.5) -1.319..+0.483 C"
+    assert {k: rows["all_oxford_counted"][k] for k in ("oxford", "stage", "empty", "bins", "coverage")} == {
+        "oxford": "0036, 0047, 0048", "stage": "S3", "empty": True, "bins": "none (empty map)", "coverage": "0.0000"}
+    # one case written as an object (a 1-element struct array); absent or unusable: no section
+    one = rule4_sensitivity_context({"basis": "b", "cases": _rule4(matlab_shapes=True)["cases"][0]})
+    assert [r["case"] for r in one["rows"]] == ["as_decided"] and one["rows"][0]["bins"] == "[0.3, 0.4) -1.498..+0.509 C"
+    assert rule4_sensitivity_context(None) is None and rule4_sensitivity_context({"basis": "b", "cases": []}) is None
+
+    pd = _shipped_s5(tmp_path / "plant", rule4_sensitivity=_rule4(matlab_shapes=True))
+    html = build_report(out=tmp_path / "r.html", reqset=M50T, plant_dir=pd).read_text(encoding="utf-8")
+    assert "<h3>Sensitivity of the shipped stage to the rule-4 cell classification</h3>" in html
+    assert "<th>case</th><th>Oxford cells counted</th><th>shipped stage</th>" in html
+    assert ("<td>as decided (rule 4 as recorded) <span class=\"badge PASS\">applied</span></td><td>0036</td><td><code>S5</code></td>"
+            "<td>[0.3, 0.4) -1.498..+0.509 C</td><td class=\"num\">0.2007</td>") in html
+    assert ("<td>all Oxford Brookes cells counted</td><td>0036, 0047, 0048</td><td><code>S3</code></td><td>none (empty map)</td>"
+            "<td class=\"num\">0.0000</td>") in html
+    assert "fixture: maps and rule 3 recomputed for three counted sets of Oxford Brookes cells" in html
+    assert ("Plant identification, rule 4 (cell-type classification of the Oxford Brookes records): the recorded decision was "
+            "applied as fixed (Oxford Brookes cells counted: 0036; shipped stage S5 (1 validated SOC bin(s): [0.3, 0.4) "
+            "-1.498..+0.509 C; coverage 0.2007)); the sensitivity cases (section 1c) are reported next to it and do not change it. "
+            "With another classification the shipped stage would be: no Oxford Brookes cell counted: S6 (3 validated SOC bin(s): "
+            "[0.2, 0.3) -1.319..+0.482 C; [0.3, 0.4) -1.319..+0.483 C; [0.4, 0.5) -1.319..+0.483 C; coverage 0.5405); all Oxford "
+            "Brookes cells counted: S3 with an empty map (no validated SOC bin, every outcome claim INCONCLUSIVE).") in html
+    assert "Note: the as-decided case names" not in html
+    # a decision file that names another stage than the as-decided case says so
+    pd3 = _plant_dir_v2(tmp_path / "plant3")
+    ship = json.loads((pd3 / "shipped_stage.json").read_text(encoding="utf-8"))
+    (pd3 / "shipped_stage.json").write_text(json.dumps({**ship, "rule4_sensitivity": _rule4()}), encoding="utf-8")
+    html3 = build_report(out=tmp_path / "r3.html", plant_dir=pd3).read_text(encoding="utf-8")
+    assert "Note: the as-decided case names S5, shipped_stage.json names S3." in html3
+    # older files without the field: no section and no limitations line
+    html0 = build_report(out=tmp_path / "r0.html", reqset=M50T, plant_dir=_shipped_s5(tmp_path / "old")).read_text(encoding="utf-8")
+    assert "Sensitivity of the shipped stage" not in html0 and "rule 4 (cell-type classification" not in html0 and "{{" not in html0
+
+
+def test_report_coverage_keeps_close_stages_apart(tmp_path):
+    """S5 0.20066968 and S6 0.20066873 both print as 0.2007 with 4 decimals: section 1c uses the decimals that keep them apart."""
+    from bms_core.report.render import _decimals_to_distinguish
+    assert _decimals_to_distinguish([0.1356, 0.0, 1.366]) == 4 and _decimals_to_distinguish([]) == 4
+    assert _decimals_to_distinguish([0.20066968048153058, 0.20066873398486207, 0.0]) == 6
+    assert _decimals_to_distinguish([0.2, 0.2, float("nan"), None, True]) == 4
+    # the same coverage written twice with float noise (shipped_stage.json, map_coverage of the plant file) is one number
+    assert _decimals_to_distinguish([0.20066968048153058, 0.2006696804815306, 0.20066873398486207]) == 6
+    html = build_report(out=tmp_path / "r.html", reqset=M50T, plant_dir=_shipped_s5(tmp_path / "plant")).read_text(encoding="utf-8")
+    assert '<td class="num">0.200670</td>' in html and '<td class="num">0.200669</td>' in html
+    assert "S4 0.000000, S5 0.200670, S6 0.200669." in html                       # limitations line, same strings
+
+
+def _with_engine(run_dir: Path, **fields) -> Path:
+    rec = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8"))
+    rec["engine"].update(fields)
+    (run_dir / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
+    return run_dir
+
+
+def test_report_shows_engine_warnings_and_the_hysteresis_flag(tmp_path):
+    """result.json warnings and pack_initial_hysteresis_state_ignored (run information, never verdicts) are shown in the
+    run section; a single warning written as a plain string, a 0/1 flag and records without the fields all render."""
+    from bms_core.report.render import _run_context
+    trip = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-COV-TRIP-01", "verdict": "PASS", "reason_code": "OK"}]
+    sentence = ("pack.initial_hysteresis_state is given, but stage S5 has no hysteresis model (hysteresis.model none): the state "
+                "has no effect on the cell voltage and is ignored.")
+    r1 = _with_engine(_tier_b_record(tmp_path / "RUN-1", "SCN-A", "PASS", {}, trip, stage="S5"),
+                      warnings=[sentence, "second warning"], pack_initial_hysteresis_state_ignored=True)
+    r2 = _with_engine(_tier_b_record(tmp_path / "RUN-2", "SCN-B", "PASS", {}, trip, stage="S5"),
+                      warnings="only warning", pack_initial_hysteresis_state_ignored=1)
+    r3 = _tier_b_record(tmp_path / "RUN-3", "SCN-C", "PASS", {}, trip, stage="S5")                  # older record: no fields
+    r4 = _with_engine(_tier_b_record(tmp_path / "RUN-4", "SCN-D", "PASS", {}, trip, stage="S5"), warnings=[],
+                      pack_initial_hysteresis_state_ignored=False)
+    eng = [_run_context(r, None)["engine"] for r in (r1, r2, r3, r4)]
+    assert [(e["warnings"], e["hyst_ignored"]) for e in eng] == [([sentence, "second warning"], True), (["only warning"], True),
+                                                                   ([], False), ([], False)]
+    html = build_report(out=tmp_path / "r.html", runs=[r1, r2, r3, r4], reqset=M50T).read_text(encoding="utf-8")
+    assert "engine warnings (2, run information, not verdicts):<ul><li>" + sentence + "</li><li>second warning</li></ul>" in html
+    assert "engine warnings (1, run information, not verdicts):<ul><li>only warning</li></ul>" in html
+    assert html.count("engine warnings (") == 2 and html.count("<strong>initial hysteresis state ignored:</strong>") == 2
+    assert "but cell stage S5 has no hysteresis model, so it has no effect on the plant" in html and "{{" not in html
+
+
+def test_report_envelope_limitation_names_why_each_run_is_not_inside(tmp_path):
+    """Reviewer finding (2026-11-03): the limitations line lumped every run that was not inside under one reason code. It
+    now groups the runs by envelope status: outside a non-empty map (PLANT_OUT_OF_VALIDITY), a stage with an empty map
+    (PLANT_UNVALIDATED), a run that cannot be shown inside (unequal cells: PLANT_UNVALIDATED), no envelope recorded."""
+    trip = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-COV-TRIP-01", "verdict": "PASS", "reason_code": "OK"}]
+    env = lambda status, stage: {"status": status, "stage": stage, "basis": "b", "declared": None, "measured": {}, "issues": [f"{status} fixture"]}
+    runs = [_tier_b_record(tmp_path / "RUN-1", "SCN-OUT", "PASS", {"plant_envelope": env("outside", "S5")}, trip, stage="S5"),
+            _tier_b_record(tmp_path / "RUN-2", "SCN-COV-CL-301", "PASS", {"plant_envelope": env("unvalidated", "S3")}, trip),
+            _tier_b_record(tmp_path / "RUN-3", "SCN-UNEQUAL", "PASS", {"plant_envelope": env("unknown", "S5")}, trip, stage="S5"),
+            _tier_b_record(tmp_path / "RUN-4", "SCN-OLD", "PASS", {}, trip),                    # no envelope recorded at all
+            _tier_b_record(tmp_path / "RUN-5", "SCN-IN", "PASS", {"plant_envelope": env("inside", "S5") | {"issues": []}}, trip, stage="S5")]
+    html = build_report(out=tmp_path / "r.html", runs=runs, reqset=M50T).read_text(encoding="utf-8")
+    assert ("4 of 5 closed-loop run(s) left it or have no validated envelope (outside a non-empty map or box "
+            "(PLANT_OUT_OF_VALIDITY): SCN-OUT; stage with an empty map or no envelope (PLANT_UNVALIDATED): SCN-COV-CL-301; "
+            "not shown inside, e.g. unequal cells of a parallel group whose currents plant.csv does not log (PLANT_UNVALIDATED): "
+            "SCN-UNEQUAL; no envelope recorded: SCN-OLD). ") in html
+
+
+def _pc_record(run_dir: Path, *, with_generator: bool = True, bound_verdict: str = "PASS") -> Path:
+    """Run record of the positive control SCN-CL-OCD-VALIDITY-INSIDE-01 (values of RUN-20261102-0009)."""
+    run_dir.mkdir(parents=True)
+    sc = {"id": "SCN-CL-OCD-VALIDITY-INSIDE-01", "expect": "trip", "verifies": ["REQ-OCD-TRIP-01", "REQ-CUV-SAFE-01"],
+          "pack": {"ns": 3, "np": 4, "cell_stage": "S5", "initial_soc": 0.35}, "stimulus": {}, "faults": []}
+    if with_generator:
+        sc.update(title="closed loop: positive control of the plant validity gate, discharge 5 % beyond the OCD threshold inside "
+                        "the validated SOC bin [0.3, 0.4) of S5; the CUV outcome bound is judged",
+                  generator={"family": "CL", "variant": "OCD-VALIDITY-INSIDE", "generator_version": "0.3.2"})
+    env = {"status": "inside", "stage": "S5", "basis": "S5 map", "declared": None, "issues": [],
+           "measured": {"soc": [0.3472, 0.35], "c_rate": [-1.415, 0.0], "temperature_c": [25.0, 25.0]}}
+    checks = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-OCD-TRIP-01", "verdict": "PASS", "reason_code": "OK"},
+              {"check_id": "CHK-OUTCOME-BOUND", "req_id": "REQ-CUV-SAFE-01", "verdict": bound_verdict, "reason_code": "OK",
+               "expected": {"always": "min_group_voltage_v >= 2.0 V"}, "measured": {"extreme_v": 3.4154, "samples": 204}},
+              {"check_id": "CHK-PLANT-VALIDITY", "req_id": "REQ-CUV-SAFE-01", "verdict": "PASS", "reason_code": "OK"}]
+    rec = {"run_id": run_dir.name, "created_utc": "2026-11-03T00:00:00+00:00", "tier": "B", "scenario": sc, "reqset": {},
+           "dut": {"entry": "bms_dut_step_v2", "sources": ["dut/x.c"], "sources_sha256": "ab" * 32},
+           "engine": {"engine_status": "ok", "cell_stage": "S5", "ticks": 101}, "harness": {"ts_s": 0.1},
+           "results": {"verdict": bound_verdict, "basis": ["assumed"], "checks": checks, "plant_envelope": env}}
+    (run_dir / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
+    return run_dir
+
+
+def test_report_marks_the_positive_control(tmp_path):
+    """Reviewer finding (2026-11-03): the report showed the positive control's CUV PASS like any other outcome PASS. Its run
+    row, run section, suite row and traceability cell are now labelled, and the limitations say that its bound lies far
+    from the voltage limit (SOC 0.35, 3.415 V against the 2.0 V CUV bound)."""
+    from bms_core.report.render import POSITIVE_CONTROL_LABEL, _positive_control
+    assert POSITIVE_CONTROL_LABEL == "positive control (gate inside path; bound far from the limit)"
+    assert _positive_control({"generator": {"variant": "OCC-VALIDITY-INSIDE"}}) and _positive_control({"id": "SCN-CL-OCD-VALIDITY-INSIDE-01"})
+    assert not _positive_control({"id": "SCN-CL-OCC-VALIDITY-DEMO-01", "generator": {"variant": "OCC-VALIDITY-DEMO"}})
+    pc = _pc_record(tmp_path / "RUN-20261103-0009")
+    trip = [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-OCD-TRIP-01", "verdict": "PASS", "reason_code": "OK"}]
+    other = _tier_b_record(tmp_path / "RUN-20261103-0008", "SCN-CL-OCD-STEP-01", "PASS", {}, trip, stage="S5")
+    rec = json.loads((other / "run_record.json").read_text(encoding="utf-8"))
+    rec["scenario"]["verifies"] = ["REQ-OCD-TRIP-01"]
+    (other / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
+    html = build_report(out=tmp_path / "r.html", runs=[pc, other], reqset=M50T).read_text(encoding="utf-8")
+    assert html.count(POSITIVE_CONTROL_LABEL) >= 3                         # run table, run heading, traceability cell
+    assert "<strong>Positive control of the plant validity gate:</strong>" in html
+    assert "SCN-CL-OCD-VALIDITY-INSIDE-01 (PASS; positive control (gate inside path; bound far from the limit))" in html
+    assert ("The only outcome claim(s) judged inside the validity map are those of the positive control(s) "
+            "SCN-CL-OCD-VALIDITY-INSIDE-01 (RUN-20261103-0009, SOC 0.347..0.350; REQ-CUV-SAFE-01 PASS, extreme 3.4154 V against "
+            "min_group_voltage_v &gt;= 2.0 V): a positive control runs at mid SOC with the bound far from the cell voltage, so it "
+            "shows the gate&#39;s inside path, not margin at the voltage limit.") in html
+    assert "SCN-CL-OCD-STEP-01 (PASS)" in html and "SCN-CL-OCD-STEP-01 (PASS;" not in html
+    # an older record without title and generator is recognised by its id; a suite row by its variant
+    old = _pc_record(tmp_path / "old" / "RUN-1", with_generator=False)
+    html_old = build_report(out=tmp_path / "r_old.html", runs=[old], reqset=M50T).read_text(encoding="utf-8")
+    assert POSITIVE_CONTROL_LABEL in html_old
+    suite = tmp_path / "suite_result.json"
+    suite.write_text(json.dumps({"created_utc": "2026-11-03T00:00:00+00:00", "dut_dll": "dut/x.c", "dut_dll_sha256": "ab" * 32,
+                                 "results": [{"scenario_id": "SCN-CL-OCD-VALIDITY-INSIDE-01", "family": "CL", "variant": "OCD-VALIDITY-INSIDE",
+                                              "verifies": ["REQ-OCD-TRIP-01", "REQ-CUV-SAFE-01"], "expect": "trip", "verdict": "PASS",
+                                              "ticks": 101, "reason_codes": [], "checks": [], "scenario_sha256": "c" * 64,
+                                              "run_id": "RUN-20261103-0009"}],
+                                 "counts": {"PASS": 1}, "by_family": {"CL": {"PASS": 1}}}), encoding="utf-8")
+    html_s = build_report(out=tmp_path / "r_s.html", suites=[suite], reqset=M50T).read_text(encoding="utf-8")
+    assert f"<code>SCN-CL-OCD-VALIDITY-INSIDE-01</code> <span class=\"muted\">({POSITIVE_CONTROL_LABEL})</span>" in html_s
+    # a judged bound inside the map that is not a positive control is listed on its own
+    from bms_core.report.render import _inside_outcome_limitation, _run_context
+    r = _run_context(_pc_record(tmp_path / "x" / "RUN-2", with_generator=False, bound_verdict="FAIL"), None)
+    r["positive_control"] = False
+    assert _inside_outcome_limitation([r]).startswith("Outcome claims judged inside the validity map: SCN-CL-OCD-VALIDITY-INSIDE-01 "
+                                                      "(RUN-2, SOC 0.347..0.350; REQ-CUV-SAFE-01 FAIL")
+    assert _inside_outcome_limitation([_run_context(other, None)]) is None
+
+
+def _engine_citations() -> dict:
+    """The strings bms_engine.data.citation(<record>) writes without a role, rebuilt from engine/+bms_engine/+data/citation.m."""
+    import re
+    src = (ROOT / "engine" / "+bms_engine" / "+data" / "citation.m").read_text(encoding="utf-8")
+    out = {}
+    for rec, body in re.findall(r'case "(\d+)"\n(.*?)(?=\n\s*(?:case|otherwise))', src, flags=re.S):
+        a = re.search(r'a = "((?:[^"]|"")*)";', body).group(1).replace('""', '"')
+        y = re.search(r"y = (\d{4});", body).group(1)
+        t = re.search(r't = "((?:[^"]|"")*)";', body).group(1).replace('""', '"')
+        out[f"10.5281/zenodo.{rec}"] = f"{a} ({y}). {t} [data set]. Zenodo. https://doi.org/10.5281/zenodo.{rec}. Licence CC BY 4.0."
+    return out
+
+
+def test_report_data_citations_are_the_engine_strings(tmp_path):
+    """Reviewer finding (2026-11-03): section 1b wrote its own citation format. It now shows the engine's citation of each
+    data set (provenance.json datasets[].citation, with the role) exactly as written; the fallback constants for older
+    studies are the engine strings without a role; the CC BY 4.0 licence is linked."""
+    from bms_core.report.render import CC_BY_4_URL, _DATA_CITATIONS
+    eng = _engine_citations()
+    assert set(eng) == set(_DATA_CITATIONS) and len(eng) == 4
+    for doi, txt in eng.items():
+        assert _DATA_CITATIONS[doi] == txt, doi
+    study = {"label": "M50T", "created_utc": "2026-11-03T06:18:42Z", "criteria": {"rmse_mv": 20, "max_abs_mv": 50, "capacity_pct": 3},
+             "holdout": {"n_samples": 10, "duration_s": 10, "soc0": 1}, "first_stage_passing": "S3",
+             "stages": [{"stage": "S3", "data_used": "d", "model": "m", "rmse_mv": 9.0, "max_abs_mv": 20.0, "capacity_error_pct": 0.0, "pass": True}]}
+    (tmp_path / "study.json").write_text(json.dumps(study), encoding="utf-8")
+    role = {"10.5281/zenodo.7235858": "fitting data", "10.5281/zenodo.4032561": "LG M50 reference of the rule-4 decision only"}
+    ds = [{"doi": d, "use": "u", "licence": "CC BY 4.0", "citation": eng[d][:-1] + f" ({r})."} for d, r in role.items()]
+    (tmp_path / "provenance.json").write_text(json.dumps({"doi": "10.5281/zenodo.7235858", "datasets": ds}), encoding="utf-8")
+    html = build_report(out=tmp_path / "r.html", identification=tmp_path / "study.json").read_text(encoding="utf-8")
+    from markupsafe import escape                                            # what the template's autoescape writes
+    for d in ds:
+        assert f"<li>{escape(d['citation'])}</li>" in html                    # verbatim, nothing appended
+    assert "Used for:" not in html and f'<a href="{CC_BY_4_URL}">' in html
+    # an older provenance.json without citations: the engine string of the DOI, plus what it was used for
+    (tmp_path / "provenance.json").write_text(json.dumps({"doi": "10.5281/zenodo.7235858", "datasets": [
+        {"doi": "10.5281/zenodo.10637534", "use": "hold-outs H5-H12", "paper_doi": "10.1016/j.jpowsour.2024.234185"}]}), encoding="utf-8")
+    html2 = build_report(out=tmp_path / "r2.html", identification=tmp_path / "study.json").read_text(encoding="utf-8")
+    assert f"{escape(eng['10.5281/zenodo.10637534'])} Paper doi 10.1016/j.jpowsour.2024.234185. Used for: hold-outs H5-H12." in html2
+
+
+def test_report_lists_only_stage_files_in_section_1c(tmp_path):
+    """Reviewer finding (2026-11-03): m50t_spread.json matched m50t_s*.json and was shown as a stage SPREAD."""
+    from bms_core.report.render import plant_validity_context
+    pd = _plant_dir_v2(tmp_path / "plant", empty_s4=True)
+    (pd / "m50t_spread.json").write_text(json.dumps({"n_cells": 25, "capacity_pct_std": 0.39, "source": "spread"}), encoding="utf-8")
+    (pd / "m50t_s10.json").write_text((pd / "m50t_s3.json").read_text(encoding="utf-8").replace('"stage": "S3"', '"stage": "S10"'),
+                                      encoding="utf-8")
+    ctx = plant_validity_context(pd)
+    assert [s["stage"] for s in ctx["stages"]] == ["S3", "S4", "S10"]
+    html = build_report(out=tmp_path / "r.html", plant_dir=pd).read_text(encoding="utf-8")
+    assert "Stage SPREAD" not in html and "m50t_spread.json" not in html and "Stage S10" in html

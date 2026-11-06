@@ -1,13 +1,25 @@
 # Public measurement data for the M50T plant model (kept OUTSIDE the repo in ../data)
 
 The datasets below are used to identify and validate the LG INR21700-M50T cell model.
-They are excluded from the repository (`.gitignore`: `data/`); every team member downloads
-the files listed in `data_manifest.yaml` into `C:\Work\BMS_SILS\data\<folder>\` and runs
-`python tools/verify_data.py` to check the copies (SHA-256 against the manifest).
+They are excluded from the repository (`.gitignore`: `data/`). One command gets them:
+`py -3.12 tools\get_data.py` downloads (or, with `--source`, copies from a teammate's data root)
+the files listed in `data_manifest.yaml` into the data root (`C:\Work\BMS_SILS\data\<folder>\`,
+or `BMS_SILS_DATA`), checks them against the manifest, extracts the members used and converts the
+Expt 4 `.mpr` files; the README section "Public measurement data (not in git)" lists its options.
+`python tools/verify_data.py` checks the copies at any time (SHA-256 against the manifest).
 
-All records are CC BY 4.0 unless noted: cite the dataset DOI, its authors and the linked
-paper in every report and presentation that uses results derived from them
-(`docs/references.md` holds the citation list).
+All records are CC BY 4.0 unless noted (licence text: https://creativecommons.org/licenses/by/4.0/):
+cite the dataset DOI, its authors and the linked paper, name the licence with that link and say that
+the results are derived from the data, in every report and presentation that uses results derived
+from them. The four data sets
+the identification uses are cited exactly as the engine writes them into its outputs:
+
+- Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: "Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858. Licence CC BY 4.0.
+- Kirkaldy N., Samieian M.A., Offer G., Marinescu M., Patel Y. (2024). Data from: "Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells" [data set]. Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0.
+- Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte [data set]. Zenodo. https://doi.org/10.5281/zenodo.23627601. Licence CC BY 4.0.
+- Chen C.-H., Brosa Planella F., O'Regan K., Gastol D., Widanage W.D., Kendrick E. (2020). Experimental data for "Development of Experimental Techniques for Parameterization of Multi-scale Lithium-ion Battery Models" [data set]. Zenodo. https://doi.org/10.5281/zenodo.4032561. Licence CC BY 4.0.
+
+`docs/references.md` holds these with the papers and every other source.
 
 ## Zenodo survey, 2026-10-31 (every record whose metadata mentions the LG M50 family)
 
@@ -19,15 +31,15 @@ were dropped. Survey artefact: `reports/zenodo_survey_2026-10-31.json`.
 
 | record | institution, year | cell (record text) | content | size | license | our use |
 |---|---|---|---|---|---|---|
-| [7235858](https://zenodo.org/records/7235858) | Imperial (Kirkaldy et al.), 2022 | **M50T** ("LG M50T, LG GBM50T2170") | 25 °C RPTs of the cycle-ageing study: C/10 (pseudo-OCV), GITT pulses with relaxation, hybrid pulses; processed | 0.85 GB, 1 zip | CC BY 4.0 | **identification (S1–S5)** |
+| [7235858](https://zenodo.org/records/7235858) | Imperial (Kirkaldy et al.), 2022 | **M50T** ("LG M50T, LG GBM50T2170") | 25 °C RPTs of the cycle-ageing study: C/10 (pseudo-OCV), GITT pulses with relaxation, hybrid pulses; processed | 0.85 GB, 1 zip | CC BY 4.0 | **identification (S1–S6)**, hold-outs H1-H4, 17 of the 25 spread cells |
 | [10637534](https://zenodo.org/records/10637534) | Imperial (Kirkaldy et al.), 2024 | **M50T** ("LG M50T, LG GBM50T2170") | full ageing study, 40 cells, 10/25/40 °C; Expt 4 = WLTP drive-cycle ageing (raw Biologic .mpr) | 49.4 GB total; **Expt 4 zip ≈ 11.4 GB** | CC BY 4.0 | **identification hold-outs H5-H12** (Expt 4 set 1: first drive cycles and charges of cells D, E at 25 °C, B at 10 °C, F at 40 °C), their RPT0 C/10 capacity references, and the RPT0 records of the 8 Expt 4 cells in the 25-cell spread; Expt 5 not needed (7235858 covers the 25 °C RPTs) |
 | [6421061](https://zenodo.org/records/6421061) | Imperial (Marzook et al.), 2022 | **M50T** ("Base Cooled LG M50T") | cell cooling coefficient measurements (thermal characterisation, base cooling) | 0.11 GB (M50.zip + 30Q.zip + ReadMe) | CC BY 4.0 | optional: thermal parameters if a thermal model is attempted later |
-| [23627601](https://zenodo.org/records/23627601) | Oxford Brookes (Mori et al.), 2026 | **M50T** ("laboratory data on LG M50T cells") | PINN digital-twin release incl. laboratory M50T data, model and inference code | 0.92 GB | CC BY 4.0 | optional: extra validation profiles once the data format is inspected |
+| [23627601](https://zenodo.org/records/23627601) | Oxford Brookes (Mori et al.), 2026 | **M50T** ("laboratory data on LG M50T cells") | PINN digital-twin release incl. laboratory M50T data, model and inference code (record title "Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte") | 0.92 GB | CC BY 4.0 (data), MIT (code) | **hold-outs H13-H27** since model v2 (2026-11-02): `data/laboratory/lg_m50/measured/`, 3 cells x 5 dynamic profiles at 25 °C; the archive's manifest says "LG M50", so rule 4 decides per cell from the data: only cell 0036 (H13-H17) is counted as M50T, cells 0047 / 0048 (H18-H27) are reported as `cell_type_uncertain` (`runs/ident_m50t_cellD/oxford_cell_type.json`, `docs/identification_m50t.md` section 3.4) |
 | [23538218](https://zenodo.org/records/23538218) | Imperial (Asheruddin et al.), 2026 | Molicel P45B (+ analysis outputs of the M50T dataset) | P45B RPT/ageing CSVs; degradation-mode analysis outputs for the Kirkaldy M50T set | 0.24 GB | CC BY 4.0 | reference only (no new M50T measurements) |
 | [23124893](https://zenodo.org/records/23124893) | Shanghai Univ. (Zhong), 2026 | M50T mentioned (replication on the Imperial set) | derived tables / simulation code; **0 files** on the record | 0 | CC BY 4.0 | not usable |
 | [14577286](https://zenodo.org/records/14577286) | Warwick WMG (AK, Widanage), 2024 | "LGM50" in record; paper reads LGM-50T | calendar ageing, 39 storage conditions (0/25/45 °C), electrical tests at 25 °C; .mat | 10.3 GB | CC BY 4.0 | deferred until the cell type is confirmed with the authors (candidate for cell-to-cell spread statistics) |
 | [19322528](https://zenodo.org/records/19322528) | Southeast Univ. (Ji et al.), 2026 | LG M50 (not T) | infrared thermal imaging under 4 protocols, PyTorch .pth | 1.2 GB | CC BY 4.0 | cross-generation check only |
-| [4032561](https://zenodo.org/records/4032561) | Warwick WMG (Chen et al.), 2020 | LG M50 (not T) | 3 cells, constant-current discharges C/10..1.5C | 1.8 MB | CC BY 4.0 | cross-generation check only |
+| [4032561](https://zenodo.org/records/4032561) | Warwick WMG (Chen et al.), 2020 | LG M50 (not T) | 3 cells, constant-current discharges C/10..1.5C | 1.8 MB | CC BY 4.0 | cross-generation check; LG M50 reference (C/10 capacity, rested voltage) of the rule-4 Oxford cell-type decision; never fitted |
 | [17348838](https://zenodo.org/records/17348838) | CTU Prague (Klusoňová et al.), 2025 | LG M50LT (not T) | 1 cell, dynamic (WLTC-type) and constant-current tests | 3.7 MB | CC BY 4.0 | cross-generation check only |
 | [19879680](https://zenodo.org/records/19879680) | OTH Amberg-Weiden (Reil et al.), 2026 | LG M50 **synthetic** (PyBaMM OKane2022) | simulated degradation data | 14.5 GB | CC BY-NC-SA 4.0 | not measurement data; licence not compatible with our CC BY reuse |
 | [10207731](https://zenodo.org/records/10207731) | Imperial (Naylor Marlow, Wu), 2023 | Kokam pouch cells (not M50) | parallel-connected pack ageing, EIS, OCV | 17.3 GB | CC BY 4.0 | parallel-connection method reference only |
@@ -42,13 +54,17 @@ and 0/1/3 mΩ interconnects — the only M50T **module** measurement set (1S4P v
 
 ## What to download (team)
 
+`py -3.12 tools\get_data.py` gets the identification set; `--set small` only the two cross-check
+sets, `--set all` also the optional thermal and Mendeley module data. Sizes from
+`data_manifest.yaml`:
+
 | folder (`C:\Work\BMS_SILS\data\`) | file(s) | size | why |
 |---|---|---|---|
 | `zenodo_7235858/` | `Battery Degradation Data.zip` | 0.85 GB | identification: C/10, GITT, hybrid pulses at 25 °C |
 | `zenodo_10637534/` | `Expt 4 - Drive Cycle Aging (Control).zip`, `experiment_metadata.xlsx`, example notebook | ≈ 11.4 GB | hold-out validation (WLTP, 10/25/40 °C) |
-| `mendeley_zh58byr53c/` | record archive | (check on the page) | 1S4P module validation |
-| `zenodo_6421061/` (optional) | `M50.zip`, `ReadMe.txt` | 0.11 GB | thermal characterisation, if a thermal model is attempted |
-| `zenodo_23627601/` (optional) | `Battery_Digital_Twin.zip`, `README.md` | 0.92 GB | extra M50T laboratory profiles for validation |
+| `mendeley_zh58byr53c/` (optional) | record archive (Mendeley "Download All" zip) | 0.76 GB | 1S4P module validation |
+| `zenodo_6421061/` (optional) | `M50.zip`, `ReadMe.txt` | 0.09 GB | thermal characterisation, if a thermal model is attempted |
+| `zenodo_23627601/` | `Battery_Digital_Twin.zip`, `README.md`, `LICENSE.txt` | 0.92 GB | Oxford Brookes laboratory profiles, hold-outs H13-H27 (`tools/get_data.py` extracts the 83 `lg_m50` data members next to the archive; the identification study and the tests read them with `oxford2026(..., Extract = false)` and never write into the data folder) |
 | `zenodo_4032561/`, `zenodo_17348838/` | all CSV | 5.5 MB | cross-generation sanity checks |
 
 ## Data on disk, 2026-11-02
@@ -58,8 +74,9 @@ manifest update of 2026-11-02 (23 present, 23 hash OK, 0 missing, 0 pending, 0 e
 the manifest holds the SHA-256 of every present file). The optional thermal, digital-twin and
 Mendeley archives were downloaded on 2026-11-02 between 01:36 and 01:51 local time (download
 log `data\_downloads_watch.log`: MD5 equal to Zenodo for `M50.zip` and `Battery_Digital_Twin.zip`;
-the Mendeley archive is checked by its zip CRC only, Mendeley publishes no checksum); none of them
-is used by the platform yet:
+the Mendeley archive is checked by its zip CRC only, Mendeley publishes no checksum). Since model v2
+(2026-11-02) the digital-twin archive is used (hold-outs H13-H27); the thermal and Mendeley
+archives are not used yet:
 
 | folder | present | verified | still to download |
 |---|---|---|---|
@@ -68,23 +85,28 @@ is used by the platform yet:
 | `zenodo_4032561/` | `LGM50_cell02..04.csv` | hashed | nothing |
 | `zenodo_17348838/` | `VZ1_041_021_CVUT_D_0001..0009_v1.csv`, `ReadMeFile_v1.txt` | hashed | nothing |
 | `zenodo_6421061/` | `M50.zip` (90,006,795 B, extracted to `M50\`), `ReadMe.txt` | hashed | nothing |
-| `zenodo_23627601/` | `Battery_Digital_Twin.zip` (921,344,286 B, not extracted), `README.md`, `LICENSE.txt` (data CC BY 4.0, code MIT) | hashed | nothing |
+| `zenodo_23627601/` | `Battery_Digital_Twin.zip` (921,344,286 B), `README.md`, `LICENSE.txt` (data CC BY 4.0, code MIT); the 83 data members of `Battery_Digital_Twin/data/laboratory/lg_m50/` (70 csv, 8 json, 5 txt, 60,899,218 B) extracted next to the archive at their in-archive paths on 2026-11-02 (no code, UI or model files) | archive, README and licence hashed in the manifest; every loaded record carries its SHA-256 (`checks.json` `oxford_records`) | nothing |
 | `mendeley_zh58byr53c/` | `Full factorial design of experiments dataset for parallel-connected lithium-ion cells imbalanced performance investigation.zip` (758,227,888 B, extracted next to it) | hashed (zip CRC checked) | nothing |
 
 What is already used from this: the Imperial RPT time series feed the loaders in
 `engine/+bms_engine/+data/` and the real-data identification (`docs/identification_m50t.md`,
-outputs in `runs/ident_m50t_cellD/` and `runs/ident_m50t_spread/`); the Chen 2020 and CTU 2025
-CSVs feed the cross-check loaders and `engine/tests/test_data_crosscheck.m`. Every loaded record
+outputs in `runs/ident_m50t_cellD/` and `runs/ident_m50t_spread/`); the Oxford Brookes
+laboratory profiles are hold-outs H13-H27 (`bms_engine.data.oxford2026`, test
+`engine/tests/test_data_oxford.m`); the Chen 2020 and CTU 2025 CSVs feed the cross-check loaders
+and `engine/tests/test_data_crosscheck.m`, and the Chen 2020 C/10 capacities and rested voltages
+are the LG M50 reference of the rule-4 cell-type decision. Every loaded record
 carries the SHA-256 of its file and the citation (`rec.sha256`, `rec.source`).
 
 ### Expt 4 (Zenodo 10637534): extracted members, converter, loaders
 
-Citation: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion battery
-degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells",
-J. Power Sources 603 (2024) 234185, https://doi.org/10.1016/j.jpowsour.2024.234185; data
-https://doi.org/10.5281/zenodo.10637534 (CC BY 4.0). Cell LG M50T. Expt 4 = WLTP class 3
-drive-cycle ageing over 0-100 % SoC: cells A B C at 10 degC (rig 2), D E at 25 degC, F G H at
-40 degC (rig 5); RPTs at 25 degC.
+Citation:
+- data set (as the engine writes it): Kirkaldy N., Samieian M.A., Offer G., Marinescu M., Patel Y. (2024). Data from: "Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells" [data set]. Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0.
+- paper: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion battery
+  degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells",
+  J. Power Sources 603 (2024) 234185, https://doi.org/10.1016/j.jpowsour.2024.234185.
+
+Cell LG M50T. Expt 4 = WLTP class 3 drive-cycle ageing over 0-100 % SoC: cells A B C at 10 degC
+(rig 2), D E at 25 degC, F G H at 40 degC (rig 5); RPTs at 25 degC.
 
 Extracted on 2026-11-02 next to the zip, at the in-archive paths under
 `zenodo_10637534\Expt 4 - Drive Cycle Aging (Control)\` (each member's size and CRC32 equal to
@@ -149,11 +171,13 @@ temperature.
 `tools/verify_data.py` usage: `python tools/verify_data.py` (hash every present file against the
 manifest; mismatches exit 1, missing files do not), `--no-hash` (presence and size only),
 `--update` (fill `size_bytes` / `sha256` of present entries whose hash is null and set the
-top-level `verified` note), `--manifest` / `--data-root` to point elsewhere. Downloads: use
-`tools/fetch_data.py` or a resumable `curl` for the large archives.
+top-level `verified` note), `--manifest` / `--data-root` to point elsewhere. Downloads:
+`tools/get_data.py` (one command for a whole set; it uses `tools/fetch_data.py` for the Zenodo
+files), or `tools/fetch_data.py` / a resumable `curl` for a single archive.
 
 Large archives: browsers often fail on the 11 GB file (sleep, Wi-Fi drop, no resume). Use a
-resumable download instead, e.g. `tools/fetch_data.py` (Range resume + retries + checksum) or
+resumable download instead: `tools/get_data.py` (run the same command again after a drop),
+`tools/fetch_data.py` (Range resume + retries + checksum) or
 `curl -L -C - --retry 20 --retry-all-errors -o <file> "<url>"`.
 
 Rules

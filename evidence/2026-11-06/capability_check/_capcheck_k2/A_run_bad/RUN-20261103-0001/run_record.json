@@ -1,0 +1,205 @@
+{
+  "run_id": "RUN-20261103-0001",
+  "created_utc": "2026-11-03T03:57:22.162559+00:00",
+  "tier": "A",
+  "scenario": {
+    "id": "SCN-COV-TIM-N-01",
+    "version": "1.0.0",
+    "sha256": "726d57b07bf2dccf82b41ba9cd92437e99b6458169ade63509b47ee0a8158eaf",
+    "path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\snapshot\\scenarios_A\\SCN-COV-TIM-N-01.yaml",
+    "ticks": 150,
+    "expect": "trip",
+    "verifies": [
+      "REQ-COV-TRIP-01"
+    ],
+    "generator": {
+      "family": "TIM",
+      "variant": "N",
+      "seed": 0,
+      "generator_version": "0.1.0"
+    }
+  },
+  "reqset": {
+    "id": "REQSET-M50T-3S4P-V0",
+    "version": "0.1.0",
+    "sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+    "ts_s": 0.1,
+    "count": 16,
+    "usable": 15,
+    "by_status": {
+      "assumed": 15,
+      "undefined": 1
+    },
+    "path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\snapshot\\REQSET-M50T-3S4P-V0.yaml"
+  },
+  "dut": {
+    "dll": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\build\\bad\\bms_dut_v2.dll",
+    "dll_sha256": "94df3c97856f0432615915618a7ad5fb186943e0f82a48510a68ebf7f0e12bcf",
+    "entry": "caller",
+    "build_record": null,
+    "params_path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\snapshot\\dut_params_v2.json",
+    "params_sha256": "ecf9bce4206933942b9254c4493157a1102e3946a9bd4b2e72a5f949c41610ed",
+    "git": {
+      "commit": "e1db12405acdf23379d37687ceedecf40483cd10",
+      "dirty": true
+    }
+  },
+  "harness": {
+    "bms_core": "0.1.0",
+    "python": "3.12.10",
+    "numpy": "2.5.4",
+    "ts_s": 0.1,
+    "host": "HyunJJU",
+    "os": "Windows-11-10.0.26300-SP0"
+  },
+  "results": {
+    "verdict": "FAIL",
+    "basis": [
+      "assumed"
+    ],
+    "checks": [
+      {
+        "check_id": "CHK-TRIP-LATENCY",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "FAIL",
+        "expected": {
+          "trip_tick": [
+            59,
+            59
+          ],
+          "trip_time_s": [
+            5.9,
+            5.9
+          ],
+          "qualification_ticks": 50
+        },
+        "measured": {
+          "trip_tick": 58,
+          "trip_time_s": 5.800000000000001,
+          "onset_tick": 10,
+          "latency_ticks": 48
+        },
+        "tolerance": {
+          "latency_ticks": 0,
+          "threshold_abs": 0.0
+        },
+        "reason_code": "EARLY_TRIP",
+        "reason": "",
+        "evidence": [],
+        "basis": "assumed"
+      },
+      {
+        "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "PASS",
+        "expected": {
+          "charge_enable": 0
+        },
+        "measured": {
+          "charge_enable": [
+            0
+          ]
+        },
+        "tolerance": null,
+        "reason_code": "OK",
+        "reason": "",
+        "evidence": [],
+        "basis": "assumed"
+      },
+      {
+        "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "PASS",
+        "expected": {
+          "discharge_enable": "unchanged"
+        },
+        "measured": {
+          "discharge_enable": [
+            1
+          ]
+        },
+        "tolerance": null,
+        "reason_code": "OK",
+        "reason": "",
+        "evidence": [],
+        "basis": "assumed"
+      },
+      {
+        "check_id": "CHK-FAULTMASK",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "PASS",
+        "expected": {
+          "bit": 0
+        },
+        "measured": {
+          "fault_mask_at_trip": 1
+        },
+        "tolerance": null,
+        "reason_code": "OK",
+        "reason": "",
+        "evidence": [],
+        "basis": "assumed"
+      },
+      {
+        "check_id": "CHK-RECOVERY-LATENCY",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "PASS",
+        "expected": {
+          "recovery_tick": [
+            79,
+            79
+          ],
+          "recovery_time_s": [
+            7.9,
+            7.9
+          ]
+        },
+        "measured": {
+          "recovery_tick": 79,
+          "recovery_time_s": 7.9,
+          "recovery_onset_tick": 60
+        },
+        "tolerance": {
+          "latency_ticks": 0
+        },
+        "reason_code": "OK",
+        "reason": "",
+        "evidence": [],
+        "basis": "assumed"
+      },
+      {
+        "check_id": "CHK-TRACE-REFMODEL",
+        "req_id": "REQ-COV-TRIP-01",
+        "verdict": "FAIL",
+        "expected": "reference trace from requirements",
+        "measured": {
+          "tripped_COV": 1,
+          "first_mismatch_COV": {
+            "tick": 58,
+            "expected": 0,
+            "logged": 1
+          },
+          "tripped_CUV": 0,
+          "tripped_OCC": 0,
+          "tripped_OCD": 0,
+          "tripped_OT": 0,
+          "tripped_UT": 0,
+          "charge_enable": 1,
+          "discharge_enable": 0,
+          "status": 0,
+          "fault_mask_channel_bits": 1
+        },
+        "tolerance": {
+          "latency_ticks": 0
+        },
+        "reason_code": "TRACE_MISMATCH",
+        "reason": "3 mismatching samples on 150 defined ticks",
+        "evidence": [],
+        "basis": "assumed"
+      }
+    ]
+  },
+  "artifacts": {
+    "signals_csv": "signals.csv"
+  }
+}

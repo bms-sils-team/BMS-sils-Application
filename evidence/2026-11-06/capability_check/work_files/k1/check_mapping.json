@@ -1,0 +1,738 @@
+{
+  "ui_types": [
+    "none",
+    "offset",
+    "frozen",
+    "dropout_nan",
+    "quantize",
+    "noise"
+  ],
+  "ui_signals": [
+    "max_group_voltage_v",
+    "min_group_voltage_v",
+    "pack_current_a",
+    "temperature_c"
+  ],
+  "engine_types": {
+    "none": 0,
+    "offset": 1,
+    "frozen": 2,
+    "nan_dropout": 3,
+    "quantize": 4,
+    "noise": 5
+  },
+  "HARNESS_FAULT": {
+    "offset": "offset",
+    "noise": "noise",
+    "frozen": "frozen",
+    "dropout_nan": "nan_dropout",
+    "quantize": "quantize"
+  },
+  "HARNESS_SIGNAL": {
+    "max_group_voltage_v": "vmax",
+    "min_group_voltage_v": "vmin",
+    "pack_current_a": "i",
+    "temperature_c": "temp"
+  },
+  "ui_to_engine": [
+    {
+      "ui_type": "offset",
+      "ui_signal": "max_group_voltage_v",
+      "job_type": "offset",
+      "job_signal": "vmax",
+      "engine_code": 1,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "offset",
+      "ui_signal": "min_group_voltage_v",
+      "job_type": "offset",
+      "job_signal": "vmin",
+      "engine_code": 1,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "offset",
+      "ui_signal": "pack_current_a",
+      "job_type": "offset",
+      "job_signal": "i",
+      "engine_code": 1,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "offset",
+      "ui_signal": "temperature_c",
+      "job_type": "offset",
+      "job_signal": "temp",
+      "engine_code": 1,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "frozen",
+      "ui_signal": "max_group_voltage_v",
+      "job_type": "frozen",
+      "job_signal": "vmax",
+      "engine_code": 2,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "frozen",
+      "ui_signal": "min_group_voltage_v",
+      "job_type": "frozen",
+      "job_signal": "vmin",
+      "engine_code": 2,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "frozen",
+      "ui_signal": "pack_current_a",
+      "job_type": "frozen",
+      "job_signal": "i",
+      "engine_code": 2,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "frozen",
+      "ui_signal": "temperature_c",
+      "job_type": "frozen",
+      "job_signal": "temp",
+      "engine_code": 2,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "dropout_nan",
+      "ui_signal": "max_group_voltage_v",
+      "job_type": "nan_dropout",
+      "job_signal": "vmax",
+      "engine_code": 3,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "dropout_nan",
+      "ui_signal": "min_group_voltage_v",
+      "job_type": "nan_dropout",
+      "job_signal": "vmin",
+      "engine_code": 3,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "dropout_nan",
+      "ui_signal": "pack_current_a",
+      "job_type": "nan_dropout",
+      "job_signal": "i",
+      "engine_code": 3,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "dropout_nan",
+      "ui_signal": "temperature_c",
+      "job_type": "nan_dropout",
+      "job_signal": "temp",
+      "engine_code": 3,
+      "keys": [
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type",
+        "value"
+      ]
+    },
+    {
+      "ui_type": "quantize",
+      "ui_signal": "max_group_voltage_v",
+      "job_type": "quantize",
+      "job_signal": "vmax",
+      "engine_code": 4,
+      "keys": [
+        "signal",
+        "step",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "quantize",
+      "ui_signal": "min_group_voltage_v",
+      "job_type": "quantize",
+      "job_signal": "vmin",
+      "engine_code": 4,
+      "keys": [
+        "signal",
+        "step",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "quantize",
+      "ui_signal": "pack_current_a",
+      "job_type": "quantize",
+      "job_signal": "i",
+      "engine_code": 4,
+      "keys": [
+        "signal",
+        "step",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "quantize",
+      "ui_signal": "temperature_c",
+      "job_type": "quantize",
+      "job_signal": "temp",
+      "engine_code": 4,
+      "keys": [
+        "signal",
+        "step",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "noise",
+      "ui_signal": "max_group_voltage_v",
+      "job_type": "noise",
+      "job_signal": "vmax",
+      "engine_code": 5,
+      "keys": [
+        "seed",
+        "sigma",
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "noise",
+      "ui_signal": "min_group_voltage_v",
+      "job_type": "noise",
+      "job_signal": "vmin",
+      "engine_code": 5,
+      "keys": [
+        "seed",
+        "sigma",
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "noise",
+      "ui_signal": "pack_current_a",
+      "job_type": "noise",
+      "job_signal": "i",
+      "engine_code": 5,
+      "keys": [
+        "seed",
+        "sigma",
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    },
+    {
+      "ui_type": "noise",
+      "ui_signal": "temperature_c",
+      "job_type": "noise",
+      "job_signal": "temp",
+      "engine_code": 5,
+      "keys": [
+        "seed",
+        "sigma",
+        "signal",
+        "t0_s",
+        "t1_s",
+        "type"
+      ]
+    }
+  ],
+  "ui_to_engine_all_known": true,
+  "intermittent_tier_b": "ValueError: SCN-K1-F-V-BASE: fault type 'intermittent' is not supported in Tier B",
+  "ui_tick_truncation": {
+    "values_checked": 6001,
+    "values_off_by_one_tick": 1990,
+    "examples": [
+      [
+        0.3,
+        2
+      ],
+      [
+        0.6,
+        5
+      ],
+      [
+        0.7,
+        6
+      ],
+      [
+        1.2,
+        11
+      ],
+      [
+        1.4,
+        13
+      ],
+      [
+        1.9,
+        18
+      ],
+      [
+        2.3,
+        22
+      ],
+      [
+        2.4,
+        23
+      ],
+      [
+        2.8,
+        27
+      ],
+      [
+        2.9,
+        28
+      ],
+      [
+        3.3,
+        32
+      ],
+      [
+        3.8,
+        37
+      ]
+    ]
+  },
+  "quantize_step0_tierA": [
+    NaN,
+    NaN,
+    NaN
+  ],
+  "quantize_half_tierA_np_round": {
+    "-12.5/25": -0.0,
+    "37.5/25": 50.0
+  },
+  "k1_scenarios_to_job": {
+    "K1-F-I-BASE": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": []
+    },
+    "K1-F-I-FROZEN": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "i",
+          "type": "frozen",
+          "t0_s": 2.0,
+          "t1_s": 8.0,
+          "value": 0.0
+        }
+      ]
+    },
+    "K1-F-I-NAN": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "i",
+          "type": "nan_dropout",
+          "t0_s": 5.0,
+          "t1_s": 6.0,
+          "value": 0.0
+        }
+      ]
+    },
+    "K1-F-I-NOISE": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "i",
+          "type": "noise",
+          "t0_s": 2.0,
+          "t1_s": 8.0,
+          "sigma": 3.0,
+          "seed": 7
+        }
+      ]
+    },
+    "K1-F-I-OFFSET": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "i",
+          "type": "offset",
+          "t0_s": 2.0,
+          "t1_s": 8.0,
+          "value": 10.0
+        }
+      ]
+    },
+    "K1-F-I-QUANT": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "i",
+          "type": "quantize",
+          "t0_s": 2.0,
+          "t1_s": 8.0,
+          "step": 25.0
+        }
+      ]
+    },
+    "K1-F-V-BASE": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": []
+    },
+    "K1-F-V-FROZEN": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "frozen",
+          "t0_s": 1.0,
+          "t1_s": 9.0,
+          "value": 0.0
+        }
+      ]
+    },
+    "K1-F-V-NAN": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "nan_dropout",
+          "t0_s": 5.0,
+          "t1_s": 6.0,
+          "value": 0.0
+        }
+      ]
+    },
+    "K1-F-V-NOISE": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "noise",
+          "t0_s": 1.0,
+          "t1_s": 9.0,
+          "sigma": 0.02,
+          "seed": 7
+        }
+      ]
+    },
+    "K1-F-V-OFFSET": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "offset",
+          "t0_s": 1.0,
+          "t1_s": 9.0,
+          "value": 0.05
+        }
+      ]
+    },
+    "K1-F-V-QUANT": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "quantize",
+          "t0_s": 1.0,
+          "t1_s": 9.0,
+          "step": 0.1
+        }
+      ]
+    },
+    "K1-F-V-QUANT0": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 4,
+        "cell_stage": "S5"
+      },
+      "faults": [
+        {
+          "signal": "vmax",
+          "type": "quantize",
+          "t0_s": 5.0,
+          "t1_s": 5.300000000000001,
+          "step": 0.0
+        }
+      ]
+    },
+    "K1-T-16S8P": {
+      "ok": true,
+      "pack": {
+        "ns": 16,
+        "np": 8,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-1S1P": {
+      "ok": true,
+      "pack": {
+        "ns": 1,
+        "np": 1,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-2S3P-DEVSHAPE": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 3,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-2S3P-SPREAD-MAX": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 3,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-2S3P-SPREAD-MEAS": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 3,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-2S3P": {
+      "ok": true,
+      "pack": {
+        "ns": 2,
+        "np": 3,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-4S2P-SOCLIST": {
+      "ok": true,
+      "pack": {
+        "ns": 4,
+        "np": 2,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    },
+    "K1-T-4S2P": {
+      "ok": true,
+      "pack": {
+        "ns": 4,
+        "np": 2,
+        "cell_stage": "S3"
+      },
+      "faults": []
+    }
+  },
+  "applicable_trips_25C_by_np": {
+    "1": [
+      "REQ-COV-TRIP-01",
+      "REQ-CUV-TRIP-01",
+      "REQ-OT-TRIP-01",
+      "REQ-UT-TRIP-01"
+    ],
+    "2": [
+      "REQ-COV-TRIP-01",
+      "REQ-CUV-TRIP-01",
+      "REQ-OT-TRIP-01",
+      "REQ-UT-TRIP-01"
+    ],
+    "3": [
+      "REQ-COV-TRIP-01",
+      "REQ-CUV-TRIP-01",
+      "REQ-OT-TRIP-01",
+      "REQ-UT-TRIP-01"
+    ],
+    "4": [
+      "REQ-COV-TRIP-01",
+      "REQ-CUV-TRIP-01",
+      "REQ-OCC-TRIP-01",
+      "REQ-OCD-TRIP-01",
+      "REQ-OT-TRIP-01",
+      "REQ-UT-TRIP-01"
+    ],
+    "8": [
+      "REQ-COV-TRIP-01",
+      "REQ-CUV-TRIP-01",
+      "REQ-OT-TRIP-01",
+      "REQ-UT-TRIP-01"
+    ]
+  },
+  "derive_dut_config_by_np": {
+    "1": {
+      "ok": false,
+      "error": "OCC: expected exactly one applicable trip requirement at 25.0 C / Np=1, found []"
+    },
+    "2": {
+      "ok": false,
+      "error": "OCC: expected exactly one applicable trip requirement at 25.0 C / Np=2, found []"
+    },
+    "3": {
+      "ok": false,
+      "error": "OCC: expected exactly one applicable trip requirement at 25.0 C / Np=3, found []"
+    },
+    "4": {
+      "ok": true,
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ]
+    },
+    "8": {
+      "ok": false,
+      "error": "OCC: expected exactly one applicable trip requirement at 25.0 C / Np=8, found []"
+    }
+  }
+}

@@ -5,20 +5,25 @@ function lib = build_pack_library(np, cell, opts)
 %   The library holds ONE "Detailed" parallel assembly of np cells with per-cell
 %   percent-deviation parameters and a per-cell initial SOC vector (verified in spike
 %   S7). The harness instantiates it Ns times in series, so Ns x Np packs need only
-%   one library per Np. Cell tables (OCV/R0/R1/tau1) are NOT baked in: they are set on
-%   each instance from workspace variables, so the identified stages do not require a
+%   one library per Np. Cell tables (OCV/R0/RC/hysteresis) are NOT baked in: they are set
+%   on each instance from workspace variables, so the identified stages do not require a
 %   rebuild.
 %
 %   Cell model: Simscape Battery "Battery Equivalent Circuit" (batt_lib/Cells) with
-%   CellModelOptions.BlockParameters.RCPairs = "rc1" (one RC pair, R2026a), so every
-%   cell is OCV(SOC,T) + R0(SOC,T) + one RC pair R1(SOC,T), Tau1(SOC,T) (Tau1 = R1*C1
-%   is given directly, no C1 parameter). On the built assembly the tables are
-%   R1ThermalCell and Tau1ThermalCell over ResistanceSOCBreakpointsCell x
-%   ResistanceTemperatureBreakpointsCell, each with a ...PercentDeviation vector.
-%   The library name carries the dynamics ("bms_pack_<np>p_rc1"), so a stale cache
-%   built without RC (the former "bms_pack_<np>p") can never be picked up.
+%   CellModelOptions.BlockParameters.RCPairs = "rc2" (two RC pairs) and
+%   HysteresisModel = "oneStateModel" (R2026a), so every cell is
+%   OCV(SOC,T) + hysteresis + R0(SOC,T) + RC pairs (R1, Tau1) and (R2, Tau2) (Tau = R*C is
+%   given directly, no C parameter). On the built assembly the tables are R1ThermalCell,
+%   Tau1ThermalCell, R2ThermalCell, Tau2ThermalCell over ResistanceSOCBreakpointsCell x
+%   ResistanceTemperatureBreakpointsCell, MaximumHysteresisVoltageThermalCell,
+%   InstantaneousHysteresisVoltageThermalCell (SOCBreakpointsCell x
+%   TemperatureBreakpointsCell), HysteresisRateThermalCell (scalar or N x M), each with a
+%   ...PercentDeviation vector, and the per-cell initial state hysteresisState (np x 1).
+%   A stage with fewer dynamics gets electrically negligible values (m50t_cell_params).
+%   The library name carries the dynamics ("bms_pack_<np>p_rc2h"), so a stale cache
+%   built with other dynamics (bms_pack_<np>p, bms_pack_<np>p_rc1) is never picked up.
 %
-%   Returns a struct: name, dir, block (library block path), np, rc_pairs, built.
+%   Returns a struct: name, dir, block (library block path), np, rc_pairs, hysteresis, built.
 
 arguments
     np (1, 1) double {mustBeInteger, mustBePositive}
@@ -27,10 +32,11 @@ arguments
     opts.Rebuild (1, 1) logical = false
 end
 
-rc_pairs = 1;
-name = sprintf("bms_pack_%dp_rc%d", np, rc_pairs);
+rc_pairs = 2;
+hysteresis = "oneStateModel";
+name = sprintf("bms_pack_%dp_rc%dh", np, rc_pairs);
 lib = struct("name", name, "dir", string(opts.Directory), ...
-    "block", name + "_lib/ParallelAssembly1", "np", np, "rc_pairs", rc_pairs, "built", false);
+    "block", name + "_lib/ParallelAssembly1", "np", np, "rc_pairs", rc_pairs, "hysteresis", hysteresis, "built", false);
 lib_file = fullfile(lib.dir, name + "_lib.slx");
 data_file = fullfile(lib.dir, name + ".mat");
 if ~isfolder(lib.dir)
@@ -56,13 +62,16 @@ t0 = tic;
 c = batteryCell(batteryCylindricalGeometry, Capacity = simscape.Value(cell.capacity_ah, "A*hr"));
 % R2026a: the selected cell block exposes BatteryCapacity as its capacity parameter.
 c.ForwardCapacityParameter = "BatteryCapacity";
-% one-time-constant charge dynamics (R1ThermalCell / Tau1ThermalCell on the assembly)
-c.CellModelOptions.BlockParameters.RCPairs = "rc1";
+% two-time-constant charge dynamics (R1/Tau1/R2/Tau2ThermalCell on the assembly) and the
+% one-state hysteresis model (MaximumHysteresisVoltage / InstantaneousHysteresisVoltage /
+% HysteresisRate ThermalCell tables, hysteresisState initial state)
+c.CellModelOptions.BlockParameters.RCPairs = "rc" + rc_pairs;
+c.CellModelOptions.BlockParameters.HysteresisModel = hysteresis;
 pa = batteryParallelAssembly(c, np, ModelResolution = "Detailed");
 pa.CellParameterVariation = "PercentDeviation";
 buildBattery(pa, LibraryName = char(name), Directory = char(lib.dir));
 addpath(char(lib.dir));
 lib.built = true;
-fprintf("[bms_engine] built %s (Detailed %dP, 1 RC pair, PercentDeviation) in %.1f s -> %s\n", ...
-    name, np, toc(t0), lib.dir);
+fprintf("[bms_engine] built %s (Detailed %dP, %d RC pairs, hysteresis %s, PercentDeviation) in %.1f s -> %s\n", ...
+    name, np, rc_pairs, hysteresis, toc(t0), lib.dir);
 end

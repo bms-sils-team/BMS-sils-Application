@@ -1,0 +1,69 @@
+{
+  "id": "JOB-PARALLEL-GROUP-HYST-IGNORED-S5",
+  "pack": {
+    "ns": 3,
+    "np": 4,
+    "cell_stage": "S5",
+    "initial_soc": 0.5,
+    "temperature_c": 25,
+    "initial_hysteresis_state": 0.5
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        10,
+        9,
+        0.5,
+        1,
+        1000,
+        1,
+        -1000,
+        -1,
+        200,
+        150,
+        -200,
+        -150
+      ],
+      "delays": [
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6,
+        1.0E+6
+      ]
+    }
+  },
+  "stimulus": {
+    "ts_s": 0.1,
+    "stop_time_s": 5,
+    "mode": "plant",
+    "request": {
+      "t": [
+        0,
+        1
+      ],
+      "i_a": [
+        0,
+        -19.440110686572044
+      ]
+    }
+  },
+  "faults": [],
+  "sim": {
+    "coverage": false
+  }
+}

@@ -1,0 +1,14 @@
+[bms_engine] run_job JOB-SCN-COV-CL-301-K2-4S4P FAILED: cannot read C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Src/team_bms_protekt.c
+다음 사용 중 오류가 발생함: assert
+cannot read C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Src/team_bms_protekt.c
+
+오류 발생: bms_engine.sha256_files (7번 라인)
+    assert(fid > 0, "cannot read %s", f);
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: bms_engine.build_harness (65번 라인)
+    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.3.0", ...
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: bms_engine.run_job (49번 라인)
+    h = bms_engine.build_harness(ns, np, dut);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ERROR: MATLAB error Exit Status: 0x00000001

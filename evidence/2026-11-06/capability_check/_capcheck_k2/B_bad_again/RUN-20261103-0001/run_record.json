@@ -1,0 +1,159 @@
+{
+  "run_id": "RUN-20261103-0001",
+  "created_utc": "2026-11-03T04:18:10.392429+00:00",
+  "tier": "B",
+  "scenario": {
+    "id": "SCN-COV-CL-301-K2-4S4P",
+    "version": "1.0.0",
+    "sha256": "b4bafe058d39e63feb0bfc218547cb3b09d77cb40fa182bfb7cd5c8b093d8be2",
+    "path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\scn\\SCN-COV-CL-301-K2-4S4P.yaml",
+    "expect": "trip_latched",
+    "verifies": [
+      "REQ-COV-TRIP-01",
+      "REQ-COV-SAFE-01"
+    ],
+    "pack": {
+      "ns": 4,
+      "np": 4,
+      "cell_stage": "S3",
+      "initial_soc": [
+        [
+          0.98,
+          0.98,
+          0.98,
+          0.98
+        ],
+        [
+          0.93,
+          0.93,
+          0.93,
+          0.93
+        ],
+        [
+          0.9,
+          0.9,
+          0.9,
+          0.9
+        ],
+        [
+          0.9,
+          0.9,
+          0.9,
+          0.9
+        ]
+      ],
+      "temperature_c": 25.0,
+      "deviation": {
+        "capacity_pct": [
+          [
+            0,
+            1,
+            -1,
+            0.5
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ]
+        ],
+        "r0_pct": 0,
+        "ocv_pct": 0,
+        "rc_pct": 0,
+        "tau_pct": 0
+      }
+    },
+    "stimulus": {
+      "mode": "plant",
+      "stop_time_s": 12.0,
+      "request": {
+        "t": [
+          0.0
+        ],
+        "i_a": [
+          8.0
+        ]
+      },
+      "ts_s": 0.1
+    },
+    "faults": []
+  },
+  "reqset": {
+    "id": "REQSET-M50T-3S4P-V0",
+    "version": "0.1.0",
+    "sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+    "ts_s": 0.1,
+    "count": 16,
+    "usable": 15,
+    "by_status": {
+      "assumed": 15,
+      "undefined": 1
+    },
+    "path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\snapshot\\REQSET-M50T-3S4P-V0.yaml"
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/bad/Core/Src/team_bms_protect.c"
+    ],
+    "sources_sha256": "1e7d428cf9f0b38570aea8c723a4a9b0a379d8ef2e157ba09fe344fb5f6c7a0f",
+    "params_sha256": "45a9fcee4f5b33e1f968f67161cc93e8b10fb3948c24647df139c05328ab170d"
+  },
+  "engine": {
+    "job_id": "JOB-SCN-COV-CL-301-K2-4S4P",
+    "engine_status": "error",
+    "error": "\ube14\ub85d \ub2e4\uc774\uc5b4\uadf8\ub7a8 'bms_harness_4s4p'\uc5d0 \ube14\ub85d\uc774 \ud3ec\ud568\ub418\uc5b4 \uc788\uc9c0 \uc54a\uac70\ub098 \ubaa8\ub4e0 \ube14\ub85d\uc774 \uac00\uc0c1\uc784",
+    "error_identifier": "Simulink:Engine:NoBlocksInModel",
+    "error_report": "\ub2e4\uc74c \uc0ac\uc6a9 \uc911 \uc624\ub958\uac00 \ubc1c\uc0dd\ud568: bms_engine.run_job (200\ubc88 \ub77c\uc778)\n\ube14\ub85d \ub2e4\uc774\uc5b4\uadf8\ub7a8 'bms_harness_4s4p'\uc5d0 \ube14\ub85d\uc774 \ud3ec\ud568\ub418\uc5b4 \uc788\uc9c0 \uc54a\uac70\ub098 \ubaa8\ub4e0 \ube14\ub85d\uc774 \uac00\uc0c1\uc784",
+    "wall_s": 15.1013637,
+    "matlab_exit": 1,
+    "matlab_exit_forced": false,
+    "matlab_log": "C:\\Work\\BMS_SILS\\bms_sils\\runs\\_capcheck_k2\\B_bad_again\\RUN-20261103-0001\\matlab_batch.log"
+  },
+  "harness": {
+    "bms_core": "0.1.0",
+    "ts_s": 0.1,
+    "adapter": "batch"
+  },
+  "results": {
+    "verdict": "INCONCLUSIVE",
+    "basis": [
+      "assumed"
+    ],
+    "checks": [
+      {
+        "check_id": "CHK-ENGINE",
+        "req_id": "REQ-COV-TRIP-01,REQ-COV-SAFE-01",
+        "verdict": "INCONCLUSIVE",
+        "expected": null,
+        "measured": null,
+        "tolerance": null,
+        "reason_code": "SIMULATION_ERROR",
+        "reason": "\ube14\ub85d \ub2e4\uc774\uc5b4\uadf8\ub7a8 'bms_harness_4s4p'\uc5d0 \ube14\ub85d\uc774 \ud3ec\ud568\ub418\uc5b4 \uc788\uc9c0 \uc54a\uac70\ub098 \ubaa8\ub4e0 \ube14\ub85d\uc774 \uac00\uc0c1\uc784",
+        "evidence": [],
+        "basis": "assumed"
+      }
+    ],
+    "plant_envelope": null,
+    "designed_outcome_met": null
+  },
+  "artifacts": {
+    "job": "job.json",
+    "signals_csv": "signals.csv",
+    "plant_csv": "plant.csv",
+    "engine_result": "result.json"
+  }
+}

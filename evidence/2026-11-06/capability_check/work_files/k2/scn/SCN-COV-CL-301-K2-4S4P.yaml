@@ -1,0 +1,24 @@
+id: SCN-COV-CL-301-K2-4S4P
+title: k2 copy of SCN-COV-CL-301 on 4S4P (top group reaches the COV threshold while charging, charge FET cut)
+tier: B
+verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
+expect: trip_latched
+version: 1.0.0
+pack:
+  ns: 4
+  np: 4
+  cell_stage: S3
+  initial_soc: [[0.98, 0.98, 0.98, 0.98], [0.93, 0.93, 0.93, 0.93], [0.90, 0.90, 0.90, 0.90], [0.90, 0.90, 0.90, 0.90]]
+  temperature_c: 25.0
+  deviation: {capacity_pct: [[0, 1, -1, 0.5], [0, 0, 0, 0], [0, 0, 0, 0], [0, 0, 0, 0]], r0_pct: 0, ocv_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request: {t: [0.0], i_a: [8.0]}
+segments: []
+faults: []
+generator: {family: CL, variant: COV-CHARGE, seed: 0}
+notes: >
+  k2 capability check copy of SCN-COV-CL-301 (repo example, v1.0.0): identical except Ns = 3 -> 4 (a fourth group
+  like group 3 at SOC 0.90), so the runs build their own harness cache file (bms_harness_4s4p) instead of rebuilding
+  the 3S4P one used by the repository suite, or the 2S4P / 2S3P / 4S2P / 1S1P / 16S8P ones of another check.

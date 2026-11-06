@@ -1,0 +1,30 @@
+{
+  "right_after_apply": [
+    [
+      "offset",
+      "pack_current_a",
+      20,
+      100,
+      10.0
+    ]
+  ],
+  "selected_table_right_after_apply": [
+    {
+      "id": "SCN-OCD-CL-302",
+      "tier": "B",
+      "expect": "trip",
+      "verifies": "REQ-OCD-TRIP-01, REQ-CUV-SAFE-01",
+      "faults": "offset@pack_current_a"
+    }
+  ],
+  "after_one_rerun_same_page": [],
+  "apply_then_go_to_run_page": [
+    [
+      "offset",
+      "pack_current_a",
+      20,
+      100,
+      10.0
+    ]
+  ]
+}

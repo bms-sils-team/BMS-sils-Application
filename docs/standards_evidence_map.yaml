@@ -20,17 +20,17 @@ items:
   - ref: "ISO 26262-6:2018 cl. 9 (software unit verification), methods table 7"
     principle: "Requirements-based test, boundary values, equivalence classes, error guessing, fault injection"
     status: generated
-    evidence: "generated scenario families THR/TIM/REC/CYCLE/INT/SENS/FS/COMB (scenarios/generated/<reqset>), verdicts in suite_result.jsonl, traceability REQ x SCN in this report"
+    evidence: "generated scenario families THR/TIM/REC/CYCLE/INT/SENS/FS/COMB (scenarios/generated/<reqset>), verdicts in suite_result.jsonl, traceability REQ x SCN per requirement in this report (each requirement's verdict in a scenario comes from the checks that name it, not from the scenario verdict)"
 
   - ref: "ISO 26262-6:2018 cl. 9.4.5 (structural coverage of the unit)"
     principle: "Statement / branch / MC/DC coverage of the software unit under test"
     status: partial
-    evidence: "Simulink Coverage on the C Caller source (statement/decision) demonstrated in spike S8; not yet aggregated over the suites in this report"
+    evidence: "Simulink Coverage (custom-code analysis: statement, decision, condition, MC/DC) of the DUT C source in every closed-loop run, merged into a union over the closed-loop runs (python -m bms_core coverage, reports/coverage/coverage_union.json, report section 5b); the Tier A suites are not instrumented and add no coverage; no coverage target is claimed and MC/DC is far from complete"
 
   - ref: "ISO 26262-6:2018 cl. 10 (software integration and verification), cl. 11 (embedded software testing)"
     principle: "Verification in a representative environment (closed loop with the plant)"
     status: partial
-    evidence: "Tier B closed loop (Simscape M50T pack, S0 baseline cell) with physical cutoff/outcome checks; plant not yet identified from measurements (S1..S4 pending)"
+    evidence: "Tier B closed loop: Simscape Battery Ns x Np pack of LG M50T cells with the shipped identified stage (engine/plant/shipped_stage.json; OCV, R0 and RC dynamics identified from public Imperial M50T measurements, docs/identification_m50t.md), measured cell-to-cell spread, physical cutoff and outcome checks. The stage carries a validity map derived from hold-outs never used for fitting (rule strict-per-bin v2: SOC bins of 0.1 with the per-cell C-rate range where every counted hold-out meets RMSE <= 20 mV and max |error| <= 50 mV); outcome claims outside the map are INCONCLUSIVE, and a positive-control scenario shows an outcome claim judged inside it. Limits: 25 degC only (temperature axis not identified, no thermal model), ideal FET actuator; the shipped stage validates one SOC bin (S5 on 2026-11-02: SOC 0.3..0.4 at -1.498..+0.509 C per cell), so most outcome claims are INCONCLUSIVE, and the shipped stage depends on the rule-4 classification of one Oxford Brookes cell, fixed before any model result (sensitivity in report section 1c)"
 
   - ref: "ISO 26262-8:2018 cl. 9 (verification): independence of the verification"
     principle: "Expected results derived from the requirement specification, never from the implementation"
@@ -50,7 +50,7 @@ items:
   - ref: "Automotive SPICE 4.0 SWE.4 (software unit verification)"
     principle: "Unit verification against unit requirements with traceability and recorded results"
     status: generated
-    evidence: "Tier A suite, run records, traceability matrix"
+    evidence: "Tier A suite, run records, traceability matrix per requirement (verdict from the checks that name each requirement; a verified requirement no check names is counted as not assessed)"
 
   - ref: "Automotive SPICE 4.0 SWE.5 (software component verification and integration verification)"
     principle: "Integration of the unit with its environment, verification of interfaces"
@@ -65,7 +65,7 @@ items:
   - ref: "Automotive SPICE 4.0 SUP.8 (configuration management)"
     principle: "Versions and hashes of every artefact that produced a result are recorded"
     status: generated
-    evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256"
+    evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256, plant file sha256; the plant files are byte-reproducible from code and data (no wall-clock fields; identified_from records generator, options, input sha256 and the rule-4 decision; engine/tests/test_ident_m50t_real.m regenerates them and compares byte for byte)"
 
   - ref: "ISO 26262-6:2018 cl. 9.4.3 (test environment: differences to target)"
     principle: "Differences between the test environment and the target environment are analysed"

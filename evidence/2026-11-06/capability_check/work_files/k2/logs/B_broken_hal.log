@@ -1,0 +1,3 @@
+RUN-20261103-0001  SCN-COV-CL-301-K2-4S4P  INCONCLUSIVE   (batch: error, ? ticks, sim nan s, total 75.4 s)
+  CHK-ENGINE                   INCONCLUSIVE SIMULATION_ERROR
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\B_broken_hal\RUN-20261103-0001\run_record.json

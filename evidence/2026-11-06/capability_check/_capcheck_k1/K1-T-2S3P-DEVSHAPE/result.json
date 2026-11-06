@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-SCN-OCD-CL-302",
+  "engine_status": "error",
+  "error": "요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.",
+  "error_identifier": "MATLAB:getReshapeDims:notSameNumel",
+  "error_report": "다음 사용 중 오류가 발생함: reshape\n요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.\n\n오류 발생: bms_engine.run_job>expand_pack (392번 라인)\n    m = reshape(v, ns, np);\n        ^^^^^^^^^^^^^^^^^^\n오류 발생: bms_engine.run_job (93번 라인)\n            dev.(f) = expand_pack(job.pack.deviation.(f), ns, np);\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "wall_s": 24.5189948
+}

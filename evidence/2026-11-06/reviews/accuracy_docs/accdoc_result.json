@@ -1,0 +1,335 @@
+{
+ "writers": [
+  {
+   "summary": "이어서 작업해 완료했습니다. 이전 실행이 13:42에 저장한 docs/plant_model_accuracy.md(808줄)와 acc_*.png 11개를 읽고 과제 항목 1-5와 하나씩 대조했습니다. 처음부터 다시 쓰지 않았고, 수치를 모두 원본 파일과 대조했습니다. 27개 hold-out × 7단계 표는 study_holdouts.csv와 프로그램으로 비교해 불일치가 0건입니다. 문서에 나오는 숫자 756종도 출처 파일 값과 자동으로 대조했고, 출처에 그대로 없는 것은 계산값 1개(20,942 s, 계산식을 본문에 적음)와 폴더 이름 1개뿐입니다.\n\n틀린 곳 수정:\n- 3.4절: H4를 Expt 4 출신으로 잘못 적었던 부분 → H4는 Expt 5(셀 D의 25-pulse GITT 파일 초기 충전), H5-H12는 Expt 4로 정정. 3.11절 표도 함께 고침.\n- 4.2절 표: 'second RC pair up to 42.00 mV' → 42.00 mV(RC +20 % 편차 케이스는 61.72 mV), 편차 효과 31.99 mV 추가.\n- 5.1절 저SOC 행: 'up to 227.10 mV' → S5는 [0, 0.1) 구간에서 counted 10개 모두 실패, 최대 오차 63.16..383.85 mV(H1은 227.10).\n- 그림 6 캡션: 'S3 H1 improves at every step' → (c)-(e)에서는 변화 없음(17.87 → 17.87 → 16.89 → 16.17 → 14.37). S4 수치도 추가.\n- 3.6절: RC 1쌍과 2쌍의 이완 피팅 RMSE는 피팅 구간이 서로 달라 직접 비교할 수 없다는 점 명시.\n- 3.7절: H4를 '반대 branch에서 시작'으로 잘못 적은 부분 정정(H4는 휴지 상태에서 시작한 부분 충전).\n- S6 '충전 전반에서 최선'이라는 과장 표현 수정(H5도 충전인데 S6가 실패).\n- 2.3절: '저SOC가 모델의 주된 약점' → '긴 주행 사이클에 한해 SOC 하위 10-20 %에서 실패'로 범위 축소. H12 수치 근거도 추가.\n- 'hand-typed' 표현과 'upper core' 주장에 근거 추가(커밋 e1db124의 identification 문서 8절).\n- 그림 2 캡션에서 출처 없는 인과 문장을 삭제.\n\n빠진 내용 보완:\n- 검증 영역 규칙을 바꾼 결과를 폐루프 판정으로 BEFORE → AFTER 정리: v1 S3 합집합 박스에서는 SCN-CL-COV-SAFE-01이 PASS(최고 4.212 V)였고, v2 S5 엄격 규칙에서는 같은 시나리오가 INCONCLUSIVE(4.2131 V)가 됨. 타임라인에 v1 suite 행도 추가.\n- 그림 5의 표 버전(단계 × SOC 구간별 통과/평가 수) 추가.\n- 'How to read' 절에 공지 추가: runs/ident_m50t_cellD의 provenance.json, m50t_s0..s6.json, H1-H6 overlay가 2026-11-03 04:25 UTC에 다시 써졌음. 단계 파라미터 표는 engine/plant와 동일하고 결과 파일은 2026-11-02 그대로임을 확인함.\n- Mendeley 데이터: 실제 폴더 구조 확인. 모듈 기록 54개가 각각 raw .xlsx와 processed .mat로 있음(3 × 2 × 3 × 3). 셀 데이터가 HPPC/pseudo-OCV라서 식별 코드를 고쳐야 한다는 점을 계획 프로토콜에 반영.\n- 한국어 요약 보완: S3 검증 구간이 0개가 된 것과 S6 검증 구간도 명시.\n\n그림:\n- acc_virtual_pack_log_simulated.png는 dataviz skill을 불러와 팔레트 검증을 마친 뒤 다시 그림. (b) 패널의 전류 라벨이 선과 겹치던 문제를 고침(213 kB).\n- 나머지 그림은 원본과 바이트 단위로 같은 복사본이거나 수치를 확인한 것이라 그대로 둠. 모두 300 kB 미만이고 배경이 밝습니다.\n\n수정한 파일은 이 문서와 그림 1개뿐이고, git은 변경하지 않았습니다.",
+   "files": [
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\plant_model_accuracy.md",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_virtual_pack_log_simulated.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_h1_error_by_stage.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_validated_soc_bins.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_overlay_h1_gitt.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_overlay_h11_wltp.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_stage_comparison_holdouts.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_improvement_history.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_validity_rule_change.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_cell_spread_25cells.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_pack_error_budget.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_pack_consistency_overlay.png",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\fig_packlog_v2.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\numcheck2.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\v1.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\v2.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\bintable.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\resume\\mdcheck.py"
+   ],
+   "numbers_and_sources": [
+    "H1 core RMSE / max [mV] S0..S6: 347.03/603.70, 37.05/55.20, 33.99/51.49, 14.37/30.71, 31.29/82.65, 19.18/47.11, 15.66/52.03; ends max 445.23, 268.61, 268.61, 243.25, 214.46, 227.10, 127.77 - runs/ident_m50t_cellD/study.csv and study_holdouts.csv",
+    "Full 27 hold-outs x 7 stages RMSE/max table, pass marks, 'counted passes' S3/S5/S6 4 of 14, S4 1 of 14; capacity errors +0.08..+0.29 %, H3 +4.38 %, S4 -0.26..-0.05 % / +4.02 %, S0 +2.96..+3.18 % / +7.38 % (S0 not counted on H5-H7, H10-H12: +3.08..+3.18 %) - runs/ident_m50t_cellD/study_holdouts.csv (also docs/identification_m50t.md 3.5)",
+    "S6 max on H1 at model SOC 0.588; H11 core max at SOC 0.100-0.105, H12 at 0.1005; H1 time above SOC 0.1 = 700.2 s (top) + 20,241.6 s (core), hence SOC < 0.1 after about 20,942 s (computed) - runs/ident_m50t_cellD/study_regions.csv",
+    "Per-bin: S5 [0.3,0.4) worst RMSE 18.39 mV (H15), worst max 36.65 mV (H11); S6 [0.2,0.3) 19.29 / 32.17 mV (H15); S5 [0,0.1) 0 of 10 counted pass, max 63.16..383.85 mV; H11 per-bin max from SOC 0.2: 33.76/38.97/31.30 mV (S3/S5/S6), [0.1,0.2): 94.23/82.13/94.58, [0,0.1): 243.47/200.69/292.53; H12 from SOC 0.2 at most 38.01 mV; pass/assessed matrix (e.g. S3 best 12/13 in [0.7,0.8)) - runs/ident_m50t_cellD/study_bins.csv",
+    "Validated bins: S5 [0.3,0.4) -1.4979..+0.5088 C, coverage 0.20066968; S6 [0.2,0.3) -1.4973..+0.5094 C, coverage 0.20066873; peak discharge -7.2796 A in H13 - runs/ident_m50t_cellD/validity_maps.json, engine/plant/shipped_stage.json, docs/identification_m50t.md 3.6",
+    "Rule-4 sensitivity: no Oxford counted -> S6, bins [0.2,0.5) at about -1.319..+0.483 C, coverage 0.5405 (S5 0.1802); all counted -> S3 fallback, empty map - engine/plant/shipped_stage.json rule4_sensitivity",
+    "Oxford rule 4: cell 0036 Q_c 4.6141 Ah d -0.88; 0047 4.8588 Ah d 0.79; 0048 4.8355 Ah d 0.63; references 4.7433 / 4.8894 Ah; created 2026-11-02T00:32:59Z - runs/ident_m50t_cellD/oxford_cell_type.json via docs/identification_m50t.md 3.4",
+    "Method corrections BEFORE / c,d,e only / +(a) / AFTER: S3 H1 17.87/31.77, 17.87/31.77, 16.89/30.61, 16.17/32.64; S3 H2 22.64 -> 22.00; S3 H3 47.05 -> 49.67; S4 H1 36.29, 34.27, 28.34, 29.27; S4 H2 44.20 -> 36.83; S4 H3 74.83 -> 68.10 - before_2026-11-02/study_holdouts.csv, method_corrections/no_rc_corrections/ and saturation_only/ study_holdouts.csv, before_v2_2026-11-02/README.md",
+    "First study: S1 37.29, S2 34.35, S3 17.87/31.77, S4 36.29 mV on H1; S3 at 50 % SOC R0 26.30 mOhm, R1 18.02 mOhm, tau1 100.8 s; envelope SOC 0.05-1.0, -1.0..+0.3 C; generated 2026-11-01T16:06:07Z - runs/ident_m50t_cellD/before_2026-11-02/README.md and plant_m50t_s3.json; 'hand-typed' and 'upper core' wording - git show e1db124:docs/identification_m50t.md section 8",
+    "v1 S3 at 50 % SOC R1 16.43 mOhm, tau1 81.0 s; v1 hold-outs (S3 H4 39.40/49.54, H5 7.72/33.20, H6 11.41/35.46, H7 11.14/35.00, H9 7.14/22.49, H8 30.31/79.22, H10 49.57/147.44, H11 14.81/95.92, H12 13.58/96.07); union box SOC 0.10-1.00, -1.3193..+0.4825 C - before_v2_2026-11-02/README.md and plant_m50t_s3.json",
+    "v2 low-SOC: S3 R1 at SOC 0 191.67 -> 63.53 mOhm; per-pulse R1 11.43..122.66 -> 11.43..63.53 mOhm; saturation factor 1.005..2.767 -> 1.005..1.446; lowest relaxation SOC 0.0136; truncated pulse 43.9 s vs median 288.2 s; ends max H1 317.88 -> 243.25, H2 153.94 -> 47.39, H11 154.13 -> 243.47, H10 185.26 -> 216.88 mV - before_v2_2026-11-02/checks.json, checks.json, docs/identification_m50t.md 3.2",
+    "S5 two-pair fit: R1 6.7..61.6 mOhm, tau1 13.9..89.9 s, R2 5.2..184.0 mOhm, tau2 193..1689 s; relaxation fit RMSE 0.25..2.93 mV (two pairs, whole rest) vs 0.79..9.38 mV (one pair, first 10 min); at 50 % SOC R1 15.03, tau1 64.6 s, R2 8.98, tau2 631 s - runs/ident_m50t_cellD/checks.json, README.md",
+    "S6: rate 44.53 (95 % over 0.0674 SOC), Mmax 18.7 mV at SOC 0.5, knots 1.49/20.7/1.91/18.7/12.4/0 mV at SOC 0.2-0.7; fit RMSE 6.34 mV (S5 21.70) on C/10 discharge, 12.72 mV (S5 50.49) on 0.3C charge - runs/ident_m50t_cellD/checks.json",
+    "Spread: 17 cells capacity 0.371 %, R0 1.030 %, R1 2.272 %, tau1 2.532 % - before_2026-11-02/spread.json; 25 cells capacity 0.387 % (mean 4.8588 Ah, 4.8247..4.9059), R0 1.582 % (26.27 mOhm, 25.61..27.65), R1 2.857 % (16.08), tau1 2.753 % (78.6 s), two-pair R1/R2/tau1/tau2 2.345/2.758/2.656/1.992 %, rc_pct_std 2.356 % (23.61 mOhm), tau_pct_std 2.076 % (278 s) - runs/ident_m50t_spread/spread.json, engine/plant/m50t_spread.json; extraction vs Imperial within 0.0004 % / 0.21 % - runs/ident_m50t_spread/spread.csv",
+    "Leakage guard: GITT25 fit 11,922.1-128,312.6 s vs H4 120.1-11,922.0 s; GITT5 fit 120.1-21,356.1 s vs H1 21,356.4-64,480.7 s - runs/ident_m50t_cellD/provenance.json (created_utc 2026-11-03T04:25:30Z, overlap check unchanged); synthetic self-test 0.82/4.87/1.56/6.27 %, rate -11.7 % (52.99 vs 60), Mmax 0.29 mV - logs/test_ident_synthetic_v2.log via docs/identification_m50t.md 3.2",
+    "Pack fidelity: 3S4P S5 consistency max 0.00044 mV (RMSE 0.00021), RC effect 43.95 mV, tolerance 3 mV, 660 s - runs/plant_rc_consistency/consistency.json; ECM vs Simscape worst 0.00147 mV, rc2 effect 42.00 mV (61.72 mV with +20 % RC), hysteresis up to 23.68 mV, deviations up to 31.99 mV, tolerance 1 mV, 1080 s - runs/ecm_simscape_equivalence/equivalence.json; heterogeneous 3S4P 0.00033 mV (RMSE 0.00007), equal split 70.99 mV, no hysteresis 20.71 mV, circulating 10.01 A, 2 vs 10 ms 0.0012 mV - runs/parallel_group_equivalence/summary.json; v1 0.0009 mV - message of commit e1db124",
+    "Closed loop BEFORE: v1 S3 suite 2026-11-01T21:23:57Z, 13 scenarios 9 PASS 4 INCONCLUSIVE, SCN-CL-COV-SAFE-01 PASS (4.212 V, SOC 0.84-0.98, box SOC 0.1-1, -1.3193..+0.4825 C) - runs/_obsolete_S3v1_2026-11-02/SUITE-B-20261102-062357/suite_result.json, runs/suite_b_S3_2026-11-02.log, commit e1db124 message",
+    "Closed loop AFTER: S5 suite 2026-11-02T09:24:12Z, 14 scenarios 8 PASS 6 INCONCLUSIVE; COV-SAFE-01 INCONCLUSIVE (4.2131 V, SOC 0.83-0.98); CUV-SAFE-01 INCONCLUSIVE (SOC 0.0038-0.07); OCD-VALIDITY-INSIDE-01 PASS (SOC 0.3472-0.35, -1.415 C) - runs/SUITE-B-20261102-182412/suite_result.json",
+    "Simulated pack log: RUN-20261102-0002 S5, SOC 0.976/0.952/0.897, deviations capacity -0.50..+0.35 %, R0 -1.24..+2.05 %, RC -6.39..+4.99 %, tau -3.42..+0.35 %, +0.3C = 5.832 A; trip 4.9 s, charge cut from 5.0 s; group-1 drop 39.5 mV (4.212942 -> 4.173458 V at 4.95/5.00 s) - runs/RUN-20261102-0002/job.json, plant.csv, SUITE-B-20261102-182412/suite_result.json; hetero_s6 currents -19.44 / +9.72 / -38.88 A - runs/parallel_group_equivalence/summary.json",
+    "Outcome bound 4.25 V vs trip 4.20 V (50 mV gap) - docs/architecture.md 'Outcome claims'; Mendeley: 4-cell parallel ladder, 10/25/40 degC, 0/1/3 mOhm - docs/data_sources.md; cells 'LG INR21700-M50T + Samsung 50E' - docs/data_manifest.yaml; folder layout 19+19 NMC, 18+18 NCA, 2+2 aged single-cell files, 8 Hall calibration files, 54 module records each .xlsx raw + .mat processed - directory listing of C:\\Work\\BMS_SILS\\data\\mendeley_zh58byr53c (names only, no data read)",
+    "Timeline: 2026-11-01 16:06 first study, 17:02-17:03 method_corrections, 21:23 v1 suite, 2026-11-02 00:10 v1, 00:32 rule 4, 08:11 v2 study, 08:13 spread v2, 09:24 S5 suite - README headers / created_utc of the named folders; commits f298a17 (2026-11-01 16:08 UTC), e1db124 (2026-11-02 00:16 UTC) - git log"
+   ],
+   "open_points": [
+    "runs/ident_m50t_cellD was partly rewritten on 2026-11-03 04:25 UTC (provenance.json, m50t_s0..s6.json, study_overlay.png and _2.._6), right after another workflow changed run_m50t_study.m, select_shipped_stage.m and m50t_cell_params.m (13:22-13:24 local). The result files (study.json, study_*.csv, validity_maps.json) are still those of 2026-11-02, and the stage tables equal engine/plant. If the study is regenerated, re-run resume/numcheck2.py and re-check the report numbers.",
+    "Mendeley zh58byr53c: the folder names give only the chemistry (NMC_cells / NCA_cells / Mixed_cells) and the archive has no README. Which folder holds the M50T modules must be confirmed from the data paper before the blind check is defined. The archive was checked by zip CRC only.",
+    "acc_overlay_h11_wltp.png is an unmodified copy of a MATLAB study output; its lower-panel legend partly covers the red 'max criterion' label. It was kept as an existing overlay; a cleaner version would need a regenerated study plot.",
+    "docs/cell_modeling_data_guide.md (another writer) was still being edited at 15:11 local. Once it is final, cross-check that its summary numbers and section references (e.g. '<= 0.0015 mV, Table 3') agree with this report.",
+    "Nothing was committed or staged (instructions: no git changes). docs/plant_model_accuracy.md and docs/figures/ are untracked."
+   ]
+  },
+  {
+   "summary": "이전 실행에서 이미 다 써 둔 docs/cell_modeling_data_guide.md(1-5장 전체)와 그림 3개(guide_*.png, 모두 300 kB 미만, 밝은 배경, 라벨 정상)가 남아 있었습니다. 그래서 다시 쓰지 않고, 문서의 모든 수치를 현재 원본 파일과 다시 대조하는 검증부터 이어서 진행했습니다. 검증은 스크립트 accdoc/guide/verify_numbers.py로 다시 계산하거나 원본을 직접 읽는 방식으로 했고, 대조한 수치는 모두 원본과 일치했습니다.\n\n정확도를 높이려고 8군데를 고쳤습니다.\n- 1.2절: 'One validated bin per stage'를 'At most one validated bin per stage'로 바꿨습니다.\n- 1.2절과 2.2절: 'model error' 단정을 '오차가 기준을 넘음(모델 오차 또는 셀 0036처럼 식별 셀과 다른 셀)'으로 바꿨습니다.\n- 2.2절: 최하단 SOC 구간에 도달하는 기록 목록을 'counted 홀드아웃 중'으로 한정했습니다. 노화 셀 H3도 이 구간에 도달하기 때문입니다.\n- 표 3: ECM 등가성 시험을 '5개 모델 구조'가 아니라 '5개 케이스(4개 구조와 편차 케이스 1개)'로 고쳤습니다.\n- 순환전류 값을 summary.json과 architecture.md에 맞춰 10.0 A에서 10.01 A로 고쳤습니다(2곳).\n- Box A: M50T의 충전 기록이 저율 충전이 아니라 0.3C CC-CV였다는 점을 추가했습니다.\n\n표 열 수, 인용문(identification_m50t.md 엔진 인용과 정확히 일치), 영어 본문의 ASCII 여부, 한국어 요약 6줄을 확인했습니다. 다른 저장소 파일은 수정하지 않았고, git은 log/show/status 같은 읽기 명령만 썼습니다.\n\n문서 구성:\n- 1장: 데이터 단계별 사다리(S0 347.03 mV에서 S1 37.05, S2 33.99, S3 14.37, S4 31.29, S5 19.18(출하), S6 15.66 mV, 모두 H1 core RMSE), SOC 구간별 검증 결과, 부족했던 데이터 표, 팩의 수치 일치 검증(최대 0.0015 mV 이하)과 아직 검증되지 않은 항목.\n- 2장: 새 셀 시험 체크리스트.\n- 3장: 방법상의 교훈 8개.\n- 4장: 최소 데이터셋 Box A(단일 온도 보호 SW SIL용)와 Box B(검증된 팩 모델용, 기대 정확도는 약속할 수 없음을 명시).\n\n실측 모듈과의 비교가 아직 없다는 점과 Mendeley 1S4P 블라인드 비교가 다음 단계라는 점을 요약, 'Not validated yet' 목록, 1.4절, Box B에 각각 적었습니다.",
+   "files": [
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\cell_modeling_data_guide.md",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\guide_data_tiers_h1.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\guide_soc_bins.png",
+    "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\guide_temperature_gap.png",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\guide\\make_figs.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\guide\\verify_numbers.py",
+    "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\guide\\check_tables.py"
+   ],
+   "numbers_and_sources": [
+    "H1 core RMSE / max [mV]: S0 347.03/603.70, S1 37.05/55.20, S2 33.99/51.49, S3 14.37/30.71 (first pass), S4 31.29/82.65, S5 19.18/47.11 (shipped, pass), S6 15.66/52.03 (fails on max) - runs/ident_m50t_cellD/study.csv, study_holdouts.csv",
+    "Counted hold-outs passed of 14 (H1,H2,H4-H7,H10-H17): S0-S2 0; S3 4 (H1,H5,H6,H7); S4 1 (H5); S5 4 (H1,H2,H6,H7); S6 4 (H4,H6,H7,H10) - study_holdouts.csv + validity_maps.json",
+    "Validated bins: S5 [0.3,0.4) -1.4979..+0.5088 C; S6 [0.2,0.3) -1.4973..+0.5094 C; S0-S4 none; 25..25 degC; coverage S5 0.20066968, S6 0.20066873 - validity_maps.json, shipped_stage.json",
+    "Rule-4 sensitivity: no Oxford cell counted -> S6, 3 bins SOC 0.2-0.5, coverage 0.5405; all three counted -> no bin, S3 fallback - shipped_stage.json rule4_sensitivity",
+    "Assessed counted hold-outs per bin 10..14 (S1-S6), from 4 cells; S0 4..8 - validity_maps.json",
+    "S0 capacity error +3.02..+3.18 % on 7 of 8 Expt 4 hold-outs, H8 +2.96 %; +3.08..+3.18 % on the six counted ones - study_holdouts.csv",
+    "25 BoL cells C/10 capacity 4.8247..4.9059 Ah; group capacity std 0.32/0.42/0.44 % (Expt 5/1/4, 8/9/8 cells) - runs/ident_m50t_spread/spread.json",
+    "Spread std: capacity 0.387 %, R0 1.582 %, R1+R2 2.356 %, R-weighted tau 2.076 % - engine/plant/m50t_spread.json",
+    "Fitted R0 vs Imperial 0.1 s resistance -0.154..+0.212 % on all 25 cells - runs/ident_m50t_spread/spread.csv (r0_dev_pct)",
+    "tau2 193..1689 s (631 s at SOC 0.5) - checks.json two_rc_tau2_range_s; docs/identification_m50t.md 3.2",
+    "H2 (0.5C discharge): S3 20.35/32.90 FAIL, S5 19.62/41.85 PASS; S4 vs S3: H1 31.29 vs 14.37, H10 24.69 vs 50.36 - study_holdouts.csv",
+    "S6: H4 8.52, H10 8.60, H6 9.34, H7 9.08 (S3 10.23/10.00), H5 31.52 (S3 7.83) mV; hysteresis rate 44.53 (36.91 with GITT pulse train) - study_holdouts.csv, checks.json",
+    "Hysteresis fit residual 6.34 mV (C/10 discharge) vs 12.72 mV (0.3C CC-CV charge) - checks.json hysteresis_fit_records",
+    "Same WLTP pass, core RMSE S0..S6: H8 10 degC 76.42/37.40/35.20/28.77/43.03/38.83/27.99 (best S6 27.99/68.85, fails every stage); H6 88.85..9.34; H7 89.14..9.08; H9 40 degC 95.20..6.43 (S2-S6 pass, never counted) - study_holdouts.csv",
+    "Cell surface temperature H8 12.0..17.7, H6 25.2..29.2, H9 36.8..41.5 degC; H11 max 31.4 degC - checks.json expt4_records",
+    "Low SOC: 25th GITT pulse truncated to 43.9 s, 1 pulse excluded from RC fits, RC flat below SOC 0.0136; rested 2.938 V vs pseudo-OCV end 2.5 V - checks.json; docs/identification_m50t.md sections 1, 3.9",
+    "S5 bottom bin [0,0.1) RMSE 45.59..176.04 mV over 10 counted hold-outs (computed) - study_bins.csv",
+    "Median per-bin RMSE, counted hold-outs, bins 0.2-0.8 (63 rows/stage): S5 15.94 mV, S6 11.04 mV (computed) - study_bins.csv",
+    "Box A: core RMSE on 9 Imperial 25 degC hold-outs S5 16.17..26.44 mV, S6 8.52..31.52 mV; maxima up to 82.13 (S5), 94.58 (S6); cell 0036 S5 26.79..34.61 mV - study_holdouts.csv",
+    "S3 on H1 per bin: [0.4,0.5) 21.42 mV, [0.9,1.0] 25.78 mV - study_bins.csv",
+    "Validated C-rate end -1.4979 C from H13 (peak -7.2796 A) - study_bins.csv; docs/identification_m50t.md 3.6",
+    "Oxford Q_c: 0036 4.6141 Ah (H13 4.5206 Ah), 0047 4.8588, 0048 4.8355; model SOC at cut-off 1-4.6141/4.8600=0.051 (H13 0.070), H11 1-4.7330/4.8600=0.026 (computed) - oxford_cell_type.json",
+    "H3 (78 cycles): C/10 capacity -4.19 %, capacity error +4.38 %, best S6 33.56 mV - checks.json capacity_fade_rpt1_pct, study_holdouts.csv",
+    "0.5C discharge 4.7849 Ah vs C/10 4.8600 Ah; GITT onset sample 0.23-0.30 s after last rest sample - runs/ident_m50t_cellD/README.md Notes",
+    "Expt 4 C/10 references B 4.8562, D 4.8460, E 4.8505, F 4.8532 Ah - runs/ident_m50t_cellD/README.md, checks.json",
+    "Leakage guard: 2 same-file pairs, gaps 0.100 s (GITT25/H4) and 0.250 s (GITT5/H1) - runs/ident_m50t_cellD/provenance.json overlap_check",
+    "History: S3 H1 17.87 -> 16.17 mV after first corrections, no pass/fail change - docs/identification_m50t.md section 2; hand-typed S3 envelope SOC 0.05..1.0, -1.0..+0.3 C - before_2026-11-02/plant_m50t_s3.json; union box SOC 0.10..1.00, -1.3193..+0.4825 C with 4 of 9 core passes - before_v2_2026-11-02/plant_m50t_s3.json, git show e1db124:docs/identification_m50t.md",
+    "Synthetic truth: S5 recovers R1/R2/tau1/tau2 within 0.82/4.87/1.56/6.27 %; S6 rate -11.7 %, Mmax <= 0.29 mV - runs/ident_m50t_cellD/logs/test_ident_synthetic_v2.log",
+    "Two-RC irregularity tau1 54.4 -> 13.9 -> 89.9 s (relaxation SOC 0.63-0.84); Mmax 1.49, 20.7, 1.91, 18.7 mV at SOC 0.2-0.5 - docs/identification_m50t.md 3.9, checks.json",
+    "Plant files: 8 files, 35 inputs, 29 distinct SHA-256 - engine/plant/m50t_s5.json identified_from; docs/identification_m50t.md section 6",
+    "Pack fidelity: RC consistency 3S4P S5 max 0.00044 mV (RMSE 0.00021), tol 3 mV, RC effect 43.95 mV - runs/plant_rc_consistency/consistency.json",
+    "ECM/Simscape equivalence 5 cases max 0.00078..0.00147 mV, tol 1 mV; RC2 42.00 mV (61.72 with deviations), hysteresis 23.68 mV, deviations 31.99 mV - runs/ecm_simscape_equivalence/equivalence.json",
+    "Parallel group 3S4P S6, 12 different cells: max 0.00033 mV, tol 1 mV; equal split 70.99 mV; no hysteresis 20.71 mV; circulating 10.01 A - runs/parallel_group_equivalence/summary.json",
+    "Closed loop: 14 scenarios, 8 PASS, 6 INCONCLUSIVE; COV-SAFE / CUV-SAFE initial SOC 0.976 / 0.005, PLANT_OUT_OF_VALIDITY - runs/SUITE-B-20261102-182412/suite_result.json",
+    "Virtual pack log columns t, v_group_1..3, i_pack_a, i_cmd_a (no per-cell current) - runs/RUN-20261102-0001/plant.csv",
+    "Mendeley zh58byr53c: 4 parallel M50T cells with per-cell currents, 10/25/40 degC, 0/1/3 mOhm, zip CRC only; Expt 4 lead fault -0.16/10.16 V, 238,148 + 46,361 rows dropped; Zenodo 6421061 base-cooled M50T cooling coefficients, unused - docs/data_sources.md",
+    "GITT current 2.5 A (0.5C); Expt 1 0.002 s channel skew gave R0 near 0 for 4 cells, fixed by MinBeforeGapS 0.05 s; Charge (mA.h) reset per step; -3 degC sensor dropouts - git show f298a17:docs/identification_m50t.md; engine/+bms_engine/+data/imperial_gitt_pulses.m"
+   ],
+   "open_points": [
+    "runs/ident_m50t_cellD 폴더에 두 시점의 파일이 섞여 있습니다. provenance.json(created_utc 2026-11-03T04:25:30Z), m50t_s0..s6.json, study_overlay.png, study_overlay_2..6.png는 2026-11-03 13:25-13:26에 다시 쓰였고, study.json(2026-11-02T08:11:50Z)과 나머지 study 출력은 그대로입니다. 다른 프로세스의 재생성이 중간에 끊긴 흔적으로 보입니다. 이 가이드가 인용하는 값(overlap gap 0.100 s / 0.250 s, 플랜트 파일 수치)은 바뀌지 않았지만, 해당 폴더 담당 워크플로가 재생성을 끝까지 다시 돌릴지 확인이 필요합니다. docs/identification_m50t.md는 provenance 생성 시각을 아직 2026-11-02T08:09:28Z로 적고 있습니다.",
+    "runs/는 git에 들어가지 않습니다(.gitignore). 가이드의 수치는 runs/를 재생성할 수 있을 때만 다시 추적할 수 있습니다(재생성 방법은 identification_m50t.md 6장).",
+    "체크리스트의 권장값(C/20, 10 Hz, 2 h 휴지, 구간당 기록 3개 이상과 셀 2개 이상, 셀 10-25개)은 이 프로젝트에서 시험한 결과가 아니라 권장 사항이며, 문서에도 그렇게 표시했습니다.",
+    "Box B(SOC·온도·C-rate 전 범위에서 검증된 팩 모델)의 기대 정확도는 측정 근거가 없어 제시하지 않았습니다. 가상 직/병렬 모듈과 실측 모듈의 비교는 아직 없고, Mendeley 1S4P 블라인드 비교가 다음 단계입니다.",
+    "docs/identification_m50t.md, architecture.md, data_sources.md, references.md는 작업 트리에서 수정됐지만 아직 커밋되지 않은 상태입니다. 가이드는 현재 작업 트리 버전을 인용하므로, 이 문서들이 바뀌면 인용한 절 번호와 수치를 다시 확인해야 합니다.",
+    "다른 에이전트가 쓴 docs/plant_model_accuracy.md와 공통 수치(0.0015 mV, 70.99 mV, 20.71 mV, 10.01 A, 4.8247..4.9059 Ah)는 서로 일치합니다. 이 파일은 수정하지 않았습니다."
+   ]
+  }
+ ],
+ "check": {
+  "verdict": "OK_WITH_FIXES",
+  "findings": [
+   {
+    "severity": "medium",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "'How to read the numbers', lines 24-32; timeline row '2026-11-02 08:11' (line 362) and note (lines 366-369); footer of figures/accuracy/acc_h1_error_by_stage.png",
+    "issue": "The provenance statements are out of date. The text says study.json has created_utc 2026-11-02T08:11:50Z, provenance.json has 2026-11-03T04:25:30Z, and 'every result file ... is still the one of 2026-11-02'. Another workflow regenerated the whole study folder and engine/plant on 2026-11-03 between 06:14 and 06:19 UTC. The numbers did not change, but the file statements are now false. The doc also does not say that the pack tests and the suite ran on the older plant files, which have different SHA-256 values.",
+    "evidence": "runs/ident_m50t_cellD/study.json created_utc = 2026-11-03T06:18:42Z; provenance.json = 2026-11-03T06:15:46Z; README.md header 'Generated ... on 2026-11-03T06:18:42Z'; every file in the folder has mtime 2026-11-03 15:15-15:19 local. Compared against the copies saved before the regeneration (fx/before_regen, created 2026-11-02 08:11Z): study.csv, study_holdouts.csv, study_bins.csv, study_regions.csv, validity_maps.json, checks.json, oxford_cell_type.json, envelope_s3.json and m50t_s5.json are byte-identical. study.json and provenance.json differ only in created_utc. Overlay PNGs are pixel-identical and differ only in the PNG 'Creation Time'. Independent JSON-leaf diff of engine/plant: m50t_s1..s6.json differ only in identified_from.holdout_dataset_dois / reference_dataset_dois (the Chen 2020 DOI moved); shipped_stage.json differs only in 'basis'; 0 numeric leaves changed. consistency.json records plant_file_sha256 e0a81648... and summary.json / hetero_s6 record 696ebff6.... The current files are S5 2c56cb6a... and S6 1742a87a....",
+    "fix": "Replace lines 24-32 with: \"Status 2026-11-03. Cell-model numbers are those of the model v2 study in `runs/ident_m50t_cellD/`. That folder and `engine/plant/` were regenerated on 2026-11-03 (`study.json` `created_utc` 2026-11-03T06:18:42Z, `provenance.json` 2026-11-03T06:15:46Z) without any numeric change: `study_*.csv`, `validity_maps.json` and `checks.json` are byte-identical to the v2 study of 2026-11-02 (`created_utc` 2026-11-02T08:11:50Z); `study.json` and `provenance.json` differ only in `created_utc`, the overlays only in their PNG creation time, and the plant files only in `identified_from` (the Chen 2020 DOI moved from `holdout_dataset_dois` to `reference_dataset_dois`) and the wording of `shipped_stage.json` `basis`. The pack tests and the 2026-11-02 suite ran on the earlier, numerically identical plant files (S5 SHA-256 e0a81648..., `consistency.json`; S6 696ebff6..., `summary.json`).\" In the timeline, add a row '2026-11-03 06:18 | regeneration of the v2 study and plant files, metadata only, no number changed | runs/ident_m50t_cellD/, engine/plant/ | How to read'. Either re-render the Figure 1 footer or let the new 'How to read' text cover it. In the guide, change line 24-25 to 'the identification numbers are those of the v2 study of 2026-11-02, regenerated on 2026-11-03 without numeric change'."
+   },
+   {
+    "severity": "medium",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Section 2.3, lines 226-230 ('From SOC 0.2 upward the per-bin maximum ...' and 'On these long drive cycles the model fails only in the last 10-20 % of SOC')",
+    "issue": "The claim does not hold for the shipped stage S5. On H11 and H12, S5 also fails the per-bin RMSE criterion in [0.2, 0.3) and in [0.9, 1.0]. The sentence before it quotes only the per-bin maximum, which hides these RMSE failures. As written, it suggests the model is good everywhere above SOC 0.2 on these drive cycles, which is a claim outside the validated bin.",
+    "evidence": "runs/ident_m50t_cellD/study_bins.csv, RMSE / max in mV: S5 H11 [0.2,0.3) 21.41 / 38.97 FAIL, [0.9,1.0] 27.65 / 36.19 FAIL; S5 H12 [0.2,0.3) 20.30 / 38.01 FAIL, [0.9,1.0] 27.51 / 35.81 FAIL. S3 and S6 pass every bin from 0.2 upward on H11 and H12 (largest RMSE 13.83 and 14.99 mV).",
+    "fix": "Replace the last sentence with: 'On these long drive cycles S3 and S6 pass every bin from SOC 0.2 upward, so their whole-record failure comes only from the last 10-20 % of SOC. The shipped S5 also fails [0.2, 0.3) (RMSE 21.41 mV on H11, 20.30 mV on H12) and [0.9, 1.0] (27.65 / 27.51 mV) on the RMSE criterion (`study_bins.csv`). Other records fail elsewhere too (section 2.5).' In the sentence before it, add '(max criterion only)' after 'per-bin maximum'."
+   },
+   {
+    "severity": "medium",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Section 1.2, bullet 'The SOC ends fail.', lines 142-144",
+    "issue": "'The top bin [0.9, 1.0] fails for every stage except S6' says S6 passes the top bin. It does not: S6 has 13 of 14 passing there, with H5 failing, so the bin is not validated for any stage. The sentence contradicts itself and implies validation outside the single validated bin.",
+    "evidence": "validity_maps.json and study_bins.csv: S6 bin [0.9,1.0] 13/14, failing ['H5']; [0.8,0.9) 13/14, failing ['H5']. docs/plant_model_accuracy.md Figure 5 and the table show 13/14 (not validated).",
+    "fix": "Replace with: 'The top bin [0.9, 1.0] fails for every stage, S6 included: for S6 a single record, H5 (a charge started at SOC 0.77 straight after a WLTP discharge), is the only failure there (13 of 14 pass) and in [0.8, 0.9).'"
+   },
+   {
+    "severity": "medium",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Section 1.1, item 5, lines 123-127 ('... fails H1 on its maximum (52.03 mV) and H5 (31.52 mV; S3 7.83 mV), because its rate comes from two full reversals only')",
+    "issue": "This is a causal claim that was not tested, and the guide's own convention requires such causes to be marked '(not tested)'. The source names other likely causes. The H1 failure at model SOC 0.588 is attributed, as a likely cause, to the irregular two-RC tables that S6 inherits from S5. For H5 the source gives two untested alternatives.",
+    "evidence": "docs/identification_m50t.md 3.9: 'S5/S6 fail around SOC 0.5..0.7 ... The two-pair fit is not smooth there ... S6 inherits the S5 dynamics (likely cause; not tested)'. On H5: 'either the cell stays near the discharge branch on a short partial reversal, or the unrelaxed slow polarisation of the preceding discharge ... explains it (not tested)'. study_regions.csv: S6 H1 core max at SOC 0.5885.",
+    "fix": "Replace with: '... but it fails H1 on its maximum (52.03 mV at model SOC 0.588, where the two-pair RC tables it inherits from S5 are irregular; likely cause, not tested) and H5, a partial reversal (31.52 mV; S3 7.83 mV). Its rate comes from two full reversals only; whether that or the unrelaxed polarisation of the preceding discharge causes the H5 error is not tested (`docs/identification_m50t.md` section 3.9).'"
+   },
+   {
+    "severity": "medium",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Section 4.2, lines 665-667; section 4.4, lines 721-723. The same wording is in docs/cell_modeling_data_guide.md section 1.4, lines 207-209",
+    "issue": "Pack overclaim. 'So the cell-level accuracy of section 2 carries over to each simulated cell of the pack' holds only for a given cell current. The hold-out accuracy was measured with the measured current as input. In a parallel group of different cells, each cell's current is a model output from a split with no resistance between cells. That split was checked only against an independent solver with the same assumptions, never against measured branch currents. Section 4.4's 'real current sharing between cells that differ in ways the spread does not cover' understates this: current sharing has not been measured at all. The guide's 'it is as good, or as bad, as the cell model and the per-cell spread fed into it' has the same problem.",
+    "evidence": "engine/tests/test_consistency/equivalence headers: identical cells, i_cell = I_pack/Np by construction. test_parallel_group_equivalence.m: the reference solves 'equal terminal voltage, sum = group current', the same assumption as the plant. bms_engine.ident.validate_ecm drives ecm_simulate with holdout.i, the measured current. Accuracy doc 5.1 itself says 'verified against an independent solver, not against measurement'.",
+    "fix": "Section 4.2: replace with 'So, for a given cell current, each simulated cell of the pack reproduces the cell model, whose accuracy against measurements is that of section 2 (for S5 validated only in SOC 0.3-0.4). In a parallel group of different cells the per-cell currents are themselves model outputs (no resistance between cells); they were checked only against an independent solver with the same assumptions, never against measured branch currents (4.4):'. Section 4.4: replace the phrase with 'the real current sharing between parallel cells (the modelled split has only been checked against an independent solver of the same model, never against measured branch currents)'. Guide 1.4: replace with 'For a given cell current each simulated cell is as good, or as bad, as the cell model; how the current splits between different parallel cells is a model prediction that no measurement has checked.'"
+   },
+   {
+    "severity": "medium",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Korean summary line 10; section 4.2 table row 3 (line 673) and text (lines 675-679); Figure 9; Figure 11(b); section 5.1 line 785. Also docs/cell_modeling_data_guide.md Table 3 (line 203) and section 2.4 (lines 317, 323)",
+    "issue": "The parallel-group test is being changed by another workflow, so its cited numbers are about to go stale. Both documents give capacity deviations of +/-1 % and the numbers 0.00033 / 0.00007 mV, 70.99 mV, 20.71 mV, 10.01 A and 0.0012 mV. These match the current summary.json. However, the test header, which the accuracy doc lists among its sources, now sets -5..+5 %. A rerun started and did not finish, so the hetero_s6 folder is currently inconsistent.",
+    "evidence": "engine/tests/test_parallel_group_equivalence.m was modified 2026-11-03 15:19 local. Its header says 'capacity (-5..+5 %)' and the code has dev.capacity_pct = [5 -5 2.5 -2.5; 4 -1.5 0 2; -5 5 1 -1] with the comment 'reviewer finding 2026-11-03'. runs/parallel_group_equivalence/hetero_s6/job.json was rewritten at 15:29:42 with the +/-5 % values, while plant.csv, result.json and summary.json are from 13:03-13:04 with the +/-1 % values. The rerun log (other workflow's mtests/test_parallel_group_equivalence.log) stops after the first warning, and no MATLAB process is running.",
+    "fix": "Once the rerun has written a new summary.json: change the capacity range to -5..+5 % in accuracy 4.2 row 3 and guide Table 3; update 0.00033 / 0.00007, 70.99, 20.71, 10.01 A and 0.0012 mV wherever they are cited (both Korean summaries, accuracy 4.2, Figure 9 and its caption, 5.1, guide Table 3 and 2.4); re-render acc_pack_error_budget.png and panel (b) of acc_virtual_pack_log_simulated.png from the new hetero_s6 files. If the documents are finalised before the rerun, add to accuracy 4.2: 'These numbers are from summary.json of 2026-11-03 04:04 UTC (file time), run with capacity deviations of +/-1 %; the test now uses -5..+5 % and its rerun is pending.'"
+   },
+   {
+    "severity": "medium",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Table 2, row 'Module data with branch currents', line 172",
+    "issue": "'The Mendeley zh58byr53c set (4 M50T cells in parallel ...)' is wrong. The data set contains modules of LG M50T and Samsung 50E cells: NMC, NCA and mixed module families. This contradicts the manifest and the companion report, which says the M50T folder still has to be confirmed. The planned blind check depends on getting this right.",
+    "evidence": "docs/data_manifest.yaml: 'cell: LG INR21700-M50T + Samsung 50E, 4-cell parallel ladder'. The extracted archive has 3_Module_level_experiments/{Raw_data,Processed_data}/{NMC_cells,NCA_cells,Mixed_cells}/{Aged,Unaged}/R_x/T_y, with 54 .xlsx and 54 .mat files. docs/plant_model_accuracy.md 4.4: 'which folder holds the M50T modules must be confirmed'.",
+    "fix": "Replace with: 'The Mendeley zh58byr53c set (4-cell parallel modules with per-cell currents at 10/25/40 degC and 0/1/3 mOhm interconnects; cells LG INR21700-M50T and Samsung 50E per `docs/data_manifest.yaml`, in NMC, NCA and mixed module families; which records are M50T-only is still to be confirmed, `docs/plant_model_accuracy.md` section 4.4) is downloaded but not used yet ...'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Section 4.2 table row 2 (line 672); figures/accuracy/acc_pack_error_budget.png row label 'worst of 5 model structures'",
+    "issue": "The ECM/Simscape equivalence test has 5 cases on 4 synthetic plant files (4 model structures). The fifth case reuses the rc2_hyst file with job-level deviations and an initial hysteresis state. It is not a fifth plant file or structure. The guide already states this correctly.",
+    "evidence": "engine/tests/test_ecm_simscape_equivalence.m header: 'rc2_hyst_dev  rc2_hyst with job deviations rc_pct +20, tau_pct -25 on every cell and the job's initial_hysteresis_state +0.4'. equivalence.json has cases rc1, rc2, rc1_hyst, rc2_hyst and rc2_hyst_dev.",
+    "fix": "Row 2 setup: '5 cases: 4 synthetic plant files (1 or 2 RC pairs, with and without hysteresis) plus the two-pair hysteresis file with job deviations of +20 % RC and -25 % tau on every cell and initial hysteresis state +0.4; 3S4P, 1080 s incl. WLTP'. Figure 9 label: 'worst of 5 cases (4 model structures + 1 with deviations)'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Section 5.2, first bullet, lines 796-799; section 3.9, lines 584-585",
+    "issue": "'as both outcome scenarios of the 2026-11-02 suite are' is imprecise. The suite has 7 outcome-bound checks: 6 are INCONCLUSIVE and 1 passes. The passing one is the in-bin positive control, whose 2.0 V bound is far from the voltage reached, so it shows the gate path, not a safety margin. Saying so avoids an implied validation.",
+    "evidence": "runs/SUITE-B-20261102-182412/suite_result.json, CHK-OUTCOME-BOUND: COV-SAFE-01, CUV-SAFE-01 and OCC-VALIDITY-DEMO-01 are INCONCLUSIVE (PLANT_OUT_OF_VALIDITY); COV-CL-301, OCD-CL-302 and COV-CL-303 are INCONCLUSIVE (PLANT_UNVALIDATED); OCD-VALIDITY-INSIDE-01 PASSES with extreme 3.4154 V against the 2.0 V bound. docs/architecture.md: 'a PASS there shows the gate path, not margin at the voltage limit'.",
+    "fix": "Section 5.2: 'Most closed-loop outcome claims are therefore INCONCLUSIVE: in the 2026-11-02 suite 6 of the 7 outcome-bound checks are (COV-SAFE-01, CUV-SAFE-01 and OCC-VALIDITY-DEMO-01 outside the S5 map; COV-CL-301, OCD-CL-302 and COV-CL-303 on the S3 example plant, whose map is empty). Only the in-bin positive control OCD-VALIDITY-INSIDE-01 is judged (section 3.9).' In 3.9 after 'is judged and PASSES', add: '(its 2.0 V bound is far from the 3.4154 V reached, so this shows the gate's inside path, not a margin at a voltage limit; `docs/architecture.md`)'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Section 2.1, checklist item 'Low-rate OCV in both directions', lines 243-245",
+    "issue": "'both branches as hysteresis (S6) made the charge hold-outs pass (H4 8.52 mV, H10 8.60 mV)' overgeneralises. S6 fails the third charge hold-out, H5.",
+    "evidence": "study_holdouts.csv: S6 H5 31.52 / 38.66 mV, fail. H4 and H10 pass.",
+    "fix": "'... both branches as hysteresis (S6) made two of the three charge hold-outs pass (H4 8.52 mV, H10 8.60 mV) but not H5, a partial reversal right after a discharge (31.52 mV).'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Figure 2 caption, lines 205-209",
+    "issue": "'while the resting cell sits near 2.94 V' quotes a value from a different record. 2.938 V is the rested voltage after the C/10 discharge to 2.5 V, at the start of the GITT5 charge segment. In H1 the measured voltage recovers to about 3.02 V by the end of the final rest, as the figure shows. The caption also says S1-S6 'follow the pulses within a few tens of mV', which leaves out the brief positive spike, approaching +200 mV in the plot, at the end of the fifth pulse below SOC 0.1.",
+    "evidence": "docs/identification_m50t.md section 1: the charge segment 'moves 4.8271 Ah ... from rest at 2.938 V after the discharge to the cut-off'. Raw GITT5 file, H1 index range [15315, 106370]: last voltage 3.0205 V. The overlay's lower panel shows the spike at t ≈ 21,500 s.",
+    "fix": "Replace with: '... measured under load, while the rested cell recovers well above it (after the C/10 discharge to 2.5 V the same cell rested at 2.938 V, `docs/identification_m50t.md` section 1)'. Add: 'At the end of the fifth pulse, below SOC 0.1, the errors of S1-S6 briefly spike upward.'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Line 806; also docs/cell_modeling_data_guide.md lines 169 and 272",
+    "issue": "'H5 ... fails S6 by 31.52 mV' reads as a margin, but 31.52 mV is the RMSE, which exceeds the 20 mV criterion by 11.52 mV. Elsewhere 'by' is used for a margin ('misses by 0.61 mV', 'still fails by 0.35 mV').",
+    "evidence": "study_holdouts.csv: S6 H5 RMSE 31.52 mV, criterion 20 mV.",
+    "fix": "Write 'fails S6 with an RMSE of 31.52 mV (criterion 20 mV)' in all three places."
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Section 5.2, '25 degC only.' bullet, line 800; subtitle of figures/accuracy/guide_temperature_gap.png",
+    "issue": "'The model has no temperature axis (the 25 degC column is copied to 0 and 45 degC)' contradicts itself. The guide (lines 56-57) correctly says the plant file has a temperature axis whose columns are copies of the 25 degC column.",
+    "evidence": "engine/plant/m50t_s5.json notes: 'Temperature axis NOT identified: ... the identified 25 C column is replicated at 0 C and 45 C'.",
+    "fix": "'No temperature dependence: the plant file has a temperature axis, but the 25 degC column is copied to 0 and 45 degC.' Use the same wording in the figure subtitle: 'The model has no temperature dependence'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/figures/accuracy/acc_validity_rule_change.png",
+    "where": "Panel 1 note 'Written by hand from 3 hold-outs (H1-H3), not derived by a rule.'",
+    "issue": "The note overstates the evidence behind the hand-typed box. Its -1.0..+0.3 C range was wider than anything H1-H3 tested: all three are 0.5C discharges and none is a charge.",
+    "evidence": "before_2026-11-02/plant_m50t_s3.json validity: soc [0.05,1], current_c_rate [-1,0.3], basis 'validated on hold-outs H1-H3'. Commit f298a17: 'the declared validity envelope is wider than the hold-out evidence'.",
+    "fix": "Re-render with: 'Declared by hand (basis text: H1-H3), wider than their evidence: all three are 0.5C discharges, none charges.'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Figure 6 caption, lines 375-376",
+    "issue": "'S3 on H1 (blue) never gets worse' is true only for RMSE. In the right panel of the same figure, the S3 H1 maximum rises from 30.61 to 32.64 mV with correction (b).",
+    "evidence": "method_corrections/saturation_only/study_holdouts.csv: S3 H1 max 30.61 mV. before_v2_2026-11-02/README.md: 32.64 mV.",
+    "fix": "'S3 on H1 (blue) never gets worse in RMSE (17.87 mV, unchanged by (c)-(e), then 16.89, 16.17 and 14.37 mV) and always passes (its maximum rises from 30.61 to 32.64 mV with (b), still under 50 mV)'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Korean summary, line 10",
+    "issue": "The summary says chapter 4 gives the accuracy to expect from each minimum data set. Box B says no accuracy can be promised.",
+    "evidence": "Guide section 4, Box B: 'This project has no measured result for this set, so no accuracy can be promised.'",
+    "fix": "'4장은 \"최소 데이터셋\" 두 가지(단일 온도 보호 SW SIL용 / SOC·온도·C-rate 전 범위 검증 팩 모델용)입니다. A에는 이 프로젝트 수치로 본 기대 정확도를 적었고, B는 측정 결과가 없어 정확도를 약속할 수 없습니다.'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Box A, last paragraph, lines 448-449",
+    "issue": "'Protection-logic verdicts ... do not need any of this' goes further than the architecture document. Those verdicts do not depend on plant accuracy for their correctness, but plant accuracy still limits how representative the simulated trajectories are.",
+    "evidence": "docs/architecture.md, 'What it gates': 'What a less accurate plant does weaken is representativeness (would a real pack reach that condition at that time?); the report states this as a limitation'.",
+    "fix": "'Protection-logic verdicts (trip latency, FET states, fault mask) do not depend on this data for their correctness: they are judged on the logged inputs and are not gated by the plant validity, but the plant accuracy still limits how representative the simulated trajectories are (`docs/architecture.md`).'"
+   },
+   {
+    "severity": "low",
+    "file": "docs/cell_modeling_data_guide.md",
+    "where": "Section 3, lesson 8, lines 419-421",
+    "issue": "'a test regenerates them and compares them byte for byte with the committed ones' describes files that are not committed. Five of the 8 plant files are untracked in git. The test compares against the working-tree files in engine/plant, which it calls 'committed'.",
+    "evidence": "git status: '?? engine/plant/m50t_s1.json, m50t_s2.json, m50t_s5.json, m50t_s6.json, shipped_stage.json'. engine/tests/test_ident_m50t_real.m compares against the files in engine/plant.",
+    "fix": "'... compares them byte for byte with the files in `engine/plant`'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/figures/accuracy/acc_overlay_h11_wltp.png",
+    "where": "Figure 3 (copy of study_overlay_11.png)",
+    "issue": "The legend of the lower panel covers the red 'max criterion' label (only 'on' is visible), and the title touches the top edge of the image. The labels are hard to read.",
+    "evidence": "Visual inspection of the 1153x762 PNG.",
+    "fix": "Re-plot with the legend outside the axes, or add to the caption: 'the red dashed lines in the lower panel are the +/-50 mV max criterion'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/figures/accuracy/guide_soc_bins.png",
+    "where": "Figure 2 of the guide (heatmap colours)",
+    "issue": "The figure uses a continuous colour scale, so non-validated cells such as 9/10, 12/13 and 13/14 are drawn in #104281. That is almost the same navy as the validated cells (#0d366b), which the legend's darkest swatch labels 'all'. Only the black outline tells them apart.",
+    "evidence": "Sampled pixels: S3 [0.7,0.8) 12/13 = #104281; S6 [0.9,1.0] 13/14 = #104281; S5 [0.3,0.4) validated = #0d366b; legend swatch 'all' = #0d366b.",
+    "fix": "Use discrete classes as in acc_validated_soc_bins.png ('76-99 %' versus 'all pass = VALIDATED'), or give validated bins a distinct fill, so that 'all' in the legend is used only for validated bins."
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Figure 5 caption (line 316); title of figures/accuracy/acc_pack_error_budget.png",
+    "issue": "Two wording problems. In 'Only two cells are validated', 'cells' means grid cells but can be read as battery cells. The Figure 9 title 'Where the error of the virtual pack comes from' suggests a complete error budget, although module-level effects are not quantified.",
+    "evidence": "Caption text and figure title.",
+    "fix": "Write 'Only two grid cells (stage, bin) are validated'. Retitle Figure 9 'What is known about the error of the virtual pack'."
+   },
+   {
+    "severity": "low",
+    "file": "docs/plant_model_accuracy.md",
+    "where": "Whole documents (informational, no change needed)",
+    "issue": "No numeric errors were found. The checks covered every number, every BEFORE/AFTER pair, every figure and the markdown links.",
+    "evidence": "Scripts are in C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\checker\\v2\\ (k1_tables.py, k2_numbers.py, k4_bins_regions.py, k5_suites.py, k7_markdown.py). Tables: the 27x7 hold-out table matches study_holdouts.csv in all 189 cells, including bold = pass and the counted column. The H1 table matches study.csv for all 7 stages. The bin table matches validity_maps.json and a recomputation from study_bins.csv in all 70 cells. Guide Table 1 and the temperature table match. Text numbers: 2,025 numeric tokens were scanned; only the computed 20,942 s is absent from the sources, and it is explained in the text. Targeted checks of the regions, bins, capacity errors, checks.json, provenance, oxford_cell_type.json, spread json/csv, both suites, RUN-20261102-0002 plant.csv (39.48 mV drop), the pack JSONs, the f298a17/e1db124 messages and the Mendeley folder layout (19+19, 18+18, 2+2, 8, 54 xlsx + 54 mat) all match. BEFORE/AFTER: the 3.3 table and the 3.4/3.5 numbers match their saved states, and none of the 60 S0-S4 x H1-H12 pass/fail flags changes between v1 and v2. Figures: 14 PNGs, the largest 227,576 bytes, all on light backgrounds; the four copies are pixel-identical to their sources and the plotted values match the data. Markdown: all 14 image links resolve from docs/, table column counts are consistent, figure numbering is sequential, the Korean summaries have 8 and 6 lines and match the English bodies apart from the guide's line 10, and the English bodies are ASCII-only.",
+    "fix": "No change needed."
+   }
+  ]
+ },
+ "fix": {
+  "summary": "수정 작업을 마쳤습니다. 지적 16건(마지막 건은 중간에 잘림)을 모두 소스 파일과 대조했고, 모두 유효했습니다.\n\n이전 실행(11-03 16:36-16:55)은 두 문서의 본문 수정을 거의 다 적용했습니다. 다만 다시 그린 그림 5개는 스크래치 폴더에만 있었고 docs/figures/accuracy/에는 복사되지 않은 상태였습니다. 이번 실행에서 처리한 내용은 아래와 같습니다.\n\n1) 이미 적용된 수정 확인\n- 지적 1-16(아래 2에서 고친 provenance 부분 제외)이 두 문서에 반영되어 있고, 인용 수치도 소스와 일치합니다.\n- 대조한 소스: study_bins.csv, study_holdouts.csv, study_regions.csv, validity_maps.json, equivalence.json, summary.json, suite_result.json, architecture.md, data_manifest.yaml, Mendeley 압축 해제 폴더.\n- 확인된 예: S5 H11 [0.2,0.3) RMSE 21.41 mV, [0.9,1.0] 27.65 mV / H12 20.30, 27.51 mV. S6 [0.8,0.9)와 [0.9,1.0]은 각각 13/14이고 실패는 H5뿐입니다. outcome-bound 체크 7개 중 6개가 INCONCLUSIVE이고, PASS 1개는 3.4154 V(기준 2.0 V)입니다. 병렬 그룹 재실행 수치는 0.00032 / 0.00007 mV, 67.92 / 20.71 mV, 1.33..2.70 mV, 10.01 A, 0.0012 mV, 용량 편차 -5..+5 %입니다.\n\n2) provenance 설명을 다시 고침\n- 이전 실행 직후(11-03 07:55 UTC) 다른 workflow가 RC consistency 테스트를 현재 S5 파일로 다시 돌렸습니다. 그래서 consistency.json에는 이제 2c56cb6a...가 기록되어 있고, 'consistency 테스트가 e0a81648에서 돌았다'는 문장이 다시 틀린 상태였습니다.\n- 수치는 같습니다(0.00044 mV, RMSE 0.00021 mV, RC 43.95 mV). 오버레이 이미지는 다시 그려지지 않아 11-02 08:20 UTC 그대로입니다.\n- 고친 곳:\n  - plant_model_accuracy.md 'How to read the numbers' 두 번째 항목: 11-02 suite만 e0a81648이고, 최신 suite의 S5 실행 11개는 2c56cb6a, S3 실행 3개는 fadfb07a라고 적었습니다.\n  - 첫 번째 항목: 폴더 README.md의 차이(헤더 시각과 shipped-stage 줄)를 추가했습니다.\n  - 타임라인에 '2026-11-03 07:55 consistency 재실행' 행을 추가하고, 시각 출처 설명을 보탰습니다.\n  - Figure 10 캡션에 이미지 날짜를 밝혔습니다.\n- 재생성 전후 비교도 다시 했습니다. study_*.csv, validity_maps.json, checks.json은 바이트 단위로 같고, plant 파일의 숫자 값은 하나도 바뀌지 않았습니다.\n\n3) 출처 없는 옛 수치 삭제\n- 4.2절의 이전 병렬 그룹 실행 수치(0.00033 mV, 70.99 mV, ±1 %, 696ebff6)는 재실행이 summary.json을 덮어써서 출처 파일이 더 이상 없습니다.\n- 그래서 해당 문장을 '재실행에서 편차를 -5..+5 %로 넓힘, 이전 실행 수치는 인용하지 않음'으로 바꿨습니다. 타임라인의 '+/-1 %'도 지웠습니다.\n\n4) 그림 5개 교체\n- dataviz 스킬을 불러왔고, 팔레트 검증은 통과했습니다(aqua 대비 WARN은 직접 라벨로 보완).\n- 현재 소스에서 다시 렌더링해 확인한 뒤 복사했습니다.\n  - acc_h1_error_by_stage.png: 푸터를 'v2 study of 2026-11-02, regenerated 2026-11-03 without numeric change'로 바꿨습니다.\n  - acc_pack_error_budget.png: 67.92 mV / 0.0003 mV로 고치고, 라벨을 'worst of 5 cases (4 model structures + 1 with deviations)'로 바꿨습니다.\n  - acc_virtual_pack_log_simulated.png: RUN-20261103-0002와 hetero_s6 재실행 데이터를 씁니다.\n  - acc_validity_rule_change.png: 패널 1 메모를 바꿨습니다.\n  - guide_temperature_gap.png: 'no temperature dependence'로 바꿨습니다.\n- 다섯 개 모두 300 kB 미만입니다. 나머지 그림은 소스 이미지와 바이트 또는 픽셀 단위로 같아서 그대로 두었습니다.\n\n5) 지적 문구와 다르게 쓴 곳\n- acc_validity_rule_change.png 메모를 지적이 제안한 '0.5C discharges'가 아니라 'discharges (at most 0.77 C)'로 썼습니다. study_regions.csv에서 H3가 -0.7717 C까지 가기 때문입니다.\n\ngit 명령은 쓰지 않았고, 허용된 파일 외에는 고치지 않았습니다.",
+  "files": [
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\plant_model_accuracy.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\cell_modeling_data_guide.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_h1_error_by_stage.png",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_pack_error_budget.png",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_validity_rule_change.png",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\acc_virtual_pack_log_simulated.png",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\figures\\accuracy\\guide_temperature_gap.png",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\v_suites.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\v_regen.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\v_bins.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\v_maps.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\v_png.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\fig_budget.py",
+   "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\accdoc\\fix3\\make_guide_figs.py"
+  ],
+  "numbers_and_sources": [
+   "consistency.json (rerun, file time 2026-11-03 07:55 UTC): plant_file_sha256 2c56cb6a..., max 0.00044 mV, RMSE 0.00021 mV, RC effect 43.95 mV; consistency_overlay.png file time 2026-11-02 08:20 UTC",
+   "parallel_group_equivalence/summary.json (hetero_s6/result.json captured_utc 2026-11-03T07:37:42Z): S6 1742a87a..., capacity -5..+5 %, max 0.00032 mV, RMSE 0.00007 mV, equal split 67.92 mV, no hysteresis 20.71 mV, one deviation left out 1.33..2.70 mV, circulating 10.01 A, 10 ms vs 2 ms 0.0012 mV",
+   "ecm_simscape_equivalence/equivalence.json: 5 cases (rc1, rc2, rc1_hyst, rc2_hyst, rc2_hyst_dev with rc +20 %, tau -25 %, h0 +0.4), max 0.00078..0.00147 mV, RC2 42.00 mV (61.72 with deviation), hysteresis 23.68 mV, deviations 31.99 mV",
+   "SUITE-B-20261103-164352/suite_result.json (created 2026-11-03T07:43:52Z): 8 PASS / 6 INCONCLUSIVE, 0 differences in verdicts and measured values vs SUITE-B-20261102-182412; 11 S5 runs on 2c56cb6a, 3 S3 runs on fadfb07a (2026-11-02 suite: e0a81648 / 2ae497bc); outcome-bound: 6 of 7 INCONCLUSIVE, OCD-VALIDITY-INSIDE-01 PASS at 3.4154 V vs 2.0 V",
+   "Regeneration check vs copies saved before it: study.csv, study_holdouts.csv, study_bins.csv, study_regions.csv, validity_maps.json, checks.json, oxford_cell_type.json, envelope_s3.json byte-identical; study.json/provenance.json differ only in created_utc; plant files 0 numeric leaves changed (identified_from: 10.5281/zenodo.4032561 moved from holdout_dataset_dois to reference_dataset_dois)",
+   "study_bins.csv: S5 H11 [0.2,0.3) 21.41/38.97 mV fail, [0.9,1.0] 27.65/36.19 fail; S5 H12 20.30/38.01 fail, 27.51/35.81 fail; S3 and S6 pass every bin from 0.2 on H11/H12",
+   "validity_maps.json: S6 [0.8,0.9) and [0.9,1.0] 14 assessed, failing ['H5']; study_regions.csv: S6 H1 core max 52.03 mV at SOC 0.5885; H3 C-rate down to -0.7717 C (basis of the 0.77 C figure note)",
+   "study_holdouts.csv: S6 H5 31.52/38.66 mV fail, H4 8.52, H10 8.60 mV pass",
+   "Mendeley archive: NMC 19+19, NCA 18+18, aged 2+2 single-cell files; 8 Hall calibration files; 54 .xlsx + 54 .mat module records in NMC/NCA/Mixed_cells; docs/data_manifest.yaml: 'LG INR21700-M50T + Samsung 50E, 4-cell parallel ladder'",
+   "Figure sizes after replacement: 117,212 / 142,888 / 147,654 / 215,975 / 132,946 B (all < 300 kB)"
+  ],
+  "open_points": [
+   "Not changed (outside the files I may edit): the root README.md still cites the old parallel-group number 70.99 mV and the old S5 SHA e0a81648 for the consistency test. docs/identification_m50t.md still says 'fails S6 by 31.52 mV', 'as both outcome scenarios of the 2026-11-02 S5 suite are' and 'No temperature axis'. The owning workflows should fix these.",
+   "The RC consistency rerun of 2026-11-03 wrote consistency.json and then stopped before it redrew the overlay. Its log (another workflow's scratch fx2/mtests) has no PASS line, and the overlay keeps its 2026-11-02 date. A clean rerun of engine/tests/test_plant_rc_consistency.m would redraw it. After that, copy the new overlay to acc_pack_consistency_overlay.png and remove the date note in the Figure 10 caption and the 'How to read' entry.",
+   "The finding list was cut off inside the 16th finding (guide Box A). The guide text already follows docs/architecture.md: verdicts are judged on the logged inputs and are not gated, and a less accurate plant weakens their representativeness. Any findings after that point were not visible and were not handled.",
+   "The status date of both documents is still 2026-11-03, the date of the latest source change. All sources were checked as unchanged on 2026-11-06.",
+   "Still open in content, already stated in the documents: which Mendeley module folders are M50T-only has to be confirmed before the 1S4P blind check is written down. The virtual module has not been compared with a measured module."
+  ]
+ }
+}

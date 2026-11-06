@@ -1,0 +1,1 @@
+{"scenario_id": "SCN-OCC-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-OCC-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 110}

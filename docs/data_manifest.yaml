@@ -12,7 +12,7 @@ datasets:
       - name: "Battery Degradation Data.zip"
         size_bytes: 850389987
         sha256: c669d13c6512ed7daa72e7c96217ed3b2a6423152fe74cf8b0ff4482adc43094
-    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858 ; paper ACS Applied Energy Materials 5 (2022) 13367-13376, https://doi.org/10.1021/acsaem.2c02047"
+    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858. Licence CC BY 4.0. Paper: ACS Applied Energy Materials 5 (2022) 13367-13376, https://doi.org/10.1021/acsaem.2c02047"
 
   - folder: zenodo_10637534
     doi: 10.5281/zenodo.10637534
@@ -36,7 +36,7 @@ datasets:
       - "Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/ (9 .mpr, 848,722,387 B: cell B 10 C parts 1-2, D 25 C parts 1-3, E 25 C parts 1-2, F 40 C parts 1-2; size and CRC32 equal to the archive)"
     derived: "derived/Expt 4 - Drive Cycle Aging (Control)/Raw Data/Degradation Cycling/Set 1/<name>.csv + .json from tools/convert_mpr.py 1.0.0 (galvani 0.5.0); each .json holds the source sha256"
     notes: "Raw Bio-Logic .mpr, converted with tools/convert_mpr.py (galvani 0.5.0). Used: identification hold-outs H5-H12 (Expt 4 set 1, cells B D E F), their RPT0 C/10 capacity references and the RPT0 records of the 8 Expt 4 cells in the 25-cell spread. Expt 5 (10.4 GB) is NOT needed: 7235858 covers the same 25 C RPT data."
-    cite: "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2024). Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells. J. Power Sources 603, 234185. https://doi.org/10.1016/j.jpowsour.2024.234185 ; data https://doi.org/10.5281/zenodo.10637534"
+    cite: "Kirkaldy N., Samieian M.A., Offer G., Marinescu M., Patel Y. (2024). Data from: \"Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0. Paper: J. Power Sources 603 (2024) 234185, https://doi.org/10.1016/j.jpowsour.2024.234185"
 
   - folder: mendeley_zh58byr53c
     doi: 10.17632/zh58byr53c.2
@@ -60,7 +60,8 @@ datasets:
       - {name: LGM50_cell02.csv, size_bytes: 597715, sha256: 650e7f9ac5217b4db158047e50b6b464100b13f4859002421114edebca629b35}
       - {name: LGM50_cell03.csv, size_bytes: 590794, sha256: fcc13423786d6044f3ec41b1b278fb1d42ff55018666be743243f7c34b1b98cb}
       - {name: LGM50_cell04.csv, size_bytes: 595967, sha256: e1cbb60e79911824d5559f12db8e8ecdd4781d077a45f5b1ecbcf103aa271d9e}
-    cite: "Chen C.-H. et al. (2020). J. Electrochem. Soc. 167, 080534. https://doi.org/10.1149/1945-7111/ab9050 ; data https://doi.org/10.5281/zenodo.4032561"
+    notes: "Cross-generation check (test_data_crosscheck.m); since 2026-11-02 also the LG M50 reference (C/10 capacity, rested voltage) of the rule-4 Oxford cell-type decision. Never used for fitting."
+    cite: "Chen C.-H., Brosa Planella F., O'Regan K., Gastol D., Widanage W.D., Kendrick E. (2020). Experimental data for \"Development of Experimental Techniques for Parameterization of Multi-scale Lithium-ion Battery Models\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.4032561. Licence CC BY 4.0. Paper: J. Electrochem. Soc. 167 (2020) 080534, https://doi.org/10.1149/1945-7111/ab9050"
 
   - folder: zenodo_17348838
     doi: 10.5281/zenodo.17348838
@@ -96,13 +97,16 @@ datasets:
     doi: 10.5281/zenodo.23627601
     url: https://zenodo.org/records/23627601
     license: CC-BY-4.0
-    cell: LG INR21700-M50T (laboratory data inside a digital-twin release)
-    role: optional-validation
+    cell: LG INR21700-M50T per the record text and README (the archive's manifest says "LG M50"; rule 4 decides per cell, runs/ident_m50t_cellD/oxford_cell_type.json)
+    role: validation-holdout
     files:
       - {name: Battery_Digital_Twin.zip, size_bytes: 921344286, sha256: 1996af1c9e34e5dc77b9d73e99e0181076fcb3c21edd896271ab500944913b0c}
       - {name: README.md, size_bytes: 1639, sha256: 8581f3a34a42a70c44625c1f1932749aee11958f478c98849363ce610991a9a2}
       - {name: LICENSE.txt, size_bytes: 1385, sha256: a5b8480b32878da829141b3acad16c36cd445f6f6d7e2f71b134b82d44232fcb}   # data CC BY 4.0, code MIT
-    cite: "Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin. Zenodo. https://doi.org/10.5281/zenodo.23627601"
+    extracted:   # archive members unpacked next to the zip at their in-archive paths (2026-11-02, bms_engine.data.oxford2026_extract); raw files never modified
+      - "Battery_Digital_Twin/data/laboratory/lg_m50/ (the 83 data members: 70 csv, 8 json, 5 txt, 60,899,218 B; no code, UI or model files)"
+    notes: "Used since model v2 (2026-11-02): the measured/ profiles of cells 0036, 0047, 0048 x 5 dynamic profiles are identification hold-outs H13-H27, read by bms_engine.data.oxford2026 (SHA-256 per record). Rule 4 counts only cell 0036 (H13-H17) as M50T; 0047/0048 (H18-H27) are reported as cell_type_uncertain and not counted."
+    cite: "Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte [data set]. Zenodo. https://doi.org/10.5281/zenodo.23627601. Licence CC BY 4.0. The archive's code is MIT-licensed; only its measured data is used."
 
 deferred:
   - doi: 10.5281/zenodo.14577286

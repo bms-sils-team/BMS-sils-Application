@@ -1,0 +1,8 @@
+stage,data_used,model,rmse_mv,max_abs_mv,max_error_ends_mv,capacity_error_pct,capacity_applicable,capacity_ah,pass,pass_rmse,pass_max,pass_capacity
+S0,"datasheet only: capacity, cut-off voltages, AC impedance","linear OCV + scalar R0",347.027074899513,603.696127663432,445.226463590707,NaN,0,5,0,0,0,1
+S1,"+ one C/10 discharge (25 C)","OCV(SOC) table + scalar R0",37.0464880495848,55.1988198796414,268.610593322189,NaN,0,4.86002767164301,0,0,0,1
+S2,"+ GITT pulse drops (0.1 s)","OCV(SOC) + R0(SOC) tables",33.9913582325415,51.4862973322434,268.610593322189,NaN,0,4.86002767164301,0,0,0,1
+S3,"+ GITT relaxation (first 10 min of each rest)","OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)",14.3654939782163,30.7115821088488,243.24601624594,NaN,0,4.86002767164301,1,1,1,1
+S4,"+ 0.3C CC-CV charge (IR-corrected), hysteresis averaged","charge/discharge-averaged OCV",31.2942896122791,82.6503880566181,214.463100502257,NaN,0,4.84356566954394,0,0,0,1
+S5,"+ GITT relaxation, whole rest (<= 3600 s), two exponentials","OCV(SOC) + R0(SOC) + 2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1",19.1776163840494,47.1149945556419,227.096474969039,NaN,0,4.86002767164301,1,1,1,1
+S6,"+ one-state OCV hysteresis from the C/10 discharge and the 0.3C CC-CV charge (IR/RC corrected with the S5 dynamics)","S5 + one-state OCV hysteresis (Simscape oneStateModel, instantaneous term 0): centre OCV(SOC), Mmax(SOC), scalar rate",15.6557151268239,52.0311604816457,127.768113341781,NaN,0,4.86002767164301,0,1,0,1

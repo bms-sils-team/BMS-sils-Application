@@ -1,0 +1,2 @@
+[경고: The structure within bms_harness_3s4p  has changed since the coverage data was collected . Invalid block path: bms_harness_3s4p/I pack/EVAL_KEY/UNITCONV] 
+[bms_engine] coverage union of 14 run(s) -> C:/Work/BMS_SILS/bms_sils/reports/coverage

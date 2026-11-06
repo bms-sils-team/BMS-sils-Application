@@ -1,0 +1,174 @@
+{"scenario_id": "SCN-COMB-COV-OCC-01", "family": "COMB", "variant": "COV+OCC", "verifies": ["REQ-COV-TRIP-01", "REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COMB-COV-OCD-01", "family": "COMB", "variant": "COV+OCD", "verifies": ["REQ-COV-TRIP-01", "REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COMB-CUV-OCC-01", "family": "COMB", "variant": "CUV+OCC", "verifies": ["REQ-CUV-TRIP-01", "REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COMB-CUV-OCD-01", "family": "COMB", "variant": "CUV+OCD", "verifies": ["REQ-CUV-TRIP-01", "REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COMB-OT-OCD-01", "family": "COMB", "variant": "OT+OCD", "verifies": ["REQ-OT-TRIP-01", "REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-COMB-UT-COV-01", "family": "COMB", "variant": "UT+COV", "verifies": ["REQ-UT-TRIP-01", "REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-COV-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-COV-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 230}
+{"scenario_id": "SCN-COV-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "FAIL", "reason_codes": ["FALSE_TRIP", "TRACE_MISMATCH"], "ticks": 320}
+{"scenario_id": "SCN-COV-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 203}
+{"scenario_id": "SCN-COV-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 90}
+{"scenario_id": "SCN-COV-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-COV-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_RECOVERY", "TRACE_MISMATCH"], "ticks": 110}
+{"scenario_id": "SCN-COV-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_RECOVERY", "TRACE_MISMATCH"], "ticks": 130}
+{"scenario_id": "SCN-COV-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 90}
+{"scenario_id": "SCN-COV-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 139}
+{"scenario_id": "SCN-COV-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 91}
+{"scenario_id": "SCN-COV-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-COV-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 70}
+{"scenario_id": "SCN-COV-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 70}
+{"scenario_id": "SCN-COV-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-COV-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-COV-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 150}
+{"scenario_id": "SCN-COV-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COV-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COV-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COV-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-COV-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "FAIL", "reason_codes": ["FALSE_TRIP", "TRACE_MISMATCH"], "ticks": 120}
+{"scenario_id": "SCN-COV-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-COV-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_TRIP", "TRACE_MISMATCH"], "ticks": 150}
+{"scenario_id": "SCN-COV-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 150}
+{"scenario_id": "SCN-COV-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-COV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 119}
+{"scenario_id": "SCN-COV-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 151}
+{"scenario_id": "SCN-COV-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 97}
+{"scenario_id": "SCN-CUV-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-CUV-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 230}
+{"scenario_id": "SCN-CUV-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "FAIL", "reason_codes": ["FALSE_TRIP", "TRACE_MISMATCH"], "ticks": 320}
+{"scenario_id": "SCN-CUV-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 203}
+{"scenario_id": "SCN-CUV-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 90}
+{"scenario_id": "SCN-CUV-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-CUV-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_RECOVERY", "TRACE_MISMATCH"], "ticks": 110}
+{"scenario_id": "SCN-CUV-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_RECOVERY", "TRACE_MISMATCH"], "ticks": 130}
+{"scenario_id": "SCN-CUV-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 90}
+{"scenario_id": "SCN-CUV-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 139}
+{"scenario_id": "SCN-CUV-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 91}
+{"scenario_id": "SCN-CUV-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-CUV-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 70}
+{"scenario_id": "SCN-CUV-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 70}
+{"scenario_id": "SCN-CUV-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-CUV-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-CUV-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 150}
+{"scenario_id": "SCN-CUV-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-CUV-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-CUV-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-CUV-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 100}
+{"scenario_id": "SCN-CUV-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "FAIL", "reason_codes": ["FALSE_TRIP", "TRACE_MISMATCH"], "ticks": 120}
+{"scenario_id": "SCN-CUV-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-CUV-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "FAIL", "reason_codes": ["EARLY_TRIP", "TRACE_MISMATCH"], "ticks": 150}
+{"scenario_id": "SCN-CUV-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 150}
+{"scenario_id": "SCN-CUV-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-CUV-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 119}
+{"scenario_id": "SCN-CUV-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 151}
+{"scenario_id": "SCN-CUV-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-CUV-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 117}
+{"scenario_id": "SCN-FS-INPUT-AFTER-01", "family": "FS", "variant": "AFTER", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["REQ_UNDEFINED"], "ticks": 41}
+{"scenario_id": "SCN-FS-INPUT-INF-I-01", "family": "FS", "variant": "INF-I", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-MAX-EQ-MIN-01", "family": "FS", "variant": "MAX-EQ-MIN", "verifies": ["REQ-FS-INPUT-01"], "expect": "no_fail_safe", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 23}
+{"scenario_id": "SCN-FS-INPUT-MAX-LT-MIN-01", "family": "FS", "variant": "MAX-LT-MIN", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NAN-I-01", "family": "FS", "variant": "NAN-I", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NAN-T-01", "family": "FS", "variant": "NAN-T", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NAN-VMAX-01", "family": "FS", "variant": "NAN-VMAX", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NAN-VMIN-01", "family": "FS", "variant": "NAN-VMIN", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NEG-V-01", "family": "FS", "variant": "NEG-V", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-NEGINF-VMAX-01", "family": "FS", "variant": "NEGINF-VMAX", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-T-OUT-OF-RANGE-01", "family": "FS", "variant": "T-OUT-OF-RANGE", "verifies": ["REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "PASS", "reason_codes": [], "ticks": 13}
+{"scenario_id": "SCN-FS-INPUT-ZERO-V-01", "family": "FS", "variant": "ZERO-V", "verifies": ["REQ-FS-INPUT-01"], "expect": "no_fail_safe", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 23}
+{"scenario_id": "SCN-OCC-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-OCC-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 110}
+{"scenario_id": "SCN-OCC-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 140}
+{"scenario_id": "SCN-OCC-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 103}
+{"scenario_id": "SCN-OCC-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 50}
+{"scenario_id": "SCN-OCC-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 70}
+{"scenario_id": "SCN-OCC-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCC-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 70}
+{"scenario_id": "SCN-OCC-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 50}
+{"scenario_id": "SCN-OCC-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 79}
+{"scenario_id": "SCN-OCC-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 51}
+{"scenario_id": "SCN-OCC-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-OCC-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 40}
+{"scenario_id": "SCN-OCC-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 40}
+{"scenario_id": "SCN-OCC-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCC-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCC-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCC-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCC-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCC-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCC-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCC-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCC-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCC-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCC-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCC-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-OCC-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 59}
+{"scenario_id": "SCN-OCC-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 81}
+{"scenario_id": "SCN-OCC-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-OCC-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 62}
+{"scenario_id": "SCN-OCD-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-OCD-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 110}
+{"scenario_id": "SCN-OCD-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 140}
+{"scenario_id": "SCN-OCD-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 103}
+{"scenario_id": "SCN-OCD-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 50}
+{"scenario_id": "SCN-OCD-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 70}
+{"scenario_id": "SCN-OCD-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCD-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 70}
+{"scenario_id": "SCN-OCD-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 50}
+{"scenario_id": "SCN-OCD-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 79}
+{"scenario_id": "SCN-OCD-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 51}
+{"scenario_id": "SCN-OCD-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-OCD-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 40}
+{"scenario_id": "SCN-OCD-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 40}
+{"scenario_id": "SCN-OCD-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCD-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCD-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCD-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCD-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCD-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCD-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 60}
+{"scenario_id": "SCN-OCD-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCD-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 60}
+{"scenario_id": "SCN-OCD-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCD-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 80}
+{"scenario_id": "SCN-OCD-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-OCD-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 59}
+{"scenario_id": "SCN-OCD-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 81}
+{"scenario_id": "SCN-OCD-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-OCD-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 68}
+{"scenario_id": "SCN-OT-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-OT-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 320}
+{"scenario_id": "SCN-OT-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 320}
+{"scenario_id": "SCN-OT-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 233}
+{"scenario_id": "SCN-OT-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 120}
+{"scenario_id": "SCN-OT-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 220}
+{"scenario_id": "SCN-OT-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 170}
+{"scenario_id": "SCN-OT-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 220}
+{"scenario_id": "SCN-OT-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 120}
+{"scenario_id": "SCN-OT-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 229}
+{"scenario_id": "SCN-OT-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 121}
+{"scenario_id": "SCN-OT-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-OT-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 70}
+{"scenario_id": "SCN-OT-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 70}
+{"scenario_id": "SCN-OT-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-OT-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-OT-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-OT-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-OT-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-OT-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-OT-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-OT-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-OT-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-OT-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-OT-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-OT-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-OT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 119}
+{"scenario_id": "SCN-OT-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 181}
+{"scenario_id": "SCN-OT-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-OT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 124}
+{"scenario_id": "SCN-UT-CYCLE-X3-01", "family": "CYCLE", "variant": "X3", "verifies": ["REQ-UT-TRIP-01"], "expect": "cycles", "verdict": "PASS", "reason_codes": [], "ticks": 320}
+{"scenario_id": "SCN-UT-INT-DUTY-01", "family": "INT", "variant": "DUTY", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 320}
+{"scenario_id": "SCN-UT-INT-DUTYMTRIP-01", "family": "INT", "variant": "DUTY-TRIP", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 233}
+{"scenario_id": "SCN-UT-REC-AT-01", "family": "REC", "variant": "AT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 120}
+{"scenario_id": "SCN-UT-REC-BETWEEN-01", "family": "REC", "variant": "BETWEEN", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 220}
+{"scenario_id": "SCN-UT-REC-INTERRUPT-01", "family": "REC", "variant": "INTERRUPT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 170}
+{"scenario_id": "SCN-UT-REC-JUSTBEYOND-01", "family": "REC", "variant": "JUSTBEYOND", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 220}
+{"scenario_id": "SCN-UT-REC-M-01", "family": "REC", "variant": "M", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 120}
+{"scenario_id": "SCN-UT-REC-MM1-01", "family": "REC", "variant": "M-1", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 229}
+{"scenario_id": "SCN-UT-REC-MP1-01", "family": "REC", "variant": "M+1", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 121}
+{"scenario_id": "SCN-UT-SENS-DROPOUTMNAN-01", "family": "SENS", "variant": "DROPOUT-NAN", "verifies": ["REQ-UT-TRIP-01", "REQ-FS-INPUT-01"], "expect": "fail_safe", "verdict": "INCONCLUSIVE", "reason_codes": ["NOT_REACHED_BY_DESIGN", "REQ_UNDEFINED"], "ticks": 70}
+{"scenario_id": "SCN-UT-SENS-FROZEN-01", "family": "SENS", "variant": "FROZEN", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 70}
+{"scenario_id": "SCN-UT-SENS-NOISE-01", "family": "SENS", "variant": "NOISE", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-UT-SENS-OFFSETMAWAY-01", "family": "SENS", "variant": "OFFSET-AWAY", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-UT-SENS-OFFSETMINTO-01", "family": "SENS", "variant": "OFFSET-INTO", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-UT-SENS-QUANT-01", "family": "SENS", "variant": "QUANT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip_if_observable", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-UT-THR-AT-01", "family": "THR", "variant": "AT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-UT-THR-FAR-01", "family": "THR", "variant": "FAR", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-UT-THR-JUSTABOVE-01", "family": "THR", "variant": "JUSTABOVE", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 130}
+{"scenario_id": "SCN-UT-THR-JUSTBELOW-01", "family": "THR", "variant": "JUSTBELOW", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-UT-THR-NORMAL-01", "family": "THR", "variant": "NORMAL", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 120}
+{"scenario_id": "SCN-UT-TIM-INTERRUPT-01", "family": "TIM", "variant": "INTERRUPT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-UT-TIM-N-01", "family": "TIM", "variant": "N", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 180}
+{"scenario_id": "SCN-UT-TIM-NM1-01", "family": "TIM", "variant": "N-1", "verifies": ["REQ-UT-TRIP-01"], "expect": "no_trip", "verdict": "PASS", "reason_codes": ["NOT_REACHED_BY_DESIGN"], "ticks": 119}
+{"scenario_id": "SCN-UT-TIM-NP1-01", "family": "TIM", "variant": "N+1", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 181}
+{"scenario_id": "SCN-UT-TIM-ONSETMSHIFT-01", "family": "TIM", "variant": "ONSET-SHIFT", "verifies": ["REQ-UT-TRIP-01"], "expect": "trip", "verdict": "PASS", "reason_codes": [], "ticks": 129}

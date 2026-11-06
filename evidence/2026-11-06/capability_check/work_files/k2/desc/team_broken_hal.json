@@ -1,0 +1,7 @@
+{
+  "_comment": "k2 capability check: team firmware variant 'broken_hal' outside the repository (absolute paths).",
+  "name": "team firmware broken_hal",
+  "entry": "bms_dut_step_v2",
+  "sources": ["C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/broken_hal/Core/Src/team_bms_protect.c"],
+  "include_dirs": ["C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/broken_hal/Core/Inc"]
+}

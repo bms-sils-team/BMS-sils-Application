@@ -9,19 +9,35 @@ function h = build_harness(ns, np, dut, opts)
 %   Simulink.SimulationInput.setVariable by run_job (no set_param at run time), which
 %   keeps a later MATLAB Compiler packaging cheap. Variables the model references:
 %     cell_capacity_ah, cell_soc_bp, cell_temp_bp_k, cell_ocv_v, cell_r0_ohm, cell_r1_ohm,
-%     cell_tau1_s, cell_v_range, sim_temperature_k,
-%     pack_soc_<k>, pack_dev_cap_<k>, pack_dev_r0_<k>, pack_dev_ocv_<k>
+%     cell_tau1_s, cell_r2_ohm, cell_tau2_s, cell_hyst_max_v, cell_hyst_inst_v,
+%     cell_hyst_rate, cell_v_range, sim_temperature_k,
+%     pack_soc_<k>, pack_hyst_<k>, pack_dev_cap_<k>, pack_dev_r0_<k>, pack_dev_ocv_<k>,
+%     pack_dev_rc_<k>, pack_dev_tau_<k>
 %     (k = 1..ns, np x 1 vectors), temp_ts (timeseries, degC), dut_thresholds (1x12 single),
 %     dut_delays (1x12 uint32), i_request_ts (timeseries, +charge), use_plant (0/1),
 %     syn_<s>_ts (timeseries), inj_<s>_type/_t0/_t1/_value/_step, inj_<s>_noise_ts
 %     for s in {vmax, vmin, i, temp}, stop_time_s, ts_s.
-%   cell_ocv_v, cell_r0_ohm, cell_r1_ohm, cell_tau1_s are N x M tables over cell_soc_bp
-%   (N) and cell_temp_bp_k (M); the same SOC/temperature breakpoints serve the OCV and
-%   the resistance/time-constant tables. Every cell has one RC pair (library
-%   bms_pack_<np>p_rc1); a stage without RC dynamics gets a negligible R1 (1e-6 Ohm,
-%   tau1 1 s, see m50t_cell_params). R1ThermalCellPercentDeviation /
-%   Tau1ThermalCellPercentDeviation exist on the assembly but are not wired (library
-%   default zeros): R1/Tau1 are identical in all cells.
+%   cell_ocv_v, cell_r0_ohm, cell_r1_ohm, cell_tau1_s, cell_r2_ohm, cell_tau2_s,
+%   cell_hyst_max_v, cell_hyst_inst_v, cell_hyst_rate are N x M tables over cell_soc_bp
+%   (N) and cell_temp_bp_k (M); the same SOC/temperature breakpoints serve the OCV, the
+%   hysteresis and the resistance/time-constant tables. Every cell has two RC pairs and
+%   the one-state hysteresis model (library bms_pack_<np>p_rc2h); parts a stage does not
+%   use get electrically negligible values (R = 1e-7 Ohm, tau = 1 s; hysteresis voltages
+%   0 V, rate 1; see m50t_cell_params). pack_dev_rc_<k> (percent) drives
+%   R1ThermalCellPercentDeviation and R2ThermalCellPercentDeviation, pack_dev_tau_<k>
+%   drives Tau1/Tau2ThermalCellPercentDeviation; pack_hyst_<k> is the per-cell initial
+%   hysteresis state (hysteresisState, in [-1, 1]). The hysteresis percent deviations are
+%   not wired (library default zeros).
+%
+%   Zero-crossing detection is disabled for the whole model (ZeroCrossControl DisableAll):
+%   the hysteresis equations contain sign(i_cell) and abs(i_cell), whose zero crossings
+%   chatter while the cells of a parallel group rest at (numerically) zero current, and the
+%   default detection then stops the simulation (verified on R2026a, 2P assembly). With
+%   detection off the plant matches bms_engine.ident.ecm_simulate within 0.001 mV; the
+%   Simulink blocks of the harness are all discrete (tick rate), so no other block relies
+%   on zero-crossing location. A nonzero instantaneous hysteresis voltage cannot be
+%   simulated with np > 1 (no consistent cell-current split exists at rest: transient
+%   initialisation fails); run_job rejects it.
 %
 %   Signal path per DUT input: plant measurement (or synthetic) -> ZOH(ts_s) ->
 %   fault injector (tick rate) -> logged (exactly what the DUT saw) -> single -> C Caller.
@@ -46,7 +62,7 @@ lib = bms_engine.build_pack_library(np, bms_engine.m50t_cell_params("S0"));
 
 sig = struct("ns", ns, "np", np, "entry", string(dut.entry), ...
     "sources", string(dut.sources(:)'), "include_dirs", string(dut.include_dirs(:)'), ...
-    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.2.0", ...
+    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.3.0", ...
     "pack_library", lib.name);
 if isfile(file) && isfile(side) && ~opts.Rebuild
     old = jsondecode(fileread(side));
@@ -78,6 +94,8 @@ assign_defaults(model, ns, np);
 % ---- solver and custom code (absolute paths: no dependence on the model folder)
 set_param(model, "SolverType", "Variable-step", "Solver", "ode23t", "MaxStep", "0.05", ...
     "StopTime", "stop_time_s", "SignalLogging", "off");
+% sign()/abs() of the cell currents in the hysteresis model chatter at rest (see header)
+set_param(model, "ZeroCrossControl", "DisableAll");
 set_param(model, "SimAnalyzeCustomCode", "on");   % lets Simulink Coverage instrument the DUT source (spike S8)
 set_param(model, "SimCustomHeaderCode", "#include ""bms_dut_v2.h""", ...
     "SimUserSources", strjoin("""" + string(dut.sources(:)') + """", " "), ...
@@ -100,12 +118,22 @@ for k = 1:ns
         "R0ThermalCell", "cell_r0_ohm", ...
         "R1ThermalCell", "cell_r1_ohm", ...
         "Tau1ThermalCell", "cell_tau1_s", ...
+        "R2ThermalCell", "cell_r2_ohm", ...
+        "Tau2ThermalCell", "cell_tau2_s", ...
+        "MaximumHysteresisVoltageThermalCell", "cell_hyst_max_v", ...
+        "InstantaneousHysteresisVoltageThermalCell", "cell_hyst_inst_v", ...
+        "HysteresisRateThermalCell", "cell_hyst_rate", ...
         "VoltageRangeCell", "cell_v_range", ...
         "SimulationTemperatureCell", "sim_temperature_k", ...
         "BatteryCapacityCellPercentDeviation", sprintf("pack_dev_cap_%d", k), ...
         "R0ThermalCellPercentDeviation", sprintf("pack_dev_r0_%d", k), ...
         "OpenCircuitVoltageThermalCellPercentDeviation", sprintf("pack_dev_ocv_%d", k), ...
-        "socCell_specify", "on", "socCell", sprintf("pack_soc_%d", k));
+        "R1ThermalCellPercentDeviation", sprintf("pack_dev_rc_%d", k), ...
+        "R2ThermalCellPercentDeviation", sprintf("pack_dev_rc_%d", k), ...
+        "Tau1ThermalCellPercentDeviation", sprintf("pack_dev_tau_%d", k), ...
+        "Tau2ThermalCellPercentDeviation", sprintf("pack_dev_tau_%d", k), ...
+        "socCell_specify", "on", "socCell", sprintf("pack_soc_%d", k), ...
+        "hysteresisState_specify", "on", "hysteresisState", sprintf("pack_hyst_%d", k));
     vs = add_named_block("fl_lib", "Voltage Sensor", sprintf("%s/V sensor %d", model, k), ...
         [330, y0 + 120 * (k - 1), 400, y0 + 120 * (k - 1) + 50]);
     conv = add_named_block("nesl_utility", "PS-Simulink Converter", sprintf("%s/V group %d", model, k), ...
@@ -296,14 +324,22 @@ assignin(mws, "cell_ocv_v", reshape(cell.ocv_v, numel(cell.soc_bp), numel(cell.t
 assignin(mws, "cell_r0_ohm", reshape(cell.r0_ohm, numel(cell.soc_bp), numel(cell.temp_bp_k)));
 assignin(mws, "cell_r1_ohm", cell.r1_table_ohm);
 assignin(mws, "cell_tau1_s", cell.tau1_table_s);
+assignin(mws, "cell_r2_ohm", cell.r2_table_ohm);
+assignin(mws, "cell_tau2_s", cell.tau2_table_s);
+assignin(mws, "cell_hyst_max_v", cell.hyst_max_table_v);
+assignin(mws, "cell_hyst_inst_v", cell.hyst_inst_table_v);
+assignin(mws, "cell_hyst_rate", cell.hyst_rate_table);
 assignin(mws, "cell_v_range", cell.v_range_v(:)');
 assignin(mws, "sim_temperature_k", 298.15);
 assignin(mws, "temp_ts", timeseries(25 * ones(101, 1), (0:0.1:10)'));
 for k = 1:ns
     assignin(mws, sprintf("pack_soc_%d", k), 0.5 * ones(np, 1));
+    assignin(mws, sprintf("pack_hyst_%d", k), cell.hyst_initial_state * ones(np, 1));
     assignin(mws, sprintf("pack_dev_cap_%d", k), zeros(np, 1));
     assignin(mws, sprintf("pack_dev_r0_%d", k), zeros(np, 1));
     assignin(mws, sprintf("pack_dev_ocv_%d", k), zeros(np, 1));
+    assignin(mws, sprintf("pack_dev_rc_%d", k), zeros(np, 1));
+    assignin(mws, sprintf("pack_dev_tau_%d", k), zeros(np, 1));
 end
 % placeholder DUT configuration (a valid illustrative set; every job overrides it)
 assignin(mws, "dut_thresholds", single([4.2 4.1 2.5 2.7 12.22 1 -26.19 -1 55 50 -20 -15]));

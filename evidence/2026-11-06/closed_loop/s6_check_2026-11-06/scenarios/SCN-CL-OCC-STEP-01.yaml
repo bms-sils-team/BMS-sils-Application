@@ -1,0 +1,49 @@
+id: SCN-CL-OCC-STEP-01
+tier: B
+verifies:
+- REQ-OCC-TRIP-01
+expect: trip
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OCC-STEP
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S6
+    source: m50t_s6.json
+    capacity_ah: 4.86
+title: 'closed loop: charge current 5 % above the OCC threshold, trip, cutoff, recovery
+  and resume cycles'
+notes: 'Stage S6 (m50t_s6.json, 4.860 Ah per cell, Np = 4). After the cutoff the current
+  is zero, which satisfies the recovery condition; the pending request then flows
+  again and the loop re-trips (trip/recover cycles, followed by the reference trace).
+  Predicted plant envelope status: outside the S6 validity map (group from SOC 0.500:
+  SOC 0.5000 is in no validated bin); recorded as run information only, the trip verdicts
+  do not depend on it. Hysteresis (oneStateModel): every cell starts on the charge
+  branch, pack.initial_hysteresis_state +1 (rested voltage OCV + Mmax(SOC), the state
+  a cell charged before the run is in; the plant file''s default is +1); the design
+  voltages above are on this branch, which the charge current keeps.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.5
+  initial_hysteresis_state: 1
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 12.831

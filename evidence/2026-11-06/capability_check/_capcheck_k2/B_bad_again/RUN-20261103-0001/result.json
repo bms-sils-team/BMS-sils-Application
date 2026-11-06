@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-SCN-COV-CL-301-K2-4S4P",
+  "engine_status": "error",
+  "error": "블록 다이어그램 'bms_harness_4s4p'에 블록이 포함되어 있지 않거나 모든 블록이 가상임",
+  "error_identifier": "Simulink:Engine:NoBlocksInModel",
+  "error_report": "다음 사용 중 오류가 발생함: bms_engine.run_job (200번 라인)\n블록 다이어그램 'bms_harness_4s4p'에 블록이 포함되어 있지 않거나 모든 블록이 가상임",
+  "wall_s": 15.1013637
+}

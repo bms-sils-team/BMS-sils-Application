@@ -1,0 +1,10 @@
+defective DUT 94df3c97856f vs baseline af6ca54e0c10: 174 scenarios
+predicted FAIL (independent COV model, N=50 vs N-1=49): 23
+observed FAIL: 23; verdict changed vs baseline: 23
+predicted == observed: True
+  predicted but not observed: []
+  observed but not predicted: []
+  changed verdicts outside the predicted set: []
+requirements named by FAIL checks: REQ-COV-TRIP-01: ['CHK-FALSE-TRIP', 'CHK-TRACE-REFMODEL', 'CHK-TRIP-LATENCY']; REQ-OCC-TRIP-01: ['CHK-TRACE-REFMODEL']; REQ-OCD-TRIP-01: ['CHK-TRACE-REFMODEL']; REQ-UT-TRIP-01: ['CHK-TRACE-REFMODEL']
+first differing tick per predicted scenario: SCN-COMB-COV-OCC-01@58, SCN-COMB-COV-OCD-01@58, SCN-COMB-UT-COV-01@58, SCN-COV-CYCLE-X3-01@58, SCN-COV-INT-DUTY-01@58, SCN-COV-INT-DUTYMTRIP-01@58, SCN-COV-REC-AT-01@58, SCN-COV-REC-BETWEEN-01@58, SCN-COV-REC-INTERRUPT-01@58, SCN-COV-REC-JUSTBEYOND-01@58, SCN-COV-REC-M-01@58, SCN-COV-REC-MM1-01@58, SCN-COV-REC-MP1-01@58, SCN-COV-SENS-OFFSETMINTO-01@58, SCN-COV-SENS-QUANT-01@58, SCN-COV-THR-AT-01@58, SCN-COV-THR-FAR-01@58, SCN-COV-THR-JUSTABOVE-01@58, SCN-COV-TIM-INTERRUPT-01@58, SCN-COV-TIM-N-01@58, SCN-COV-TIM-NM1-01@58, SCN-COV-TIM-NP1-01@58, SCN-COV-TIM-ONSETMSHIFT-01@55
+correct team copy af6ca54e0c10: verdicts, reason codes and check verdicts identical to baseline: True

@@ -1,0 +1,6 @@
+stage,data_used,model,rmse_mv,max_abs_mv,max_error_ends_mv,capacity_error_pct,capacity_applicable,capacity_ah,pass,pass_rmse,pass_max,pass_capacity
+S0,"datasheet only: capacity, cut-off voltages, AC impedance","linear OCV + scalar R0",347.027074899513,603.696127663431,445.226463590707,NaN,0,5,0,0,0,1
+S1,"+ one C/10 discharge (25 C)","OCV(SOC) table + scalar R0",37.2865530068946,55.1988198796414,345.18118396543,NaN,0,4.86002767164301,0,0,0,1
+S2,"+ GITT pulse drops (0.1 s)","OCV(SOC) + R0(SOC) tables",34.3533992503483,52.9982454546389,345.18118396543,NaN,0,4.86002767164301,0,0,0,1
+S3,"+ GITT relaxation (first 10 min of each rest)","OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)",17.8692999460827,31.7717498855421,321.171131631729,NaN,0,4.86002767164301,1,1,1,1
+S4,"+ 0.3C CC-CV charge (IR-corrected), hysteresis averaged","charge/discharge-averaged OCV",34.2747119961037,68.9750268951945,318.317436868373,NaN,0,4.84356566954394,0,0,0,1

@@ -1,0 +1,21 @@
+2026-11-06 14:27:35 start test_data_imperial
+2026-11-06 14:28:11 test_data_imperial exit=0 secs=36
+2026-11-06 14:28:11 start test_data_crosscheck
+2026-11-06 14:28:31 test_data_crosscheck exit=0 secs=20
+2026-11-06 14:28:31 start test_data_expt4
+2026-11-06 14:29:10 test_data_expt4 exit=0 secs=39
+2026-11-06 14:29:10 start test_data_oxford
+2026-11-06 14:29:38 test_data_oxford exit=0 secs=28
+2026-11-06 14:29:38 start test_ident_synthetic
+2026-11-06 14:31:09 test_ident_synthetic exit=0 secs=91
+2026-11-06 14:31:09 start test_ident_m50t_real
+2026-11-06 14:36:40 test_ident_m50t_real exit=0 secs=331
+2026-11-06 14:36:40 start test_plant_rc_consistency
+2026-11-06 14:38:06 test_plant_rc_consistency exit=0 secs=86
+2026-11-06 14:38:06 start test_ecm_simscape_equivalence
+2026-11-06 16:39:22 test_ecm_simscape_equivalence exit=0 secs=7276
+2026-11-06 16:39:22 start test_parallel_group_equivalence
+2026-11-06 16:41:12 test_parallel_group_equivalence exit=0 secs=110
+2026-11-06 16:41:12 start smoke_tier_b
+2026-11-06 16:42:16 smoke_tier_b exit=0 secs=64
+DONE

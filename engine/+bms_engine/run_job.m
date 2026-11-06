@@ -7,13 +7,24 @@ function result = run_job(job_file, out_dir)
 %
 %   Job JSON (paths relative to the repo root unless absolute):
 %     id, pack{ns, np, cell_stage, initial_soc (scalar | ns x np), temperature_c,
-%           deviation{capacity_pct, r0_pct, ocv_pct} (scalar | ns x np)},
+%           deviation{capacity_pct, r0_pct, ocv_pct, rc_pct, tau_pct} (scalar | ns x np),
+%           cell_file (optional: plant JSON to load instead of engine/plant/m50t_<stage>.json),
+%           initial_hysteresis_state (optional, scalar | ns x np in [-1, 1]; default the
+%           plant file's hysteresis.initial_state; on a stage whose hysteresis model is
+%           "none" it has no electrical effect: the job still runs and result.json records
+%           pack_initial_hysteresis_state_ignored = true and a sentence in warnings)},
+%       rc_pct applies to every RC resistance (R1 and R2), tau_pct to every RC time
+%       constant (Tau1 and Tau2) of the cell, in percent of the stage value.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
 %     stimulus{ts_s, stop_time_s, mode "plant"|"synthetic",
 %              request{t[], i_a[]} (plant mode, +charge),
 %              synthetic{t[], vmax[], vmin[], i[], temp[]} (synthetic mode)},
 %     faults[]{signal vmax|vmin|i|temp, type offset|frozen|nan_dropout|quantize|noise,
 %              t0_s, t1_s, value, step, sigma, seed}
+%
+%   result.json warnings: a JSON array of sentences (present only when there is one), e.g.
+%   when pack.initial_hysteresis_state is given for a stage without a hysteresis model
+%   (then also pack_initial_hysteresis_state_ignored = true).
 
 t_wall = tic;
 repo = bms_engine.repo_root();
@@ -22,6 +33,7 @@ if ~isfolder(out_dir)
     mkdir(out_dir);
 end
 result = struct("job_id", string(job.id), "engine_status", "error", "error", "");
+warnings = strings(0, 1);
 
 try
     ns = job.pack.ns;
@@ -41,35 +53,67 @@ try
     if isfield(job.pack, "cell_stage") && ~isempty(job.pack.cell_stage)
         stage = string(job.pack.cell_stage);
     end
-    cell = bms_engine.m50t_cell_params(stage);
+    if isfield(job.pack, "cell_file") && ~isempty(job.pack.cell_file)
+        cell = bms_engine.m50t_cell_params(stage, File = abs_paths(repo, job.pack.cell_file));
+    else
+        cell = bms_engine.m50t_cell_params(stage);
+    end
+    % sign(i_cell) * Minst has no consistent cell-current split at rest in a parallel group
+    % (transient initialisation fails, R2026a); reject it before simulating
+    assert(np == 1 || cell.hysteresis.model == "none" || all(cell.hysteresis.instantaneous_v == 0), ...
+        "bms_engine:runJob:instantaneousHysteresis", ...
+        "stage %s: a nonzero instantaneous hysteresis voltage cannot be simulated with np = %d > 1", stage, np);
     in = Simulink.SimulationInput(h.model);
     in = sv(in, "cell_capacity_ah", cell.capacity_ah);
     in = sv(in, "cell_soc_bp", cell.soc_bp(:)');
     in = sv(in, "cell_temp_bp_k", cell.temp_bp_k(:)');
     in = sv(in, "cell_ocv_v", reshape(cell.ocv_v, numel(cell.soc_bp), numel(cell.temp_bp_k)));
     in = sv(in, "cell_r0_ohm", reshape(cell.r0_ohm, numel(cell.soc_bp), numel(cell.temp_bp_k)));
-    % one RC pair in every cell: identified R1/tau1 (1xN, replicated over temperature by
-    % m50t_cell_params), or the negligible placeholder of a stage without RC dynamics
+    % two RC pairs and the one-state hysteresis model in every cell: identified tables (1xN,
+    % replicated over temperature by m50t_cell_params), or the negligible placeholders of a
+    % stage without them (R 1e-7 Ohm, tau 1 s; hysteresis voltages 0 V, rate 1)
     in = sv(in, "cell_r1_ohm", cell.r1_table_ohm);
     in = sv(in, "cell_tau1_s", cell.tau1_table_s);
+    in = sv(in, "cell_r2_ohm", cell.r2_table_ohm);
+    in = sv(in, "cell_tau2_s", cell.tau2_table_s);
+    in = sv(in, "cell_hyst_max_v", cell.hyst_max_table_v);
+    in = sv(in, "cell_hyst_inst_v", cell.hyst_inst_table_v);
+    in = sv(in, "cell_hyst_rate", cell.hyst_rate_table);
     in = sv(in, "cell_v_range", cell.v_range_v(:)');
     in = sv(in, "sim_temperature_k", job.pack.temperature_c + 273.15);
     % temperature seen by the DUT: fixed pack temperature, or a (t, c) profile in the stimulus
     % (the plant itself stays at the fixed pack temperature: no thermal model, decision 2)
     soc = expand_pack(job.pack.initial_soc, ns, np);
-    dev = struct("capacity_pct", zeros(ns, np), "r0_pct", zeros(ns, np), "ocv_pct", zeros(ns, np));
-    if isfield(job.pack, "deviation") && ~isempty(job.pack.deviation)
-        for f = ["capacity_pct", "r0_pct", "ocv_pct"]
-            if isfield(job.pack.deviation, f)
-                dev.(f) = expand_pack(job.pack.deviation.(f), ns, np);
-            end
+    dev_fields = ["capacity_pct", "r0_pct", "ocv_pct", "rc_pct", "tau_pct"];
+    dev = struct();
+    for f = dev_fields
+        dev.(f) = zeros(ns, np);
+        if isfield(job.pack, "deviation") && ~isempty(job.pack.deviation) && isfield(job.pack.deviation, f) ...
+                && ~isempty(job.pack.deviation.(f))
+            dev.(f) = expand_pack(job.pack.deviation.(f), ns, np);
         end
     end
+    assert(all(dev.rc_pct(:) > -100) && all(dev.tau_pct(:) > -100), "bms_engine:runJob:deviation", ...
+        "rc_pct and tau_pct must be > -100 (RC resistances and time constants stay positive)");
+    hyst0 = cell.hyst_initial_state * ones(ns, np);
+    if isfield(job.pack, "initial_hysteresis_state") && ~isempty(job.pack.initial_hysteresis_state)
+        hyst0 = expand_pack(job.pack.initial_hysteresis_state, ns, np);
+        if cell.hysteresis.model == "none"
+            % the state still evolves in the cell block, but Mmax = Minst = 0 V: no electrical effect
+            result.pack_initial_hysteresis_state_ignored = true;
+            warnings(end + 1, 1) = sprintf("pack.initial_hysteresis_state is given, but stage %s has no hysteresis model " + ...
+                "(hysteresis.model none): the state has no effect on the cell voltage and is ignored.", stage);
+        end
+    end
+    assert(all(abs(hyst0(:)) <= 1), "bms_engine:runJob:hysteresis", "initial hysteresis state must be in [-1, 1]");
     for k = 1:ns
         in = sv(in, sprintf("pack_soc_%d", k), soc(k, :)');
+        in = sv(in, sprintf("pack_hyst_%d", k), hyst0(k, :)');
         in = sv(in, sprintf("pack_dev_cap_%d", k), dev.capacity_pct(k, :)');
         in = sv(in, sprintf("pack_dev_r0_%d", k), dev.r0_pct(k, :)');
         in = sv(in, sprintf("pack_dev_ocv_%d", k), dev.ocv_pct(k, :)');
+        in = sv(in, sprintf("pack_dev_rc_%d", k), dev.rc_pct(k, :)');
+        in = sv(in, sprintf("pack_dev_tau_%d", k), dev.tau_pct(k, :)');
     end
 
     % ---- DUT configuration (DUT data; passed through, never judged here)
@@ -205,6 +249,15 @@ try
     result.cell_source = string(cell.source);
     result.cell_capacity_ah = cell.capacity_ah;
     result.cell_has_rc = logical(cell.has_rc);
+    result.cell_n_rc = cell.n_rc;
+    result.cell_hysteresis_model = string(cell.hysteresis.model);
+    result.pack_library = string(h.lib.name);
+    if isfield(cell, "file")
+        result.cell_file = string(cell.file);
+    end
+    if isfield(cell, "source_citation") && strlength(cell.source_citation) > 0
+        result.cell_source_citation = string(cell.source_citation);
+    end
     if isfield(cell, "file_sha256")
         result.cell_file_sha256 = cell.file_sha256;   % the exact plant-file bytes simulated
     end
@@ -225,6 +278,16 @@ catch err
     result.error_identifier = string(err.identifier);
     result.error_report = string(getReport(err, "extended", "hyperlinks", "off"));
     result.wall_s = toc(t_wall);
+end
+if ~isempty(warnings)
+    % a JSON array also for one sentence (a 1x1 string would be written as a scalar)
+    if isfield(result, "warnings")
+        warnings = [string(result.warnings(:)); warnings];
+    end
+    result.warnings = cellstr(warnings(:)');
+    for k = 1:numel(warnings)
+        fprintf("[bms_engine] run_job %s WARNING: %s\n", string(job.id), warnings(k));
+    end
 end
 
 fid = fopen(fullfile(out_dir, "result.json"), "w", "n", "UTF-8");

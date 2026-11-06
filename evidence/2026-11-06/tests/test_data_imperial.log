@@ -1,0 +1,19 @@
+data root: C:/Work/BMS_SILS/data
+loaded 5 records in 6.1 s
+  0.1C     n=  35138 dropped=0 dur=  35135.3 s  i=[ -0.500  -0.500] A  v=[2.5000 4.1706] V  T=[21.3 24.9] degC  sha=d6bbda2cac6f
+  0.5C     n=   6915 dropped=0 dur=   6913.0 s  i=[ -2.501  -2.497] A  v=[2.5000 4.1172] V  T=[21.6 26.2] degC  sha=9b7f277f1ded
+  GITT25   n= 181766 dropped=0 dur= 128327.5 s  i=[ -2.501   1.506] A  v=[2.5000 4.2002] V  T=[20.1 26.6] degC  sha=8aa8bdd1af2a
+  GITT5    n= 106662 dropped=0 dur=  64605.5 s  i=[ -2.501   1.506] A  v=[2.5000 4.2002] V  T=[20.6 27.9] degC  sha=e5bd77f3626a
+  HYB0.5C  n=  64982 dropped=0 dur=   6465.6 s  i=[ -3.750  -1.247] A  v=[2.5000 4.1129] V  T=[24.0 34.3] degC  sha=8f905a765614
+(a) PASS  mean i: 0.1C -0.4999 A, 0.5C -2.4990 A, HYB0.5C -2.5001 A
+(b) PASS  C/10 capacity 4.87889 Ah (Imperial 4.87888, file 4.87888); C/2 capacity 4.79883 Ah (file 4.79881)
+(c) PASS  GITT25: 25 pulses, durations 288.2..288.2 s (last 43.8 s), dt last-rest->onset 0.232..0.264 s, SOC 1.000..0.016
+          GITT5 : 5 pulses, durations [1440.7 1440.7 1440.7 1440.7 1140] s, SOC [1 0.795 0.59 0.385 0.18]
+(d) PASS  R0 at SOC 0.508 = 0.02595 Ohm (Imperial 0.1 s resistance 0.025899, +0.2 %); R0 range 0.0258..0.0306 Ohm
+(e) PASS  GITT25 first pulse v_before 4.1843 V, v_step 4.1164 V; GITT5 first pulse v_before 4.1842 V
+(f) PASS  GITT5 charge: 4.8497 Ah, 21342 s, CV cut-off 0.0505 A at 4.1999 V, rest 7260 s, end 4.1842 V / 0.0000 A; GITT25 charge 0.8831 Ah from 4.0472 V
+(g) PASS  17 BoL cells: 0-100 ABCDEFGH; 0-30 ABDEFJKLM
+missing-file error OK: bms_engine:data:missingFile
+(h) PASS  column mapping by name, NaN rows, backward time jump, unit check, sha256 = hashlib
+figure -> C:\Work\BMS_SILS\bms_sils\runs\data_checks\imperial_cellA_rpt0.png
+imperial data loader test PASS

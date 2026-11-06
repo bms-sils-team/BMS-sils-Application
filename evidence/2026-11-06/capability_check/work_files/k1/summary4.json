@@ -1,0 +1,116 @@
+{
+  "plan": "plan4.json",
+  "source_sha256": {
+    "engine/+bms_engine/run_job.m": "fb6d61433b14708e8f83b3c667b9708618c83b5131c4e884c3ae5d9db6fd25fb",
+    "engine/+bms_engine/build_harness.m": "bc8b2ae032e0dedbf3128481deee591220e2edec7f05dfcd4f6c227329885bc7",
+    "engine/+bms_engine/build_pack_library.m": "7b1be82356e0968f0da10d19b184867b1110903eabde321b74b07aaa4e345acb",
+    "engine/+bms_engine/injector_code.m": "304068885a0e2831693a70c688e2d00827291cd6d0ac3930d8ca2637f98c3c1a",
+    "bms_core/tier_b.py": "93cff93fe3fdf269f1598d51b8e660aae6f480d8367b860b458e8c5e8a3da0ff",
+    "bms_core/scenarios.py": "fe0a754205cc2036c407d26578f9c428723375f196ef9bb9df28752b405d8a06",
+    "bms_core/oracle/checks.py": "089fd29df8b9308719b2a873df11c088264fd55b7393db94320784774a9f93d5",
+    "bms_core/oracle/physical.py": "6312a0b1def314ef1f40a7ecdb06eb0177f912999f093784cf17bde1ca94b4b4",
+    "bms_core/oracle/plant_validity.py": "1000c5b780b67015e8ce325274ce5bb9f0d32fc941e3a74ce779e60be523e2e5",
+    "app/streamlit_app.py": "85d6e80086608c877b22e116ef988a59295ba75cc2743a311a794ed20440b4b3",
+    "dut/examples/protection_v2/bms_protection_v2.c": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c",
+    "dut/dut_params_v2.json": "ecf9bce4206933942b9254c4493157a1102e3946a9bd4b2e72a5f949c41610ed",
+    "requirements/REQSET-M50T-3S4P-V0.yaml": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294"
+  },
+  "jobs": [
+    {
+      "name": "K1-T-16S8P-CACHED",
+      "scenario": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k1\\scenarios\\K1-T-16S8P.yaml",
+      "out_dir": "C:\\Work\\BMS_SILS\\bms_sils\\runs\\_capcheck_k1\\K1-T-16S8P-CACHED",
+      "verdict": "INCONCLUSIVE",
+      "engine_status": "ok",
+      "error": "",
+      "error_identifier": null,
+      "harness_built": false,
+      "model": "bms_harness_16s8p",
+      "pack_library": "bms_pack_8p_rc2h",
+      "run_job_wall_s": 170.3942344,
+      "sim_wall_s": 145.5988663,
+      "engine_wall_s": 170.81,
+      "ticks": 41,
+      "cell_stage": "S3",
+      "checks": [
+        [
+          "CHK-TRIP-LATENCY",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-FET-CHARGE_ENABLE-DURING",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-FAULTMASK",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-RECOVERY-LATENCY",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-PHYS-CUTOFF",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-PHYS-RESUME",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-OUTCOME-BOUND",
+          "REQ-CUV-SAFE-01",
+          "INCONCLUSIVE",
+          "PLANT_UNVALIDATED"
+        ],
+        [
+          "CHK-TRACE-REFMODEL",
+          "REQ-OCD-TRIP-01",
+          "PASS",
+          "OK"
+        ],
+        [
+          "CHK-PLANT-VALIDITY",
+          "REQ-CUV-SAFE-01",
+          "INCONCLUSIVE",
+          "PLANT_UNVALIDATED"
+        ]
+      ],
+      "plant_envelope": "unvalidated",
+      "driver_wall_s": 171.4,
+      "memory": {
+        "max_rss_mb": 3324,
+        "max_private_mb": 3048,
+        "min_system_available_mb": 3966,
+        "min_commit_headroom_mb": 3780,
+        "guard_tripped": false,
+        "peak_wset_mb_process_lifetime": 3326
+      }
+    }
+  ],
+  "engine": {
+    "pid": 7508,
+    "start_s": 11.5,
+    "version": "26.1.0.3346908 (R2026a) Update 5",
+    "ended": true,
+    "total_s": 201.3
+  }
+}

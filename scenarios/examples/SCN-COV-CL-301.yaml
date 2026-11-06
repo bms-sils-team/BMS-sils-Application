@@ -3,7 +3,7 @@ title: 3S4P closed loop, top group reaches the COV threshold while charging, cha
 tier: B
 verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
 expect: trip_latched
-version: 1.0.0
+version: 1.0.1
 pack:
   ns: 3
   np: 4
@@ -25,10 +25,12 @@ notes: >
   (REQ-ACT-DELAY-01) and the 4.25 V outcome bound on the plant log. After the cutoff the
   voltage stays above 4.10 V, so no recovery is expected (latched).
   Change 2026-11-02: stage S0 -> S3 (default identified stage). With the S3 table
-  (engine/plant/m50t_s3.json as of 2026-11-02, 2 A per cell) group 1 at SOC 0.98 gives
-  OCV + R0*I = 4.215 V at t = 0 (4.211 V at 0.978) and relaxes to OCV 4.16 V after the
-  cutoff; groups 2 and 3 sit at 4.153 V and 4.138 V. The 0.41C charge is outside the
-  S3 current envelope, so the plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE
-  (PLANT_OUT_OF_VALIDITY) while the COV trip checks are judged as before; the generated
-  SCN-CL-COV-SAFE-01 carries the outcome claim at a current inside the envelope when the
-  stage allows one.
+  (engine/plant/m50t_s3.json, 2 A per cell) group 1 at SOC 0.98 gives OCV + R0*I = 4.216 V
+  at t = 0 and relaxes to OCV 4.16 V after the cutoff; groups 2 and 3 sit at 4.154 V and
+  4.139 V. The strict validity map of S3 is empty (no SOC bin is validated by every
+  counted hold-out), so the plant validity gate makes REQ-COV-SAFE-01 INCONCLUSIVE
+  (PLANT_UNVALIDATED) while the COV trip checks are judged as before; the generated
+  SCN-CL-COV-SAFE-01 carries the outcome claim on the shipped stage.
+  Change 2026-11-03 (v1.0.1): notes only (the t = 0 voltages of the current S3 table; the
+  outcome bound is INCONCLUSIVE with PLANT_UNVALIDATED because the S3 map is empty, not
+  because of the 0.41C current).

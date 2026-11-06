@@ -29,8 +29,11 @@ if str(ROOT) not in sys.path:
 
 from bms_core.dut_config import derive_dut_config  # noqa: E402
 from bms_core.evidence import run_suite  # noqa: E402
+from bms_core.evidence.suite import latest_suite_file  # noqa: E402
+from bms_core.run_ids import new_run_dir  # noqa: E402
 from bms_core.generator import generate  # noqa: E402
-from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant  # noqa: E402
+from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant, shipped_stage  # noqa: E402
+from bms_core.oracle.plant_validity import validity_text  # noqa: E402
 from bms_core.harness_a import DutConfig  # noqa: E402
 from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2  # noqa: E402
 from bms_core.report import build_report  # noqa: E402
@@ -87,9 +90,7 @@ class JobRunner:
                 job["status"] = "RUNNING"
             try:
                 rs = load_requirement_set(job["reqset"])
-                day = datetime.now().strftime("%Y%m%d")
-                n = len(list(job["out_root"].glob(f"RUN-{day}-*"))) + 1
-                out_dir = job["out_root"] / f"RUN-{day}-{n:04d}"
+                out_dir = new_run_dir(job["out_root"])      # never reuses an id (bms_core/run_ids.py), as the CLI
                 job["out_dir"] = out_dir
                 rec = run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"])
                 job["record"] = rec
@@ -111,7 +112,8 @@ def _init_state() -> None:
     if "pack" not in s:
         spread = load_spread()
         s["pack"] = {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": default_stage(),
-                     "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"]}
+                     "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"],
+                     "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"]}
     s.setdefault("dut_choice", list(DUT_CHOICES)[0])
     s.setdefault("dut_params", None)
     s.setdefault("selected_specs", [])
@@ -135,16 +137,48 @@ def _deviation_matrices(pack: dict) -> dict:
     import numpy as np
     rng = np.random.default_rng(int(pack["seed"]))
     ns, np_ = int(pack["ns"]), int(pack["np"])
-    cap = np.round(rng.normal(0.0, pack["capacity_spread_pct"], (ns, np_)), 2).tolist()
-    r0 = np.round(rng.normal(0.0, pack["r0_spread_pct"], (ns, np_)), 2).tolist()
-    return {"capacity_pct": cap, "r0_pct": r0, "ocv_pct": 0}
+    draw = lambda sigma: np.round(rng.normal(0.0, float(sigma), (ns, np_)), 2).tolist()
+    # same draw order as the generator (capacity, R0, RC resistance, RC time constant)
+    cap, r0 = draw(pack["capacity_spread_pct"]), draw(pack["r0_spread_pct"])
+    rc, tau = draw(pack.get("rc_spread_pct", 0.0)), draw(pack.get("tau_spread_pct", 0.0))
+    return {"capacity_pct": cap, "r0_pct": r0, "ocv_pct": 0, "rc_pct": rc, "tau_pct": tau}
 
 
 def _pack_section(pack: dict) -> dict:
     ns, np_ = int(pack["ns"]), int(pack["np"])
     soc = [[float(pack["initial_soc"][k % len(pack["initial_soc"])])] * np_ for k in range(ns)]
-    return {"ns": ns, "np": np_, "cell_stage": pack["cell_stage"], "initial_soc": soc,
-            "temperature_c": float(pack["temperature_c"]), "deviation": _deviation_matrices(pack)}
+    sec = {"ns": ns, "np": np_, "cell_stage": pack["cell_stage"], "initial_soc": soc,
+           "temperature_c": float(pack["temperature_c"]), "deviation": _deviation_matrices(pack)}
+    # initial hysteresis state: only for a stage with the hysteresis model (elsewhere the engine would ignore it with a
+    # warning); None = the plant file's hysteresis.initial_state
+    h0 = pack.get("initial_hysteresis_state")
+    if h0 is not None and load_stage_plant(pack["cell_stage"]).has_hysteresis:
+        sec["initial_hysteresis_state"] = float(h0)
+    return sec
+
+
+HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
+
+
+def _hysteresis_input(p: dict, stage_plant) -> None:
+    """Initial hysteresis state of every cell (stages with the one-state hysteresis model only), shown with what it means."""
+    if not stage_plant.has_hysteresis:
+        p["initial_hysteresis_state"] = None
+        return
+    labels = list(HYST_CHOICES)
+    cur = p.get("initial_hysteresis_state")
+    idx = next((k for k, v in enumerate(HYST_CHOICES.values()) if v == cur), 0)
+    choice = st.selectbox("Initial hysteresis state of every cell", labels, index=idx,
+                          help="h in [-1, 1]: the rested cell voltage is OCV + h x Mmax(SOC); h moves towards +1 while charging "
+                               "and towards -1 while discharging, and holds at rest")
+    p["initial_hysteresis_state"] = HYST_CHOICES[choice]
+    h = stage_plant.hyst_initial_state if p["initial_hysteresis_state"] is None else p["initial_hysteresis_state"]
+    mmax = stage_plant.hyst_max_v
+    st.caption(f"Stage {stage_plant.stage} has the one-state OCV hysteresis ({stage_plant.hyst_model}, Mmax "
+               f"{1e3 * float(min(mmax)):.0f}..{1e3 * float(max(mmax)):.0f} mV over SOC). Closed-loop runs queued here start every "
+               f"cell at h0 = {h:+g}" + (" (the plant file's hysteresis.initial_state)" if p["initial_hysteresis_state"] is None else "")
+               + ", whatever the SOC history; the generated scenarios (generate-b) set it per scenario to the branch of their "
+                 "current, but this page's pack section replaces their pack.")
 
 
 def _dut_params() -> dict | None:
@@ -166,8 +200,8 @@ def _run_dirs() -> list[Path]:
 # ----------------------------------------------------------------------------- pages
 def page_pack() -> None:
     st.header("① Pack & cell")
-    st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1..S4 = stages identified on public M50T data "
-               "(engine/plant/m50t_<stage>.json). Ns x Np pack with per-cell deviations and per-group initial SOC; "
+    st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
+               "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial SOC; "
                "temperature is a fixed input (decision ②).")
     p = st.session_state.pack
     c1, c2, c3, c4 = st.columns(4)
@@ -177,21 +211,27 @@ def page_pack() -> None:
     stages = available_stages()
     current = p["cell_stage"] if p["cell_stage"] in stages else default_stage()
     p["cell_stage"] = c4.selectbox("Cell parameter stage", stages, index=stages.index(current),
-                                   help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default S3)")
+                                   help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default: the shipped "
+                                        "stage of engine/plant/shipped_stage.json, fallback S3)")
     stage_plant = load_stage_plant(p["cell_stage"], temperature_c=float(p["temperature_c"]))
-    v = stage_plant.validity or {}
-    st.caption(f"Stage {p['cell_stage']}: {stage_plant.capacity_ah:.3f} Ah per cell ({stage_plant.source}); validity envelope "
-               f"SOC {v.get('soc')}, current {v.get('current_c_rate')} C, temperature {v.get('temperature_c')} °C. "
-               "Outside it only the plant-dependent outcome bounds become INCONCLUSIVE; trip verdicts are not gated.")
+    shipped = shipped_stage()
+    ship_txt = (f" Shipped stage: {shipped['stage']} ({shipped.get('rule', '')})." if shipped else "")
+    st.caption(f"Stage {p['cell_stage']}: {stage_plant.capacity_ah:.3f} Ah per cell ({stage_plant.source}); "
+               f"{validity_text(stage_plant.validity)}. A run is inside only when every plant sample is in a validated SOC bin "
+               "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
+               "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
+    _hysteresis_input(p, stage_plant)
     soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", ",".join(str(x) for x in p["initial_soc"]))
     try:
         p["initial_soc"] = [float(x) for x in soc_text.split(",") if x.strip()]
     except ValueError:
         st.error("initial SOC must be numbers")
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]))
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5)
     p["r0_spread_pct"] = c3.number_input("R0 spread σ [%]", 0.0, 20.0, float(p["r0_spread_pct"]), step=0.5)
+    p["rc_spread_pct"] = c4.number_input("RC resistance spread σ [%]", 0.0, 20.0, float(p.get("rc_spread_pct", 0.0)), step=0.5)
+    p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5)
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
@@ -400,6 +440,15 @@ def page_results() -> None:
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
                  hide_index=True, use_container_width=True)
+    # engine run information (result.json from 2026-11-02 on; absent in older records), never a verdict
+    from bms_core.adapters import engine_notes
+    notes = engine_notes(rec.get("engine"))
+    if notes["hyst_ignored"]:
+        st.caption(f"Initial hysteresis state ignored: the job sets pack.initial_hysteresis_state, but cell stage "
+                   f"{(rec.get('engine') or {}).get('cell_stage', '?')} has no hysteresis model (no effect on the plant).")
+    if notes["warnings"]:
+        with st.expander(f"Engine warnings ({len(notes['warnings'])}, run information, not verdicts)"):
+            st.text("\n".join(notes["warnings"]))
     cov = (rec.get("engine") or {}).get("coverage")
     if cov and cov.get("status") == "ok":
         from bms_core.report.render import coverage_rows
@@ -418,10 +467,10 @@ def page_report() -> None:
     runs = _run_dirs()
     n_runs = st.slider("Most recent runs to include", 0, max(len(runs), 1), min(len(runs), 8))
     suites = [Path(s["path"]) for s in st.session_state.suite_results]
-    latest_suite = sorted((ROOT / "runs").glob("SUITE-*/suite_result.json"))
+    latest_suite = latest_suite_file(ROOT / "runs")       # by created_utc (as report --latest), not by folder name
     use_latest = st.checkbox("Also include the latest command-line suite", value=not suites and bool(latest_suite))
     if use_latest and latest_suite:
-        suites.append(latest_suite[-1])
+        suites.append(latest_suite)
     kill = ROOT / "reports" / "kill_matrix.json"
     if st.button("Build report"):
         out = ROOT / "reports" / f"report_ui_{datetime.now().strftime('%Y%m%d-%H%M%S')}.html"

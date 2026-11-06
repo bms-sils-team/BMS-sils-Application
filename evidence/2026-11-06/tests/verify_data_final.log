@@ -1,0 +1,32 @@
+data root: C:\Work\BMS_SILS\data
+[zenodo_7235858]
+  present   Battery Degradation Data.zip: 850,389,987 B, sha256 OK
+[zenodo_10637534]
+  present   Expt 4 - Drive Cycle Aging (Control).zip: 11,376,117,549 B, sha256 OK
+  present   experiment_metadata.xlsx: 21,913 B, sha256 OK
+  present   Battery_Degradation_Data_example_notebook.ipynb: 16,008 B, sha256 OK
+[mendeley_zh58byr53c]
+  present   Full factorial design of experiments dataset for parallel-connected lithium-ion cells imbalanced performance investigation.zip: 758,227,888 B, sha256 OK
+[zenodo_4032561]
+  present   LGM50_cell02.csv: 597,715 B, sha256 OK
+  present   LGM50_cell03.csv: 590,794 B, sha256 OK
+  present   LGM50_cell04.csv: 595,967 B, sha256 OK
+[zenodo_17348838]
+  present   VZ1_041_021_CVUT_D_0001_v1.csv: 30,631 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0002_v1.csv: 907,294 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0003_v1.csv: 22,367 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0004_v1.csv: 891,466 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0005_v1.csv: 891,492 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0006_v1.csv: 891,452 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0007_v1.csv: 29,377 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0008_v1.csv: 29,368 B, sha256 OK
+  present   VZ1_041_021_CVUT_D_0009_v1.csv: 29,364 B, sha256 OK
+  present   ReadMeFile_v1.txt: 6,812 B, sha256 OK
+[zenodo_6421061]
+  present   M50.zip: 90,006,795 B, sha256 OK
+  present   ReadMe.txt: 427 B, sha256 OK
+[zenodo_23627601]
+  present   Battery_Digital_Twin.zip: 921,344,286 B, sha256 OK
+  present   README.md: 1,639 B, sha256 OK
+  present   LICENSE.txt: 1,385 B, sha256 OK
+summary: 23 present (23 hash OK), 0 missing, 0 pending, 0 errors

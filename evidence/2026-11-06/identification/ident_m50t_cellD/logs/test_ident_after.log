@@ -1,0 +1,22 @@
+[bms_engine] identification study synthetic M50T-like cell: 5 stages x 2 hold-outs, first passing stage (primary wltp_like): S1 -> C:\Work\BMS_SILS\bms_sils\runs\ident_synthetic
+    stage                            data_used                                                  model                          rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    capacity_ah    pass     pass_rmse    pass_max    pass_capacity
+    _____    __________________________________________________________    ________________________________________________    _______    __________    _________________    __________________    ___________________    ___________    _____    _________    ________    _____________
+
+    "S0"     "datasheet only: capacity, cut-off voltages, AC impedance"    "linear OCV + scalar R0"                              103.4      189.99              0                   3.0928                true                   5       false      false       false          false    
+    "S1"     "+ one C/10 discharge (25 C)"                                 "OCV(SOC) table + scalar R0"                         19.883      42.719              0                -0.027778                true              4.8487       true       true        true           true     
+    "S2"     "+ GITT pulse drops (0.1 s)"                                  "OCV(SOC) + R0(SOC) tables"                          16.573      36.637              0                -0.027778                true              4.8487       true       true        true           true     
+    "S3"     "+ GITT relaxation (first 10 min of each rest)"               "OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)"     2.6131      5.1049              0                -0.027778                true              4.8487       true       true        true           true     
+    "S4"     "+ C/10 charge (hysteresis averaged)"                         "charge/discharge-averaged OCV"                     0.56068      2.7527              0                -0.027778                true              4.8487       true       true        true           true     
+
+     id        label       rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    capacity_na_reason    window_empty    pass     pass_rmse    pass_max    pass_capacity    n_samples     regions  
+    ____    ___________    _______    __________    _________________    __________________    ___________________    __________________    ____________    _____    _________    ________    _____________    _________    __________
+
+    "H1"    "wltp_like"    2.6131       5.1049                0              -0.027778                true                    ""               false        true       true        true           true           18001      1×3 struct
+    "H2"    "cc_0p5c"      1.9468       4.3626           3.9858              -0.027778                true                    ""               false        true       true        true           true            3601      1×3 struct
+
+S3 R0(SOC) recovered within 1.2 % (SOC 0.1..0.9); first passing stage S1
+S3 R1(SOC) recovered within 0.66 %, tau1(SOC) within 0.16 % (SOC 0.1..0.9); saturation factor 1.008..1.057, capacity of the SOC axis 4.8500 Ah (estimated: median of pulse charge / SOC step between consecutive onsets)
+identification self-test PASS -> C:\Work\BMS_SILS\bms_sils\runs\ident_synthetic
+{인덱스가 배열 요소 개수를 초과합니다. 인덱스는 3을(를) 초과해서는 안 됩니다.
+} 
+ERROR: MATLAB error Exit Status: 0x00000001

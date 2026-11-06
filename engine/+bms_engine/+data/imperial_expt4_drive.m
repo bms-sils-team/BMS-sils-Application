@@ -3,11 +3,12 @@ function rec = imperial_expt4_drive(cell_id, opts)
 %   rec = bms_engine.data.imperial_expt4_drive("D")
 %   rec = bms_engine.data.imperial_expt4_drive("E", Segment = "first_charge", Set = 1)
 %
-%   Dataset: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y., "Lithium-ion
-%   battery degradation: comprehensive cycle ageing data and analysis for commercial 21700
-%   cells", J. Power Sources 603 (2024) 234185, doi 10.1016/j.jpowsour.2024.234185; data
-%   Zenodo 10637534 (doi 10.5281/zenodo.10637534), CC BY 4.0; LG M50T. Expt 4 = WLTP class 3
-%   drive-cycle ageing, cells A B C at 10 degC, D E at 25 degC, F G H at 40 degC.
+%   Data (full citation: bms_engine.data.citation("10637534")): Kirkaldy N., Samieian M.A.,
+%   Offer G., Marinescu M., Patel Y. (2024). Data from: "Lithium-ion battery degradation:
+%   comprehensive cycle ageing data and analysis for commercial 21700 cells" [data set].
+%   Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0. Paper: J. Power
+%   Sources 603 (2024) 234185, doi 10.1016/j.jpowsour.2024.234185. LG M50T. Expt 4 = WLTP
+%   class 3 drive-cycle ageing, cells A B C at 10 degC, D E at 25 degC, F G H at 40 degC.
 %
 %   Input files: the derived CSV + JSON sidecar written by tools/convert_mpr.py for every .mpr
 %   of the cell in "Raw Data/Degradation Cycling/Set <k>/" (part 1, "(part 2)", "(part 3...)").

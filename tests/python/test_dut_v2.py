@@ -100,6 +100,17 @@ def test_v2_dut_passes_m50t_generated_suite(m50t):
     assert sr.counts[PASS] == len(specs) - 7
     tr = sr.traceability()
     assert all(tr[rid][PASS] > 0 for rid in ("REQ-OT-TRIP-01", "REQ-UT-TRIP-01", "REQ-FS-INPUT-01"))
+    # per requirement (bms_core/evidence/trace.py), Tier A: the 7 INCONCLUSIVE scenarios are INCONCLUSIVE only through the
+    # REQ-FS-AFTER-01 observations, a requirement none of them verifies, so every verified requirement is PASS in every
+    # scenario, and REQ-FS-AFTER-01 is recorded as observed (never counted)
+    verified = {rid for s in specs for rid in s.verifies}
+    assert set(tr) == verified | {"REQ-FS-AFTER-01"}
+    for rid in verified:
+        assert (tr[rid][FAIL], tr[rid][INCONCLUSIVE], tr[rid]["not_assessed"]) == (0, 0, 0), (rid, tr[rid])
+        assert tr[rid][PASS] == sum(rid in s.verifies for s in specs)
+    after = tr["REQ-FS-AFTER-01"]
+    assert (after[PASS], after[FAIL], after[INCONCLUSIVE]) == (0, 0, 0) and after["observed"][INCONCLUSIVE] == 7
+    assert sorted(after["observed_scenarios"]) == sorted(inconclusive)
 
 
 @needs_adapter

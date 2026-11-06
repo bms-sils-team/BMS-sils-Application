@@ -1,0 +1,138 @@
+{
+  "run_id": "K1-T-2S3P-DEVSHAPE",
+  "created_utc": "2026-11-03T04:03:24.487684+00:00",
+  "tier": "B",
+  "scenario": {
+    "id": "SCN-OCD-CL-302",
+    "version": "1.0.0",
+    "sha256": "581c0de9b117e0fb7b57b538938d7acf69345290081dbf0315787f8385dcd5bb",
+    "path": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k1\\scenarios\\K1-T-2S3P-DEVSHAPE.yaml",
+    "expect": "trip",
+    "verifies": [
+      "REQ-OCD-TRIP-01",
+      "REQ-CUV-SAFE-01"
+    ],
+    "pack": {
+      "ns": 2,
+      "np": 3,
+      "cell_stage": "S3",
+      "initial_soc": [
+        [
+          0.6,
+          0.6,
+          0.6
+        ],
+        [
+          0.5,
+          0.5,
+          0.5
+        ]
+      ],
+      "temperature_c": 25.0,
+      "deviation": {
+        "capacity_pct": 0,
+        "r0_pct": [
+          [
+            0,
+            2,
+            -2,
+            1
+          ],
+          [
+            0,
+            0,
+            0,
+            0
+          ],
+          [
+            1,
+            -1,
+            0,
+            0
+          ]
+        ],
+        "ocv_pct": 0,
+        "rc_pct": 0,
+        "tau_pct": 0
+      }
+    },
+    "stimulus": {
+      "mode": "plant",
+      "stop_time_s": 10.0,
+      "request": {
+        "t": [
+          0.0
+        ],
+        "i_a": [
+          -30.0
+        ]
+      },
+      "ts_s": 0.1
+    },
+    "faults": []
+  },
+  "reqset": {
+    "id": "REQSET-M50T-3S4P-V0",
+    "version": "0.1.0",
+    "sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+    "ts_s": 0.1,
+    "count": 16,
+    "usable": 15,
+    "by_status": {
+      "assumed": 15,
+      "undefined": 1
+    },
+    "path": "C:\\Work\\BMS_SILS\\bms_sils\\requirements\\REQSET-M50T-3S4P-V0.yaml"
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "sources_sha256": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c",
+    "params_sha256": "45a9fcee4f5b33e1f968f67161cc93e8b10fb3948c24647df139c05328ab170d"
+  },
+  "engine": {
+    "job_id": "JOB-SCN-OCD-CL-302",
+    "engine_status": "error",
+    "error": "\uc694\uc18c \uac1c\uc218\ub294 \ubcc0\uacbd\ub418\uc5b4\uc11c\ub294 \uc548 \ub429\ub2c8\ub2e4. \ud574\ub2f9 \ucc28\uc6d0\uc5d0 \ub300\ud55c \uc801\uc808\ud55c \ud06c\uae30\ub97c \uc790\ub3d9\uc73c\ub85c \uacc4\uc0b0\ud558\ub824\uba74 \ud06c\uae30 \uc785\ub825\uac12 \uc911 \ud558\ub098\ub85c []\uc744 \uc0ac\uc6a9\ud558\uc2ed\uc2dc\uc624.",
+    "error_identifier": "MATLAB:getReshapeDims:notSameNumel",
+    "error_report": "\ub2e4\uc74c \uc0ac\uc6a9 \uc911 \uc624\ub958\uac00 \ubc1c\uc0dd\ud568: reshape\n\uc694\uc18c \uac1c\uc218\ub294 \ubcc0\uacbd\ub418\uc5b4\uc11c\ub294 \uc548 \ub429\ub2c8\ub2e4. \ud574\ub2f9 \ucc28\uc6d0\uc5d0 \ub300\ud55c \uc801\uc808\ud55c \ud06c\uae30\ub97c \uc790\ub3d9\uc73c\ub85c \uacc4\uc0b0\ud558\ub824\uba74 \ud06c\uae30 \uc785\ub825\uac12 \uc911 \ud558\ub098\ub85c []\uc744 \uc0ac\uc6a9\ud558\uc2ed\uc2dc\uc624.\n\n\uc624\ub958 \ubc1c\uc0dd: bms_engine.run_job>expand_pack (392\ubc88 \ub77c\uc778)\n    m = reshape(v, ns, np);\n        ^^^^^^^^^^^^^^^^^^\n\uc624\ub958 \ubc1c\uc0dd: bms_engine.run_job (93\ubc88 \ub77c\uc778)\n            dev.(f) = expand_pack(job.pack.deviation.(f), ns, np);\n                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+    "wall_s": 24.5189948,
+    "adapter": "private",
+    "engine_wall_s": 24.8
+  },
+  "harness": {
+    "bms_core": "0.1.0",
+    "ts_s": 0.1,
+    "adapter": "engine"
+  },
+  "results": {
+    "verdict": "INCONCLUSIVE",
+    "basis": [
+      "assumed"
+    ],
+    "checks": [
+      {
+        "check_id": "CHK-ENGINE",
+        "req_id": "REQ-OCD-TRIP-01,REQ-CUV-SAFE-01",
+        "verdict": "INCONCLUSIVE",
+        "expected": null,
+        "measured": null,
+        "tolerance": null,
+        "reason_code": "SIMULATION_ERROR",
+        "reason": "\uc694\uc18c \uac1c\uc218\ub294 \ubcc0\uacbd\ub418\uc5b4\uc11c\ub294 \uc548 \ub429\ub2c8\ub2e4. \ud574\ub2f9 \ucc28\uc6d0\uc5d0 \ub300\ud55c \uc801\uc808\ud55c \ud06c\uae30\ub97c \uc790\ub3d9\uc73c\ub85c \uacc4\uc0b0\ud558\ub824\uba74 \ud06c\uae30 \uc785\ub825\uac12 \uc911 \ud558\ub098\ub85c []\uc744 \uc0ac\uc6a9\ud558\uc2ed\uc2dc\uc624.",
+        "evidence": [],
+        "basis": "assumed"
+      }
+    ],
+    "plant_envelope": null,
+    "designed_outcome_met": null
+  },
+  "artifacts": {
+    "job": "job.json",
+    "signals_csv": "signals.csv",
+    "plant_csv": "plant.csv",
+    "engine_result": "result.json"
+  }
+}

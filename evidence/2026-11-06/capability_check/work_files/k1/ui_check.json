@@ -1,0 +1,216 @@
+{
+  "A_limits": {
+    "Ns": [
+      1.0,
+      16.0,
+      3
+    ],
+    "Np": [
+      1.0,
+      8.0,
+      4
+    ],
+    "temperature": [
+      -40.0,
+      80.0
+    ],
+    "seed": [
+      0.0,
+      10000.0
+    ],
+    "spreads": {
+      "Capacity spread \u03c3 [%]": [
+        0.0,
+        10.0,
+        0.387047930265327
+      ],
+      "R0 spread \u03c3 [%]": [
+        0.0,
+        20.0,
+        1.5819131087622111
+      ],
+      "RC resistance spread \u03c3 [%]": [
+        0.0,
+        20.0,
+        2.3560751040975103
+      ],
+      "RC time constant spread \u03c3 [%]": [
+        0.0,
+        20.0,
+        2.0758601692227248
+      ]
+    }
+  },
+  "A_16S8P_pack_state": {
+    "ns": 16,
+    "np": 8,
+    "temperature_c": 25.0,
+    "initial_soc": [
+      0.99,
+      0.93,
+      0.9
+    ],
+    "cell_stage": "S5",
+    "seed": 1,
+    "capacity_spread_pct": 0.387047930265327,
+    "r0_spread_pct": 1.5819131087622111,
+    "rc_spread_pct": 2.3560751040975103,
+    "tau_spread_pct": 2.0758601692227248
+  },
+  "A_16S8P_deviation_table_shape": [
+    16,
+    8
+  ],
+  "A_sidebar": [
+    "---",
+    "**Requirement set:** REQSET-M50T-3S4P-V0",
+    "**DUT:** native v2 example",
+    "**Pack:** 16S4P @ 25 \u00b0C",
+    "**Selected scenarios:** 0"
+  ],
+  "A_ns_17": {
+    "exception": [],
+    "ns_after": 16
+  },
+  "B1_np3_first": {
+    "warnings": [
+      "No complete recommendation for these conditions: OCC: expected exactly one applicable trip requirement at 25.0 C / Np=3, found []"
+    ],
+    "dut_params_is_none": true,
+    "run_buttons": {
+      "Run Tier A selection": true,
+      "Stop private MATLAB engine (if one was started by this app)": false,
+      "Queue closed-loop selection": true
+    },
+    "captions": [
+      "Requirement set REQSET-M50T-3S4P-V0 \u00b7 DUT native v2 example (dut/examples/protection_v2) \u00b7 DUT config edited in UI",
+      "engine: matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)",
+      "no closed-loop jobs yet"
+    ]
+  },
+  "B2_np4_then_np3": {
+    "derived_np_before": 4,
+    "pack_np_now": 3,
+    "dut_params_derived_np_now": 4,
+    "ocd_trip_threshold": -26.19,
+    "warnings": [],
+    "run_buttons": {
+      "Run Tier A selection": true,
+      "Stop private MATLAB engine (if one was started by this app)": false,
+      "Queue closed-loop selection": true
+    },
+    "captions": [
+      "Requirement set REQSET-M50T-3S4P-V0 \u00b7 DUT native v2 example (dut/examples/protection_v2) \u00b7 DUT config recommended",
+      "engine: matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)",
+      "no closed-loop jobs yet"
+    ]
+  },
+  "C_fault_from_ui": {
+    "entered": {
+      "type": "quantize",
+      "from_s": 0.3,
+      "to_s": 2.3,
+      "value_default": 0.0
+    },
+    "built": [
+      {
+        "type": "quantize",
+        "signal": "max_group_voltage_v",
+        "t0_tick": 2,
+        "t1_tick": 22,
+        "value": 0.0,
+        "seed": 0
+      }
+    ],
+    "type_options": [
+      "none",
+      "offset",
+      "frozen",
+      "dropout_nan",
+      "quantize",
+      "noise"
+    ],
+    "after_second_apply": [
+      {
+        "type": "dropout_nan",
+        "signal": "pack_current_a",
+        "t0_tick": 2,
+        "t1_tick": 22
+      }
+    ]
+  },
+  "D_ui_section_equals_k1_copy": {
+    "deviation_equal": true,
+    "initial_soc_equal": true,
+    "ui_section": {
+      "ns": 2,
+      "np": 3,
+      "cell_stage": "S3",
+      "initial_soc": [
+        [
+          0.6,
+          0.6,
+          0.6
+        ],
+        [
+          0.5,
+          0.5,
+          0.5
+        ]
+      ],
+      "temperature_c": 25.0,
+      "deviation": {
+        "capacity_pct": [
+          [
+            0.13,
+            0.32,
+            0.13
+          ],
+          [
+            -0.5,
+            0.35,
+            0.17
+          ]
+        ],
+        "r0_pct": [
+          [
+            -0.85,
+            0.92,
+            0.58
+          ],
+          [
+            0.47,
+            0.04,
+            0.86
+          ]
+        ],
+        "ocv_pct": 0,
+        "rc_pct": [
+          [
+            -1.74,
+            -0.38,
+            -1.14
+          ],
+          [
+            1.41,
+            0.09,
+            -0.69
+          ]
+        ],
+        "tau_pct": [
+          [
+            -1.62,
+            -0.53,
+            0.02
+          ],
+          [
+            -0.57,
+            2.69,
+            2.09
+          ]
+        ]
+      }
+    }
+  },
+  "D_ui_max_equals_k1_copy": true
+}

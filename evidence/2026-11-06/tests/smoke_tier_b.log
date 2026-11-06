@@ -1,0 +1,7 @@
+MATLAB 26.1.0.3346908 (R2026a) Update 5
+[°æ°í: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-SMOKE-COV-3S4P ok: 121 ticks, sim 32.3 s, total 47.0 s -> C:\Work\BMS_SILS\bms_sils\runs\tier_b_smoke
+ticks=121  vmax[1]=4.2330  vmax[end]=4.1839  vmin[1]=4.0800  i[1]=8.000  temp[1]=25.0
+COV trip at tick 49 (t=4.9 s), charge_enable then 0, i_pack after cutoff 0.0000 A
+status ok on all 121 ticks; files: C:\Work\BMS_SILS\bms_sils\runs\tier_b_smoke

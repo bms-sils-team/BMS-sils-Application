@@ -1,0 +1,8 @@
+RUN-20261103-0001  SCN-COV-TIM-N-01  FAIL
+  CHK-TRIP-LATENCY             FAIL         EARLY_TRIP
+  CHK-FET-CHARGE_ENABLE-DURING PASS         OK
+  CHK-FET-DISCHARGE_ENABLE-DURING PASS         OK
+  CHK-FAULTMASK                PASS         OK
+  CHK-RECOVERY-LATENCY         PASS         OK
+  CHK-TRACE-REFMODEL           FAIL         TRACE_MISMATCH
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\A_run_bad\RUN-20261103-0001\run_record.json

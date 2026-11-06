@@ -48,10 +48,11 @@ def _git_commit() -> dict:
         return {"commit": None, "dirty": None}
 
 
-def _next_run_id(out_dir: Path) -> str:
-    day = datetime.now().strftime("%Y%m%d")
-    n = len(list(out_dir.glob(f"RUN-{day}-*"))) + 1
-    return f"RUN-{day}-{n:04d}"
+def _new_run_dir(out_root: Path) -> Path:
+    """A new, empty RUN-<day>-<n> folder: one more than the highest number of the day in out_root and its
+    _obsolete*/ folders, created exclusively, so an id is never reused (bms_core/run_ids.py)."""
+    from bms_core.run_ids import new_run_dir
+    return new_run_dir(out_root)
 
 
 def _write_signals_csv(path: Path, log: dict) -> None:
@@ -96,6 +97,17 @@ def _print_checks(checks) -> None:
         print(f"  {c.check_id:28s} {c.verdict:12s} {c.reason_code}")
 
 
+def _print_engine_notes(eng: dict, indent: str = "  ") -> None:
+    """Engine run information of a Tier B run (result.json from 2026-11-02 on; absent in older results): never verdicts."""
+    from bms_core.adapters import engine_notes
+    notes = engine_notes(eng)
+    if notes["hyst_ignored"]:
+        print(f"{indent}engine: pack.initial_hysteresis_state ignored (cell stage {(eng or {}).get('cell_stage', '?')} "
+              f"has no hysteresis model)", flush=True)
+    for w in notes["warnings"]:
+        print(f"{indent}engine warning: {w}", flush=True)
+
+
 # ---------------------------------------------------------------------------- commands
 def cmd_run(args) -> int:
     from bms_core.evidence import evaluate_scenario
@@ -112,10 +124,8 @@ def cmd_run(args) -> int:
     dll = DutDll(dll_path, entry=args.entry)
 
     out_root = Path(args.out) if args.out else ROOT / "runs"
-    out_root.mkdir(parents=True, exist_ok=True)
-    run_id = _next_run_id(out_root)
-    out_dir = out_root / run_id
-    out_dir.mkdir()
+    out_dir = _new_run_dir(out_root)
+    run_id = out_dir.name
 
     verdict, checks, log = evaluate_scenario(dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s)
     _write_signals_csv(out_dir / "signals.csv", log)
@@ -259,17 +269,34 @@ def cmd_dut_config(args) -> int:
 
 
 def cmd_generate_b(args) -> int:
-    from bms_core.generator_b import generate_closed_loop
+    from bms_core.generator_b import default_stage, generate_closed_loop, load_stage_plant, shipped_stage
+    from bms_core.oracle.plant_validity import validity_text
 
     rs = load_requirement_set(args.reqset)
     reqs = [oracle_view(r) for r in rs.applicable_trips(temperature_c=args.temperature, np_cells=args.np, tier="B")]
     reqs += [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "outcome"]
-    specs = generate_closed_loop(reqs, ns=args.ns, np_cells=args.np, temperature_c=args.temperature, cell_stage=args.cell_stage)
+    stage = (args.cell_stage or default_stage()).upper()
+    log: list[str] = []
+    try:
+        specs = generate_closed_loop(reqs, ns=args.ns, np_cells=args.np, temperature_c=args.temperature, cell_stage=stage, log=log)
+    except ValueError as e:            # no design exists on this stage (e.g. no SOC reaches a voltage condition): nothing written
+        print(f"ERROR: cell stage {stage}: no closed-loop scenarios generated, nothing written: {e}", file=sys.stderr)
+        return 2
     out_dir = Path(args.out) if args.out else ROOT / "scenarios" / "generated_b" / rs.id
     out_dir.mkdir(parents=True, exist_ok=True)
     for s in specs:
         s.save(out_dir / f"{s.id}.yaml")
+    shipped = shipped_stage()
+    print(f"cell stage {stage}" + (" (given)" if args.cell_stage else
+                                   " (default: " + ("shipped stage, engine/plant/shipped_stage.json"
+                                                    if shipped and str(shipped["stage"]).upper() == stage else "fallback") + ")")
+          + f": {validity_text(load_stage_plant(stage, temperature_c=args.temperature).validity)}")
+    for msg in log:                      # e.g. whether the positive control of the plant validity gate was generated, and why not
+        print(f"generator: {msg}")
     print(f"generated {len(specs)} closed-loop scenarios into {out_dir}: " + ", ".join(s.id for s in specs))
+    stale = sorted(p.name for p in out_dir.glob("*.yaml") if p.stem not in {s.id for s in specs})
+    if stale:                            # never deleted here: they may be hand-made; a stale generated file breaks the snapshot test
+        print(f"WARNING: {len(stale)} scenario file(s) in {out_dir} were not written by this generation: {', '.join(stale)}")
     return 0
 
 
@@ -293,7 +320,7 @@ def cmd_suite_b(args) -> int:
     sr = SuiteResult(created_utc=datetime.now(timezone.utc).isoformat(), dut_dll=", ".join(dut_desc["sources"]),
                      dut_dll_sha256="", reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=dut_desc["entry"])
     for k, spec in enumerate(specs, 1):
-        run_dir = ROOT / "runs" / _next_run_id(ROOT / "runs")
+        run_dir = _new_run_dir(ROOT / "runs")
         print(f"[{k}/{len(specs)}] {spec.id} ...", flush=True)
         rec = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout, coverage=not args.no_coverage,
                          adapter=args.adapter)
@@ -302,14 +329,15 @@ def cmd_suite_b(args) -> int:
             scenario_id=spec.id, family=spec.generator.get("family", "CL"), variant=spec.generator.get("variant", "?"),
             verifies=list(spec.verifies), expect=spec.expect, verdict=rec["results"]["verdict"],
             ticks=int(rec["engine"].get("ticks") or 0), reason_codes=sorted({c["reason_code"] for c in checks if c["reason_code"] != "OK"}),
-            checks=checks, scenario_sha256=spec.sha256()))
+            checks=checks, scenario_sha256=spec.sha256(), run_id=run_dir.name))
         sr.dut_dll_sha256 = rec["dut"].get("sources_sha256", "")
         print(f"      {rec['results']['verdict']}  ({run_dir.name}, {', '.join(sr.results[-1].reason_codes) or 'all checks OK'})", flush=True)
+        _print_engine_notes(rec["engine"], indent="      ")
     sr.save(out_root / "suite_result.json")
     with (out_root / "suite_result.jsonl").open("w", encoding="utf-8") as fh:
         for r in sr.results:
             fh.write(json.dumps({"scenario_id": r.scenario_id, "variant": r.variant, "verifies": r.verifies, "expect": r.expect,
-                                 "verdict": r.verdict, "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
+                                 "verdict": r.verdict, "reason_codes": r.reason_codes, "ticks": r.ticks, "run_id": r.run_id}) + "\n")
     print(f"suite-b: {sr.counts}  -> {out_root / 'suite_result.json'}")
     _shutdown_private_engine()
     return 0 if sr.counts.get("FAIL", 0) == 0 else 1
@@ -326,8 +354,7 @@ def cmd_run_b(args) -> int:
     dut_params = json.loads(params_path.read_text(encoding="utf-8"))
     dut_desc = json.loads(desc_path.read_text(encoding="utf-8"))
     out_root = Path(args.out) if args.out else ROOT / "runs"
-    out_root.mkdir(parents=True, exist_ok=True)
-    out_dir = out_root / _next_run_id(out_root)
+    out_dir = _new_run_dir(out_root)
     record = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
                         timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter)
     verdict = record["results"]["verdict"]
@@ -339,6 +366,7 @@ def cmd_run_b(args) -> int:
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
+    _print_engine_notes(eng)                       # run information, not verdicts (absent in older engine results)
     print(f"  -> {out_dir / 'run_record.json'}")
     return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
 
@@ -347,12 +375,14 @@ def cmd_report(args) -> int:
     """Self-contained HTML report from suite results, run folders and the kill matrix."""
     from bms_core.report import build_report
 
+    from bms_core.evidence.suite import latest_suite_file
+
     suites = [Path(p) for p in (args.suite or [])]
     runs = [Path(p) for p in (args.run or [])]
     if args.latest:
-        suite_files = sorted((ROOT / "runs").glob("SUITE-*/suite_result.json"))
-        if suite_files:
-            suites.append(suite_files[-1])
+        latest = latest_suite_file(ROOT / "runs")         # by created_utc, not by folder name (SUITE-B-* sorts last)
+        if latest:
+            suites.append(latest)
         runs += sorted(p for p in (ROOT / "runs").glob("RUN-*") if (p / "run_record.json").exists())
     kill = Path(args.kill) if args.kill else (ROOT / "reports" / "kill_matrix.json" if args.latest else None)
     out = Path(args.out) if args.out else ROOT / "reports" / f"report_{datetime.now().strftime('%Y%m%d-%H%M%S')}.html"
@@ -465,7 +495,8 @@ def main(argv=None) -> int:
     rpt.add_argument("--suite", nargs="*", help="suite_result.json file(s)")
     rpt.add_argument("--run", nargs="*", help="RUN-* folder(s) with run_record.json")
     rpt.add_argument("--kill", help="kill_matrix.json")
-    rpt.add_argument("--latest", action="store_true", help="add the latest suite, every RUN-* folder and reports/kill_matrix.json")
+    rpt.add_argument("--latest", action="store_true", help="add the latest suite (by its created_utc, Tier A or B), every RUN-* folder "
+                     "and reports/kill_matrix.json; runs that the suite executed itself are counted once")
     rpt.add_argument("--identification", help="study.json of the identification study (default reports/identification/study.json)")
     rpt.add_argument("--title", default="BMS SILS verification report")
     rpt.add_argument("--out")
@@ -476,7 +507,8 @@ def main(argv=None) -> int:
     gb.add_argument("--ns", type=int, default=3)
     gb.add_argument("--np", type=int, default=4)
     gb.add_argument("--temperature", type=float, default=25.0)
-    gb.add_argument("--cell-stage", default="S3", help="cell parameter stage (engine/plant/m50t_<stage>.json; S0 = datasheet baseline)")
+    gb.add_argument("--cell-stage", default=None, help="cell parameter stage (engine/plant/m50t_<stage>.json; S0 = datasheet baseline); "
+                    "default: the shipped stage of engine/plant/shipped_stage.json, fallback S3")
     gb.add_argument("--out")
     gb.set_defaults(fn=cmd_generate_b)
 

@@ -1,0 +1,64 @@
+[run_m50t_study] loading Imperial records for 0-100 cell D ...
+[run_m50t_study] 6 records loaded in 5.4 s
+[run_m50t_study] Expt 4 records loaded, 14.4 s so far
+[run_m50t_study] rule-4 decision read from C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD\oxford_cell_type.json (created 2026-11-02T00:32:59Z)
+[run_m50t_study] 15 Oxford hold-outs added (H13..H27), counted cells by rule 4: 0036
+[bms_engine] identification study M50T (Imperial 0-100 cell D, RPT0): 7 stages x 27 hold-outs, first passing stage (primary GITT 5-pulse (BoL, cell D)): S3 -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+[run_m50t_study] shipped stage (rule 3): S5 (S5 has the largest validated coverage 0.2007 (1 bins))
+[run_m50t_study] plant S1: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S2: 25 SOC x 3 T, n_rc 0, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S3: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S4: 25 SOC x 3 T, n_rc 1, map 0 bins (coverage 0.0000, empty 1); m50t_cell_params loads (capacity 4.8436 Ah)
+[run_m50t_study] plant S5: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] plant S6: 25 SOC x 3 T, n_rc 2, map 1 bins (coverage 0.2007, empty 0); m50t_cell_params loads (capacity 4.8600 Ah)
+[run_m50t_study] done in 173.5 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_cellD
+    stage                                                          data_used                                                                                                                   model                                                             rmse_mv    max_abs_mv    max_error_ends_mv    capacity_error_pct    capacity_applicable    capacity_ah    pass     pass_rmse    pass_max    pass_capacity
+    _____    _____________________________________________________________________________________________________________________    _______________________________________________________________________________________________________________________    _______    __________    _________________    __________________    ___________________    ___________    _____    _________    ________    _____________
+
+    "S0"     "datasheet only: capacity, cut-off voltages, AC impedance"                                                               "linear OCV + scalar R0"                                                                                                   347.03        603.7           445.23                 NaN                   false                  5       false      false       false          true     
+    "S1"     "+ one C/10 discharge (25 C)"                                                                                            "OCV(SOC) table + scalar R0"                                                                                               37.046       55.199           268.61                 NaN                   false               4.86       false      false       false          true     
+    "S2"     "+ GITT pulse drops (0.1 s)"                                                                                             "OCV(SOC) + R0(SOC) tables"                                                                                                33.991       51.486           268.61                 NaN                   false               4.86       false      false       false          true     
+    "S3"     "+ GITT relaxation (first 10 min of each rest)"                                                                          "OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)"                                                                           14.365       30.712           243.25                 NaN                   false               4.86       true       true        true           true     
+    "S4"     "+ 0.3C CC-CV charge (IR-corrected), hysteresis averaged"                                                                "charge/discharge-averaged OCV"                                                                                            31.294        82.65           214.46                 NaN                   false             4.8436       false      false       false          true     
+    "S5"     "+ GITT relaxation, whole rest (<= 3600 s), two exponentials"                                                            "OCV(SOC) + R0(SOC) + 2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1"                                                 19.178       47.115            227.1                 NaN                   false               4.86       true       true        true           true     
+    "S6"     "+ one-state OCV hysteresis from the C/10 discharge and the 0.3C CC-CV charge (IR/RC corrected with the S5 dynamics)"    "S5 + one-state OCV hysteresis (Simscape oneStateModel, instantaneous term 0): centre OCV(SOC), Mmax(SOC), scalar rate"    15.656       52.031           127.77                 NaN                   false               4.86       false      true        false          true     
+
+C/10 capacity RPT0 4.8600 Ah, RPT1 4.6562 Ah (-4.19 %); S3 at 50 % SOC: R0 26.30 mOhm, R1 16.43 mOhm, tau1 81.0 s; first passing stage (H1): 'S3'; shipped S5
+[run_m50t_spread] 25 BoL cells
+  0-100 cell A (Expt 5, aged at 10 C): cap 4.8789 Ah (Imperial 4.8789, +0.00 %), R0(50%) 25.95 mOhm, R1 16.77 mOhm, tau1 81.7 s, R0@0.51 25.95 vs Imperial 25.90 mOhm (+0.2 %), 25 pulses, 4.7 s
+  0-100 cell B (Expt 5, aged at 10 C): cap 4.8617 Ah (Imperial 4.8617, +0.00 %), R0(50%) 26.31 mOhm, R1 16.12 mOhm, tau1 78.5 s, R0@0.51 26.32 vs Imperial 26.31 mOhm (+0.0 %), 25 pulses, 4.3 s
+  0-100 cell C (Expt 5, aged at 10 C): cap 4.8844 Ah (Imperial 4.8844, -0.00 %), R0(50%) 25.93 mOhm, R1 15.89 mOhm, tau1 77.4 s, R0@0.51 25.90 vs Imperial 25.91 mOhm (-0.0 %), 25 pulses, 3.9 s
+  0-100 cell D (Expt 5, aged at 25 C): cap 4.8600 Ah (Imperial 4.8600, -0.00 %), R0(50%) 26.30 mOhm, R1 16.43 mOhm, tau1 81.0 s, R0@0.51 26.30 vs Imperial 26.29 mOhm (+0.0 %), 25 pulses, 4.2 s
+  0-100 cell E (Expt 5, aged at 25 C): cap 4.8653 Ah (Imperial 4.8653, -0.00 %), R0(50%) 26.33 mOhm, R1 16.10 mOhm, tau1 79.4 s, R0@0.51 26.31 vs Imperial 26.29 mOhm (+0.1 %), 25 pulses, 4.1 s
+  0-100 cell F (Expt 5, aged at 40 C): cap 4.8364 Ah (Imperial 4.8364, +0.00 %), R0(50%) 26.28 mOhm, R1 16.06 mOhm, tau1 78.6 s, R0@0.50 26.29 vs Imperial 26.24 mOhm (+0.2 %), 25 pulses, 3.8 s
+  0-100 cell G (Expt 5, aged at 40 C): cap 4.8515 Ah (Imperial 4.8515, +0.00 %), R0(50%) 25.61 mOhm, R1 15.90 mOhm, tau1 77.6 s, R0@0.51 25.62 vs Imperial 25.60 mOhm (+0.1 %), 25 pulses, 4.0 s
+  0-100 cell H (Expt 5, aged at 40 C): cap 4.8482 Ah (Imperial 4.8482, +0.00 %), R0(50%) 25.86 mOhm, R1 16.21 mOhm, tau1 78.9 s, R0@0.50 25.86 vs Imperial 25.87 mOhm (-0.1 %), 25 pulses, 3.9 s
+  0-30  cell A (Expt 1, aged at 10 C): cap 4.8679 Ah (Imperial 4.8679, -0.00 %), R0(50%) 25.95 mOhm, R1 16.10 mOhm, tau1 77.1 s, R0@0.51 25.96 vs Imperial 25.91 mOhm (+0.2 %), 25 pulses, 4.0 s
+  0-30  cell B (Expt 1, aged at 10 C): cap 4.8608 Ah (Imperial 4.8608, +0.00 %), R0(50%) 26.33 mOhm, R1 16.49 mOhm, tau1 81.3 s, R0@0.51 26.32 vs Imperial 26.33 mOhm (-0.0 %), 25 pulses, 3.8 s
+  0-30  cell D (Expt 1, aged at 25 C): cap 4.8916 Ah (Imperial 4.8916, -0.00 %), R0(50%) 26.32 mOhm, R1 14.78 mOhm, tau1 72.7 s, R0@0.51 26.35 vs Imperial 26.30 mOhm (+0.2 %), 25 pulses, 3.7 s
+  0-30  cell E (Expt 1, aged at 25 C): cap 4.8551 Ah (Imperial 4.8551, -0.00 %), R0(50%) 26.55 mOhm, R1 16.02 mOhm, tau1 78.2 s, R0@0.51 26.55 vs Imperial 26.55 mOhm (-0.0 %), 25 pulses, 3.9 s
+  0-30  cell F (Expt 1, aged at 25 C): cap 4.8613 Ah (Imperial 4.8613, -0.00 %), R0(50%) 26.60 mOhm, R1 16.70 mOhm, tau1 81.3 s, R0@0.51 26.59 vs Imperial 26.58 mOhm (+0.0 %), 25 pulses, 3.7 s
+  0-30  cell J (Expt 1, aged at 10 C): cap 4.8247 Ah (Imperial 4.8247, -0.00 %), R0(50%) 25.83 mOhm, R1 16.14 mOhm, tau1 79.2 s, R0@0.50 25.83 vs Imperial 25.81 mOhm (+0.1 %), 25 pulses, 3.8 s
+  0-30  cell K (Expt 1, aged at 40 C): cap 4.8568 Ah (Imperial 4.8568, -0.00 %), R0(50%) 26.35 mOhm, R1 16.23 mOhm, tau1 79.3 s, R0@0.51 26.35 vs Imperial 26.31 mOhm (+0.1 %), 25 pulses, 4.0 s
+  0-30  cell L (Expt 1, aged at 40 C): cap 4.8471 Ah (Imperial 4.8472, -0.00 %), R0(50%) 26.15 mOhm, R1 15.98 mOhm, tau1 79.0 s, R0@0.50 26.14 vs Imperial 26.18 mOhm (-0.1 %), 25 pulses, 3.7 s
+  0-30  cell M (Expt 1, aged at 40 C): cap 4.8277 Ah (Imperial 4.8277, -0.00 %), R0(50%) 26.21 mOhm, R1 16.15 mOhm, tau1 79.2 s, R0@0.50 26.21 vs Imperial 26.18 mOhm (+0.1 %), 25 pulses, 3.8 s
+  expt4 cell A (Expt 4, aged at 10 C): cap 4.9059 Ah (Imperial 4.9059, -0.00 %), R0(50%) 27.65 mOhm, R1 14.79 mOhm, tau1 72.7 s, R0@0.51 27.67 vs Imperial 27.61 mOhm (+0.2 %), 25 pulses, 3.9 s
+  expt4 cell B (Expt 4, aged at 10 C): cap 4.8562 Ah (Imperial 4.8562, -0.00 %), R0(50%) 26.69 mOhm, R1 16.11 mOhm, tau1 78.5 s, R0@0.51 26.68 vs Imperial 26.67 mOhm (+0.0 %), 25 pulses, 5.2 s
+  expt4 cell C (Expt 4, aged at 10 C): cap 4.8772 Ah (Imperial 4.8772, +0.00 %), R0(50%) 26.08 mOhm, R1 16.71 mOhm, tau1 81.1 s, R0@0.51 26.06 vs Imperial 26.10 mOhm (-0.2 %), 25 pulses, 3.8 s
+  expt4 cell D (Expt 4, aged at 25 C): cap 4.8460 Ah (Imperial 4.8460, -0.00 %), R0(50%) 26.06 mOhm, R1 16.06 mOhm, tau1 78.3 s, R0@0.50 26.06 vs Imperial 26.01 mOhm (+0.2 %), 25 pulses, 3.6 s
+  expt4 cell E (Expt 4, aged at 25 C): cap 4.8505 Ah (Imperial 4.8505, +0.00 %), R0(50%) 26.12 mOhm, R1 15.94 mOhm, tau1 77.9 s, R0@0.50 26.11 vs Imperial 26.15 mOhm (-0.1 %), 25 pulses, 3.8 s
+  expt4 cell F (Expt 4, aged at 40 C): cap 4.8532 Ah (Imperial 4.8532, -0.00 %), R0(50%) 27.05 mOhm, R1 16.09 mOhm, tau1 78.9 s, R0@0.51 27.05 vs Imperial 27.03 mOhm (+0.1 %), 25 pulses, 3.9 s
+  expt4 cell G (Expt 4, aged at 40 C): cap 4.8385 Ah (Imperial 4.8385, -0.00 %), R0(50%) 26.23 mOhm, R1 16.01 mOhm, tau1 78.2 s, R0@0.50 26.23 vs Imperial 26.26 mOhm (-0.1 %), 25 pulses, 3.7 s
+  expt4 cell H (Expt 4, aged at 40 C): cap 4.8634 Ah (Imperial 4.8634, +0.00 %), R0(50%) 26.11 mOhm, R1 16.16 mOhm, tau1 78.9 s, R0@0.51 26.10 vs Imperial 26.11 mOhm (-0.0 %), 25 pulses, 3.8 s
+  [Expt 5 (0-100)] n=8 capacity 4.8608 +/- 0.0158 Ah (4.8364..4.8844, 0.32 %), R0 26.07 +/- 0.27 mOhm (25.61..26.33, 1.04 %), R1 16.19 +/- 0.29 mOhm (1.80 %), tau1 79.1 +/- 1.5 s (1.9 %)
+      two pairs: R1 14.88 mOhm (1.37 %), R2 8.84 mOhm (2.29 %), tau1 63.3 s (1.76 %), tau2 638 s (1.92 %); R1 + R2 23.72 mOhm (1.45 %), R-weighted tau 278 s (2.36 %)
+  [Expt 1 (0-30)] n=9 capacity 4.8548 +/- 0.0203 Ah (4.8247..4.8916, 0.42 %), R0 26.25 +/- 0.25 mOhm (25.83..26.60, 0.96 %), R1 16.07 +/- 0.54 mOhm (3.33 %), tau1 78.6 +/- 2.6 s (3.2 %)
+      two pairs: R1 14.78 mOhm (2.76 %), R2 8.78 mOhm (2.84 %), tau1 62.7 s (3.16 %), tau2 634 s (1.77 %); R1 + R2 23.56 mOhm (2.70 %), R-weighted tau 276 s (1.37 %)
+  [Expt 4] n=8 capacity 4.8614 +/- 0.0214 Ah (4.8385..4.9059, 0.44 %), R0 26.50 +/- 0.58 mOhm (26.06..27.65, 2.21 %), R1 15.99 +/- 0.54 mOhm (3.35 %), tau1 78.1 +/- 2.4 s (3.0 %)
+      two pairs: R1 14.74 mOhm (2.79 %), R2 8.81 mOhm (3.36 %), tau1 62.5 s (2.96 %), tau2 647 s (1.97 %); R1 + R2 23.55 mOhm (2.87 %), R-weighted tau 281 s (2.13 %)
+  [all] n=25 capacity 4.8588 +/- 0.0188 Ah (4.8247..4.9059, 0.39 %), R0 26.27 +/- 0.42 mOhm (25.61..27.65, 1.58 %), R1 16.08 +/- 0.46 mOhm (2.86 %), tau1 78.6 +/- 2.2 s (2.8 %)
+      two pairs: R1 14.80 mOhm (2.35 %), R2 8.81 mOhm (2.76 %), tau1 62.8 s (2.66 %), tau2 640 s (1.99 %); R1 + R2 23.61 mOhm (2.36 %), R-weighted tau 278 s (2.08 %)
+[run_m50t_spread] plant spread file -> C:\Work\BMS_SILS\bms_sils\engine\plant\m50t_spread.json
+[run_m50t_spread] 25 cells in 99.3 s -> C:\Work\BMS_SILS\bms_sils\runs\ident_m50t_spread
+M50T real-data identification test PASS (7 stages x 27 hold-outs, shipped S5, 25 spread cells)
+exit 0

@@ -1,0 +1,2 @@
+DUT DLL not found: C:\Users\hyuns\AppData\Local\Temp\claude\C--Users-hyuns\cc986323-c597-4128-989b-39f3f76d5ebc\scratchpad\capcheck\k2\build\broken_hal\bms_dut_v2.dll (run tools/build_dut_dll.ps1)
+exit 1

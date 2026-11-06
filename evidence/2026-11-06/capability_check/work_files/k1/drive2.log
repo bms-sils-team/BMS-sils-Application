@@ -1,0 +1,109 @@
+[k1 13:02:49] starting a private MATLAB engine (start_matlab, never a shared session)
+[k1 13:02:59] engine pid 20576 up in 9.7 s, MATLAB 26.1.0.3346908 (R2026a) Update 5
+[k1 13:02:59] K1-T-2S3P-DEVSHAPE: start (2S3P, stop 10.0 s)
+[bms_engine] run_job JOB-SCN-OCD-CL-302 FAILED: 요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+다음 사용 중 오류가 발생함: reshape
+요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+
+오류 발생: bms_engine.run_job>expand_pack (392번 라인)
+    m = reshape(v, ns, np);
+        ^^^^^^^^^^^^^^^^^^
+오류 발생: bms_engine.run_job (93번 라인)
+            dev.(f) = expand_pack(job.pack.deviation.(f), ns, np);
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[k1 13:03:24] K1-T-2S3P-DEVSHAPE: INCONCLUSIVE engine=error built=None run_job 24.5189948 s sim None s driver 24.8 s mem {'max_rss_mb': 1844, 'max_private_mb': 1667, 'min_system_available_mb': 304, 'min_commit_headroom_mb': 280, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 1854} 요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+[k1 13:03:24] K1-T-2S3P-SPREAD-MEAS: start (2S3P, stop 10.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 101 ticks, sim 35.7 s, total 37.8 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-2S3P-SPREAD-MEAS
+[k1 13:04:17] K1-T-2S3P-SPREAD-MEAS: INCONCLUSIVE engine=ok built=False run_job 37.82188 s sim 35.7252887 s driver 52.7 s mem {'max_rss_mb': 2509, 'max_private_mb': 2126, 'min_system_available_mb': 426, 'min_commit_headroom_mb': 1082, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2511} 
+[k1 13:04:17] K1-T-2S3P-SPREAD-MAX: start (2S3P, stop 10.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 101 ticks, sim 11.7 s, total 12.5 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-2S3P-SPREAD-MAX
+[k1 13:04:30] K1-T-2S3P-SPREAD-MAX: INCONCLUSIVE engine=ok built=False run_job 12.5453051 s sim 11.7073136 s driver 12.8 s mem {'max_rss_mb': 2597, 'max_private_mb': 2209, 'min_system_available_mb': 1112, 'min_commit_headroom_mb': 1802, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2597} 
+[k1 13:04:30] K1-F-V-BASE: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] built harness bms_harness_2s4p (2S4P, bms_dut_step_v2) in 44.3 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_2s4p.slx
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-BASE ok: 151 ticks, sim 15.9 s, total 61.2 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-BASE
+[k1 13:05:31] K1-F-V-BASE: PASS engine=ok built=True run_job 61.1857082 s sim 15.8863132 s driver 61.5 s mem {'max_rss_mb': 2950, 'max_private_mb': 2534, 'min_system_available_mb': 385, 'min_commit_headroom_mb': 1279, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2952} 
+[k1 13:05:31] K1-F-V-OFFSET: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-OFFSET ok: 151 ticks, sim 6.7 s, total 7.7 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-OFFSET
+[k1 13:05:39] K1-F-V-OFFSET: PASS engine=ok built=False run_job 7.6724083 s sim 6.6727794 s driver 8.1 s mem {'max_rss_mb': 2960, 'max_private_mb': 2540, 'min_system_available_mb': 394, 'min_commit_headroom_mb': 1366, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2960} 
+[k1 13:05:39] K1-F-V-FROZEN: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-FROZEN ok: 151 ticks, sim 5.9 s, total 6.3 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-FROZEN
+[k1 13:05:46] K1-F-V-FROZEN: PASS engine=ok built=False run_job 6.2943615 s sim 5.8751625 s driver 6.5 s mem {'max_rss_mb': 2966, 'max_private_mb': 2540, 'min_system_available_mb': 432, 'min_commit_headroom_mb': 1372, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2966} 
+[k1 13:05:46] K1-F-V-NAN: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-NAN ok: 151 ticks, sim 4.7 s, total 5.0 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-NAN
+[k1 13:05:51] K1-F-V-NAN: INCONCLUSIVE engine=ok built=False run_job 5.0360515 s sim 4.7046165 s driver 5.3 s mem {'max_rss_mb': 2966, 'max_private_mb': 2542, 'min_system_available_mb': 444, 'min_commit_headroom_mb': 1393, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2966} 
+[k1 13:05:51] K1-F-V-QUANT: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-QUANT ok: 151 ticks, sim 7.5 s, total 8.1 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-QUANT
+[k1 13:05:59] K1-F-V-QUANT: INCONCLUSIVE engine=ok built=False run_job 8.0805062 s sim 7.5381295 s driver 8.4 s mem {'max_rss_mb': 2967, 'max_private_mb': 2541, 'min_system_available_mb': 351, 'min_commit_headroom_mb': 1082, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2967} 
+[k1 13:05:59] K1-F-V-NOISE: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-NOISE ok: 151 ticks, sim 4.7 s, total 5.7 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-NOISE
+[k1 13:06:05] K1-F-V-NOISE: PASS engine=ok built=False run_job 5.7252229 s sim 4.6660149 s driver 6.0 s mem {'max_rss_mb': 2969, 'max_private_mb': 2540, 'min_system_available_mb': 350, 'min_commit_headroom_mb': 1239, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2969} 
+[k1 13:06:06] K1-F-V-QUANT0: start (2S4P, stop 15.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-V-QUANT0 ok: 151 ticks, sim 5.0 s, total 5.3 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-V-QUANT0
+[k1 13:06:11] K1-F-V-QUANT0: INCONCLUSIVE engine=ok built=False run_job 5.3034451 s sim 4.9572694 s driver 5.5 s mem {'max_rss_mb': 2970, 'max_private_mb': 2541, 'min_system_available_mb': 611, 'min_commit_headroom_mb': 1646, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2970} 
+[k1 13:06:11] K1-F-I-BASE: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-BASE ok: 121 ticks, sim 6.7 s, total 7.2 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-BASE
+[k1 13:06:19] K1-F-I-BASE: PASS engine=ok built=False run_job 7.2405413 s sim 6.6794379 s driver 7.6 s mem {'max_rss_mb': 2970, 'max_private_mb': 2540, 'min_system_available_mb': 365, 'min_commit_headroom_mb': 1046, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2970} 
+[k1 13:06:19] K1-F-I-OFFSET: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-OFFSET ok: 121 ticks, sim 5.6 s, total 6.0 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-OFFSET
+[k1 13:06:25] K1-F-I-OFFSET: PASS engine=ok built=False run_job 6.043186 s sim 5.6264125 s driver 6.4 s mem {'max_rss_mb': 2970, 'max_private_mb': 2541, 'min_system_available_mb': 359, 'min_commit_headroom_mb': 1014, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2970} 
+[k1 13:06:25] K1-F-I-FROZEN: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-FROZEN ok: 121 ticks, sim 5.9 s, total 6.3 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-FROZEN
+[k1 13:06:32] K1-F-I-FROZEN: PASS engine=ok built=False run_job 6.3298577 s sim 5.8873019 s driver 6.5 s mem {'max_rss_mb': 2970, 'max_private_mb': 2541, 'min_system_available_mb': 478, 'min_commit_headroom_mb': 1238, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2970} 
+[k1 13:06:32] K1-F-I-NAN: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-NAN ok: 121 ticks, sim 5.2 s, total 5.6 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-NAN
+[k1 13:06:37] K1-F-I-NAN: INCONCLUSIVE engine=ok built=False run_job 5.5873283 s sim 5.2306391 s driver 5.8 s mem {'max_rss_mb': 2972, 'max_private_mb': 2542, 'min_system_available_mb': 515, 'min_commit_headroom_mb': 1607, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2972} 
+[k1 13:06:38] K1-F-I-QUANT: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-QUANT ok: 121 ticks, sim 5.0 s, total 5.4 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-QUANT
+[k1 13:06:43] K1-F-I-QUANT: PASS engine=ok built=False run_job 5.3637279 s sim 4.955129 s driver 5.5 s mem {'max_rss_mb': 2975, 'max_private_mb': 2546, 'min_system_available_mb': 782, 'min_commit_headroom_mb': 1343, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2975} 
+[k1 13:06:43] K1-F-I-NOISE: start (2S4P, stop 12.0 s)
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-K1-F-I-NOISE ok: 121 ticks, sim 4.5 s, total 4.9 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-F-I-NOISE
+[k1 13:06:48] K1-F-I-NOISE: PASS engine=ok built=False run_job 4.91573 s sim 4.4716425 s driver 5.0 s mem {'max_rss_mb': 2977, 'max_private_mb': 2547, 'min_system_available_mb': 738, 'min_commit_headroom_mb': 1295, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 2977} 
+[k1 13:06:48] K1-T-4S2P: start (4S2P, stop 10.0 s)
+출력 디렉터리 'C:\Work\BMS_SILS\bms_sils\engine\harness\lib'에서 Simulink 라이브러리 'bms_pack_2p_rc2h_lib' 생성 중...
+[bms_engine] built bms_pack_2p_rc2h (Detailed 2P, 2 RC pairs, hysteresis oneStateModel, PercentDeviation) in 22.8 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\lib
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] built harness bms_harness_4s2p (4S2P, bms_dut_step_v2) in 19.3 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_4s2p.slx
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 101 ticks, sim 10.8 s, total 53.5 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-4S2P
+[k1 13:07:42] K1-T-4S2P: INCONCLUSIVE engine=ok built=True run_job 53.4894517 s sim 10.8126547 s driver 53.6 s mem {'max_rss_mb': 3330, 'max_private_mb': 2899, 'min_system_available_mb': 684, 'min_commit_headroom_mb': 1275, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 3332} 
+[k1 13:07:42] K1-T-4S2P-SOCLIST: start (4S2P, stop 10.0 s)
+[bms_engine] run_job JOB-SCN-OCD-CL-302 FAILED: 요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+다음 사용 중 오류가 발생함: reshape
+요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+
+오류 발생: bms_engine.run_job>expand_pack (392번 라인)
+    m = reshape(v, ns, np);
+        ^^^^^^^^^^^^^^^^^^
+오류 발생: bms_engine.run_job (86번 라인)
+    soc = expand_pack(job.pack.initial_soc, ns, np);
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+[k1 13:07:42] K1-T-4S2P-SOCLIST: INCONCLUSIVE engine=error built=None run_job 0.1713033 s sim None s driver 0.3 s mem {'max_rss_mb': 3333, 'max_private_mb': 2900, 'min_system_available_mb': 1548, 'min_commit_headroom_mb': 1490, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 3333} 요소 개수는 변경되어서는 안 됩니다. 해당 차원에 대한 적절한 크기를 자동으로 계산하려면 크기 입력값 중 하나로 []을 사용하십시오.
+[k1 13:07:42] K1-T-1S1P: start (1S1P, stop 10.0 s)
+출력 디렉터리 'C:\Work\BMS_SILS\bms_sils\engine\harness\lib'에서 Simulink 라이브러리 'bms_pack_1p_rc2h_lib' 생성 중...
+[bms_engine] built bms_pack_1p_rc2h (Detailed 1P, 2 RC pairs, hysteresis oneStateModel, PercentDeviation) in 13.6 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\lib
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] built harness bms_harness_1s1p (1S1P, bms_dut_step_v2) in 10.9 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_1s1p.slx
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 101 ticks, sim 3.8 s, total 28.6 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-1S1P
+[k1 13:08:11] K1-T-1S1P: INCONCLUSIVE engine=ok built=True run_job 28.6347562 s sim 3.7692675 s driver 28.9 s mem {'max_rss_mb': 3351, 'max_private_mb': 2932, 'min_system_available_mb': 275, 'min_commit_headroom_mb': 363, 'guard_tripped': False, 'peak_wset_mb_process_lifetime': 3352} 
+[k1 13:08:11] quitting the private engine
+[k1 13:08:39] done; engine ended=True

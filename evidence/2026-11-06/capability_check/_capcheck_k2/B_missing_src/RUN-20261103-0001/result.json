@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-SCN-COV-CL-301-K2-4S4P",
+  "engine_status": "error",
+  "error": "cannot read C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Src/team_bms_protekt.c",
+  "error_identifier": "",
+  "error_report": "다음 사용 중 오류가 발생함: assert\ncannot read C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Src/team_bms_protekt.c\n\n오류 발생: bms_engine.sha256_files (7번 라인)\n    assert(fid > 0, \"cannot read %s\", f);\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: bms_engine.build_harness (65번 라인)\n    \"source_sha256\", bms_engine.sha256_files(dut.sources), \"builder_version\", \"0.3.0\", ...\n                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: bms_engine.run_job (49번 라인)\n    h = bms_engine.build_harness(ns, np, dut);\n        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "wall_s": 3.5846203
+}

@@ -16,11 +16,13 @@ from typing import Callable, Iterable, Optional
 
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
 from bms_core.harness_a.dll_runner import to_signal_log
-from bms_core.oracle import FAIL, INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
+from bms_core.oracle import INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
 from bms_core.oracle.checks import CheckResult, evaluate_fail_safe_requirement
 from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec, realise_tier_a
+
+from .trace import TRACE_BASIS, traceability_matrix
 
 # INCONCLUSIVE results that are the *designed* outcome of a scenario class, keyed by the
 # check they may appear on. They are reported as PASS with reason NOT_REACHED_BY_DESIGN so
@@ -85,6 +87,9 @@ class ScenarioResult:
     reason_codes: list[str]
     checks: list[dict]
     scenario_sha256: str
+    # the RUN-* folder of this execution (Tier B suites, written from 2026-11-03 on); "" when the suite writes no run
+    # folders (Tier A) or for older files. The report uses it to tell the suite's own executions from later runs.
+    run_id: str = ""
 
 
 @dataclass
@@ -108,24 +113,36 @@ class SuiteResult:
         return {k: dict(v) for k, v in sorted(out.items())}
 
     def traceability(self) -> dict:
-        """requirement id -> {PASS, FAIL, INCONCLUSIVE counts, scenarios}"""
-        t: dict = collections.defaultdict(lambda: {PASS: 0, FAIL: 0, INCONCLUSIVE: 0, "scenarios": []})
-        for r in self.results:
-            for rid in r.verifies:
-                t[rid][r.verdict] += 1
-                t[rid]["scenarios"].append(r.scenario_id)
-        return dict(sorted(t.items()))
+        """requirement id -> {PASS, FAIL, INCONCLUSIVE counts, scenarios, not_assessed, ...}: per requirement,
+        from the checks that name it (bms_core/evidence/trace.py), not the scenario verdict."""
+        return traceability_matrix(self.results)
 
     def to_dict(self) -> dict:
         return {"created_utc": self.created_utc, "dut_dll": self.dut_dll, "dut_dll_sha256": self.dut_dll_sha256,
                 "dut_entry": self.dut_entry,
                 "reqset_id": self.reqset_id, "reqset_sha256": self.reqset_sha256, "counts": self.counts,
-                "by_family": self.by_family(), "traceability": self.traceability(),
+                "by_family": self.by_family(), "traceability": self.traceability(), "traceability_basis": TRACE_BASIS,
                 "results": [asdict(r) for r in self.results]}
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(self.to_dict(), indent=2, default=str), encoding="utf-8")
+
+
+def latest_suite_file(runs_root: Path) -> Optional[Path]:
+    """The suite_result.json under <runs_root>/SUITE-*/ written last, by its created_utc (every suite file records one;
+    the file's modification time when it cannot be read). Folder names are not compared: "SUITE-B-<stamp>" sorts after
+    every Tier A "SUITE-<stamp>" whatever the times. None when there is no suite."""
+    best: Optional[tuple[float, str, Path]] = None
+    for f in Path(runs_root).glob("SUITE-*/suite_result.json"):
+        try:
+            created = json.loads(f.read_text(encoding="utf-8-sig")).get("created_utc")
+            t = datetime.fromisoformat(str(created).replace("Z", "+00:00")).timestamp()
+        except (OSError, ValueError, TypeError, AttributeError):
+            t = f.stat().st_mtime
+        if best is None or (t, f.parent.name) > best[:2]:
+            best = (t, f.parent.name, f)
+    return best[2] if best else None
 
 
 def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id: dict, rs: RequirementSet,

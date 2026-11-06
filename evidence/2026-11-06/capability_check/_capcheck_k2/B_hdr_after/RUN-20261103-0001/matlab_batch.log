@@ -1,0 +1,3 @@
+[°æ°í: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-SCN-COV-CL-301-K2-4S4P ok: 121 ticks, sim 59.6 s, total 82.0 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k2/B_hdr_after/RUN-20261103-0001

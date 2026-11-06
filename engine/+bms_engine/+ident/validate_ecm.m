@@ -8,6 +8,9 @@ function m = validate_ecm(p, holdout, opts)
 %                                  capacity_error_pct = NaN, capacity_applicable = false and
 %                                  the capacity criterion is not counted)
 %     holdout.capacity_ref_source  text naming the reference (copied into the reason)
+%     holdout.h0                   hysteresis state at t(1) from the record's history (+1
+%                                  after a charge, -1 after a discharge); used only when p
+%                                  has a hysteresis model (default: p.hysteresis.initial_state)
 %   opts.SocWindow (default [0.10 0.90]): the RMSE / max error are reported inside this SOC
 %   window (the "core"; the ends are reported separately as max_error_ends_mv).
 %
@@ -27,17 +30,26 @@ function m = validate_ecm(p, holdout, opts)
 %                          SOC and time of the largest |error|), c_rate_min, c_rate_max (per-cell
 %                          current / p.capacity_ah over the region's samples), pass_rmse,
 %                          pass_max, pass (rmse and max; false when empty)
+%     m.bins               struct array, one element per SOC bin of width opts.BinWidth
+%                          (default 0.1: [0, 0.1), [0.1, 0.2), ..., [0.9, 1.0], SOC 1 in the
+%                          last bin), same fields as the regions plus bin (1-based index);
+%                          the input of the strict per-bin validity map (derive_validity_map)
 %   SOC is the model SOC (Coulomb counting with p.capacity_ah from holdout.soc0).
 
 arguments
     p struct
     holdout struct
     opts.SocWindow (1, 2) double = [0.10 0.90]
+    opts.BinWidth (1, 1) double = 0.1
     opts.Criteria struct = struct("rmse_mv", 20, "max_abs_mv", 50, "capacity_pct", 3)
 end
 
 c = opts.Criteria;
-[v_sim, soc] = bms_engine.ident.ecm_simulate(p, holdout.t, holdout.i, holdout.soc0);
+h0 = [];                                             % hysteresis start state (stages with hysteresis only)
+if isfield(holdout, "h0") && ~isempty(holdout.h0) && ~isnan(holdout.h0)
+    h0 = holdout.h0;
+end
+[v_sim, soc] = bms_engine.ident.ecm_simulate(p, holdout.t, holdout.i, holdout.soc0, h0);
 err = (v_sim - holdout.v(:)) * 1e3;
 t = holdout.t(:);
 i = holdout.i(:);
@@ -109,6 +121,33 @@ for r = 1:3
     regions = [regions, g]; %#ok<AGROW>
 end
 m.regions = regions;
+
+% ---- SOC bins of width opts.BinWidth (strict per-bin validity map)
+nb = round(1 / opts.BinWidth);
+bin_of = min(floor(soc / opts.BinWidth + 1e-9) + 1, nb);
+bin_of = max(bin_of, 1);
+bins = struct([]);
+for b = 1:nb
+    k = bin_of == b;
+    g = struct("bin", b, "soc_lo", (b - 1) * opts.BinWidth, "soc_hi", b * opts.BinWidth, "n_samples", nnz(k), ...
+        "duration_s", sum(dt(k)), "rmse_mv", NaN, "max_abs_mv", NaN, "soc_at_max", NaN, "t_at_max_s", NaN, "c_rate_min", NaN, "c_rate_max", NaN, ...
+        "pass_rmse", false, "pass_max", false, "pass", false);
+    if any(k)
+        g.rmse_mv = sqrt(mean(err(k).^2));
+        idx = find(k);
+        [g.max_abs_mv, jm] = max(abs(err(idx)));
+        g.soc_at_max = soc(idx(jm));
+        g.t_at_max_s = t(idx(jm));
+        g.c_rate_min = min(c_rate(k));
+        g.c_rate_max = max(c_rate(k));
+        g.pass_rmse = g.rmse_mv <= c.rmse_mv;
+        g.pass_max = g.max_abs_mv <= c.max_abs_mv;
+        g.pass = g.pass_rmse && g.pass_max;
+    end
+    bins = [bins, g]; %#ok<AGROW>
+end
+m.bins = bins;
+m.bin_width = opts.BinWidth;
 m.v_sim = v_sim;
 m.soc = soc;
 m.err_mv = err;

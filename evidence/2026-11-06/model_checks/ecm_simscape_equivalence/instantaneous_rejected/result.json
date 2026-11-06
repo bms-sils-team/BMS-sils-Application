@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-ECM-SIMSCAPE-INSTANTANEOUS",
+  "engine_status": "error",
+  "error": "stage SYN_INST: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1",
+  "error_identifier": "bms_engine:runJob:instantaneousHysteresis",
+  "error_report": "다음 사용 중 오류가 발생함: assert\nstage SYN_INST: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1\n\n오류 발생: bms_engine.run_job (63번 라인)\n    assert(np == 1 || cell.hysteresis.model == \"none\" || all(cell.hysteresis.instantaneous_v == 0), ...\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: test_ecm_simscape_equivalence (229번 라인)\nres_inst = bms_engine.run_job(job_file, out_dir);\n           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n오류 발생: run (100번 라인)\nevalin('caller', strcat(scriptStem, ';'));\n^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "wall_s": 0.1148486
+}

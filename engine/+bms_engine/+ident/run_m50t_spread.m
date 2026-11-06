@@ -1,5 +1,5 @@
 function spread = run_m50t_spread(opts)
-%RUN_M50T_SPREAD Cell-to-cell spread (S5) of capacity, R0, R1 and tau1 over the Imperial BoL cells.
+%RUN_M50T_SPREAD Cell-to-cell spread of capacity, R0 and the RC pairs over the Imperial BoL cells.
 %   spread = bms_engine.ident.run_m50t_spread()
 %   spread = bms_engine.ident.run_m50t_spread(OutDir = "runs/ident_m50t_spread")
 %
@@ -11,19 +11,34 @@ function spread = run_m50t_spread(opts)
 %     S2  fit_pulses on the RPT0 25-pulse GITT        -> R0(onset SOC), interpolated at SOC 0.5
 %     S3  relaxation fit of the same pulses           -> R1, tau1 (relaxation SOC, saturation
 %                                                        factor) interpolated at SOC 0.5
+%     S5  two-pair relaxation fit (whole rest)        -> R1, tau1, R2, tau2 of the two-pair
+%                                                        model at SOC 0.5 (used pulses only),
+%                                                        rc_total = R1 + R2 and the
+%                                                        R-weighted time constant
+%                                                        tau_mean = (R1 tau1 + R2 tau2) / (R1 + R2)
 %   Imperial's own extracted values (RPT0 row: C/10 Capacity and 0.1s Resistance, from the
 %   pulse near 52 % SOC) are read for comparison: Expt 1/5 from "Extracted Data - Main",
 %   Expt 4 from "Summary Data/Performance Summary/Expt 4 - cell X (<T>degC) - Processed
 %   Data.csv".
 %
-%   Files: OutDir/spread.json (per-cell table, summary statistics, citations), spread.csv
-%   (per-cell table) and spread_hist.png (histograms of capacity, R0, R1, tau1 coloured by
-%   experiment). The summary holds mean, std, min, max, n and percent deviation
-%   (100 * std / mean) for capacity and R0 (also R1 and tau1), for the groups "Expt 5 (0-100)",
-%   "Expt 1 (0-30)", "Expt 4" and "all". With opts.PlantFile (default
+%   Files: OutDir/spread.json (per-cell table, summary statistics, citations, input file
+%   SHA-256s, created_utc), spread.csv (per-cell table) and spread_hist.png (histograms of
+%   capacity, R0, R1, tau1 coloured by experiment). The summary holds mean, std, min, max, n
+%   and percent deviation (100 * std / mean) for capacity and R0 (also R1 and tau1), for the
+%   groups "Expt 5 (0-100)", "Expt 1 (0-30)", "Expt 4" and "all". With opts.PlantFile (default
 %   engine/plant/m50t_spread.json; "" to skip) the "all" percent deviations are written as the
-%   plant spread file {n_cells, capacity_pct_std, r0_pct_std, r1_pct_std, tau1_pct_std, source,
-%   created_utc, groups}. These numbers are the measured basis for the per-cell
+%   plant spread file {n_cells, capacity_pct_std, r0_pct_std, r1_pct_std, tau1_pct_std,
+%   rc_pct_std, tau_pct_std, two_rc {r1_pct_std, r2_pct_std, tau1_pct_std, tau2_pct_std},
+%   rc_definition, source, citation, identified_from, groups}. The plant spread file is
+%   deterministic: no creation time and no machine-dependent path (identified_from names the
+%   generator, its options, the default output folder runs/ident_m50t_spread and the SHA-256
+%   of every RPT0 C/10 and GITT file used), so a regeneration from unchanged code and data
+%   gives the same bytes; the creation time stays in spread.json.
+%   rc_pct_std / tau_pct_std are the spreads the job deviation
+%   fields rc_pct / tau_pct draw from: ONE percent deviation scales every RC resistance (every
+%   time constant) of a cell, so rc_pct_std is the percent spread of the two-pair total
+%   resistance R1 + R2 and tau_pct_std that of the R-weighted time constant, both at SOC 0.5;
+%   r1_pct_std / tau1_pct_std stay the one-pair (S3) values. These numbers are the measured basis for the per-cell
 %   PercentDeviation inputs of the pack.
 %
 %   opts.Cells (string array of "<range>:<id>", e.g. ["0-100:D", "expt4:E"]) restricts the run.
@@ -53,6 +68,7 @@ n = numel(cells);
 fprintf("[run_m50t_spread] %d BoL cells\n", n);
 
 rows = struct([]);
+inputs = cell(1, n);
 for k = 1:n
     c = cells(k);
     tk = tic;
@@ -62,16 +78,19 @@ for k = 1:n
         root_c = opts.RootExpt4;
     end
     c10 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "0.1C", Root = root_c);
+    inputs{k} = struct("cell", string(c.soc_range) + ":" + string(c.cell_id), "c10_sha256", string(c10.sha256), "gitt25_sha256", "");
     [~, ~, cap] = bms_engine.ident.fit_ocv(c10);
     r.capacity_ah = cap;
     r.c10_file_charge_ah = c10.q_ah(end);
     r.r0_mohm = NaN; r.r1_mohm = NaN; r.tau1_s = NaN; r.n_pulses = NaN; r.v_before_first = NaN;
     r.r0_min_mohm = NaN; r.r0_max_mohm = NaN; r.r1_min_mohm = NaN; r.r1_max_mohm = NaN;
     r.tau1_min_s = NaN; r.tau1_max_s = NaN; r.relax_rmse_max_mv = NaN; r.soc_near_imperial = NaN; r.r0_near_imperial_mohm = NaN;
+    r.r1_2rc_mohm = NaN; r.r2_mohm = NaN; r.tau1_2rc_s = NaN; r.tau2_s = NaN; r.rc_total_mohm = NaN; r.tau_mean_s = NaN; r.two_rc_relax_rmse_max_mv = NaN;
     if c.has_gitt25
         g25 = bms_engine.data.imperial_rpt(c.soc_range, c.cell_id, 0, "GITT25", Root = root_c);
+        inputs{k}.gitt25_sha256 = string(g25.sha256);
         [pulses, info] = bms_engine.data.imperial_gitt_pulses(g25, cap);
-        fp = bms_engine.ident.fit_pulses(pulses, FitRC = true, CapacityAh = cap);
+        fp = bms_engine.ident.fit_pulses(pulses, FitRC = true, FitRC2 = true, CapacityAh = cap);
         r.n_pulses = info.n_pulses;
         r.v_before_first = info.v_before_first;
         r.r0_mohm = 1e3 * interp1(fp.soc_bp, fp.r0_ohm, opts.Soc, "linear", "extrap");
@@ -81,6 +100,18 @@ for k = 1:n
         r.r1_min_mohm = 1e3 * min(fp.r1_ohm); r.r1_max_mohm = 1e3 * max(fp.r1_ohm);
         r.tau1_min_s = min(fp.tau1_s); r.tau1_max_s = max(fp.tau1_s);
         r.relax_rmse_max_mv = max(fp.rmse_relax_mv);
+        tw = fp.two_rc;
+        u = fp.rc_used & all(isfinite(tw.r_ohm), 1) & all(isfinite(tw.tau_s), 1);
+        if tw.fitted && nnz(u) >= 2
+            x = fp.soc_rc_bp(u);
+            r.r1_2rc_mohm = 1e3 * interp1(x, tw.r_ohm(1, u), opts.Soc, "linear", "extrap");
+            r.r2_mohm = 1e3 * interp1(x, tw.r_ohm(2, u), opts.Soc, "linear", "extrap");
+            r.tau1_2rc_s = interp1(x, tw.tau_s(1, u), opts.Soc, "linear", "extrap");
+            r.tau2_s = interp1(x, tw.tau_s(2, u), opts.Soc, "linear", "extrap");
+            r.rc_total_mohm = r.r1_2rc_mohm + r.r2_mohm;
+            r.tau_mean_s = (r.r1_2rc_mohm * r.tau1_2rc_s + r.r2_mohm * r.tau2_s) / r.rc_total_mohm;
+            r.two_rc_relax_rmse_max_mv = max(tw.rmse_relax_mv(u));
+        end
         % Imperial's 0.1 s resistance comes from the 12th pulse (about 52 % SOC): report our R0 at the pulse nearest to that SOC
         [~, j] = min(abs(fp.soc_bp - 0.52));
         r.soc_near_imperial = fp.soc_bp(j);
@@ -113,6 +144,12 @@ for g = 1:numel(groups.name)
     s.r0_mohm = stats([rows(m).r0_mohm]);
     s.r1_mohm = stats([rows(m).r1_mohm]);
     s.tau1_s = stats([rows(m).tau1_s]);
+    s.r1_2rc_mohm = stats([rows(m).r1_2rc_mohm]);
+    s.r2_mohm = stats([rows(m).r2_mohm]);
+    s.tau1_2rc_s = stats([rows(m).tau1_2rc_s]);
+    s.tau2_s = stats([rows(m).tau2_s]);
+    s.rc_total_mohm = stats([rows(m).rc_total_mohm]);
+    s.tau_mean_s = stats([rows(m).tau_mean_s]);
     s.imperial_capacity_ah = stats([rows(m).imperial_capacity_ah]);
     s.imperial_r0_mohm = stats([rows(m).imperial_r0_mohm]);
     summary = [summary, s]; %#ok<AGROW>
@@ -120,14 +157,22 @@ for g = 1:numel(groups.name)
         s.group, s.n, s.capacity_ah.mean, s.capacity_ah.std, s.capacity_ah.min, s.capacity_ah.max, s.capacity_ah.pct_dev, ...
         s.r0_mohm.mean, s.r0_mohm.std, s.r0_mohm.min, s.r0_mohm.max, s.r0_mohm.pct_dev, ...
         s.r1_mohm.mean, s.r1_mohm.std, s.r1_mohm.pct_dev, s.tau1_s.mean, s.tau1_s.std, s.tau1_s.pct_dev);
+    fprintf("      two pairs: R1 %.2f mOhm (%.2f %%), R2 %.2f mOhm (%.2f %%), tau1 %.1f s (%.2f %%), tau2 %.0f s (%.2f %%); R1 + R2 %.2f mOhm (%.2f %%), R-weighted tau %.0f s (%.2f %%)\n", ...
+        s.r1_2rc_mohm.mean, s.r1_2rc_mohm.pct_dev, s.r2_mohm.mean, s.r2_mohm.pct_dev, s.tau1_2rc_s.mean, s.tau1_2rc_s.pct_dev, ...
+        s.tau2_s.mean, s.tau2_s.pct_dev, s.rc_total_mohm.mean, s.rc_total_mohm.pct_dev, s.tau_mean_s.mean, s.tau_mean_s.pct_dev);
 end
 
 % ---- files
+cite = bms_engine.data.citation("7235858", "RPT0 records of the Expt 1 (0-30 % SoC range) and Expt 5 (0-100 % SoC range) cells of the spread; paper doi 10.1021/acsaem.2c02047");
+if opts.IncludeExpt4
+    cite = cite + " " + bms_engine.data.citation("10637534", "RPT0 records of the Expt 4 cells of the spread; paper doi 10.1016/j.jpowsour.2024.234185");
+end
 spread = struct("label", "M50T cell-to-cell spread (S5), Imperial BoL cells RPT0", ...
-    "dataset", "Kirkaldy et al., Battery Degradation Data, Zenodo 7235858 (CC BY 4.0), doi 10.5281/zenodo.7235858; paper doi 10.1021/acsaem.2c02047" + ...
-        "; Expt 4 cells: Kirkaldy et al., Zenodo 10637534 (CC BY 4.0), doi 10.5281/zenodo.10637534; paper doi 10.1016/j.jpowsour.2024.234185", ...
-    "method", sprintf("S1 fit_ocv(RPT0 0.1C) -> capacity; S2/S3 fit_pulses(RPT0 25-pulse GITT, saturation factor and relaxation SOC) -> R0, R1, tau1 interpolated at SOC %.2f; Imperial values from the RPT0 row of 'Extracted Data - Main' (Expt 1/5) or the Performance Summary (Expt 4)", opts.Soc), ...
-    "soc_eval", opts.Soc, "n_cells", numel(rows), "cells", rows, "summary", summary, ...
+    "dataset", "Kirkaldy et al., Zenodo 7235858 (doi 10.5281/zenodo.7235858, CC BY 4.0; paper doi 10.1021/acsaem.2c02047)" + ...
+        "; Expt 4 cells: Kirkaldy et al., Zenodo 10637534 (doi 10.5281/zenodo.10637534, CC BY 4.0; paper doi 10.1016/j.jpowsour.2024.234185); full citations in citation", ...
+    "method", sprintf("S1 fit_ocv(RPT0 0.1C) -> capacity; S2/S3 fit_pulses(RPT0 25-pulse GITT, saturation factor and relaxation SOC) -> R0, R1, tau1 interpolated at SOC %.2f; S5 two-pair fit (whole rest, used pulses only) -> R1, tau1, R2, tau2, R1 + R2 and the R-weighted tau at the same SOC; Imperial values from the RPT0 row of 'Extracted Data - Main' (Expt 1/5) or the Performance Summary (Expt 4)", opts.Soc), ...
+    "citation", cite, ...
+    "soc_eval", opts.Soc, "n_cells", numel(rows), "cells", rows, "summary", summary, "inputs", {inputs}, ...
     "created_utc", string(datetime("now", "TimeZone", "UTC", "Format", "yyyy-MM-dd'T'HH:mm:ss'Z'")), "elapsed_s", toc(t_start));
 fid = fopen(fullfile(out_dir, "spread.json"), "w", "n", "UTF-8");
 fwrite(fid, jsonencode(spread, "PrettyPrint", true), "char");
@@ -138,13 +183,28 @@ if strlength(opts.PlantFile) > 0
     gs = struct([]);
     for s = summary
         gs = [gs, struct("group", s.group, "n", s.n, "capacity_pct_std", s.capacity_ah.pct_dev, "r0_pct_std", s.r0_mohm.pct_dev, ...
-            "r1_pct_std", s.r1_mohm.pct_dev, "tau1_pct_std", s.tau1_s.pct_dev)]; %#ok<AGROW>
+            "r1_pct_std", s.r1_mohm.pct_dev, "tau1_pct_std", s.tau1_s.pct_dev, ...
+            "rc_pct_std", s.rc_total_mohm.pct_dev, "tau_pct_std", s.tau_mean_s.pct_dev)]; %#ok<AGROW>
     end
     pf = struct("n_cells", a.n, "capacity_pct_std", a.capacity_ah.pct_dev, "r0_pct_std", a.r0_mohm.pct_dev, ...
         "r1_pct_std", a.r1_mohm.pct_dev, "tau1_pct_std", a.tau1_s.pct_dev, ...
-        "source", sprintf("RPT0 spread of %d Imperial LG M50T BoL cells (Expt 1, 5: Zenodo 7235858; Expt 4: Zenodo 10637534; CC BY 4.0), 100 * std / mean, R0/R1/tau1 at SOC %.2f, bms_engine.ident.run_m50t_spread", a.n, opts.Soc), ...
-        "created_utc", spread.created_utc, "groups", {num2cell(gs)});
+        "rc_pct_std", a.rc_total_mohm.pct_dev, "tau_pct_std", a.tau_mean_s.pct_dev, ...
+        "two_rc", struct("r1_pct_std", a.r1_2rc_mohm.pct_dev, "r2_pct_std", a.r2_mohm.pct_dev, "tau1_pct_std", a.tau1_2rc_s.pct_dev, ...
+            "tau2_pct_std", a.tau2_s.pct_dev, "n", a.rc_total_mohm.n), ...
+        "rc_definition", "rc_pct_std = 100 * std / mean of R1 + R2 (two-pair fit) at the SOC below; tau_pct_std = the same for (R1 tau1 + R2 tau2) / (R1 + R2); one job percent deviation scales every RC resistance (time constant) of a cell", ...
+        "source", sprintf("RPT0 spread of %d Imperial LG M50T BoL cells (Kirkaldy et al.: Expt 1, 5: Zenodo 7235858, doi 10.5281/zenodo.7235858; Expt 4: Zenodo 10637534, doi 10.5281/zenodo.10637534; CC BY 4.0), 100 * std / mean, R0/R1/tau1 (one pair) and R1 + R2 / R-weighted tau (two pairs) at SOC %.2f, bms_engine.ident.run_m50t_spread", a.n, opts.Soc), ...
+        "citation", spread.citation, ...
+        "identified_from", struct("generator", "bms_engine.ident.run_m50t_spread", "study_folder", "runs/ident_m50t_spread", ...
+            "options", struct("Soc", opts.Soc, "IncludeExpt4", opts.IncludeExpt4, "Cells", {cellstr(reshape(opts.Cells, 1, []))}), ...
+            "inputs", {inputs}, ...
+            "note", "Deterministic: this file holds no creation time and no machine-dependent path. study_folder is the default OutDir of run_m50t_spread (repo-relative), where the canonical regeneration keeps spread.json (with its created_utc); inputs are the SHA-256 of the RPT0 C/10 and 25-pulse GITT files of every cell; a regeneration from unchanged code and data gives the same bytes whatever OutDir and PlantFile are."), ...
+        "groups", {num2cell(gs)});
+    plant_folder = fileparts(char(opts.PlantFile));
+    if ~isempty(plant_folder) && ~isfolder(plant_folder)
+        mkdir(plant_folder);
+    end
     fid = fopen(opts.PlantFile, "w", "n", "UTF-8");
+    assert(fid > 0, "run_m50t_spread: cannot write %s", opts.PlantFile);
     fwrite(fid, jsonencode(pf, "PrettyPrint", true), "char");
     fclose(fid);
     fprintf("[run_m50t_spread] plant spread file -> %s\n", opts.PlantFile);

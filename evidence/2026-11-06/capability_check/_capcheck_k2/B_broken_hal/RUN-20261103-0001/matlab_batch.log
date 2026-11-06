@@ -1,0 +1,39 @@
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+"C:\Users\hyuns\AppData\Local\Temp\claude\C--Users-hyuns\cc986323-c597-4128-989b-39f3f76d5ebc\scratchpad\capcheck\k2\team_fw\broken_hal\Core\Src\team_bms_protect.c", line 7: error: cannot open source file "stm32f4xx_hal.h"
+|  #include "stm32f4xx_hal.h"   /* team code pulls in the MCU HAL */
+|                                                                   ^
+[경고: File "C:\Users\hyuns\AppData\Local\Temp\claude\C--Users-hyuns\cc986323-c597-4128-989b-39f3f76d5ebc\scratchpad\capcheck\k2\team_fw\broken_hal\Core\Src\team_bms_protect.c" not
+instrumented for coverage because of previous error] 
+[> codeinstrum.internal/LCInstrumenter/instrumentAllFiles
+codeinstrum.internal/SLCustomCodeInstrumenter/instrument에서
+genCustomCodeLib에서
+cgxeprivate에서
+bms_engine.build_harness (245번 라인)에서
+bms_engine.run_job (49번 라인)에서] 
+[경고: No files instrumented for coverage] 
+[> codeinstrum.internal/SLCustomCodeInstrumenter/instrument
+genCustomCodeLib에서
+cgxeprivate에서
+bms_engine.build_harness (245번 라인)에서
+bms_engine.run_job (49번 라인)에서] 
+[bms_engine] run_job JOB-SCN-COV-CL-301-K2-4S4P FAILED: 모델 'bms_harness_4s4p'에 대해 사용자 지정 코드 시뮬레이션 타깃을 빌드하는 중 오류가 발생했습니다. 사용자 지정 코드에서 오류를 수정하거나, 사용자 지정 코드에 비호환성 문제가 있는 경우 '<a href="matlab:SLCC.Utils.OpenConfigureSetAndHighlightParseCC('bms_harness_4s4p')">사용자 지정 코드 가져오기</a>'을(를) 비활성화하십시오.
+다음 사용 중 오류가 발생함: bms_engine.build_harness (245번 라인)
+모델 'bms_harness_4s4p'에 대해 사용자 지정 코드 시뮬레이션 타깃을 빌드하는 중 오류가 발생했습니다. 사용자 지정 코드에서 오류를 수정하거나, 사용자 지정 코드에 비호환성 문제가 있는 경우 '<a
+href="matlab:SLCC.Utils.OpenConfigureSetAndHighlightParseCC('bms_harness_4s4p')">사용자 지정 코드 가져오기</a>'을(를) 비활성화하십시오.
+
+오류 발생: bms_engine.run_job (49번 라인)
+    h = bms_engine.build_harness(ns, np, dut);
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+원인:
+    다음 사용 중 오류가 발생함: bms_engine.build_harness (245번 라인)
+    team_bms_protect.c
+    C:\Users\hyuns\AppData\Local\Temp\claude\C--Users-hyuns\cc986323-c597-4128-989b-39f3f76d5ebc\scratchpad\capcheck\k2\team_fw\broken_hal\Core\Src\team_bms_protect.c(7): fatal error
+    C1083: 포함 파일을 열 수 없습니다. 'stm32f4xx_hal.h': No such file or directory
+    
+    
+    
+    오류 발생: bms_engine.run_job (49번 라인)
+        h = bms_engine.build_harness(ns, np, dut);
+        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+ERROR: MATLAB error Exit Status: 0x00000001

@@ -1,0 +1,62 @@
+id: SCN-CL-OT-RAMP-01
+tier: B
+verifies:
+- REQ-OT-TRIP-01
+expect: trip_latched
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OT-RAMP
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S6
+    source: m50t_s6.json
+    capacity_ah: 4.86
+title: 'closed loop: temperature sensor ramps through the OT threshold while charging
+  at 0.3C; both FETs cut'
+notes: 'Stage S6 (m50t_s6.json, 4.860 Ah per cell, Np = 4). The temperature profile
+  is what the DUT sees (the plant stays at the pack temperature); OT must trip N ticks
+  after the step above the threshold and inhibit both directions; it stays latched.
+  Predicted plant envelope status: outside the S6 validity map (group from SOC 0.500:
+  SOC 0.5000 is in no validated bin); recorded as run information only, the trip verdicts
+  do not depend on it. Hysteresis (oneStateModel): every cell starts on the charge
+  branch, pack.initial_hysteresis_state +1 (rested voltage OCV + Mmax(SOC), the state
+  a cell charged before the run is in; the plant file''s default is +1); the design
+  voltages above are on this branch, which the charge current keeps.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.5
+  initial_hysteresis_state: 1
+stimulus:
+  mode: plant
+  stop_time_s: 16.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 5.832
+  temperature:
+    t:
+    - 0.0
+    - 2.0
+    - 4.0
+    - 6.0
+    - 8.0
+    c:
+    - 25.0
+    - 35.0
+    - 45.0
+    - 55.5
+    - 60.0

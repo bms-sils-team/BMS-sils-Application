@@ -1,0 +1,42 @@
+{
+  "status": "ok",
+  "runs": [
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0001/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0002/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0003/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0004/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0005/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0006/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0007/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0008/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0009/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0010/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0011/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0012/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0013/coverage/coverage.cvt",
+    "C:/Work/BMS_SILS/bms_sils/runs/RUN-20261103-0014/coverage/coverage.cvt"
+  ],
+  "files": {
+    "file": "bms_protection_v2.c",
+    "statement": {
+      "executed": 70,
+      "total": 89
+    },
+    "decision": {
+      "executed": 42,
+      "total": 56
+    },
+    "condition": {
+      "executed": 64,
+      "total": 98
+    },
+    "mcdc": {
+      "executed": 8,
+      "total": 43
+    }
+  },
+  "cvt": "coverage_union.cvt",
+  "html_error": "simulink_root에 이름이 'ReferenceBlock'인 파라미터가 없음",
+  "n_runs": 14,
+  "created_utc": "2026-11-03T07:53:08Z"
+}

@@ -1,0 +1,12 @@
+RUN-20261103-0001  SCN-COV-CL-301-K2-4S4P  INCONCLUSIVE   (batch: ok, 121 ticks, sim 31.5 s, total 165.6 s)
+  CHK-TRIP-LATENCY             PASS         OK
+  CHK-FET-CHARGE_ENABLE-DURING PASS         OK
+  CHK-FET-DISCHARGE_ENABLE-DURING PASS         OK
+  CHK-FAULTMASK                PASS         OK
+  CHK-RECOVERY-COND            PASS         NOT_REACHED_BY_DESIGN
+  CHK-PHYS-CUTOFF              PASS         OK
+  CHK-OUTCOME-BOUND            INCONCLUSIVE PLANT_UNVALIDATED
+  CHK-TRACE-REFMODEL           PASS         OK
+  CHK-PLANT-VALIDITY           INCONCLUSIVE PLANT_UNVALIDATED
+  plant envelope: unvalidated (S3): the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out
+  -> C:\Work\BMS_SILS\bms_sils\runs\_capcheck_k2\B_ok\RUN-20261103-0001\run_record.json

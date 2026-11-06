@@ -1,0 +1,9 @@
+4563425c4412f3b67bf460d9122438770152884a9591a9e568e3826cc2f93eec *./bad/Core/Inc/bms_dut_v2.h
+1e7d428cf9f0b38570aea8c723a4a9b0a379d8ef2e157ba09fe344fb5f6c7a0f *./bad/Core/Src/team_bms_protect.c
+4563425c4412f3b67bf460d9122438770152884a9591a9e568e3826cc2f93eec *./broken_hal/Core/Inc/bms_dut_v2.h
+e6c64c3638870e0b81227600d2debddbd84d3457c08e89ae8d7dfb0100389f44 *./broken_hal/Core/Src/team_bms_protect.c
+4563425c4412f3b67bf460d9122438770152884a9591a9e568e3826cc2f93eec *./broken_noentry/Core/Inc/bms_dut_v2.h
+8fe0b54167277c086da93f58aa786e9b492e69b45114d19429b50f39869d7e86 *./broken_noentry/Core/Inc/team_bms.h
+658b2e0163fe8bffd650690e35ad8c5192f4c9852cb95204f827eb7b1b4eec30 *./broken_noentry/Core/Src/team_bms_protect.c
+4563425c4412f3b67bf460d9122438770152884a9591a9e568e3826cc2f93eec *./ok/Core/Inc/bms_dut_v2.h
+b49a047eac1564a2383d4aa050a3e054c3edac85f8cd87e4363e2b80ed874db4 *./ok/Core/Src/team_bms_protect.c

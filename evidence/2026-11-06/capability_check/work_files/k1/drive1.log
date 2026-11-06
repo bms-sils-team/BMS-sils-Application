@@ -1,0 +1,13 @@
+[k1 12:58:06] starting a private MATLAB engine (start_matlab, never a shared session)
+[k1 12:58:21] engine pid 18440 up in 10.5 s, MATLAB 26.1.0.3346908 (R2026a) Update 5
+[k1 12:58:21] K1-T-2S3P: start (2S3P, stop 10.0 s)
+출력 디렉터리 'C:\Work\BMS_SILS\bms_sils\engine\harness\lib'에서 Simulink 라이브러리 'bms_pack_3p_rc2h_lib' 생성 중...
+[bms_engine] built bms_pack_3p_rc2h (Detailed 3P, 2 RC pairs, hysteresis oneStateModel, PercentDeviation) in 67.5 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\lib
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] built harness bms_harness_2s3p (2S3P, bms_dut_step_v2) in 65.4 s -> C:\Work\BMS_SILS\bms_sils\engine\harness\bms_harness_2s3p.slx
+경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.
+[bms_engine] run_job JOB-SCN-OCD-CL-302 ok: 101 ticks, sim 16.6 s, total 156.0 s -> C:/Work/BMS_SILS/bms_sils/runs/_capcheck_k1/K1-T-2S3P
+[k1 13:00:57] K1-T-2S3P: INCONCLUSIVE engine=ok built=True run_job 156.0273842 s sim 16.6171602 s driver 156.5 s mem {'max_rss_mb': 3075, 'max_private_mb': 2643, 'min_system_available_mb': 133, 'peak_wset_mb_process_lifetime': 3075} 
+[k1 13:00:57] quitting the private engine
+[k1 13:01:28] done; engine ended=True

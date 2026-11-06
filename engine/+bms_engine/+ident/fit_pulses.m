@@ -1,6 +1,7 @@
 function fit = fit_pulses(pulses, opts)
-%FIT_PULSES R0(SOC) from the instantaneous step of GITT/HPPC pulses and, optionally,
-%   one RC pair (R1, tau1)(SOC) from the relaxation after each pulse.
+%FIT_PULSES R0(SOC) from the instantaneous step of GITT/HPPC pulses and, optionally, one RC
+%   pair (R1, tau1)(SOC) and two RC pairs (R1, tau1, R2, tau2)(SOC) from the relaxation after
+%   each pulse.
 %   fit = bms_engine.ident.fit_pulses(pulses)
 %   fit = bms_engine.ident.fit_pulses(pulses, CapacityAh = 4.86)
 %
@@ -9,41 +10,62 @@ function fit = fit_pulses(pulses, opts)
 %     i_pulse    pulse current [A] (+charge/-discharge)
 %     v_before   voltage just before the current step [V]
 %     v_step     voltage right after the step (first sample, ~0.1 s) [V]
-%     t_relax    time since the end of the pulse [s] (column, starts at 0)
+%     t_relax    time since the end of the pulse [s] (column, starts at 0), up to the sample
+%                before the next onset
 %     v_relax    voltage during the relaxation [V] (column)
 %     duration_s pulse duration Tp [s] (onset sample to the first rest sample); optional, see
 %                below
-%   opts.FitRC (default true), opts.RelaxWindowS (default 600: fit the first 10 minutes),
-%   opts.CapacityAh (capacity of the pulses' SOC axis; default NaN = estimated from the SOC
-%   steps between consecutive pulses), opts.SaturationCorrection (default true) and
-%   opts.RelaxSocShift (default true) switch the two corrections below off for sensitivity
-%   runs only.
+%   opts.FitRC (default true), opts.RelaxWindowS (default 600: the ONE-pair fit uses the
+%   first 10 minutes), opts.FitRC2 (default true: also fit two pairs), opts.RelaxWindow2S
+%   (default 3600: the TWO-pair fit uses the whole rest up to the next onset or this limit),
+%   opts.Tau2MinRatio (default 3: tau2 > 3 x tau1), opts.MinDurationFraction (default 0.9:
+%   a pulse shorter than this fraction of the nominal duration, the median duration_s, does
+%   not enter either RC fit; its R0 is kept), opts.CapacityAh (capacity of the pulses' SOC
+%   axis; default NaN = estimated from the SOC steps between consecutive pulses),
+%   opts.SaturationCorrection (default true) and opts.RelaxSocShift (default true) switch the
+%   two corrections below off for sensitivity runs only.
 %
-%   Relaxation model (sign convention of ecm_simulate, v = ocv + R0 * i + v1). During a pulse
-%   of duration Tp from a rested state the RC voltage grows to v1(Tp) = R1 * i_pulse *
-%   (1 - exp(-Tp / tau1)) and then decays: v(t) = v_inf + A * exp(-t / tau1) with
-%   A = v1(Tp). Hence
-%     R1 = A / (i_pulse * (1 - exp(-Tp / tau1)))      (saturation correction)
-%   A discharge pulse relaxes upwards, so R1 > 0; a negative value flags a wrong-direction
-%   relaxation. Without duration_s the pulse is assumed saturated (factor 1) and a warning
-%   bms_engine:ident:noPulseDuration is issued.
+%   Relaxation model (sign convention of ecm_simulate, v = ocv + R0 * i + sum_k v_k). During a
+%   pulse of duration Tp from a rested state each RC voltage grows to v_k(Tp) = R_k * i_pulse *
+%   (1 - exp(-Tp / tau_k)) and then decays:
+%     one pair:   v(t) = v_inf + A * exp(-t / tau1)
+%     two pairs:  v(t) = v_inf + A1 * exp(-t / tau1) + A2 * exp(-t / tau2),  tau2 > 3 tau1
+%   with A_k = v_k(Tp). Hence, per pair (saturation correction),
+%     R_k = A_k / (i_pulse * (1 - exp(-Tp / tau_k)))
+%   A discharge pulse relaxes upwards, so R_k > 0; a negative one-pair R1 flags a
+%   wrong-direction relaxation. The two-pair fit constrains R1, R2 >= 0 (non-negative least
+%   squares on the amplitudes for given time constants; the time constants by Nelder-Mead
+%   from a grid start; tau2 = Tau2MinRatio * tau1 * (1 + exp(u)) keeps tau2 > 3 tau1) and
+%   weights every sample by its time step, so the 0.1 s logging of the last minute before
+%   the next onset does not dominate the 1 s logging of the rest. Without duration_s the
+%   pulse is assumed saturated (factor 1) and a warning bms_engine:ident:noPulseDuration is
+%   issued.
 %
 %   SOC assignment: R0 belongs to the SOC at the onset (pulses.soc). The relaxation happens
-%   after the pulse charge has moved, so R1 and tau1 belong to the relaxation SOC
+%   after the pulse charge has moved, so the RC values belong to the relaxation SOC
 %     soc_relax = soc + i_pulse * Tp / 3600 / capacity
 %   (without duration_s or capacity: soc_relax = soc, with a warning).
 %
-%   fit.soc_bp, fit.r0_ohm: onset SOC and R0, sorted by SOC.
-%   fit.soc_rc_bp, fit.r1_ohm, fit.tau1_s, fit.rmse_relax_mv, fit.amp_v, fit.sat_factor
-%   (1 / (1 - exp(-Tp / tau1))), fit.r1_saturated_ohm (A / i_pulse, the uncorrected value),
-%   fit.duration_s: per pulse, sorted by the relaxation SOC fit.soc_rc_bp. Interpolate R1 and
-%   tau1 over fit.soc_rc_bp, never over fit.soc_bp.
-%   fit.capacity_ah (used for the SOC shift), fit.capacity_source, fit.n_pulses.
+%   fit.soc_bp, fit.r0_ohm: onset SOC and R0 of every pulse, sorted by SOC.
+%   Per pulse, sorted by the relaxation SOC fit.soc_rc_bp (interpolate RC values over
+%   fit.soc_rc_bp, never over fit.soc_bp; use only the pulses with fit.rc_used):
+%     fit.rc_used (false for a pulse shorter than MinDurationFraction x nominal; its RC
+%     values are NaN), fit.r1_ohm, fit.tau1_s, fit.rmse_relax_mv, fit.amp_v, fit.sat_factor
+%     (1 / (1 - exp(-Tp / tau1))), fit.r1_saturated_ohm (A / i_pulse), fit.duration_s (one
+%     pair), and fit.two_rc = struct with r_ohm (2 x n), tau_s (2 x n), amp_v (2 x n),
+%     sat_factor (2 x n), rmse_relax_mv (1 x n, time-weighted), window_s (1 x n), v_inf (1 x n).
+%   fit.soc_rc_lowest_used (lowest relaxation SOC of a used pulse: RC tables are held flat
+%   below it), fit.nominal_duration_s, fit.n_rc_excluded, fit.capacity_ah (used for the SOC
+%   shift), fit.capacity_source, fit.n_pulses.
 
 arguments
     pulses struct
     opts.FitRC (1, 1) logical = true
     opts.RelaxWindowS (1, 1) double = 600
+    opts.FitRC2 (1, 1) logical = true
+    opts.RelaxWindow2S (1, 1) double = 3600
+    opts.Tau2MinRatio (1, 1) double = 3
+    opts.MinDurationFraction (1, 1) double = 0.9
     opts.CapacityAh (1, 1) double = NaN
     opts.SaturationCorrection (1, 1) logical = true
     opts.RelaxSocShift (1, 1) logical = true
@@ -59,6 +81,13 @@ res = nan(1, n);
 amp = nan(1, n);
 fac = ones(1, n);
 i_p = zeros(1, n);
+r2c = nan(2, n);
+tau2c = nan(2, n);
+amp2c = nan(2, n);
+fac2c = ones(2, n);
+res2c = nan(1, n);
+win2c = nan(1, n);
+vinf2c = nan(1, n);
 has_dur = isfield(pulses, "duration_s");
 dur = nan(1, n);
 for k = 1:n
@@ -71,6 +100,13 @@ end
 if opts.FitRC && any(isnan(dur)) && opts.SaturationCorrection
     warning("bms_engine:ident:noPulseDuration", ...
         "fit_pulses: pulses without duration_s; R1 assumes a saturated RC voltage and the relaxation SOC equals the onset SOC");
+end
+
+% pulses shorter than MinDurationFraction x the nominal (median) duration do not enter the RC fits
+nominal = median(dur, "omitnan");
+use_rc = true(1, n);
+if ~isnan(nominal)
+    use_rc = ~(dur < opts.MinDurationFraction * nominal);         % NaN duration: kept
 end
 
 % capacity of the SOC axis (for the relaxation SOC shift)
@@ -89,28 +125,46 @@ if isnan(cap)
     cap_src = "none";
 end
 
+fmin = optimset("Display", "off", "MaxFunEvals", 4000, "MaxIter", 4000, "TolX", 1e-8, "TolFun", 1e-12);
 for k = 1:n
     p = pulses(k);
     r0(k) = abs((p.v_step - p.v_before) / p.i_pulse);
-    if opts.FitRC && isfield(p, "t_relax") && numel(p.t_relax) > 10
-        tr = p.t_relax(:);
-        vr = p.v_relax(:);
-        m = tr <= opts.RelaxWindowS;
-        tr = tr(m);
-        vr = vr(m);
-        v_inf0 = vr(end);
-        amp0 = vr(1) - v_inf0;
-        x0 = [v_inf0, amp0, max(tr(end) / 5, 1)];
-        cost = @(x) sum((vr - (x(1) + x(2) * exp(-tr / max(x(3), 1e-3)))).^2);
-        x = fminsearch(cost, x0, optimset("Display", "off", "MaxFunEvals", 4000, "MaxIter", 4000, "TolX", 1e-8, "TolFun", 1e-12));
-        tau(k) = max(x(3), 1e-3);
-        amp(k) = x(2);
-        r1_sat(k) = x(2) / p.i_pulse;                      % signed: a negative value flags a wrong-direction relaxation
+    if ~(opts.FitRC && use_rc(k) && isfield(p, "t_relax") && numel(p.t_relax) > 10)
+        continue
+    end
+    % ---- one pair over the first RelaxWindowS
+    tr = p.t_relax(:);
+    vr = p.v_relax(:);
+    m = tr <= opts.RelaxWindowS;
+    t1 = tr(m);
+    v1 = vr(m);
+    v_inf0 = v1(end);
+    amp0 = v1(1) - v_inf0;
+    x0 = [v_inf0, amp0, max(t1(end) / 5, 1)];
+    cost = @(x) sum((v1 - (x(1) + x(2) * exp(-t1 / max(x(3), 1e-3)))).^2);
+    x = fminsearch(cost, x0, fmin);
+    tau(k) = max(x(3), 1e-3);
+    amp(k) = x(2);
+    r1_sat(k) = x(2) / p.i_pulse;                      % signed: a negative value flags a wrong-direction relaxation
+    if opts.SaturationCorrection && ~isnan(dur(k))
+        fac(k) = 1 / (1 - exp(-dur(k) / tau(k)));
+    end
+    r1(k) = r1_sat(k) * fac(k);
+    res(k) = sqrt(cost(x) / numel(v1)) * 1e3;
+
+    % ---- two pairs over the whole rest (up to RelaxWindow2S)
+    if opts.FitRC2
+        m2 = tr <= opts.RelaxWindow2S;
+        f2 = fit_two_exp(tr(m2), vr(m2), sign(p.i_pulse), opts.Tau2MinRatio);
+        tau2c(:, k) = f2.tau(:);
+        amp2c(:, k) = f2.amp(:);
         if opts.SaturationCorrection && ~isnan(dur(k))
-            fac(k) = 1 / (1 - exp(-dur(k) / tau(k)));
+            fac2c(:, k) = 1 ./ (1 - exp(-dur(k) ./ f2.tau(:)));
         end
-        r1(k) = r1_sat(k) * fac(k);
-        res(k) = sqrt(cost(x) / numel(vr)) * 1e3;
+        r2c(:, k) = f2.amp(:) / p.i_pulse .* fac2c(:, k);
+        res2c(k) = f2.rmse_mv;
+        win2c(k) = tr(find(m2, 1, "last"));
+        vinf2c(k) = f2.v_inf;
     end
 end
 
@@ -124,10 +178,73 @@ elseif opts.FitRC && opts.RelaxSocShift
 end
 
 [soc_s, order] = sort(soc);
-[soc_rc_s, order_rc] = sort(soc_rc);
+[soc_rc_s, o] = sort(soc_rc);
+two = struct("r_ohm", r2c(:, o), "tau_s", tau2c(:, o), "amp_v", amp2c(:, o), "sat_factor", fac2c(:, o), ...
+    "rmse_relax_mv", res2c(o), "window_s", win2c(o), "v_inf", vinf2c(o), "tau2_min_ratio", opts.Tau2MinRatio, ...
+    "relax_window_s", opts.RelaxWindow2S, "fitted", opts.FitRC2 && opts.FitRC);
+used_s = use_rc(o);
+lowest = min(soc_rc_s(used_s));
+if isempty(lowest)
+    lowest = NaN;
+end
 fit = struct("soc_bp", soc_s, "r0_ohm", r0(order), ...
-    "soc_rc_bp", soc_rc_s, "r1_ohm", r1(order_rc), "tau1_s", tau(order_rc), "rmse_relax_mv", res(order_rc), ...
-    "amp_v", amp(order_rc), "sat_factor", fac(order_rc), "r1_saturated_ohm", r1_sat(order_rc), ...
-    "duration_s", dur(order_rc), "capacity_ah", cap, "capacity_source", cap_src, "n_pulses", n, ...
+    "soc_rc_bp", soc_rc_s, "rc_used", used_s, "r1_ohm", r1(o), "tau1_s", tau(o), "rmse_relax_mv", res(o), ...
+    "amp_v", amp(o), "sat_factor", fac(o), "r1_saturated_ohm", r1_sat(o), ...
+    "duration_s", dur(o), "two_rc", two, "soc_rc_lowest_used", lowest, "nominal_duration_s", nominal, ...
+    "min_duration_fraction", opts.MinDurationFraction, "n_rc_excluded", nnz(~use_rc), ...
+    "capacity_ah", cap, "capacity_source", cap_src, "n_pulses", n, ...
     "saturation_correction", opts.SaturationCorrection, "relax_soc_shift", opts.RelaxSocShift);
+end
+
+
+function f = fit_two_exp(t, v, s, ratio_min)
+%FIT_TWO_EXP v = v_inf + A1 exp(-t/tau1) + A2 exp(-t/tau2), tau2 > ratio_min * tau1,
+%   s * A_k >= 0 (s = sign of the pulse current, so that R_k >= 0), time-step weights.
+t = t(:);
+v = v(:);
+if s == 0
+    s = -1;
+end
+dtw = [diff(t); 0];
+dtw(end) = dtw(max(end - 1, 1));
+w = sqrt(max(dtw, 0) / sum(dtw));
+v_ref = v(end);
+y = (v - v_ref) .* w;                           % offset removed; the constant term stays free in sign
+span = max(t(end), 1);
+taus1 = logspace(log10(0.5), log10(span / 4), 16);
+ratios = [4 6 10 20 40 100 300];
+best = struct("sse", inf, "x", [0 0]);
+for a = taus1
+    for r = ratios
+        if r * a > 50 * span
+            continue
+        end
+        x = [log(a), log(r / ratio_min - 1)];
+        sse = sse_of(x, t, y, w, s, ratio_min);
+        if sse < best.sse
+            best = struct("sse", sse, "x", x);
+        end
+    end
+end
+obj = @(x) sse_of(x, t, y, w, s, ratio_min);
+x = fminsearch(obj, best.x, optimset("Display", "off", "MaxFunEvals", 2000, "MaxIter", 2000, "TolX", 1e-7, "TolFun", 1e-14));
+[sse, c] = sse_of(x, t, y, w, s, ratio_min);
+tau1 = exp(x(1));
+tau2 = ratio_min * tau1 * (1 + exp(x(2)));
+f = struct("tau", [tau1, tau2], "amp", [c(2), c(3)], "v_inf", v_ref + c(1), ...
+    "rmse_mv", sqrt(sse) * 1e3);                % weights sum to 1: sqrt(sse) is the time-weighted RMS
+end
+
+
+function [sse, c] = sse_of(x, t, y, w, s, ratio_min)
+tau1 = exp(x(1));
+tau2 = ratio_min * tau1 * (1 + exp(x(2)));
+e1 = exp(-t / tau1);
+e2 = exp(-t / tau2);
+% the constant term is free in sign: two non-negative columns (+1, -1)
+B = [w, -w, s * e1 .* w, s * e2 .* w];
+z = lsqnonneg(B, y);
+c = [z(1) - z(2); s * z(3); s * z(4)];
+r = y - B * z;
+sse = sum(r.^2);
 end

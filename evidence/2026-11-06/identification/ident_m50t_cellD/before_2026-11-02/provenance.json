@@ -1,0 +1,163 @@
+{
+  "dataset": "Kirkaldy et al., Battery Degradation Data, Zenodo 7235858 (CC BY 4.0)",
+  "doi": "10.5281/zenodo.7235858",
+  "paper_doi": "10.1021/acsaem.2c02047",
+  "cell": {
+    "soc_range": "0-100",
+    "expt": 5,
+    "cell": "D",
+    "type": "LG M50T (GBM50T2170)"
+  },
+  "sign_convention": "current +charge / -discharge (A); file column mA; time ranges are file time (s) = t0_file + rebased t",
+  "fitting": [
+    {
+      "role": "fit:c10_dis (S1, S3/S4 OCV)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.1C Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 0.1C discharge data.csv",
+      "sha256": "36e9d9d67e87650ad211f4d34629f5eaf6dc22c14f91e8fb75c7ac7a771e3f5b",
+      "test": "0.1C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        35005
+      ],
+      "t_file_range_s": [
+        17410.020826931581,
+        52412.596489464631
+      ],
+      "t_rec_range_s": [
+        0,
+        35002.575662533054
+      ],
+      "n_samples": 35005
+    },
+    {
+      "role": "fit:gitt (S2 R0, S3 RC): rest before the first onset .. record end",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 25-pulse GITT 0.5C discharge data.csv",
+      "sha256": "9bffee10dfc48b0eb443f6863e7ab0a0917e5cf40d2f748e4812dcae4c66fba6",
+      "test": "GITT25",
+      "rpt": 0,
+      "idx_range": [
+        5881,
+        181637
+      ],
+      "t_file_range_s": [
+        11922.093243570009,
+        128312.5853839773
+      ],
+      "t_rec_range_s": [
+        11922.093243570009,
+        128312.5853839773
+      ],
+      "n_samples": 175757
+    },
+    {
+      "role": "fit:c10_chg (S4): 0.3C CC-CV charge segment of the GITT5 file",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 5-pulse GITT 0.5C discharge data.csv",
+      "sha256": "12c274f79d0ac140bb53e0eece98fc8ee87124ad39b662be6a81725dcf9c56f8",
+      "test": "GITT5",
+      "rpt": 0,
+      "idx_range": [
+        13,
+        15314
+      ],
+      "t_file_range_s": [
+        120.13001253089169,
+        21356.104227614589
+      ],
+      "t_rec_range_s": [
+        120.13001253089169,
+        21356.104227614589
+      ],
+      "n_samples": 15302
+    }
+  ],
+  "holdouts": [
+    {
+      "role": "holdout:H1 GITT 5-pulse (BoL, cell D): pulse segment of the GITT5 file",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/GITT Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 5-pulse GITT 0.5C discharge data.csv",
+      "sha256": "12c274f79d0ac140bb53e0eece98fc8ee87124ad39b662be6a81725dcf9c56f8",
+      "test": "GITT5",
+      "rpt": 0,
+      "idx_range": [
+        15315,
+        106370
+      ],
+      "t_file_range_s": [
+        21356.354227640666,
+        64480.684725858271
+      ],
+      "t_rec_range_s": [
+        21356.354227640666,
+        64480.684725858271
+      ],
+      "n_samples": 91056
+    },
+    {
+      "role": "holdout:H2 0.5C discharge (BoL, cell D)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.5C Voltage Curves/Cell D/Expt 5 - cell D - RPT0 - 0.5C discharge data.csv",
+      "sha256": "8fe0ed71119e575e9b9d79df3d4e0a0be22caef28e953fd195ec502ce8e63d59",
+      "test": "0.5C",
+      "rpt": 0,
+      "idx_range": [
+        1,
+        6896
+      ],
+      "t_file_range_s": [
+        8998.9624525744,
+        15892.0167992364
+      ],
+      "t_rec_range_s": [
+        0,
+        6893.054346662
+      ],
+      "n_samples": 6896
+    },
+    {
+      "role": "holdout:H3 Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+      "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/Hybrid CC-Pulse Voltage Curves/Cell D/Expt 5 - cell D - RPT1 - Hybrid CC-Pulse 0.5C discharge data.csv",
+      "sha256": "63d10b4d8980f915d9064d0e3a80649428f8a92ed8b5f56ff488e663e24c1e1a",
+      "test": "HYB0.5C",
+      "rpt": 1,
+      "idx_range": [
+        1,
+        66002
+      ],
+      "t_file_range_s": [
+        9127.9304590655665,
+        15695.068789512166
+      ],
+      "t_rec_range_s": [
+        0,
+        6567.1383304466
+      ],
+      "n_samples": 66002
+    }
+  ],
+  "references": {
+    "role": "reference:H3 capacity (RPT1 0.1C discharge, C/10 capacity after 78 cycles)",
+    "file": "C:/Work/BMS_SILS/data/zenodo_7235858/Battery Degradation Data/Timeseries Data from RPTs/0-100% SoC/0.1C Voltage Curves/Cell D/Expt 5 - cell D - RPT1 - 0.1C discharge data.csv",
+    "sha256": "ddad15b7623ed5e1f6bf6559f367f74e03c5aa9e2fdc8010f90297640ca0bd23",
+    "test": "0.1C",
+    "rpt": 1,
+    "idx_range": [
+      1,
+      33536
+    ],
+    "t_file_range_s": [
+      8229.3343908723909,
+      41762.969983634539
+    ],
+    "t_rec_range_s": [
+      0,
+      33533.635592762148
+    ],
+    "n_samples": 33536
+  },
+  "overlap_check": {
+    "pairs_checked": 1,
+    "overlaps": [],
+    "passed": true,
+    "note": "GITT5 file (12c274f79d0a...) is used twice: fitting takes the charge segment file-time 120.1..21356.1 s, H1 takes the pulse segment 21356.4..64480.7 s (gap 0.250 s); the ranges are disjoint."
+  },
+  "created_utc": "2026-11-01T16:05:35Z"
+}

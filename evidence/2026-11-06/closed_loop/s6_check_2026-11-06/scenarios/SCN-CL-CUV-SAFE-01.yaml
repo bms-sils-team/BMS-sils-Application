@@ -1,0 +1,66 @@
+id: SCN-CL-CUV-SAFE-01
+tier: B
+verifies:
+- REQ-CUV-SAFE-01
+expect: bound_holds
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: CUV-SAFE
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S6
+    source: m50t_s6.json
+    capacity_ah: 4.86
+title: 'closed loop: discharging with the bottom group below the CUV threshold; the
+  min group voltage must stay within the outcome bound (system-level claim, plant-dependent)'
+notes: 'Stage S6 (m50t_s6.json, 4.860 Ah per cell, Np = 4). Outcome claim on the continuous
+  plant log at 2C discharge (raised from 0.5C: no SOC reached the condition with margin
+  at that rate; no rate up to 0.5C with initial SOCs meeting the design keeps every
+  group in validated bins of the S6 validity map, so the outcome claim will be INCONCLUSIVE
+  (PLANT_OUT_OF_VALIDITY)): the bottom group starts at SOC 0.008 (OCV - Mmax - R0*|I|
+  = 2.4882 V at t = 0), the others at 0.12; the CUV trip and the actuator must keep
+  the group voltage within the bound. Predicted plant envelope status: outside the
+  S6 validity map (group from SOC 0.008: SOC 0.0080 is in no validated bin; group
+  from SOC 0.120: SOC 0.1200 is in no validated bin), so the plant validity gate makes
+  the outcome bound INCONCLUSIVE (PLANT_OUT_OF_VALIDITY). Hysteresis (oneStateModel):
+  every cell starts on the discharge branch, pack.initial_hysteresis_state -1 (rested
+  voltage OCV - Mmax(SOC), the state a cell discharged before the run is in; the plant
+  file''s default is +1); the design voltages above are on this branch, which the
+  discharge current keeps.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc:
+  - - 0.008
+    - 0.008
+    - 0.008
+    - 0.008
+  - - 0.12
+    - 0.12
+    - 0.12
+    - 0.12
+  - - 0.12
+    - 0.12
+    - 0.12
+    - 0.12
+  initial_hysteresis_state: -1
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -38.88

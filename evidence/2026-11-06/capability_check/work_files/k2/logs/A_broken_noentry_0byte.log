@@ -1,0 +1,23 @@
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\__main__.py", line 4, in <module>
+    sys.exit(main())
+             ^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\cli.py", line 589, in main
+    return args.fn(args)
+           ^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\cli.py", line 208, in cmd_suite
+    sr = run_suite(specs, rs, cfg, dll_path, out=out, entry=args.entry)
+         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\evidence\suite.py", line 166, in run_suite
+    dll = DutDll(dll_path, entry=entry)
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Work\BMS_SILS\bms_sils\bms_core\harness_a\dll_runner.py", line 142, in __init__
+    self._lib = C.CDLL(str(self.path))
+                ^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\hyuns\AppData\Local\Programs\Python\Python312\Lib\ctypes\__init__.py", line 379, in __init__
+    self._handle = _dlopen(self._name, mode)
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^
+OSError: [WinError 193] %1은(는) 올바른 Win32 응용 프로그램이 아닙니다
+exit 1

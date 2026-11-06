@@ -1,0 +1,118 @@
+id: SCN-CL-COV-NSNP-SPREAD-01
+tier: B
+verifies:
+- REQ-COV-TRIP-01
+expect: trip_latched
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: COV-NSNP-SPREAD
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S6
+    source: m50t_s6.json
+    capacity_ah: 4.86
+title: 'closed loop: measured cell-to-cell spread (capacity 0.39 %, R0 1.58 %, RC
+  2.36 %, tau 2.08 % sigma) and unequal group SOC; COV trips on the highest group
+  only'
+notes: 'Stage S6 (m50t_s6.json, 4.860 Ah per cell, Np = 4). Selectivity of the max-group
+  measurement: group SOCs 0.970, 0.912, 0.872 (top group as in SCN-CL-COV-CHARGE-01,
+  the others 30 mV per step below the threshold at t = 0); the per-group plant log
+  shows which group crossed it. Per-cell deviations of capacity, R0, RC resistance
+  (rc_pct) and RC time constant (tau_pct) drawn in that order with seed 1 from the
+  measured spread; the RC deviations apply to every RC pair of the stage (n_rc = 2):
+  RPT0 spread of 25 Imperial LG M50T BoL cells (Kirkaldy et al.: Expt 1, 5: Zenodo
+  7235858, doi 10.5281/zenodo.7235858; Expt 4: Zenodo 10637534, doi 10.5281/zenodo.10637534;
+  CC BY 4.0), 100 * std / mean, R0/R1/tau1 (one pair) and R1 + R2 / R-weighted tau
+  (two pairs) at SOC 0.50, bms_engine.ident.run_m50t_spread (25 cells), m50t_spread.json.
+  Predicted plant envelope status: outside the S6 validity map (group from SOC 0.872:
+  SOC 0.8720 is in no validated bin; group from SOC 0.912: SOC 0.9120 is in no validated
+  bin; group from SOC 0.970: SOC 0.9700 is in no validated bin); recorded as run information
+  only, the trip verdicts do not depend on it. Hysteresis (oneStateModel): every cell
+  starts on the charge branch, pack.initial_hysteresis_state +1 (rested voltage OCV
+  + Mmax(SOC), the state a cell charged before the run is in; the plant file''s default
+  is +1); the design voltages above are on this branch, which the charge current keeps.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct:
+    - - 0.13
+      - 0.32
+      - 0.13
+      - -0.5
+    - - 0.35
+      - 0.17
+      - -0.21
+      - 0.22
+    - - 0.14
+      - 0.11
+      - 0.01
+      - 0.21
+    r0_pct:
+    - - -1.17
+      - -0.26
+      - -0.76
+      - 0.95
+    - - 0.06
+      - -0.46
+      - -1.24
+      - -0.41
+    - - 0.01
+      - -0.44
+      - 2.05
+      - 1.59
+    ocv_pct: 0
+    rc_pct:
+    - - -6.39
+      - -4.45
+      - -0.41
+      - -0.99
+    - - 0.5
+      - 0.51
+      - 4.99
+      - -2.62
+    - - -0.89
+      - 4.81
+      - 1.52
+      - 1.56
+    tau_pct:
+    - - -1.07
+      - -3.42
+      - 0.35
+      - 0.23
+    - - -2.55
+      - -1.42
+      - -0.15
+      - -1.96
+    - - -0.2
+      - 0.2
+      - 0.07
+      - -1.05
+  initial_soc:
+  - - 0.97
+    - 0.97
+    - 0.97
+    - 0.97
+  - - 0.912
+    - 0.912
+    - 0.912
+    - 0.912
+  - - 0.872
+    - 0.872
+    - 0.872
+    - 0.872
+  initial_hysteresis_state: 1
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 5.832

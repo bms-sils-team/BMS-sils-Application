@@ -1,0 +1,10 @@
+{
+  "ns": 4,
+  "np": 4,
+  "entry": "bms_dut_step_v2",
+  "sources": "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/bad/Core/Src/team_bms_protect.c",
+  "include_dirs": "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/bad/Core/Inc",
+  "source_sha256": "1e7d428cf9f0b38570aea8c723a4a9b0a379d8ef2e157ba09fe344fb5f6c7a0f",
+  "builder_version": "0.3.0",
+  "pack_library": "bms_pack_4p_rc2h"
+}

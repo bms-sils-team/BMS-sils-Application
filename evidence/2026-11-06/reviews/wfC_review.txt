@@ -1,0 +1,331 @@
+<class 'list'>
+[
+ {
+  "verdict": "OK",
+  "findings": [
+   {
+    "severity": "low",
+    "file": "engine/tests/test_ecm_simscape_equivalence.m",
+    "line": "113-131",
+    "issue": "Neither repo plant test exercises a heterogeneous parallel group. Both the equivalence and the consistency test use identical cells at one SOC, so i_cell = I_pack/Np by construction. The algebraic current split, circulating currents at rest, per-cell deviations within a group and per-cell initial hysteresis states are therefore never compared against a reference by the shipped tests.",
+    "evidence": "I closed the gap with my own job, scratchpad/r1/s6job/job.json. It runs the shipped S6 plant file on 3S4P through bms_engine.run_job (900 s: rest, -1C, rest, +0.5C, rest, -2C, rest). Per cell it varies SOC (0.12..0.62), h0 (-1..+1), capacity, R0, OCV, rc and tau deviations. Circulating currents reach 2.28 A at rest. My independent replay agrees to max 0.0004 mV (dt 2 ms; 0.0019 mV at dt 10 ms). Leaving parts out shows the replay discriminates: no hysteresis 24.95 mV, rate per hour 32.99 mV, RC1 only 21.77 mV, rc/tau deviations ignored 1.73 mV. So the plant is right; only the regression test is missing.",
+    "fix": "Add a heterogeneous case to test_ecm_simscape_equivalence: per-cell soc0, h0 and deviations, compared with a group-level reference that solves the parallel split (ecm_simulate is single-cell, so it needs a small group solver).",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "runs/SUITE-B-20261102-103443",
+    "line": "",
+    "issue": "The 13 reruns are short (6..29.9 s) and never use hysteresis, because S5 is shipped with model none. They cannot by themselves show that the second RC pair, the tau deviation or the hysteresis path is right. That evidence comes only from the longer test jobs and my S6 job.",
+    "evidence": "Replay leaving parts out: RC1 only differs from the logged plant by 0.09..3.45 mV and no RC at all by 1.9..36.3 mV. Ignoring rc/tau deviations on RUN-0002 (NSNP spread) changes only 0.048 mV, against a residual of 0.00001 mV. No rerun has cell_hysteresis_model other than none.",
+    "fix": "None needed for this release. If S6 is ever shipped, rerun the suite and replay at least one run that starts after a discharge with pack.initial_hysteresis_state = -1.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/run_job.m",
+    "line": "91-95",
+    "issue": "If the stage has no hysteresis model, pack.initial_hysteresis_state is accepted and silently has no effect: Mmax = 0, so the state does not change the voltage.",
+    "evidence": "m50t_cell_params sets Mmax = Minst = 0 V when the model is none. run_job writes pack_hyst_<k> anyway and result.json does not record that the field was ignored.",
+    "fix": "Optional: warn, or record in result.json, when initial_hysteresis_state is given for a stage whose hysteresis model is none.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/+bms_engine/build_harness.m",
+    "line": "110-111",
+    "issue": "ZeroCrossControl = DisableAll prints a Simscape warning on every run, saying the results may be inaccurate. I checked this against an independent replay, so it is not a defect.",
+    "evidence": "The worst replay residuals: 0.00067 mV over the 13 reruns, 0.0004 mV on my S6 job (many sign changes of cell current at rest), 0.0014 mV on the 5 equivalence cases and 0.0001 mV on the consistency run. All load steps fall on tick sample hits, which the solver lands on exactly, so no event location is lost.",
+    "fix": "None. Optionally filter the warning text in the logs.",
+    "fixed": false
+   }
+  ],
+  "tests": [
+   {
+    "command": "python -P scratchpad/r1/replay.py RUN-20261102-0001..0013 (independent Python simulator; reads engine/plant/m50t_<stage>.json with json, job.json, plant.csv)",
+    "result": "All 13 runs: plant-file SHA-256 equals result.json. Max |v_group difference| in mV: 0001 0.00001, 0002 0.00001 (deviations), 0003 0.00001, 0004 0.00006 (CUV near empty, SOC 0.006), 0005 0.00006 (CUV-SAFE SOC 0.005), 0006 0.00004, 0007 0.00002, 0008 0.00009, 0009 0.00001, 0010 0.00001, 0011 0.00019 (S3, capacity deviation), 0012 0.00029 (S3), 0013 0.00067 (S3, R0 deviation). The S3 residual is the R2 placeholder (1e-7 Ohm x 7.5 A = 0.75 uV)."
+   },
+   {
+    "command": "python -P scratchpad/r1/alt.py (same runs with parts left out)",
+    "result": "Shows the replay discriminates. Right-value current convention 0.027..0.59 mV, RC1 only 0.09..3.45 mV, no RC 1.9..36.3 mV, all deviations ignored 0.35 mV (RUN-0002) and 0.45 mV (RUN-0013), against residuals of at most 0.0007 mV. Halving dt changes nothing."
+   },
+   {
+    "command": "matlab R2026a -batch run_job on scratchpad/r1/s6job/job.json (S6, heterogeneous 3S4P, mixed h0, 900 s), then python s6rep.py",
+    "result": "engine ok, sim 43.8 s. Replay max 0.0004 mV at dt 2 ms (0.0019 mV at dt 10 ms). Alternatives: no hysteresis 24.95 mV, rate per hour 32.99 mV, RC1 only 21.77 mV, rc/tau deviations ignored 1.73 mV."
+   },
+   {
+    "command": "matlab -batch run('engine/tests/test_plant_rc_consistency.m')",
+    "result": "PASS. S5, plant SHA b9dc865b..., max 0.0004 mV, RMSE 0.0002 mV, RC effect 44.0 mV. My Python replay of runs/plant_rc_consistency: max 0.0001 mV."
+   },
+   {
+    "command": "matlab -batch run('engine/tests/test_ecm_simscape_equivalence.m')",
+    "result": "PASS. Max per case in mV: rc1 0.0010, rc2 0.0008, rc1_hyst 0.0010, rc2_hyst 0.0008, rc2_hyst_dev 0.0015. The instantaneous-hysteresis rejection is confirmed. My Python replay of the 5 cases (synthetic tables rebuilt from the test formulas, 25 degC column): 0.0009 / 0.0007 / 0.0009 / 0.0007 / 0.0014 mV."
+   },
+   {
+    "command": "Python check of signals.csv (what the DUT saw) against plant.csv at the tick times, 13 runs",
+    "result": "vmax, vmin and current match the plant exactly (0 V difference) in every run except RUN-0012, where 280 ticks differ by up to 21.7 mV. That is the designed frozen-vmax fault from tick 20 to 300."
+   }
+  ],
+  "files_changed": [],
+  "summary": "The closed loop does simulate the identified model; nothing blocks. I changed no repo files. Running the two MATLAB tests rewrote their own output folders, runs/plant_rc_consistency and runs/ecm_simscape_equivalence.\n\n**1. Independent replay.** I wrote my own simulator: OCV(SOC)*(1+ocv%) + h*Mmax + sign(i)*Minst + R0*(1+r0%)*i + sum of v_j, with exact RC and hysteresis steps, a backward-Euler OCV slope, and the parallel split solved per step (equal terminal voltage, cell currents summing to the pack current). It reads the plant JSON files directly.\n- All 13 rerun folders: worst max 0.00067 mV. That includes RUN-0002 (capacity, R0, rc and tau deviations), RUN-0004 and RUN-0005 (near-empty CUV runs at SOC 0.005..0.006) and the three S3 runs. The S3 residual is explained by the R2 placeholder, 1e-7 Ohm times the cell current.\n- Plant file hashes in result.json match the current S3 and S5 files.\n- Leaving parts out of the model (no RC, RC1 only, ignoring deviations, wrong current timing) moves the result by 0.03..36 mV, so the replay discriminates.\n\n**Gap I closed myself.** No rerun uses hysteresis, and both repo tests use identical cells in each group. So I ran a heterogeneous S6 job through run_job: per-cell SOC, h0 from -1 to +1, and all five deviation types, with circulating currents up to 2.28 A at rest. Replay agrees to 0.0004 mV. Without hysteresis it would be off by 25 mV, with the rate per hour by 33 mV, with RC1 only by 22 mV.\n\n**2. Equations.** I read them in R2026a batteryRCEquivalentCircuitTableBased.ssc. The block help is not installed locally, so I checked the online Battery Equivalent Circuit page.\n- Hysteresis voltage: U_hyst = H*M + sgn(I)*M0, added to the OCV. Current is positive into + (charge). H tends to +1 while charging.\n- State equation: dH/dt = rate/C * (I - |I|*H). C is in A*hr and Simscape converts the units, so the rate is effectively per A*s. My S6 run confirms this: a per-hour rate is off by 33 mV.\n- The instantaneous term sgn(I)*M0 is 0 at rest.\n- RC pair: (tau*dv/dt + v)/R = I.\n- Every parameter deviation is applied as (1 + pct/100) * parameter (generated ParallelAssembly1.ssc).\n\n**3. Deviation wiring and negligible values.**\n- build_harness wires pack_dev_rc_<k> to R1 and R2 and pack_dev_tau_<k> to Tau1 and Tau2; run 02 and the S6 job confirm it.\n- Unused RC pair (R 1e-7 Ohm, tau 1 s) changes the voltage by at most 0.75 uV.\n- Unused hysteresis (Mmax = Minst = 0) is exactly 0.\n- The DUT inputs equal the plant voltages at every tick, apart from the designed frozen fault in 303.\n\n**4. Tests.** test_plant_rc_consistency passes on S5 (max 0.0004 mV). test_ecm_simscape_equivalence passes in all 5 cases (worst 0.0015 mV) and confirms the instantaneous-hysteresis rejection. My Python replay of those runs agrees to 0.0014 mV or better.\n\n**Low-severity findings:**\n- No repo test covers a heterogeneous parallel group; adding one is worthwhile.\n- The short S5 reruns alone cannot validate the RC2, tau-deviation or hysteresis paths.\n- An initial_hysteresis_state on a stage without hysteresis is silently ignored.\n- The zero-crossing warning is cosmetic; the replays show no loss of accuracy.",
+  "numbers": "Rerun replay, max mV: 0001 0.00001, 0002 (deviations) 0.00001, 0003 0.00001, 0004 (CUV, SOC 0.006) 0.00006, 0005 (CUV-SAFE, SOC 0.005) 0.00006, 0006 0.00004, 0007 0.00002, 0008 0.00009, 0009 0.00001, 0010 0.00001, 0011 S3 0.00019, 0012 S3 0.00029, 0013 S3 0.00067. Alternatives, max mV: RC1 only 0.09..3.45; no RC 1.9..36.3; all deviations ignored 0.35 (0002) and 0.45 (0013); rc/tau deviations ignored 0.048 (0002); right-value current 0.03..0.59. Heterogeneous S6 job (900 s, 3S4P): max 0.0004 mV at dt 2 ms (0.0019 at 10 ms); no hysteresis 24.95; rate per hour 32.99; RC1 only 21.77; rc/tau deviations ignored 1.73; circulating current up to 2.28 A. test_plant_rc_consistency: max 0.0004, RMSE 0.0002, RC effect 44.0 mV; my replay 0.0001. Equivalence, test / my replay, mV: rc1 0.0010/0.0009, rc2 0.0008/0.0007, rc1_hyst 0.0010/0.0009, rc2_hyst 0.0008/0.0007, rc2_hyst_dev 0.0015/0.0014. S6 rate check: 44.53 per A*s gives a 95 % transition over ln(20)/44.53 = 0.0673 SOC (C1b reports 0.0674)."
+ },
+ {
+  "verdict": "OK",
+  "findings": [
+   {
+    "severity": "medium",
+    "file": "runs/ident_m50t_cellD/oxford_cell_type.json",
+    "line": "cells[0036]",
+    "issue": "Rule 4 was applied as written, but counting cell 0036 is weakly supported, and that one decision alone sets the shipped stage. No report gives this sensitivity. C1a, C1b and docs §3.9 do disclose that 0036 is the odd cell.",
+    "evidence": "I recomputed the maps from study_bins.csv. As shipped (only 0036 counted): S5 has 1 bin, coverage 0.20067, and is shipped. With 0036 not counted (no Oxford cell counted): S6 validates [0.2,0.5), 3 bins at -1.319..+0.483 C, coverage 0.5405, and would be shipped; S5 keeps only [0.3,0.4), coverage 0.1802. With all Oxford cells counted: no stage validates a bin, so S3 ships with an empty map. 0036 delivers Q_c 4.614 Ah. That is 2.7 % below E_T 4.743, while the Imperial 25-cell capacity spread is 0.387 %. It clears floor B by 16 mAh, and criterion A (d <= 0.25) is one-sided. Both validated bins take their C-rate extremes (-1.4979 / +0.5088 C) only from 0036 (H13/H15). Without 0036 the range is -1.319..+0.483 C (H11/H12).",
+    "fix": "Do not change the rule after the fact. Add the three-way sensitivity above to docs/identification_m50t.md §3.7/§3.9 and to the lead's decision note, so whoever accepts S5 knows that 'S5 by a hair over S6' depends on the rule-4 classification of a single cell, not just on the 1e-12 tie tolerance.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "docs/identification_m50t.md",
+    "line": "§3.7 'Consequence for the closed loop'",
+    "issue": "The doc (and C1b's issue text) says that outside the map the gate reports PLANT_UNVALIDATED. For a non-empty map the recorded reason is PLANT_OUT_OF_VALIDITY; PLANT_UNVALIDATED applies only to an empty map.",
+    "evidence": "RUN-20261102-0003/0005/0007 (S5): CHK-OUTCOME-BOUND and CHK-PLANT-VALIDITY reason_code PLANT_OUT_OF_VALIDITY. RUN-0011..0013 (S3, empty map): PLANT_UNVALIDATED.",
+    "fix": "Change the wording to 'PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED when the map is empty)'.",
+    "fixed": false
+   }
+  ],
+  "tests": [
+   {
+    "command": "python -P scratchpad/r2/maps.py (strict map of every stage recomputed from study_bins.csv + study_holdouts.csv)",
+    "result": "S0-S4 empty; S5 [0.3,0.4) -1.497853611508..+0.508843193307 C, coverage 0.2006696805; S6 [0.2,0.3) -1.497299499..+0.509387840 C, coverage 0.2006687340. Identical to engine/plant/m50t_s1..s6.json validity.map/coverage. The rule checks hold: >= 60 s, every counted hold-out passes, counted = not aged, 25 degC, not cell_type_uncertain, capacity passing where applicable; the per-bin pass flags agree with RMSE <= 20 and max <= 50."
+   },
+   {
+    "command": "MATLAB R2026a: scratch copy of the run_m50t_study hold-out builder dumps the raw t/i/v/soc0/h0 of H1..H27; python -P scratchpad/r2/raw.py S3 S5 S6 (independent Python ECM from the plant JSON files)",
+    "result": "227 (hold-out, bin) cells per stage compared. n_samples and duration_s exact, every pass flag equal, RMSE/max difference <= 2.2e-9 mV, C-rate ranges equal, for S3, S5 and S6."
+   },
+   {
+    "command": "rule-3 recompute + counterfactuals (maps_cf.py, maps_cf2.py)",
+    "result": "Shipped S5 (0.20066968 > 0.20066873; ties would also go to the lower stage). Without 0036: S6 3 bins, coverage 0.5405. All Oxford counted: no bin validated anywhere."
+   },
+   {
+    "command": "python -P scratchpad/r2/h4.py (S6 H4 sensitivity to h0)",
+    "result": "Core RMSE/max with h0 +1: 8.52/11.21 mV; h0 0: 11.06/12.57; h0 -1: 14.23/20.95. H4 passes in all three, so the h0 choice does not decide its verdict."
+   },
+   {
+    "command": "python -P scratchpad/r2/env.py (v2 envelope recomputed for RUN-20261102-0001..0013 from job.json + plant.csv + plant file)",
+    "result": "S5 runs 0001-0010: outside from t = 0, group 1, every sample of every cell outside; the first-violation SOC/C-rate match the records. S3 runs 0011-0013: unvalidated. Recorded plant_envelope status and CHK-PLANT-VALIDITY agree in all 13. No CHK-OUTCOME-BOUND is PASS anywhere; the 7 PASS runs carry no outcome checks. result.json cell_file_sha256 = sha of m50t_s5.json (b9dc865b...)."
+   },
+   {
+    "command": "MATLAB R2026a run engine/tests/test_data_oxford.m",
+    "result": "PASS; recorded rule-4 decision reproduced (0036 d -0.884 counted, 0047 d 0.791, 0048 d 0.631 uncertain); oxford_cell_type.json not modified"
+   },
+   {
+    "command": "python -m pytest tests/python -q",
+    "result": "247 passed in 21.3 s"
+   },
+   {
+    "command": "timestamp / provenance review",
+    "result": "oxford2026_cell_type.m last edited 09:32:18 and the decision JSON written 09:32:59 (00:32:59Z), about 50 min before the first model evaluation on Oxford records (study at 01:13..01:26Z). The C1b S6 probes (09:53-10:01) use only c10_dis and c10_chg. fit_pulses/fit_ocv were last edited 09:35, before C1a's H1/H2 quick check at 09:48. provenance overlap_check passed: GITT5 c10_chg ends at 21356.1 s and H1 starts at 21356.4 s; GITT25 fit and H4 are disjoint."
+   }
+  ],
+  "files_changed": [],
+  "summary": "I checked the reported claims against the outputs, and they hold. One point needs the lead's attention: the shipped stage depends on how a single Oxford cell (0036) was classified.\n\n(1) Strict maps for S0..S6: I recomputed them independently from study_bins.csv. For S3, S5 and S6 I also rebuilt them from the raw hold-out signals (dumped from MATLAB R2026a) with a separate Python ECM implementation. Both match the plant files exactly, with differences of 2e-9 mV. The rule was applied as fixed: 60 s minimum, every counted hold-out must pass, the counted definition, and the capacity criterion only where the reference is independent.\n\n(2) Rule 3: S5 is shipped, coverage 0.20066968 against S6 0.20066873. The decision is correct.\n\n(3) Rule 4:\n- Timing: the criterion file and the decision JSON (00:32:59Z) come before the first model evaluation on Oxford records (01:13Z). The authors' manifest summary seen beforehand is disclosed in the JSON. That the criterion came before any delivered-charge computation cannot be proven from the artefacts.\n- I reran test_data_oxford: PASS, the decision is reproduced, and the records are counted or flagged accordingly.\n- Soundness: the evidence for counting 0036 is weak. It is 2.7 % below the M50T expectation against a lot spread of 0.39 %, and criterion A is one-sided.\n- Impact: this one classification decides the shipped stage. With 0036 not counted, S6 validates 3 bins (SOC 0.2..0.5, coverage 0.54) and would be shipped. With all three Oxford cells counted, no stage validates any bin. None of the reports or docs state this sensitivity.\n\n(4) Methods:\n- The two-RC NNLS fit with tau2 > 3 tau1 and the per-pair saturation correction is mathematically right. Hold-flat, the truncated-pulse exclusion, the 25-point SOC grid and fit_hysteresis (identification records only, Minst = 0) are as described.\n- Order of work: the method code was finished before C1a's H1/H2 quick check, and the S6 probes touched no hold-out. Provenance disjointness passed.\n- The S6 result on H4 does not depend on the chosen h0: it passes for h0 +1, 0 and -1.\n- BEFORE/AFTER figures are recorded in docs §3, e.g. S3 R1 at SOC 0 63.5 against 191.7 mOhm.\n\n(5) Closed-loop reruns: I recomputed the envelope of all 13 runs from their run folders. Recorded status, first violation and verdicts agree. No outcome claim is PASS outside a validated bin. result.json carries the S5 file SHA.\n\n(6) pytest: 247 passed.\n\nMinor wording error: docs §3.7 says the gate reports PLANT_UNVALIDATED outside the map. For a non-empty map the reason code is PLANT_OUT_OF_VALIDITY.\n\nI changed no repository files. My scripts are in C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\r2.",
+  "numbers": "Maps: S5 [0.3,0.4) -1.4979..+0.5088 C, coverage 0.20066968; S6 [0.2,0.3) -1.4973..+0.5094 C, coverage 0.20066873; S0-S4 empty. Raw-signal per-bin recompute: max |dRMSE|, |dmax| 2.2e-9 mV over 3 x 227 bins. Counterfactuals: 0036 uncounted gives S6 3 bins, coverage 0.5405 (S5 0.1802); all Oxford counted gives no bin anywhere. 0036 Q_c 4.6141 Ah vs E_T 4.7433 (-2.7 %) vs lot spread 0.387 %; floor margin 16 mAh. S6 H4 core RMSE 8.52/11.06/14.23 mV for h0 +1/0/-1. Runs: 13/13 envelope status match; 10 S5 runs outside from t = 0; 3 S3 runs unvalidated; 0 outcome PASS. pytest 247 passed."
+ },
+ {
+  "verdict": "OK_WITH_FIXES",
+  "summary": "문서, 인용, 리포트를 출력 파일과 대조했습니다. identification_m50t.md의 핵심 표(3.5절 hold-out 표 189칸, 3.6절 bin별 map 표, per-bin RMSE/max 표)는 study_holdouts.csv, study_bins.csv, validity_maps.json과 전부 일치합니다(스크립트로 확인, 불일치 0). 다음 값도 출력 파일과 맞습니다: 맵, coverage, shipped_stage.json, S5/S6 파라미터, spread 표, Oxford rule-4 수치, 합성 테스트 수치, provenance overlap, RUN-20261102-0001..0013 판정·엔벨로프·전압·trip tick·303 수치, coverage union 70/42/64/8, 등가성 및 일관성 수치.\n\n틀린 것은 고쳤습니다.\n- 숫자 오류: job 시간 합계(145.8 → 145.6 s), coverage가 몇 자리까지 같은지('six digits' → 'five significant digits').\n- 잘못된 주장: tie tolerance를 넓히면 S6가 배포된다는 문장(실제로는 동률일 때 낮은 번호인 S5가 남음). 'S6가 0.2 이상 모든 bin에서 실패가 가장 적다'는 주장.\n- 잘못된 reason 코드: 맵 밖은 PLANT_OUT_OF_VALIDITY인데 PLANT_UNVALIDATED로 적은 곳.\n- 잘못된 레이블: 2.986 V를 휴지 전압이라고 쓴 것(실제 휴지 전압은 2.938 V), 'profile-major'(실제로는 셀 순서), 'rule 4 (section 5)'(실제 3.4절).\n- 인용: Oxford(Mori et al.) 레코드 전체 제목, Chen 레코드 제목, 10637534의 'Data from:'.\n- 오래된 서술: data_sources.md, references.md, data_manifest.yaml이 Oxford를 여전히 '미사용, 미추출'로 적고 있던 것. Oxford 셀 타입 결정, lg_m50 83개 멤버 추출 기록, Chen의 rule-4 역할을 반영했습니다.\n- architecture.md: ZeroCrossControl, 순간 히스테리시스 제한, bin 경계 처리를 추가했습니다.\n- 확인 불가한 수치: 빌드 시간 25 s / 56 s는 로그가 없어 '수동 측정, 로그 없음'으로 표기했습니다.\n\n리포트 쪽(render.py, 템플릿) 수정:\n- --latest 사용 시 suite와 RUN-* 폴더를 이중 집계하던 것. 상단이 14/0/12에서 7/0/6으로, traceability가 8개에서 4개 시나리오로 바뀌었습니다.\n- 1b의 Oxford/Chen 인용에 저자와 제목이 빠져 있던 것.\n- 1b의 legacy union box(S3 'SOC [0,1]' 등)가 'Derived validity envelope'로 표시되던 것. 이제 'Legacy union envelope, reference only'로 표시합니다.\n- 1c에서 실패 hold-out 열과 미집계 hold-out 줄이 비어 있던 것.\n- 'Tier A suites' 제목 아래에 Tier B suite가 나오던 것.\n- 배포 스테이지 S5의 실패 hold-out을 limitations에 추가했습니다.\n\n엔진, 시나리오, 기존 리포트 산출물은 범위 밖이라 고치지 않았습니다(findings 참고).",
+  "findings": [
+   {
+    "severity": "high",
+    "file": "bms_core/report/render.py",
+    "line": "build_report / _traceability",
+    "issue": "--latest로 리포트를 만들면 최신 suite_result.json과 같은 실행의 RUN-* 13개를 이중 집계해, 상단 타일이 14 PASS / 12 INCONCLUSIVE, traceability가 REQ-COV-TRIP-01 '8 scenario(s)'로 나왔습니다(실제 13 시나리오: 7/0/6).",
+    "evidence": "runs/SUITE-B-20261102-103443/suite_result.json counts PASS 7, INCONCLUSIVE 6. RUN-*의 scenario.sha256이 suite의 scenario_sha256과 13개 모두 같습니다. 수정 전 scratchpad 리포트의 상단: 14/0/12.",
+    "fix": "_counted_by_suite: suite가 이미 센 시나리오(id가 같고, 양쪽에 sha가 있으면 sha도 같음)의 RUN은 overall과 traceability에서 제외합니다. 수정 후 --latest와 --run 단독 모두 7/0/6입니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "bms_core/report/templates/report.html.j2",
+    "line": "84",
+    "issue": "리포트 1b가 legacy union box를 'Derived validity envelope S3: SOC [0, 1], current [-1.4979, 0.509] C'처럼 검증된 영역인 것처럼 표시합니다. strict 맵상 S3는 검증된 bin이 0개이므로 과대주장입니다.",
+    "evidence": "runs/ident_m50t_cellD/envelope_s3.json(union)과 validity_maps.json S3 empty=true, coverage 0",
+    "fix": "plant 파일에 v2 맵이 있는 스테이지는 'Legacy union envelope ... (reference only)'로 표시하고, 1c의 strict 맵으로 대체되었으며 게이트가 쓰지 않는다는 문장을 붙였습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "bms_core/report/render.py",
+    "line": "_DATA_CITATIONS",
+    "issue": "리포트 1b의 데이터 인용에서 Oxford(23627601)와 Chen(4032561) 항목이 'doi ..., licence ...'뿐이고 저자와 레코드 제목이 없었습니다(CC BY 표기 요건 미충족).",
+    "evidence": "수정 전 report_latest.txt 55-56행. provenance.json datasets 항목에 저자와 제목이 없습니다.",
+    "fix": "레코드 제목(reports/zenodo_survey_2026-10-31.json)과 저자를 포함한 전체 인용을 _DATA_CITATIONS에 추가했습니다. 10637534는 레코드 제목대로 'Data from:'으로 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "bms_core/report/render.py",
+    "line": "plant_validity_context",
+    "issue": "1c 표에서 검증되지 않은 bin의 'failing counted hold-outs' 열이 늘 비어 있었고, 'Not counted' 줄도 나오지 않았습니다. plant 파일의 validity.bins에는 failing/excluded 필드가 없고 reason/basis 텍스트에만 들어 있기 때문입니다.",
+    "evidence": "engine/plant/m50t_s5.json validity.bins[0] 키: soc_lo, soc_hi, validated, n_assessed, reason. excluded 필드 없음.",
+    "fix": "reason에서 실패 hold-out id를, basis의 'Not counted: ...'에서 미집계 목록을 파싱해 표시합니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "docs/identification_m50t.md",
+    "line": "3.7절",
+    "issue": "'S6 would be shipped had the tie tolerance been wider'는 틀렸습니다. rule 3은 동률이면 낮은 번호 스테이지를 고르므로 tolerance를 넓혀도 S5가 배포됩니다.",
+    "evidence": "shipped_stage.json의 rule 'ties to the lower stage number'. coverage S5 0.20066968 > S6 0.20066873.",
+    "fix": "동률이어도 S5가 남고 S6는 어떤 tolerance에서도 배포되지 않는다고 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "docs/identification_m50t.md",
+    "line": "3.7절, 3.9절",
+    "issue": "맵 밖 outcome claim을 PLANT_UNVALIDATED라고 적었지만, 비어 있지 않은 맵의 밖은 PLANT_OUT_OF_VALIDITY입니다.",
+    "evidence": "RUN-20261102-0003/0005/0007의 CHK-OUTCOME-BOUND reason PLANT_OUT_OF_VALIDITY. suite reason_codes도 같습니다.",
+    "fix": "PLANT_OUT_OF_VALIDITY로 고치고, PLANT_UNVALIDATED는 빈 맵(S3)일 때만이라고 명시했습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "docs/identification_m50t.md",
+    "line": "3.6절 'Reading the maps'",
+    "issue": "'S6 has the fewest failing counted hold-outs from SOC 0.2 up'은 틀렸습니다. [0.3,0.5)는 S5가, [0.5,0.8)은 S3가 더 적습니다.",
+    "evidence": "validity_maps.json: [0.3,0.4) S5 0 vs S6 1; [0.4,0.5) S5 1 vs S6 2; [0.5,0.6) S3 5 vs S6 6; [0.6,0.7) S3 2 vs S6 6; [0.7,0.8) S3 1 vs S6 3",
+    "fix": "S6의 bin별 실패 목록은 유지하고, S6가 최소인 bin은 [0.2,0.3), [0.8,0.9), [0.9,1.0]뿐이라고 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "docs/data_sources.md, docs/references.md, docs/data_manifest.yaml",
+    "line": "23627601, 4032561 항목",
+    "issue": "Oxford 데이터를 여전히 'optional, not extracted, used for nothing'으로, Chen을 'cross-generation check only'로 적고 있었습니다. 실제로는 Oxford가 H13-H27 hold-out(rule 4 셀 타입 결정 포함)이고 Chen이 rule-4 기준입니다. lg_m50 추출도 매니페스트에 기록되지 않았습니다. 인용 제목은 축약되어 있었습니다.",
+    "evidence": "추출 파일 83개(70 csv, 8 json, 5 txt, 60,899,218 B). oxford_cell_type.json references.m50 source Chen 2020. Zenodo 레코드 제목은 survey json에서 확인했습니다.",
+    "fix": "세 문서를 갱신했습니다: 역할, 셀 타입 결정, extracted/notes 기록, 전체 레코드 제목. verify_data.py는 exit 0입니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "docs/architecture.md",
+    "line": "Pieces 표 아래",
+    "issue": "ZeroCrossControl = DisableAll과 순간 히스테리시스(Np>1) 제한이 문서에 없었습니다. 하니스와 식별 범위도 S0..S4, 1 RC 기준으로 남아 있었습니다.",
+    "evidence": "build_harness.m 98행 set_param ZeroCrossControl DisableAll. run_job.m 57행 bms_engine:runJob:instantaneousHysteresis",
+    "fix": "Simscape 설정 단락을 추가했습니다(placeholder, 두 가지 R2026a 제약, 등가성 0.0015 mV와 일관성 0.0004 mV의 근거 파일, SOC 외삽 차이). 표 행을 갱신하고 bin 경계 처리를 설명했습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "README.md",
+    "line": "30, 32, 87, 95",
+    "issue": "job 시간 합계 145.8 s는 반올림한 값들의 합이고 실제 합은 145.6 s입니다. 라이브러리/하니스 빌드 시간 25 s / 56 s는 어느 출력 파일에도 없습니다. 'every run is outside the map'인데 예제 3개는 unvalidated입니다. 새 S5 실행이 옛 S3 실행과 같은 RUN id를 쓴다는 설명이 없었습니다. plant 파일 인용을 'full citations'라고 했습니다.",
+    "evidence": "RUN-20261102-0001..0013 result.json wall_s 합계 145.64 s. build 시간 로그 없음.",
+    "fix": "145.6 s로 고치고, 빌드 시간은 수동 측정이며 로그가 없다고 표기했습니다. 'every generated run'으로 바꾸고, RUN id 재사용을 명시하고, 인용 표현을 완화했습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "docs/identification_m50t.md",
+    "line": "1절 85행, 3.3절, 1절 55행",
+    "issue": "2.986 V(충전 첫 샘플, 전류 인가 중)를 '휴지 전압'이라고 적었습니다(실제 휴지 전압은 2.938 V). H13-H27을 'profile-major'라고 했지만 실제로는 셀 순서입니다. 'rule 4 (section 5)'는 실제로 3.4절입니다. coverage가 'six digits' 일치한다고 했지만 실제로는 유효숫자 5자리까지만 같습니다.",
+    "evidence": "checks.json charge_start_v 2.98626(seg.v(1)). study.json records_h0_basis 'rested at 2.9380 V'. H13-H17은 cell 0036의 profile 1-5입니다.",
+    "fix": "모두 고쳤습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "low",
+    "file": "docs/standards_evidence_map.yaml",
+    "line": "33",
+    "issue": "'validated region partial'은 검증 범위(배포 스테이지의 SOC bin 1개)를 실제보다 넓게 읽히게 합니다.",
+    "evidence": "shipped_stage.json S5, map 1 bin [0.3,0.4)",
+    "fix": "S5의 bin 1개(SOC 0.3..0.4, -1.50..+0.51 C)와 대부분의 outcome claim이 INCONCLUSIVE라는 점을 명시했습니다.",
+    "fixed": true
+   },
+   {
+    "severity": "medium",
+    "file": "bms_core/report/render.py (traceability), bms_core/evidence",
+    "line": "_traceability",
+    "issue": "시나리오 판정이 verifies에 있는 모든 요구사항에 그대로 붙습니다. 그래서 REQ-COV-TRIP-01, REQ-OCC-TRIP-01, REQ-OCD-TRIP-01이 INCONCLUSIVE로 표시되지만, 해당 trip 체크는 모두 PASS입니다(INCONCLUSIVE는 함께 묶인 outcome 요구사항에서 옵니다).",
+    "evidence": "suite_result.json traceability REQ-COV-TRIP-01 INCONCLUSIVE 2(301, 303). RUN-0011 CHK-TRIP-LATENCY PASS",
+    "fix": "요구사항별 판정을 check의 req_id로 집계해야 합니다. suite_result.json의 traceability는 bms_core/evidence가 미리 계산하므로 render만으로는 일관되게 고칠 수 없어 남겨 두었습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "engine/plant/m50t_s1..s6.json, runs/ident_m50t_cellD/provenance.json, engine/+bms_engine/+data/oxford2026.m",
+    "line": "source / citation",
+    "issue": "엔진 산출물의 Oxford 인용 제목이 'Motorsport battery digital twin'으로 축약되어 있습니다(전체: '...: physics-informed neural networks solving the Single Particle Model with Electrolyte'). 10637534와 Chen도 레코드 제목 대신 'Data of'로 적혀 있습니다.",
+    "evidence": "m50t_s5.json source. reports/zenodo_survey_2026-10-31.json의 title",
+    "fix": "run_m50t_study와 oxford2026의 인용 문자열을 고친 뒤 재생성해야 합니다(엔진 범위 밖). 문서에는 축약 사실을 적었습니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "scenarios/examples/SCN-COV-CL-303.yaml",
+    "line": "34-40",
+    "issue": "notes가 RUN-20261102-0013(옛 S3 v1, 지금은 _obsolete)의 4.1948 V와 6.2 mV를 인용합니다. 현재 RUN-20261102-0013은 SCN-OCD-CL-302입니다. 새 실행(RUN-20261102-0012)의 값은 4.1929 V, 6.3 mV, 10.15 s입니다.",
+    "evidence": "RUN-20261102-0012 signals.csv 고정값 4.19286 V, 29.9 s min group 4.18657 V",
+    "fix": "시나리오 파일은 범위 밖이라 고치지 않았습니다. notes를 _obsolete_S3v1 경로로 바꾸거나 새 값으로 갱신해야 합니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "reports/report_demo.html",
+    "line": "-",
+    "issue": "커밋 대상인 데모 리포트가 수정 전 render로 만들어져 14 PASS / 12 INCONCLUSIVE 이중 집계, 인용 누락, legacy box 표시 문제를 그대로 갖고 있습니다.",
+    "evidence": "D가 생성한 6560 kB 파일. scratchpad의 수정 후 report_final.html은 7/0/6입니다.",
+    "fix": "lead가 `python -m bms_core report --reqset requirements/REQSET-M50T-3S4P-V0.yaml --latest --identification runs/ident_m50t_cellD/study.json --out reports/report_demo.html`로 재생성하면 됩니다.",
+    "fixed": false
+   },
+   {
+    "severity": "low",
+    "file": "bms_core/oracle/plant_validity.py",
+    "line": "validity_text",
+    "issue": "limitations 줄이 S5 bin을 'SOC [0.30, 0.40]'(닫힌 구간)으로, 1c 표는 '[0.3, 0.4)'로 표기해 서로 다릅니다. 게이트는 경계를 닫힌 구간으로 처리하므로 동작과는 일치합니다.",
+    "evidence": "report_final.txt limitations 'S5 validity map: SOC [0.30, 0.40]'",
+    "fix": "표기 통일은 범위 밖이라 남겨 두었습니다. architecture.md에는 경계 처리를 명시했습니다.",
+    "fixed": false
+   }
+  ],
+  "tests": [
+   {
+    "command": "python -m pytest tests/python -q (Python 3.12)",
+    "result": "247 passed (render.py 수정 전후 모두)"
+   },
+   {
+    "command": "python tools/verify_data.py",
+    "result": "23 present, 23 hash OK, exit 0 (manifest 수정 후 재실행)"
+   },
+   {
+    "command": "python -m bms_core report --reqset requirements/REQSET-M50T-3S4P-V0.yaml --latest --identification runs/ident_m50t_cellD/study.json --out <scratchpad>/r3/report_final.html",
+    "result": "상단 7 PASS / 0 FAIL / 6 INCONCLUSIVE, traceability 시나리오 수 정상, 1b 인용 4건 전체, 1c 맵 표에 실패 hold-out과 미집계 목록 표시, 실행별 첫 위반 샘플 줄이 run_record와 일치, limitations에 배포 스테이지 S5의 실패 hold-out 줄 추가"
+   },
+   {
+    "command": "python -m bms_core report ... --run runs/RUN-20261102-00* (suite 없이)",
+    "result": "7/0/6, 이중 집계 제거 로직이 suite가 없을 때 영향 없음 확인"
+   },
+   {
+    "command": "scratchpad r3/check_ident.py, maps.py, runs.py (문서 표와 출력 파일 대조)",
+    "result": "3.5절 hold-out 표, bin별 표, map 표 불일치 0. run 13개의 판정, 엔벨로프, 전압, tick이 README와 demo_script에 맞음"
+   },
+   {
+    "command": "yaml.safe_load(docs/standards_evidence_map.yaml, docs/data_manifest.yaml)",
+    "result": "OK"
+   }
+  ],
+  "files_changed": [
+   "C:\\Work\\BMS_SILS\\bms_sils\\README.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\identification_m50t.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\architecture.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\demo_script.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\data_sources.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\references.md",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\data_manifest.yaml",
+   "C:\\Work\\BMS_SILS\\bms_sils\\docs\\standards_evidence_map.yaml",
+   "C:\\Work\\BMS_SILS\\bms_sils\\bms_core\\report\\render.py",
+   "C:\\Work\\BMS_SILS\\bms_sils\\bms_core\\report\\templates\\report.html.j2"
+  ],
+  "numbers": "스크립트로 문서 표와 출력 파일을 대조한 결과, 3.5절 189칸, bin별 표 150칸, map 표 70칸 모두 불일치 0입니다. job wall_s 합계는 145.64 s(문서는 145.8 s였음). coverage S5 0.20066968, S6 0.20066873(유효숫자 5자리까지 같음). 리포트 상단 집계는 수정 전 14/0/12, 수정 후 7/0/6. 303 실행: 고정값 4.19286 V, top group의 4.20 V 통과 10.15 s, 29.9 s 시점 min group 4.18657 V(여유 6.29 mV). Oxford 추출: 83개 파일(70 csv, 8 json, 5 txt), 60,899,218 B. 등가성 시험의 2번째 RC 기여는 최대 61.72 mV(rc2_hyst_dev 케이스), 일관성 시험의 RC 기여는 43.95 mV."
+ }
+]

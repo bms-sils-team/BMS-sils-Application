@@ -2,7 +2,10 @@ function [soc_bp, ocv_v, capacity_ah, info] = fit_ocv(rec, opts)
 %FIT_OCV Pseudo-OCV(SOC) table and capacity from a low-rate (C/10 or slower) record.
 %   [soc_bp, ocv_v, capacity_ah] = bms_engine.ident.fit_ocv(rec)
 %   rec.t [s], rec.i [A] (+charge/-discharge), rec.v [V]; a full discharge (or charge).
-%   opts.NumBreakpoints (default 21), opts.R0Correction (Ohm, default 0: the IR drop at
+%   opts.NumBreakpoints (default 21; ignored when opts.SocBreakpoints is given),
+%   opts.SocBreakpoints (explicit strictly increasing SOC breakpoints from 0 to 1, e.g. the
+%   grid refined below SOC 0.2 that identification_study uses since 2026-11-02),
+%   opts.R0Correction (Ohm, default 0: the IR drop at
 %   C/10 is small; stage S2+ can pass the identified R0 to remove it), opts.ChargeRecord
 %   (optional second record; the OCV is then the average of charge and discharge curves,
 %   which is what stage S4 does to cancel hysteresis).
@@ -29,6 +32,7 @@ function [soc_bp, ocv_v, capacity_ah, info] = fit_ocv(rec, opts)
 arguments
     rec struct
     opts.NumBreakpoints (1, 1) double = 21
+    opts.SocBreakpoints double = []
     opts.R0Correction (1, 1) double = 0
     opts.ChargeRecord = []
     opts.FullChargeFraction (1, 1) double = 0.98
@@ -37,7 +41,12 @@ end
 [soc_d, v_d, cap_d] = curve(rec, opts.R0Correction, "discharge", NaN);
 capacity_ah = cap_d;
 info = struct("charge_full", NaN, "charge_ah", NaN, "discharge_ah", cap_d, "charge_fraction", NaN);
-soc_bp = linspace(0, 1, opts.NumBreakpoints);
+if isempty(opts.SocBreakpoints)
+    soc_bp = linspace(0, 1, opts.NumBreakpoints);
+else
+    soc_bp = opts.SocBreakpoints(:)';
+    assert(all(diff(soc_bp) > 0), "bms_engine:ident:socBreakpoints", "fit_ocv: SocBreakpoints must be strictly increasing");
+end
 ocv_v = interp1(soc_d, v_d, soc_bp, "linear", "extrap");
 if ~isempty(opts.ChargeRecord)
     [soc_c, v_c, cap_c] = curve(opts.ChargeRecord, opts.R0Correction, "charge", cap_d);

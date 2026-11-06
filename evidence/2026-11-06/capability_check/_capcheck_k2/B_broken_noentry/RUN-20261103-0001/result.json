@@ -1,0 +1,8 @@
+{
+  "job_id": "JOB-SCN-COV-CL-301-K2-4S4P",
+  "engine_status": "error",
+  "error": "The specified function 'bms_dut_step_v2' in C Caller block 'bms_harness_4s4p/DUT' is filtered out because it is undefined in custom code source files or library files.",
+  "error_identifier": "Simulink:CustomCode:CustomCodeUndefinedFcnFilteredOut",
+  "error_report": "다음 사용 중 오류가 발생함: bms_engine.build_harness (245번 라인)\nThe specified function 'bms_dut_step_v2' in C Caller block 'bms_harness_4s4p/DUT' is filtered out because it is undefined in custom code source files or library files.\n\n오류 발생: bms_engine.run_job (49번 라인)\n    h = bms_engine.build_harness(ns, np, dut);\n    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+  "wall_s": 44.1530005
+}

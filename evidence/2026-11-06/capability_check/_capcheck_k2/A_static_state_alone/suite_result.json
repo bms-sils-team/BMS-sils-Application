@@ -1,0 +1,195 @@
+{
+  "created_utc": "2026-11-03T04:20:49.516520+00:00",
+  "dut_dll": "C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\capcheck\\k2\\build\\static_state\\bms_dut_v2.dll",
+  "dut_dll_sha256": "db2a10088828c761fd6f08830179146ada30e214eba04d496699d91a7a8f41bf",
+  "dut_entry": "caller",
+  "reqset_id": "REQSET-M50T-3S4P-V0",
+  "reqset_sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+  "counts": {
+    "PASS": 1
+  },
+  "by_family": {
+    "CYCLE": {
+      "PASS": 1
+    }
+  },
+  "traceability": {
+    "REQ-OCC-TRIP-01": {
+      "PASS": 1,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [
+        "SCN-OCC-CYCLE-X3-01"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-OCC-CYCLE-X3-01",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    }
+  },
+  "traceability_basis": "per requirement: the checks whose req_id names the requirement, aggregated with bms_core.oracle.aggregate (any FAIL -> FAIL, else any INCONCLUSIVE -> INCONCLUSIVE, else PASS); a verified requirement no check names is INCONCLUSIVE and counted as not assessed; a scenario whose checks name no requirement gives the scenario verdict; checks naming a requirement the scenario does not verify are observations, not counted",
+  "results": [
+    {
+      "scenario_id": "SCN-OCC-CYCLE-X3-01",
+      "family": "CYCLE",
+      "variant": "X3",
+      "verifies": [
+        "REQ-OCC-TRIP-01"
+      ],
+      "expect": "cycles",
+      "verdict": "PASS",
+      "ticks": 110,
+      "reason_codes": [],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              29,
+              29
+            ],
+            "trip_time_s": [
+              2.9000000000000004,
+              2.9000000000000004
+            ],
+            "qualification_ticks": 20
+          },
+          "measured": {
+            "trip_tick": 29,
+            "trip_time_s": 2.9000000000000004,
+            "onset_tick": 10,
+            "latency_ticks": 19
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.0
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": "unchanged"
+          },
+          "measured": {
+            "discharge_enable": [
+              1
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 2
+          },
+          "measured": {
+            "fault_mask_at_trip": 4
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-LATENCY",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "recovery_tick": [
+              39,
+              39
+            ],
+            "recovery_time_s": [
+              3.9000000000000004,
+              3.9000000000000004
+            ]
+          },
+          "measured": {
+            "recovery_tick": 39,
+            "recovery_time_s": 3.9000000000000004,
+            "recovery_onset_tick": 30
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 110 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "62a2ac636fbed77c101b964745187ab0613f662dacd02714bef84009f2707468"
+    }
+  ]
+}

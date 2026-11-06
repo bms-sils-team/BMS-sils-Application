@@ -28,17 +28,23 @@ from bms_core.scenarios import ScenarioSpec
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
 HARNESS_FAULT = {"offset": "offset", "noise": "noise", "frozen": "frozen", "dropout_nan": "nan_dropout", "quantize": "quantize"}
-DEFAULT_PACK = {"ns": 3, "np": 4, "cell_stage": "S3", "initial_soc": 0.5, "temperature_c": 25.0,
-                "deviation": {"capacity_pct": 0, "r0_pct": 0, "ocv_pct": 0}}
+# cell_stage None = the shipped stage (engine/plant/shipped_stage.json, fallback S3), resolved per job.
+# Job deviation contract: capacity_pct, r0_pct, ocv_pct, rc_pct (every RC resistance), tau_pct (every RC
+# time constant); each a scalar or an Ns x Np matrix of percent deviations.
+DEFAULT_PACK = {"ns": 3, "np": 4, "cell_stage": None, "initial_soc": 0.5, "temperature_c": 25.0,
+                "deviation": {"capacity_pct": 0, "r0_pct": 0, "ocv_pct": 0, "rc_pct": 0, "tau_pct": 0}}
 
 
 def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_s: float, coverage: bool = True) -> dict:
     """Translate a Tier B ScenarioSpec into the job JSON bms_engine.run_job consumes."""
+    from bms_core.generator_b import default_stage
+
     if spec.tier != "B":
         raise ValueError(f"{spec.id} is a tier {spec.tier} scenario")
     if not spec.stimulus:
         raise ValueError(f"{spec.id}: a Tier B scenario needs a 'stimulus' section")
     pack = {**DEFAULT_PACK, **(spec.pack or {})}
+    pack["cell_stage"] = pack.get("cell_stage") or default_stage()
     pack["deviation"] = {**DEFAULT_PACK["deviation"], **(pack.get("deviation") or {})}
     stim = dict(spec.stimulus)
     stim.setdefault("ts_s", ts_s)
@@ -150,8 +156,12 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> 
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
                cancel=None, coverage: bool = True) -> dict:
-    """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json)."""
-    from bms_core.adapters import choose_adapter, run_job_batch, run_job_engine
+    """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json).
+
+    The record's ``engine`` section is the engine result (result.json) as returned by the adapter; its run
+    information fields ``warnings`` (list of strings) and ``pack_initial_hysteresis_state_ignored`` (bool),
+    written by the engine from 2026-11-02 on, are carried in one representation (bms_core.adapters.normalise_engine_notes)."""
+    from bms_core.adapters import choose_adapter, normalise_engine_notes, run_job_batch, run_job_engine
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -163,6 +173,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         engine = run_job_engine(job_file, out_dir, timeout_s=timeout_s, cancel=cancel)
     else:
         engine = run_job_batch(job_file, out_dir, timeout_s=timeout_s, cancel=cancel)
+    engine = normalise_engine_notes(engine)
     status = engine.get("engine_status")
     envelope = None
     if status == "ok":
@@ -176,9 +187,10 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "tier": "B",
-        "scenario": {"id": spec.id, "version": spec.version, "sha256": spec.sha256(),
+        "scenario": {"id": spec.id, "version": spec.version, "sha256": spec.sha256(), "title": spec.title,
                      "path": str(scenario_path) if scenario_path else None, "expect": spec.expect,
-                     "verifies": spec.verifies, "pack": job["pack"], "stimulus": job["stimulus"], "faults": job["faults"]},
+                     "verifies": spec.verifies, "generator": spec.generator,
+                     "pack": job["pack"], "stimulus": job["stimulus"], "faults": job["faults"]},
         "reqset": rs.summary() | {"path": str(rs.path)},
         "dut": {"entry": dut_desc["entry"], "sources": dut_desc["sources"],
                 "sources_sha256": _sha_files([ROOT / s for s in dut_desc["sources"]]),

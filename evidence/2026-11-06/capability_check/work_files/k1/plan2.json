@@ -1,0 +1,21 @@
+{"jobs": [
+ {"name": "K1-T-2S3P-DEVSHAPE"},
+ {"name": "K1-T-2S3P-SPREAD-MEAS"},
+ {"name": "K1-T-2S3P-SPREAD-MAX"},
+ {"name": "K1-F-V-BASE", "timeout": 900},
+ {"name": "K1-F-V-OFFSET"},
+ {"name": "K1-F-V-FROZEN"},
+ {"name": "K1-F-V-NAN"},
+ {"name": "K1-F-V-QUANT"},
+ {"name": "K1-F-V-NOISE"},
+ {"name": "K1-F-V-QUANT0"},
+ {"name": "K1-F-I-BASE"},
+ {"name": "K1-F-I-OFFSET"},
+ {"name": "K1-F-I-FROZEN"},
+ {"name": "K1-F-I-NAN"},
+ {"name": "K1-F-I-QUANT"},
+ {"name": "K1-F-I-NOISE"},
+ {"name": "K1-T-4S2P", "timeout": 900},
+ {"name": "K1-T-4S2P-SOCLIST"},
+ {"name": "K1-T-1S1P", "timeout": 900}
+]}

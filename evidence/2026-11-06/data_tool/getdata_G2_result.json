@@ -1,0 +1,116 @@
+{
+ "verdict": "OK_WITH_FIXES",
+ "summary": "I checked tools/get_data.py first as a teammate new to git and Python, then as an adversary. Everything the specification requires works. The command line matches the specification exactly. --help and --dry-run read clearly, and every size and disk-space figure matches the manifest: small 5,514,099 B; ident 13,153,406,866 B to download and 19.43 GB on disk; all 14,001,641,976 B and 21.78 GB.\n\nResults:\n- --set small, live into an empty root: exit 0 in 44 s. The second run did nothing (0 s, tree unchanged).\n- Interrupted download: I killed my own background PID halfway through M50.zip. The re-run resumed (\"22.9 MB of 90.0 MB already downloaded\"), passed the MD5 and SHA-256 checks and extracted 34 files. The run after that did nothing.\n- --source with a corrupted copy: the copy was refused with its SHA-256 shown, the file was downloaded instead, and the source was left unchanged.\n- Hostile zips I built myself ('..', drive letter, absolute, UNC, NTFS stream and dots-only paths) were refused as whole archives, and no file was written anywhere outside the target. A member with a CRC error was never written; the good members were extracted and the temp file was removed.\n- A hard kill partway through extracting 952 files left no partly written file at a final name. The re-run finished the job.\n- BMS_SILS_DATA: with no --data-root, the data root followed the variable.\n- --set ident --source C:\\Work\\BMS_SILS\\data: exit 0 in 98 s. 20 files copied, 1,351 extracted, 9 converted; bytes written 19,428,098,811 against an estimate of 19,428,097,830. The tree matches the real root: the 9 derived CSVs are byte-identical, and the 9 JSON sidecars differ only in created_utc and source_path. The second run did nothing.\n- MATLAB R2026a with BMS_SILS_DATA set to that root: test_data_imperial, test_data_expt4 and test_data_crosscheck all pass, and so does test_data_oxford.\n- Mendeley \"Download All\" link: works without login. The size is right, the first and last 64 KiB equal the verified local zip, and the file name the server gives equals the manifest name.\n- With long paths simulated as off, the tool stops the right folders with correct advice, before copying anything.\n- pytest with Python 3.12: 81 passed for get_data, verify_data and convert_mpr, including the 2 network tests. Full suite: 319 passed, 3 skipped. The suite also passes with BMS_SILS_DATA set.\n\nThe real data root is unchanged: all 1,985 entries have the same path, size and modification time before and after. I edited no repository files, and I deleted my verify folder (with its logs).\n\nOne deviation in the safer direction: when a --source copy of the Mendeley zip is bad, the tool downloads it through the public link instead of only reporting it.\n\nFindings, all usability and robustness rather than data integrity in what I tested:\n1. An unusable data root (missing drive, or the quote PowerShell leaves after a trailing backslash) ends in a raw Python traceback.\n2. Two runs on the same root at once are not prevented; the second run crashed.\n3. Offline, every file waits about 39 s before failing.\n4. The first Ctrl+C keeps running for minutes, although the message says \"a minute\".\n5. With --data-root alone, nothing tells the user how to make MATLAB find the data.\n6. Two minor message nits.",
+ "findings": [
+  {
+   "severity": "medium",
+   "issue": "An unusable data root crashes the tool with a raw Python traceback and exit code 1, instead of a clear message and exit code 2. This breaks the 'clear plain-English messages for beginners' requirement. Two triggers seen: (a) a data root on a drive that does not exist, for example an unplugged USB disk via --data-root or a permanent BMS_SILS_DATA; this crashes even in --dry-run. (b) The PowerShell quoting trap: a quoted path with spaces and a trailing backslash reaches Python with a literal quote. Permission errors go through the same unguarded mkdir (not tested).",
+   "evidence": "(a) `py -3.12 tools\\get_data.py --set small --data-root Z:\\bms_data --dry-run` gives a traceback from free_bytes (get_data.py line 401, shutil.disk_usage): FileNotFoundError [WinError 3], exit 1.\n(b) `--data-root \"...\\roots\\with space\\\"` in PowerShell arrives as `...\\with space\"`. The dry run passes, but the real run gives a traceback at obtain() line 947 `fdir.mkdir(parents=True, exist_ok=True)`: OSError [WinError 123] on 'with space\"\\zenodo_17348838', exit 1.",
+   "fix": "In main(), after computing data_root (do the same for --source):\n- If str(data_root) contains any of \" < > | ? *, call ap.error with: 'remove the backslash before the closing quote: --data-root \"D:\\my data\"'.\n- If Path(data_root.anchor) does not exist, call ap.error: 'drive E:\\ not found (is the USB disk connected?)'.\n- In a real run, create the data root once up front inside try/except OSError and print a one-line reason with exit 2.\n- Make free_bytes tolerate OSError, so a dry run never crashes."
+  },
+  {
+   "severity": "medium",
+   "issue": "Two runs on the same data root at the same time are not prevented. The extraction temp file has a fixed name (<folder>\\.get_data_extract.part), and copies use <name>.copy.part, so concurrent runs share them. I saw the second run crash. From the code, another timing could put mixed bytes under a final member name while that run prints 'CRC-32 OK' (not seen). The likely trigger: a beginner starts the command again because the first Ctrl+C seems stuck (finding 4).",
+   "evidence": "I started two `python tools\\get_data.py --set all --only zenodo_6421061 --data-root <root>` at the same moment, with M50.zip already present:\n- Run A extracted 34 files, exit 0.\n- In run B, move_into_place raised FileExistsError (correct). Then `tmp.unlink()` inside the except handler (line 1086) and again in the finally (line 1102) raised PermissionError [WinError 32] (file in use), uncaught, so B printed a traceback.\n- A check run afterwards found all 34 members with size and CRC-32 OK.\n- When the same two runs raced on the copy, the second writer correctly reported 'appeared while this tool was writing it' and left the file alone.\n- Possible corruption, from the code: extract_member checks the CRC on the zip stream, and n counts only its own writes, not the file on disk.",
+   "fix": "- At the start of a real run, take an exclusive lock in the data root, for example os.open(root/'.get_data.lock', O_CREAT|O_EXCL) holding the PID, with stale-lock handling. If it is taken, stop with 'another get_data run is using this data root'.\n- Use per-process temp names, for example f'.get_data_extract.{os.getpid()}.part' and f'{name}.copy.{os.getpid()}.part'.\n- Wrap the unlink calls in the except/finally blocks in contextlib.suppress(OSError).\n- Optionally, after moving a member into place, check that its size on disk equals info.file_size."
+  },
+  {
+   "severity": "low",
+   "issue": "With no network, each file waits about 39 s before it fails, because the failed Zenodo record lookup is not remembered: http_json tries 4 times with 5, 10 and 15 s pauses, again for every file of the same record. Offline, --set small takes about 8.5 min and --set ident about 13 min, printing one PROBLEM line roughly every 40 s.",
+   "evidence": "With HTTPS_PROXY=http://127.0.0.1:9 (an unreachable proxy, so effectively offline), `py -3.12 tools\\get_data.py --only zenodo_4032561 --data-root <fresh>` took 116 s for 3 files. It printed 3 identical 'could not read https://zenodo.org/api/records/4032561 ... check the internet connection' problems, exit 1. The messages themselves are clear.",
+   "fix": "In zenodo_file_info, store the DownloadError per record for the run (for example _RECORDS[record] = exc) and raise it again for that record's later files without retrying. Alternatively, after the first network failure, skip the remaining downloads of the run with one summary message."
+  },
+  {
+   "severity": "low",
+   "issue": "The first Ctrl+C waits until the pieces being downloaded finish (64 MB segments), and the message promises 'this can take a minute'. At the speeds seen here (about 0.45 MB/s in total) that takes several minutes, so a beginner will think the tool hangs.",
+   "evidence": "In a harness I sent a simulated Ctrl+C (_thread.interrupt_main) 10 s into a real M50.zip download. The tool printed 'Stopping: ... (this can take a minute) ...' and was still running 70 s later. A second Ctrl+C exited at once with code 130 and kept the state {\"done\": [1], \"n\": 2}; resuming works.",
+   "fix": "Either change the message to say it can take several minutes on a slow connection (each piece is up to 64 MB), that a second Ctrl+C stops at once, and that finished pieces are kept; or stop immediately on the first Ctrl+C."
+  },
+  {
+   "severity": "low",
+   "issue": "After a run with --data-root and no BMS_SILS_DATA, the run ends 'present and verified' without saying that MATLAB (bms_engine.data.data_root), verify_data.py and convert_mpr.py will not look there. They read BMS_SILS_DATA or <repo>\\..\\data.",
+   "evidence": "run() prints only 'Data root: ...' at the start. In get_data.py, BMS_SILS_DATA appears only in the docstring, default_data_root, the disk-space message and the --data-root help (lines 5, 153-154, 412, 1331). Nothing is printed at the end.",
+   "fix": "At the end of a successful real run, if os.path.normcase(str(data_root)) != os.path.normcase(str(default_data_root())), print: 'MATLAB and the tools look for the data in <default>. To use this data root, set it once: setx BMS_SILS_DATA \"<data_root>\", then open a new terminal and restart MATLAB.'"
+  },
+  {
+   "severity": "low",
+   "issue": "Message nits: (a) When the tool is started with the wrong Python, the PyYAML message tells the user to install into 3.12 but does not say they ran 3.14. (b) With long paths off, the advice gives a different maximum data-root length for each folder; the user needs the smallest one.",
+   "evidence": "(a) `python tools\\get_data.py` (Python 3.14.4, no packages) prints 'PyYAML is needed ... Install it: py -3.12 -m pip install --user pyyaml', exit 2.\n(b) With long paths simulated as off and a 127-character root, --set ident --dry-run gives 'at most 78', 'at most 118' and 'at most 77 characters' for the three archive folders.",
+   "fix": "(a) Add the running interpreter (sys.version, sys.executable) and 'start it with py -3.12 tools\\get_data.py'.\n(b) Print the smallest limit once in the totals, for example 'long paths: use a data root of at most 77 characters, or enable long paths'."
+  }
+ ],
+ "tests": [
+  {
+   "command": "py -3.12 tools\\get_data.py --help; py -3.12 tools\\get_data.py --dry-run --data-root <new empty root>; same with --set all",
+   "result": "Exit 0; the root is not created. The interface matches the specification. Figures match the manifest: ident 20 files, 13,153,406,866 B, extract 1,351 files 5,796,441,591 B, about 19.43 GB needed; all 23 files, 14,001,641,976 B, 21.78 GB; small 5,514,099 B."
+  },
+  {
+   "command": "py -3.12 tools\\get_data.py --dry-run --set all (default root C:\\Work\\BMS_SILS\\data, read only)",
+   "result": "Exit 0. Every file present; 0 to download, extract or convert. The real-root listing (1,985 entries: path, size, mtime) is identical before and after all tests."
+  },
+  {
+   "command": "py -3.12 tools\\get_data.py --set small --data-root <fresh>, then the same again",
+   "result": "Run 1: 13 files downloaded, MD5 and SHA-256 OK, 13/13 hash OK, exit 0, 44 s. Run 2: 'Nothing to do', exit 0, 0 s, tree unchanged."
+  },
+  {
+   "command": "Start-Process python tools\\get_data.py --set all --only zenodo_6421061 --data-root <fresh>; Stop-Process on that PID once a segment is recorded; then --dry-run; then a re-run; then a third run",
+   "result": "Killed PID 18144 with state {\"done\":[1],\"n\":2}. Dry run: 'resumes, 22,897,931 B already downloaded'. Re-run: 'resuming: 22.9 MB of 90.0 MB already downloaded', MD5 and SHA-256 OK, 34 extracted, exit 0, 154 s. Third run: 'Nothing to do', tree unchanged."
+  },
+  {
+   "command": "Harness: simulated Ctrl+C 10 s into a real M50.zip download, second Ctrl+C 70 s later",
+   "result": "After the first Ctrl+C the tool was still running at 80 s (finding 4). The second Ctrl+C exited 130 at once; the segment state was kept."
+  },
+  {
+   "command": "py -3.12 tools\\get_data.py --set small --source <fake root, one byte flipped in LGM50_cell03.csv, VZ1_..._0009 missing> --data-root <fresh>",
+   "result": "Exit 0. 'not used ... its SHA-256 (5e7e9bd4...) differs from the manifest', then downloaded with MD5 and SHA-256 OK. 'no source ... does not exist', then downloaded. The other 11 files copied. Final SHA-256 fcc13423... equals the manifest; the source file is unchanged."
+  },
+  {
+   "command": "Harness pointing get_data at a temporary manifest, with hand-built M50.zip / Battery_Digital_Twin.zip variants",
+   "result": "'../', 'sub/../../', '..\\\\', 'C:/', 'C:x', '/abs', '//server/share', 'ok.txt:stream', '...', 'M50/../../dir/': whole archive refused ('refused as unsafe ... Nothing was extracted'), exit 1, no evil* file anywhere. CRC error: bad member not written, the 2 good members extracted, temp removed, exit 1; a re-run changes no file. Oxford: a '..' member outside the lg_m50 prefix is ignored (exit 0); inside the prefix the archive is refused. Truncated zip and encrypted member are reported, exit 1."
+  },
+  {
+   "command": "$env:BMS_SILS_DATA=<root>; py -3.12 tools\\get_data.py --set ident --source C:\\Work\\BMS_SILS\\data (no --data-root), then the same again",
+   "result": "Data root followed BMS_SILS_DATA. Exit 0 in 98 s: 20 copied, 1,351 extracted (952 + 83 + 316), 9 converted, 20/20 hash OK. 19,428,098,811 B written against an estimate of 19,428,097,830. Compared with the real root: same file set (except 4 old .sha256/.watch.log files); sizes equal except the 9 JSON sidecars, which differ only in created_utc and source_path; 9 derived CSVs byte-identical. Second run: exit 0, 59 s, 'Nothing to do', tree unchanged."
+  },
+  {
+   "command": "\"C:\\Program Files\\MATLAB\\R2026a\\bin\\matlab.exe\" -batch \"cd(...); addpath('engine'); setenv('BMS_SILS_DATA','<my root>'); run('engine/tests/test_data_imperial.m')\", then test_data_expt4.m, test_data_crosscheck.m and test_data_oxford.m, one at a time",
+   "result": "imperial: PASS (80 s); expt4: ALL PASS (34 s); crosscheck: PASS (20 s); oxford: PASS (25 s). All printed my root as data root. In 1,279 of the root's 1,389 files the path exceeds 259 characters; MATLAB read them without problems."
+  },
+  {
+   "command": "Harness with long_paths_enabled() = False: --set all --only mendeley_zh58byr53c --source C:\\Work\\BMS_SILS\\data; --set ident --dry-run with a 127-character root and with C:\\Work\\BMS_SILS\\data",
+   "result": "Mendeley stopped before copying anything (no file written), with the registry command and 'a shorter data root cannot help here'. Dry run gives STOP lines with 'at most 78 / 118 / 77 characters'. The default root needs nothing."
+  },
+  {
+   "command": "Kill own PID after 302 of 952 members of Battery Degradation Data.zip were extracted, then re-run",
+   "result": "Re-run: 303 present with size and CRC-32 OK, 649 extracted, .get_data_extract.part removed, exit 0, 21 s."
+  },
+  {
+   "command": "Two simultaneous runs on one root (copy race, then extraction race with the zip present), then a check run",
+   "result": "Copy race: the second writer reported 'appeared while this tool was writing it', data intact. Extraction race: run B crashed with a PermissionError [WinError 32] traceback (finding 2). Check run: all 34 present with CRC OK, exit 0."
+  },
+  {
+   "command": "py -3.12 tools\\get_data.py --set small --data-root Z:\\bms_data --dry-run; --only zenodo_17348838 --data-root \"<path with space>\\\"",
+   "result": "Both end in a raw traceback with exit 1 (finding 1)."
+  },
+  {
+   "command": "$env:HTTPS_PROXY='http://127.0.0.1:9'; py -3.12 tools\\get_data.py --only zenodo_4032561 --data-root <fresh>",
+   "result": "116 s for 3 files, 3 clear 'check the internet connection' problems, exit 1 (finding 3)."
+  },
+  {
+   "command": "Mendeley probe: remote_size(MENDELEY_ZIP_URL) and Range requests for the first and last 64 KiB",
+   "result": "Size 758,227,888, equal to the manifest. HTTP 206 through a fresh S3 redirect on each request (X-Amz-Expires 300). Both ranges are byte-equal to the verified local zip. The served file name equals the manifest name."
+  },
+  {
+   "command": "python tools\\get_data.py (bare Python 3.14); --only zenodo_403256; --set small --only zenodo_7235858; --source E:\\BMS_SILS\\data",
+   "result": "Each gives a clear message and exit 2."
+  },
+  {
+   "command": "BMS_SILS_NET_TESTS=1 python.exe -P -m pytest tests/python/test_get_data.py tests/python/test_verify_data.py tests/python/test_convert_mpr.py -q",
+   "result": "81 passed in 19 s, including the 2 network tests."
+  },
+  {
+   "command": "py -3.12 -m pytest tests/python -q (as the README says); again with BMS_SILS_DATA set to my root and to a missing folder",
+   "result": "319 passed, 3 skipped (27 s). With BMS_SILS_DATA set: 317 passed, 5 skipped; with a missing folder: 314 passed, 8 skipped. The extra skips are the real-archive figure checks. Running it as python -P -m pytest fails collection on bms_core imports (18 errors) because -P drops the working folder from the import path; this has nothing to do with get_data."
+  }
+ ]
+}

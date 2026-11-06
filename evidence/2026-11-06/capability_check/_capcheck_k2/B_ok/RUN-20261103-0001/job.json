@@ -1,0 +1,123 @@
+{
+  "id": "JOB-SCN-COV-CL-301-K2-4S4P",
+  "pack": {
+    "ns": 4,
+    "np": 4,
+    "cell_stage": "S3",
+    "initial_soc": [
+      [
+        0.98,
+        0.98,
+        0.98,
+        0.98
+      ],
+      [
+        0.93,
+        0.93,
+        0.93,
+        0.93
+      ],
+      [
+        0.9,
+        0.9,
+        0.9,
+        0.9
+      ],
+      [
+        0.9,
+        0.9,
+        0.9,
+        0.9
+      ]
+    ],
+    "temperature_c": 25.0,
+    "deviation": {
+      "capacity_pct": [
+        [
+          0,
+          1,
+          -1,
+          0.5
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ],
+        [
+          0,
+          0,
+          0,
+          0
+        ]
+      ],
+      "r0_pct": 0,
+      "ocv_pct": 0,
+      "rc_pct": 0,
+      "tau_pct": 0
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Src/team_bms_protect.c"
+    ],
+    "include_dirs": [
+      "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw/ok/Core/Inc"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 12.0,
+    "request": {
+      "t": [
+        0.0
+      ],
+      "i_a": [
+        8.0
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [],
+  "sim": {
+    "coverage": true
+  }
+}

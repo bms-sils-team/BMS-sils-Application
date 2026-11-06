@@ -1,0 +1,103 @@
+{
+ "verdict": "PROBLEMS",
+ "summary": "Integration check of the uncommitted work in C:\\Work\\BMS_SILS\\bms_sils (still based on e1db124). I changed no repo files. The verdict is PROBLEMS only because the check is incomplete: I was made to return before 5 of the 8 MATLAB tests finished. I found no breakage from combining the edits in anything I could check.\n\nPassed so far:\n- pytest: 247 passed.\n- verify_data: 23 files present, all 23 hashes OK.\n- MATLAB, one R2026a process per test: test_data_imperial, test_data_crosscheck and test_data_expt4 printed their PASS lines with exit 0.\n- Still running in the background when I returned: test_data_oxford, test_ident_synthetic, test_ident_m50t_real, test_plant_rc_consistency and test_ecm_simscape_equivalence. They run one after another, and their PASS lines are not confirmed. Their logs go to C:\\Users\\hyuns\\AppData\\Local\\Temp\\claude\\C--Users-hyuns\\cc986323-c597-4128-989b-39f3f76d5ebc\\scratchpad\\integ\\<test>.log, and summary.txt in the same folder ends with DONE when all are finished. Reviewers 1 and 2 had each run some of these five on the same code and reported them passing.\n\nStep 5 (re-judge):\n- No reviewer changed the oracle, generator, tier_b, plant files, engine .m files or scenarios after the rerun. All of them predate runs/SUITE-B-20261102-103443 (10:35 to 10:37). After the rerun only docs, README, render.py and report.html.j2 changed (reviewer 3), plus regenerated coverage and slprj files.\n- I still re-judged RUN-20261102-0001..0013 read-only with the current oracle. No verdict changed, and the check id, requirement, verdict and reason code of every check are identical.\n- Totals: 7 PASS (0001, 0002, 0004, 0006, 0008, 0009, 0010), 6 INCONCLUSIVE, 0 FAIL. This matches the README.\n- Rendering the report with --latest using the current render.py works: 1 suite, 13 runs. The three example runs pinned to S3 show PLANT_UNVALIDATED, which is correct because the S3 map is empty.\n\nRemaining problems:\n- [medium, from reviewer 2] The shipped stage depends on one decision: counting Oxford cell 0036. The docs do not state this sensitivity.\n- [medium, from reviewer 3] Traceability shows the trip requirements as INCONCLUSIVE, because each scenario's verdict is attached to every requirement it verifies.\n- [low] reports/report_demo.html still comes from the old render (double counting, legacy box shown as the envelope). It is gitignored and untracked, so reviewer 3 was wrong to call it a commit target, but the demo script uses it as a fallback. Regenerate it with: python -m bms_core report --latest --reqset requirements/REQSET-M50T-3S4P-V0.yaml --out reports/report_demo.html\n- [low] docs/architecture.md:146 still has the ambiguous wording \"PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED)\".\n- [low] The other low findings still stand: SCN-COV-CL-303 notes cite stale values; Oxford titles in the engine artefacts are abbreviated; no repo test covers a heterogeneous parallel group; initial_hysteresis_state is silently ignored on a stage without hysteresis; the zero-crossing warning appears on every run; the S5 limitations line writes the bin as closed while the 1c table writes it half-open.\n- [low] git warns that CRLF will be replaced by LF in about 20 modified files when the lead commits.\n\nFinal diff stat: 47 files changed, 4339 insertions(+), 1502 deletions(-), plus 13 untracked new files (+data/oxford2026*.m, +ident/derive_validity_map.m, fit_hysteresis.m, select_shipped_stage.m, plant/m50t_s1, s2, s5, s6.json, plant/shipped_stage.json, tests/test_data_oxford.m, tests/test_ecm_simscape_equivalence.m).",
+ "numbers": "pytest 247 passed; verify_data 23/23 hash OK; MATLAB 3/8 confirmed PASS, 5 not finished; re-judge 13 runs: 0 changed (7 PASS, 6 INCONCLUSIVE, 0 FAIL); diff 47 files +4339/-1502, 13 untracked",
+ "findings": [
+  {
+   "severity": "medium",
+   "file": "engine/tests/*.m (test_data_oxford, test_ident_synthetic, test_ident_m50t_real, test_plant_rc_consistency, test_ecm_simscape_equivalence)",
+   "issue": "I had to return before these 5 MATLAB tests finished, so their PASS lines are not confirmed in this check.",
+   "evidence": "summary.txt lists only imperial, crosscheck and expt4 with exit 0; test_data_oxford.log was still in progress. They are still running in the background.",
+   "fix": "Read the logs in the scratchpad integ folder once summary.txt ends with DONE.",
+   "fixed": false
+  },
+  {
+   "severity": "medium",
+   "file": "runs/ident_m50t_cellD/oxford_cell_type.json",
+   "issue": "The shipped stage depends on counting Oxford cell 0036 alone, and no document states this sensitivity (reviewer 2).",
+   "evidence": "Not counting 0036 would ship S6 with 3 validated bins; counting all three Oxford cells would leave no stage with a validated bin.",
+   "fix": "Add a sensitivity statement to docs/identification_m50t.md section 3.9 (lead's decision).",
+   "fixed": false
+  },
+  {
+   "severity": "medium",
+   "file": "bms_core/report/render.py",
+   "issue": "Traceability gives each requirement the scenario verdict instead of the verdict of that requirement's own checks (reviewer 3).",
+   "evidence": "REQ-COV-TRIP-01, REQ-OCC-TRIP-01 and REQ-OCD-TRIP-01 are shown as INCONCLUSIVE although every trip check passes.",
+   "fixed": false
+  },
+  {
+   "severity": "low",
+   "file": "reports/report_demo.html",
+   "issue": "The demo fallback report was made by the render.py from before reviewer 3's fixes. It is gitignored, not a commit target.",
+   "evidence": "Its mtime is 10:38:55, before render.py changed at 10:51:47; .gitignore line 18 has reports/*.html. A fresh render to the scratchpad works.",
+   "fix": "python -m bms_core report --latest --reqset requirements/REQSET-M50T-3S4P-V0.yaml --out reports/report_demo.html",
+   "fixed": false
+  },
+  {
+   "severity": "low",
+   "file": "docs/architecture.md",
+   "line": "146",
+   "issue": "The text pairs the reason codes as 'PLANT_OUT_OF_VALIDITY (PLANT_UNVALIDATED)', so it is unclear which code applies when.",
+   "evidence": "PLANT_UNVALIDATED applies only to an empty or missing map; docs/identification_m50t.md:397 states this correctly.",
+   "fixed": false
+  },
+  {
+   "severity": "low",
+   "file": "scenarios/examples/SCN-COV-CL-303.yaml",
+   "issue": "The notes cite values from the obsolete S3 v1 run (4.1948 V, 6.2 mV).",
+   "evidence": "The current run RUN-20261102-0012 gives 4.1929 V, 6.3 mV and 10.15 s.",
+   "fixed": false
+  },
+  {
+   "severity": "low",
+   "file": "engine/tests/test_ecm_simscape_equivalence.m",
+   "issue": "No repo test covers a heterogeneous parallel group; initial_hysteresis_state is silently ignored on a stage without hysteresis (reviewer 1).",
+   "evidence": "Only reviewer 1's ad-hoc S6 job exercised this path; it agreed to 0.0004 mV.",
+   "fixed": false
+  }
+ ],
+ "tests": [
+  {
+   "command": "git status --short; git diff --stat",
+   "result": "47 modified files (+4339/-1502), 13 untracked new files, still based on e1db124"
+  },
+  {
+   "command": "python -m pytest tests/python -q",
+   "result": "247 passed in 23.6 s"
+  },
+  {
+   "command": "matlab R2026a -batch run engine/tests/test_data_imperial.m",
+   "result": "PASS ('imperial data loader test PASS'), exit 0, 51 s"
+  },
+  {
+   "command": "matlab R2026a -batch run engine/tests/test_data_crosscheck.m",
+   "result": "PASS ('test_data_crosscheck: PASS'), exit 0, 22 s"
+  },
+  {
+   "command": "matlab R2026a -batch run engine/tests/test_data_expt4.m",
+   "result": "PASS ('test_data_expt4: ALL PASS'), exit 0, 37 s"
+  },
+  {
+   "command": "matlab R2026a -batch run engine/tests/test_data_oxford.m",
+   "result": "NOT CONFIRMED: still running when I had to return"
+  },
+  {
+   "command": "matlab R2026a -batch run engine/tests/test_ident_synthetic.m, test_ident_m50t_real.m, test_plant_rc_consistency.m, test_ecm_simscape_equivalence.m",
+   "result": "NOT CONFIRMED: queued behind test_data_oxford"
+  },
+  {
+   "command": "python tools/verify_data.py",
+   "result": "23 present (23 hash OK), 0 missing, 0 pending, 0 errors"
+  },
+  {
+   "command": "python -P scratchpad/integ/rejudge.py (read-only judge_tier_b_full on RUN-20261102-0001..0013)",
+   "result": "0 verdicts changed, all checks identical; 7 PASS, 6 INCONCLUSIVE, 0 FAIL"
+  },
+  {
+   "command": "python -m bms_core report --latest --reqset requirements/REQSET-M50T-3S4P-V0.yaml --out scratchpad/integ/report_check.html",
+   "result": "OK: 1 suite, 13 runs, kill matrix yes, 1163 kB"
+  }
+ ],
+ "files_changed": []
+}

@@ -1,0 +1,37 @@
+MATLAB 26.1.0.3346908 (R2026a) Update 5
+WLTP: 300 s from C:\Work\BMS_SILS\data\zenodo_10637534\Expt 4 - Drive Cycle Aging (Control)\Settings\WLTP_c3_LGM50_(av 1,62A dis, 0,53A cha),tab-delim.txt (per cell -3.074..1.348 A)
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a
+variable-step solver and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-ECM-SIMSCAPE-RC1 ok: 10801 ticks, sim 7181.1 s, total 7190.5 s -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence\rc1
+CASE rc1           n_rc 1 hyst none          dev rc  +0% tau  +0% h0 +0.00: 21603 samples, SOC 0.5667..0.6000, max |v - ecm| 0.0010 mV, RMSE 0.0003 mV (RC2 effect 0.0 mV, hysteresis effect 0.0 mV, deviation effect 0.0 mV, h 0.000..0.000); sim 7181.1 s, job 7190.6 s
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-ECM-SIMSCAPE-RC2 ok: 10801 ticks, sim 16.2 s, total 16.8 s -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence\rc2
+CASE rc2           n_rc 2 hyst none          dev rc  +0% tau  +0% h0 +0.00: 21603 samples, SOC 0.5667..0.6000, max |v - ecm| 0.0008 mV, RMSE 0.0002 mV (RC2 effect 42.0 mV, hysteresis effect 0.0 mV, deviation effect 0.0 mV, h 0.000..0.000); sim 16.2 s, job 16.9 s
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-ECM-SIMSCAPE-RC1_HYST ok: 10801 ticks, sim 14.9 s, total 15.6 s -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence\rc1_hyst
+CASE rc1_hyst      n_rc 1 hyst oneStateModel dev rc  +0% tau  +0% h0 +0.00: 21604 samples, SOC 0.5667..0.6000, max |v - ecm| 0.0010 mV, RMSE 0.0003 mV (RC2 effect 0.0 mV, hysteresis effect 18.1 mV, deviation effect 0.0 mV, h -0.632..0.229); sim 14.9 s, job 15.7 s
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-ECM-SIMSCAPE-RC2_HYST ok: 10801 ticks, sim 14.9 s, total 15.4 s -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence\rc2_hyst
+CASE rc2_hyst      n_rc 2 hyst oneStateModel dev rc  +0% tau  +0% h0 -0.50: 21603 samples, SOC 0.5667..0.6000, max |v - ecm| 0.0008 mV, RMSE 0.0002 mV (RC2 effect 42.0 mV, hysteresis effect 23.7 mV, deviation effect 0.0 mV, h -0.826..0.171); sim 14.9 s, job 15.5 s
+[경고: Model contains Simscape components which can create zero-crossing events. Disabling global zero-crossing detection might cause inaccurate simulation results when you use a variable-step solver
+and disable local solvers in your Solver Configuration blocks. Enable zero-crossing detection on the Solver panel of the model Configuration Parameters.] 
+[bms_engine] run_job JOB-ECM-SIMSCAPE-RC2_HYST_DEV ok: 10801 ticks, sim 15.7 s, total 16.2 s -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence\rc2_hyst_dev
+CASE rc2_hyst_dev  n_rc 2 hyst oneStateModel dev rc +20% tau -25% h0 +0.40: 21604 samples, SOC 0.5667..0.6000, max |v - ecm| 0.0015 mV, RMSE 0.0003 mV (RC2 effect 61.7 mV, hysteresis effect 14.7 mV, deviation effect 32.0 mV, h -0.513..0.400); sim 15.7 s, job 16.3 s
+[bms_engine] run_job JOB-ECM-SIMSCAPE-INSTANTANEOUS FAILED: stage SYN_INST: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1
+다음 사용 중 오류가 발생함: assert
+stage SYN_INST: a nonzero instantaneous hysteresis voltage cannot be simulated with np = 4 > 1
+
+오류 발생: bms_engine.run_job (63번 라인)
+    assert(np == 1 || cell.hysteresis.model == "none" || all(cell.hysteresis.instantaneous_v == 0), ...
+    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: test_ecm_simscape_equivalence (229번 라인)
+res_inst = bms_engine.run_job(job_file, out_dir);
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+오류 발생: run (100번 라인)
+evalin('caller', strcat(scriptStem, ';'));
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+CASE instantaneous_rejected: run_job refused (bms_engine:runJob:instantaneousHysteresis)
+PASS: ecm_simulate matches the Simscape plant in 5 cases (worst max 0.0015 mV, tolerance 1.0 mV) -> C:\Work\BMS_SILS\bms_sils\runs\ecm_simscape_equivalence

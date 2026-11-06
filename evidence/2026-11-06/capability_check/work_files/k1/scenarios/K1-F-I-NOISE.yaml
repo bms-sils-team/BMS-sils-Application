@@ -1,0 +1,43 @@
+id: SCN-K1-F-I-NOISE
+title: 'K1 fault check on pack_current_a: -20 A (below the OCD limit) then -35 A from
+  4 s'
+tier: B
+verifies:
+- REQ-OCD-TRIP-01
+expect: trip
+version: 0.1.0
+pack:
+  ns: 2
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request:
+    t:
+    - 0.0
+    - 4.0
+    i_a:
+    - -20.0
+    - -35.0
+segments: []
+faults:
+- type: noise
+  signal: pack_current_a
+  t0_tick: 20
+  t1_tick: 80
+  value: 3.0
+  seed: 7
+generator:
+  family: CL
+  variant: K1-F-I-NOISE
+  seed: 0
+notes: K1 capability check (scratch copy, not in the repository).

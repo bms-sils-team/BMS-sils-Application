@@ -1,0 +1,198 @@
+{
+  "n_cells": 25,
+  "capacity_pct_std": 0.387047930265327,
+  "r0_pct_std": 1.5819131087622111,
+  "r1_pct_std": 2.8566681098049549,
+  "tau1_pct_std": 2.7525982966429039,
+  "rc_pct_std": 2.3560751040975103,
+  "tau_pct_std": 2.0758601692227248,
+  "two_rc": {
+    "r1_pct_std": 2.3452298369865274,
+    "r2_pct_std": 2.7580995407622475,
+    "tau1_pct_std": 2.6555234981246074,
+    "tau2_pct_std": 1.9923361550304102,
+    "n": 25
+  },
+  "rc_definition": "rc_pct_std = 100 * std / mean of R1 + R2 (two-pair fit) at the SOC below; tau_pct_std = the same for (R1 tau1 + R2 tau2) / (R1 + R2); one job percent deviation scales every RC resistance (time constant) of a cell",
+  "source": "RPT0 spread of 25 Imperial LG M50T BoL cells (Kirkaldy et al.: Expt 1, 5: Zenodo 7235858, doi 10.5281/zenodo.7235858; Expt 4: Zenodo 10637534, doi 10.5281/zenodo.10637534; CC BY 4.0), 100 * std / mean, R0/R1/tau1 (one pair) and R1 + R2 / R-weighted tau (two pairs) at SOC 0.50, bms_engine.ident.run_m50t_spread",
+  "citation": "Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858. Licence CC BY 4.0 (RPT0 records of the Expt 1 (0-30 % SoC range) and Expt 5 (0-100 % SoC range) cells of the spread; paper doi 10.1021/acsaem.2c02047). Kirkaldy N., Samieian M.A., Offer G., Marinescu M., Patel Y. (2024). Data from: \"Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0 (RPT0 records of the Expt 4 cells of the spread; paper doi 10.1016/j.jpowsour.2024.234185).",
+  "identified_from": {
+    "generator": "bms_engine.ident.run_m50t_spread",
+    "study_folder": "runs/ident_m50t_spread",
+    "options": {
+      "Soc": 0.5,
+      "IncludeExpt4": true,
+      "Cells": []
+    },
+    "inputs": [
+      {
+        "cell": "0-100:A",
+        "c10_sha256": "d6bbda2cac6fea39f3ac6b328765f45ffcfa7dac682e3a5fd8e13ac869dd48bc",
+        "gitt25_sha256": "8aa8bdd1af2aa68e56243db3738e56590858393861acf276d1a4a9cc36816825"
+      },
+      {
+        "cell": "0-100:B",
+        "c10_sha256": "42dc2533c4184b2fc31ee339910197cf4e0f8d477c80c26473fd9bf9899d58a2",
+        "gitt25_sha256": "09abd771d44fca5ad9b186b93ebba8e789bc62e541210da361a96f36a21cd238"
+      },
+      {
+        "cell": "0-100:C",
+        "c10_sha256": "f16aac5d45c9fb25214c0f86e971b4f6c1fc1bc9de4c094fbc2c84389aa423ff",
+        "gitt25_sha256": "1ea9a6ae7a8255967a5f766f702a4b5bd72b11204c875c13ffe4756ea284637b"
+      },
+      {
+        "cell": "0-100:D",
+        "c10_sha256": "36e9d9d67e87650ad211f4d34629f5eaf6dc22c14f91e8fb75c7ac7a771e3f5b",
+        "gitt25_sha256": "9bffee10dfc48b0eb443f6863e7ab0a0917e5cf40d2f748e4812dcae4c66fba6"
+      },
+      {
+        "cell": "0-100:E",
+        "c10_sha256": "8ed93c1a700b6dd01d3988398de5557d8973ce4931dd074bd02c2fdf657712a6",
+        "gitt25_sha256": "065ec982579c8547074eded1af454bf147740fdac79dd19893fa304f2d0b3c74"
+      },
+      {
+        "cell": "0-100:F",
+        "c10_sha256": "f788e78dfb39f986f0677bf86042a8a92a5f80e957325e7b33a39b10dd0e855f",
+        "gitt25_sha256": "1965b729b4c7fb31d169268d17ce984ba43b84b3c2f70637cc1354cc19903e47"
+      },
+      {
+        "cell": "0-100:G",
+        "c10_sha256": "49a5d51257239fa0b726c3c604f3721da32a5d7d95a8bffccf48250ff6f26aeb",
+        "gitt25_sha256": "d8d9f984764896b9efe2cd35c1e3b28a7ebcf164c87c4e33885a01349e4aa8e6"
+      },
+      {
+        "cell": "0-100:H",
+        "c10_sha256": "d2c911981391884ec4023f7c372387934f6395bcdafd5fe7bc5b083eac9446df",
+        "gitt25_sha256": "69a877d790142461e148eddf97adfac480ac6c1385828e8b1ff2464949b379ae"
+      },
+      {
+        "cell": "0-30:A",
+        "c10_sha256": "292a87e1bca7ecdbaf3c370f55ee1e35bbdf6f36a1b799cb0a50261eddd5c2f1",
+        "gitt25_sha256": "340d99c466e0c6dbdfc35dcbd3f58246a2b1f32df9aebb6e71c54d057f288d2a"
+      },
+      {
+        "cell": "0-30:B",
+        "c10_sha256": "973899444ecf753580f6185841c11a8e0691398d3be1affcb486a16ddbcd68f1",
+        "gitt25_sha256": "e5eff680b96d40dd260f9b7c83fe243a6bb9cb8781a43c05327a4565faa6f7a0"
+      },
+      {
+        "cell": "0-30:D",
+        "c10_sha256": "c4bbeef4d25f29ca83d67eb6061fc79e63867b7d72069b73d9bc0a86c6628b73",
+        "gitt25_sha256": "b458f129f74bdf92f6073e5360869036367f089e593fd0e23ecc8f27ef02d56d"
+      },
+      {
+        "cell": "0-30:E",
+        "c10_sha256": "488135a32b895775e4a395ccd001b7821930d4933b458ff5533504b7aaad199a",
+        "gitt25_sha256": "e27a42d09dc73d3c4e6c5a944c15815dff7bb2de97c395fceb3d706d331e040e"
+      },
+      {
+        "cell": "0-30:F",
+        "c10_sha256": "67113b75aeb9075bab7f5eb70b73fd1a128a669e7ca6961d5f72a3cad078ef4b",
+        "gitt25_sha256": "9f46ffed4b18fa1a4aa327658ad333ab0e04b8d43291b52fd5ba47015ea7b92b"
+      },
+      {
+        "cell": "0-30:J",
+        "c10_sha256": "5adfcc17953d2bb6d3550abe1892333bf3c75f51846779afb163e160ac0aa7ed",
+        "gitt25_sha256": "fdcb2c426be58bc316e2e5378d3e6bb582d7f2c3625b9d4b7c4eb6396d7a845a"
+      },
+      {
+        "cell": "0-30:K",
+        "c10_sha256": "d01b49eed34c91c7b4b0a336e93230feea95e18f032d6397f1ba1dd2ac4dced8",
+        "gitt25_sha256": "0cd76b6b482b70102f384a1c8f2bef1dab151166f61bb12f280f70903b1f9dc9"
+      },
+      {
+        "cell": "0-30:L",
+        "c10_sha256": "0b54bfcdae46e2c8ce3edc821cd4ba0e4602ac74bb36ed8c7d939aa57df5125d",
+        "gitt25_sha256": "35cb2a9fc75af5357421312da700e97d82125af2e81c5a01f4f107e235468925"
+      },
+      {
+        "cell": "0-30:M",
+        "c10_sha256": "02a4bdfb8b52a351498ff321a31d3bd5a2fbd3b95a52aaca0f22ce724b66c52c",
+        "gitt25_sha256": "594f13e003f3598d3bb16ebc36a47ac34266c7bd193f12a26a29ad793afdd0f3"
+      },
+      {
+        "cell": "expt4:A",
+        "c10_sha256": "d70efdce7c41cd2540acf272d28e31143b73bc374b4fda057af09bd06ff91809",
+        "gitt25_sha256": "e5fe1cf6e0e2afa56d35f0edd0937e231312800aa71e5ace8755cbb89a471367"
+      },
+      {
+        "cell": "expt4:B",
+        "c10_sha256": "69bca7ca6e139f8a7b384a860bc72f2835596ba525aca75a6c91fe06b3077c1e",
+        "gitt25_sha256": "a31a282dbed7c31d84ac843b1962a67d8f9a5db2917781f642f2ba7c996b7603"
+      },
+      {
+        "cell": "expt4:C",
+        "c10_sha256": "cb4c5b12d307fb4bd69f57675b292f0b039876aa6c704b2f8455bf2df3c7d0d9",
+        "gitt25_sha256": "ac07430eaf0753ae1a3256a2400b0079ad36dfd473bfd7ea66d20e2221e9eacc"
+      },
+      {
+        "cell": "expt4:D",
+        "c10_sha256": "b774df3bb59d01d0c25e24d138a6829e575df68a0fdb22996562e9fd8b9b59e3",
+        "gitt25_sha256": "92d01995c35db9fd983cd82704ef0a33b1be7a088cabc63440c7cc29743912a6"
+      },
+      {
+        "cell": "expt4:E",
+        "c10_sha256": "22d7a4f675fe43236304b3180ff48925fe501c68269fc37795e568241ff353c9",
+        "gitt25_sha256": "210c3343f2e193d3ba87e52474012da1308f578e1f159c4ad1289bd27894a455"
+      },
+      {
+        "cell": "expt4:F",
+        "c10_sha256": "016235d290aac93e00a751b1c78adf795cd901796272c766df17261a9af2f4f1",
+        "gitt25_sha256": "85f0eac9f6662f5cd93e75ca60c659bbf20dc4c050bda39f65f56f4740a8dcc1"
+      },
+      {
+        "cell": "expt4:G",
+        "c10_sha256": "095d074b10987f8fb79794886613261b1c4721bd3bb23872d00491859514e525",
+        "gitt25_sha256": "26b9198747deb7dcc56cd4b6cd19c95213c55df68f45f03b928530c5a988fe71"
+      },
+      {
+        "cell": "expt4:H",
+        "c10_sha256": "2b4726d52ba90e7f9df161a058c6aeea5f97dfe306a7db13d40dabceabc98ef1",
+        "gitt25_sha256": "4aa20de2d13c4714cc192b757a7138ae44a603196efd17d0b41892ee152f584b"
+      }
+    ],
+    "note": "Deterministic: this file holds no creation time and no machine-dependent path. study_folder is the default OutDir of run_m50t_spread (repo-relative), where the canonical regeneration keeps spread.json (with its created_utc); inputs are the SHA-256 of the RPT0 C/10 and 25-pulse GITT files of every cell; a regeneration from unchanged code and data gives the same bytes whatever OutDir and PlantFile are."
+  },
+  "groups": [
+    {
+      "group": "Expt 5 (0-100)",
+      "n": 8,
+      "capacity_pct_std": 0.32480080788556326,
+      "r0_pct_std": 1.0373274445580174,
+      "r1_pct_std": 1.8042283404238169,
+      "tau1_pct_std": 1.9135120090649562,
+      "rc_pct_std": 1.4544120256097477,
+      "tau_pct_std": 2.3628351262370613
+    },
+    {
+      "group": "Expt 1 (0-30)",
+      "n": 9,
+      "capacity_pct_std": 0.418723801482808,
+      "r0_pct_std": 0.96268821949097816,
+      "r1_pct_std": 3.3328813907083719,
+      "tau1_pct_std": 3.2473441077639915,
+      "rc_pct_std": 2.6995860972606405,
+      "tau_pct_std": 1.3659179264329149
+    },
+    {
+      "group": "Expt 4",
+      "n": 8,
+      "capacity_pct_std": 0.44025581138233266,
+      "r0_pct_std": 2.2068378738399534,
+      "r1_pct_std": 3.3516611062353889,
+      "tau1_pct_std": 3.0469938059142039,
+      "rc_pct_std": 2.8725235514476593,
+      "tau_pct_std": 2.1340334789788478
+    },
+    {
+      "group": "all",
+      "n": 25,
+      "capacity_pct_std": 0.387047930265327,
+      "r0_pct_std": 1.5819131087622111,
+      "r1_pct_std": 2.8566681098049549,
+      "tau1_pct_std": 2.7525982966429039,
+      "rc_pct_std": 2.3560751040975103,
+      "tau_pct_std": 2.0758601692227248
+    }
+  ]
+}

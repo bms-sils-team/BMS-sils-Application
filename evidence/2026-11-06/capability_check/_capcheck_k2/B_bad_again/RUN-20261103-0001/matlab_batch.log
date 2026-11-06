@@ -1,0 +1,4 @@
+[bms_engine] run_job JOB-SCN-COV-CL-301-K2-4S4P FAILED: 블록 다이어그램 'bms_harness_4s4p'에 블록이 포함되어 있지 않거나 모든 블록이 가상임
+다음 사용 중 오류가 발생함: bms_engine.run_job (200번 라인)
+블록 다이어그램 'bms_harness_4s4p'에 블록이 포함되어 있지 않거나 모든 블록이 가상임
+ERROR: MATLAB error Exit Status: 0x00000001

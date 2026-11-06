@@ -1,0 +1,79 @@
+id: SCN-OCD-CL-302
+title: 3S4P closed loop, discharge over-current trips OCD, discharge FET cut, recovery
+  and physical resume
+tier: B
+verifies:
+- REQ-OCD-TRIP-01
+- REQ-CUV-SAFE-01
+expect: trip
+version: 1.0.0
+pack:
+  ns: 2
+  np: 3
+  cell_stage: S3
+  initial_soc:
+  - - 0.6
+    - 0.6
+    - 0.6
+  - - 0.5
+    - 0.5
+    - 0.5
+  temperature_c: 25.0
+  deviation:
+    capacity_pct:
+    - - 0.13
+      - 0.32
+      - 0.13
+    - - -0.5
+      - 0.35
+      - 0.17
+    r0_pct:
+    - - -0.85
+      - 0.92
+      - 0.58
+    - - 0.47
+      - 0.04
+      - 0.86
+    ocv_pct: 0
+    rc_pct:
+    - - -1.74
+      - -0.38
+      - -1.14
+    - - 1.41
+      - 0.09
+      - -0.69
+    tau_pct:
+    - - -1.62
+      - -0.53
+      - 0.02
+    - - -0.57
+      - 2.69
+      - 2.09
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -30.0
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OCD-DISCHARGE
+  seed: 0
+notes: 'The requested discharge current exceeds the OCD threshold from t=0, so OCD
+  trips on its 20th tick and the discharge FET opens one tick later (REQ-ACT-DELAY-01).
+  With the current cut, the recovery condition (>= -1.0 A) holds and OCD clears after
+  10 ticks; the still-pending request then flows again (CHK-PHYS-RESUME) and the loop
+  re-trips: a trip/recover cycle that the reference trace follows tick by tick. Change
+  2026-11-02: stage S0 -> S3 (default identified stage). The OCD condition is on the
+  current, so the initial SOC stays 0.60 (S3: about 3.61 V per group under load at
+  t = 0). The 1.54C discharge is outside the S3 current envelope, so the plant validity
+  gate makes REQ-CUV-SAFE-01 INCONCLUSIVE (PLANT_OUT_OF_VALIDITY) while the OCD trip
+  and physical cutoff/resume checks are judged as before.
+
+
+  K1 capability-check copy (K1-T-2S3P-SPREAD-MEAS): UI pack section: seed 1, measured
+  spread sigma (m50t_spread.json)'

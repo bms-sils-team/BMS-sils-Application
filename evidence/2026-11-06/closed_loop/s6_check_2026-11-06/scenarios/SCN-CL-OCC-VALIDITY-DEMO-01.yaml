@@ -1,0 +1,53 @@
+id: SCN-CL-OCC-VALIDITY-DEMO-01
+tier: B
+verifies:
+- REQ-OCC-TRIP-01
+- REQ-COV-SAFE-01
+expect: out_of_validity
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OCC-VALIDITY-DEMO
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S6
+    source: m50t_s6.json
+    capacity_ah: 4.86
+title: 'closed loop: 1C charge request, outside the plant''s validated current range;
+  the outcome bound is INCONCLUSIVE by design'
+notes: 'Stage S6 (m50t_s6.json, 4.860 Ah per cell, Np = 4). Demonstrates the dependency-aware
+  plant validity gate: the DUT-behaviour checks of the OCC trip are judged on the
+  logged DUT inputs and keep their verdicts, while the plant-dependent outcome bound
+  (REQ-COV-SAFE-01) is INCONCLUSIVE (PLANT_OUT_OF_VALIDITY) because the cell parameters
+  are not validated for a 1C charge. Predicted plant envelope status: outside the
+  S6 validity map (group from SOC 0.500: SOC 0.5000 is in no validated bin), so the
+  plant validity gate makes the outcome bound INCONCLUSIVE (PLANT_OUT_OF_VALIDITY).
+  The gate''s inside path is shown by the positive control SCN-CL-OCD-VALIDITY-INSIDE-01.
+  Hysteresis (oneStateModel): every cell starts on the charge branch, pack.initial_hysteresis_state
+  +1 (rested voltage OCV + Mmax(SOC), the state a cell charged before the run is in;
+  the plant file''s default is +1); the design voltages above are on this branch,
+  which the charge current keeps.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S6
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.5
+  initial_hysteresis_state: 1
+stimulus:
+  mode: plant
+  stop_time_s: 6.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - 19.44

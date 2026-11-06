@@ -1,0 +1,26 @@
+chen2020 cell 2: C:\Work\BMS_SILS\data\zenodo_4032561\LGM50_cell02.csv
+  n=6311 rows (2 duplicate timestamps dropped), t 0..173454 s, sha256 650e7f9ac5217b4db158047e50b6b464100b13f4859002421114edebca629b35
+  columns: time='Test Time [s]' [s], current='Current [A]' [A], voltage='Voltage [V]' [V], mode='Md', step='Step', cycle='Cycle C'
+  i -7.503..1.604 A, v 2.4999..4.2031 V, temp_c mean 28.2 degC, steps 1..23
+  5 constant-current discharge segments:
+   step C-rate  i_mean_A    dur_s v_start   v_end      Ah  full
+      2   0.10    -0.500      837   3.113   2.500   0.116     0
+      7   0.10    -0.500    35985   4.169   2.500   4.998     1
+     12   0.50    -2.500     7091   4.105   2.500   4.924     1
+     17   1.00    -5.000     3549   4.027   2.500   4.930     1
+     22   1.50    -7.500     2363   3.944   2.500   4.923     1
+  C/10 discharge capacity 4.998 Ah (cycle 2), 1.5C capacity 4.923 Ah
+ctu2025 file 1: C:\Work\BMS_SILS\data\zenodo_17348838\VZ1_041_021_CVUT_D_0001_v1.csv
+  kind=cc_charge (Experimental data - cell charging [Experimental processed data for further analysis, and the WLTC current profile extracted from the experiment]), n=1115, t 0.0..11139.1 s (raw clock starts at 10.0 s), sha256 83efd0ac7a18146a35673c08e9f22f699535f2c9a2012c24c792300f80975088
+  i 0.000..1.601 A, v 3.3074..4.1505 V, net 4.409 Ah, median dt 10.0 s
+ctu2025 file 2: C:\Work\BMS_SILS\data\zenodo_17348838\VZ1_041_021_CVUT_D_0002_v1.csv
+  kind=wltc_discharge (Experimental data - cell discharging [Experimental processed data for further analysis, and the WLTC current profile extracted from the experiment]), n=32520, t 0.0..32788.9 s (raw clock starts at 11151.1 s), sha256 ae8a20abce562338660548b9eca9cfc0ce82f8923205def40ec9d1b50e7eab90
+  i -5.333..3.478 A, v 2.9995..4.1711 V, net -4.436 Ah, median dt 1.0 s
+ctu2025 file 3: kind=wltc_profile model= n=1801 (WLTC current profile [Experimental processed data for further analysis, and the WLTC current profile extracted from the experiment])
+ctu2025 file 4: kind=sim_wltc_discharge model=DFN n=32520 (DFN model [Simulation results of individual models during discharging under the WLTC profile])
+ctu2025 file 5: kind=sim_wltc_discharge model=MP-DFN n=32520 (MP-DFN model [Simulation results of individual models during discharging under the WLTC profile])
+ctu2025 file 6: kind=sim_wltc_discharge model=MPM n=32520 (MPM model [Simulation results of individual models during discharging under the WLTC profile])
+ctu2025 file 7: kind=sim_charge model=DFN n=1115 (DFN model [Simulation results of individual models during charging])
+ctu2025 file 8: kind=sim_charge model=MP-DFN n=1115 (MP-DFN model [Simulation results of individual models during charging])
+ctu2025 file 9: kind=sim_charge model=MPM n=1115 (MPM model [Simulation results of individual models during charging])
+test_data_crosscheck: PASS

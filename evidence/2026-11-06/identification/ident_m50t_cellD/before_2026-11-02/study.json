@@ -1,0 +1,253 @@
+{
+  "label": "M50T (Imperial 0-100 cell D, RPT0)",
+  "criteria": {
+    "rmse_mv": 20,
+    "max_abs_mv": 50,
+    "capacity_pct": 3
+  },
+  "holdout": {
+    "label": "GITT 5-pulse (BoL, cell D)",
+    "n_samples": 91056,
+    "duration_s": 43124.330498217605,
+    "soc0": 1
+  },
+  "holdouts": [
+    {
+      "label": "GITT 5-pulse (BoL, cell D)",
+      "n_samples": 91056,
+      "duration_s": 43124.330498217605,
+      "soc0": 1
+    },
+    {
+      "label": "0.5C discharge (BoL, cell D)",
+      "n_samples": 6896,
+      "duration_s": 6893.054346662,
+      "soc0": 1
+    },
+    {
+      "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+      "n_samples": 66002,
+      "duration_s": 6567.1383304466,
+      "soc0": 1
+    }
+  ],
+  "stages": [
+    {
+      "stage": "S0",
+      "data_used": "datasheet only: capacity, cut-off voltages, AC impedance",
+      "model": "linear OCV + scalar R0",
+      "rmse_mv": 347.0270748995132,
+      "max_abs_mv": 603.69612766343118,
+      "max_error_ends_mv": 445.2264635907066,
+      "capacity_error_pct": 2.8800726624189981,
+      "capacity_ah": 5,
+      "pass": false,
+      "pass_rmse": false,
+      "pass_max": false,
+      "pass_capacity": true,
+      "holdouts": [
+        {
+          "label": "GITT 5-pulse (BoL, cell D)",
+          "rmse_mv": 347.0270748995132,
+          "max_abs_mv": 603.69612766343118,
+          "max_error_ends_mv": 445.2264635907066,
+          "capacity_error_pct": 2.8800726624189981,
+          "pass": false,
+          "n_samples": 91056
+        },
+        {
+          "label": "0.5C discharge (BoL, cell D)",
+          "rmse_mv": 321.55675788727382,
+          "max_abs_mv": 513.49376036754222,
+          "max_error_ends_mv": 381.91494382830314,
+          "capacity_error_pct": 2.8800726624189981,
+          "pass": false,
+          "n_samples": 6896
+        },
+        {
+          "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+          "rmse_mv": 287.20236376822129,
+          "max_abs_mv": 476.40034966737278,
+          "max_error_ends_mv": 136.96205121170334,
+          "capacity_error_pct": 7.3832659757695449,
+          "pass": false,
+          "n_samples": 66002
+        }
+      ]
+    },
+    {
+      "stage": "S1",
+      "data_used": "+ one C/10 discharge (25 C)",
+      "model": "OCV(SOC) table + scalar R0",
+      "rmse_mv": 37.286553006894636,
+      "max_abs_mv": 55.19881987964137,
+      "max_error_ends_mv": 345.18118396543019,
+      "capacity_error_pct": 0,
+      "capacity_ah": 4.8600276716430111,
+      "pass": false,
+      "pass_rmse": false,
+      "pass_max": false,
+      "pass_capacity": true,
+      "holdouts": [
+        {
+          "label": "GITT 5-pulse (BoL, cell D)",
+          "rmse_mv": 37.286553006894636,
+          "max_abs_mv": 55.19881987964137,
+          "max_error_ends_mv": 345.18118396543019,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 91056
+        },
+        {
+          "label": "0.5C discharge (BoL, cell D)",
+          "rmse_mv": 44.009422157485169,
+          "max_abs_mv": 59.049577586226306,
+          "max_error_ends_mv": 99.156866460839765,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 6896
+        },
+        {
+          "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+          "rmse_mv": 73.130201289886216,
+          "max_abs_mv": 209.17951699982095,
+          "max_error_ends_mv": 503.3954673662455,
+          "capacity_error_pct": 4.3771288227282863,
+          "pass": false,
+          "n_samples": 66002
+        }
+      ]
+    },
+    {
+      "stage": "S2",
+      "data_used": "+ GITT pulse drops (0.1 s)",
+      "model": "OCV(SOC) + R0(SOC) tables",
+      "rmse_mv": 34.353399250348339,
+      "max_abs_mv": 52.998245454638933,
+      "max_error_ends_mv": 345.18118396543019,
+      "capacity_error_pct": 0,
+      "capacity_ah": 4.8600276716430111,
+      "pass": false,
+      "pass_rmse": false,
+      "pass_max": false,
+      "pass_capacity": true,
+      "holdouts": [
+        {
+          "label": "GITT 5-pulse (BoL, cell D)",
+          "rmse_mv": 34.353399250348339,
+          "max_abs_mv": 52.998245454638933,
+          "max_error_ends_mv": 345.18118396543019,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 91056
+        },
+        {
+          "label": "0.5C discharge (BoL, cell D)",
+          "rmse_mv": 40.101155774010458,
+          "max_abs_mv": 55.020606802175465,
+          "max_error_ends_mv": 84.045013201109683,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 6896
+        },
+        {
+          "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+          "rmse_mv": 68.743728290608942,
+          "max_abs_mv": 198.42620600166504,
+          "max_error_ends_mv": 490.70100782050827,
+          "capacity_error_pct": 4.3771288227282863,
+          "pass": false,
+          "n_samples": 66002
+        }
+      ]
+    },
+    {
+      "stage": "S3",
+      "data_used": "+ GITT relaxation (first 10 min of each rest)",
+      "model": "OCV(SOC) + R0(SOC) + 1 RC pair (R1, tau1)(SOC)",
+      "rmse_mv": 17.869299946082748,
+      "max_abs_mv": 31.7717498855421,
+      "max_error_ends_mv": 321.17113163172917,
+      "capacity_error_pct": 0,
+      "capacity_ah": 4.8600276716430111,
+      "pass": true,
+      "pass_rmse": true,
+      "pass_max": true,
+      "pass_capacity": true,
+      "holdouts": [
+        {
+          "label": "GITT 5-pulse (BoL, cell D)",
+          "rmse_mv": 17.869299946082748,
+          "max_abs_mv": 31.7717498855421,
+          "max_error_ends_mv": 321.17113163172917,
+          "capacity_error_pct": 0,
+          "pass": true,
+          "n_samples": 91056
+        },
+        {
+          "label": "0.5C discharge (BoL, cell D)",
+          "rmse_mv": 22.639353273246343,
+          "max_abs_mv": 34.18670285511638,
+          "max_error_ends_mv": 92.784254984663136,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 6896
+        },
+        {
+          "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+          "rmse_mv": 47.0483817682423,
+          "max_abs_mv": 147.35705713383763,
+          "max_error_ends_mv": 396.76173300869124,
+          "capacity_error_pct": 4.3771288227282863,
+          "pass": false,
+          "n_samples": 66002
+        }
+      ]
+    },
+    {
+      "stage": "S4",
+      "data_used": "+ 0.3C CC-CV charge (IR-corrected), hysteresis averaged",
+      "model": "charge/discharge-averaged OCV",
+      "rmse_mv": 36.28665584530853,
+      "max_abs_mv": 80.645517163893118,
+      "max_error_ends_mv": 274.01409418179367,
+      "capacity_error_pct": 0,
+      "capacity_ah": 4.8600276716430111,
+      "pass": false,
+      "pass_rmse": false,
+      "pass_max": false,
+      "pass_capacity": true,
+      "holdouts": [
+        {
+          "label": "GITT 5-pulse (BoL, cell D)",
+          "rmse_mv": 36.28665584530853,
+          "max_abs_mv": 80.645517163893118,
+          "max_error_ends_mv": 274.01409418179367,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 91056
+        },
+        {
+          "label": "0.5C discharge (BoL, cell D)",
+          "rmse_mv": 44.202113565658422,
+          "max_abs_mv": 76.17556212642107,
+          "max_error_ends_mv": 102.68648978539075,
+          "capacity_error_pct": 0,
+          "pass": false,
+          "n_samples": 6896
+        },
+        {
+          "label": "Hybrid CC-pulse 0.5C (RPT1, after 78 cycles, cell D)",
+          "rmse_mv": 74.832633763142411,
+          "max_abs_mv": 235.4574930113742,
+          "max_error_ends_mv": 525.78946339043057,
+          "capacity_error_pct": 4.3771288227282863,
+          "pass": false,
+          "n_samples": 66002
+        }
+      ]
+    }
+  ],
+  "first_stage_passing": "S3",
+  "created_utc": "2026-11-01T16:06:07Z"
+}

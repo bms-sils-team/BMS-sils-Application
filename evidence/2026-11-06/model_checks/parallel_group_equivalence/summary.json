@@ -1,0 +1,211 @@
+{
+  "stage": "S6",
+  "plant_file_sha256": "1742a87a0c3c62fedd34f4700604fa190b421efb63147e62cde35345f1ad084d",
+  "ns": 3,
+  "np": 4,
+  "soc0": [
+    [
+      0.12,
+      0.3,
+      0.45,
+      0.62
+    ],
+    [
+      0.55,
+      0.58,
+      0.6,
+      0.62
+    ],
+    [
+      0.15,
+      0.2,
+      0.18,
+      0.12
+    ]
+  ],
+  "h0": [
+    [
+      -1,
+      -0.3,
+      0.4,
+      1
+    ],
+    [
+      1,
+      -1,
+      0.5,
+      -0.5
+    ],
+    [
+      0,
+      1,
+      -1,
+      0.8
+    ]
+  ],
+  "deviation": {
+    "capacity_pct": [
+      [
+        5,
+        -5,
+        2.5,
+        -2.5
+      ],
+      [
+        4,
+        -1.5,
+        0,
+        2
+      ],
+      [
+        -5,
+        5,
+        1,
+        -1
+      ]
+    ],
+    "r0_pct": [
+      [
+        3,
+        -3,
+        1,
+        -2
+      ],
+      [
+        2,
+        0,
+        -1,
+        1
+      ],
+      [
+        -3,
+        3,
+        0,
+        2
+      ]
+    ],
+    "ocv_pct": [
+      [
+        0.3,
+        -0.3,
+        0.1,
+        -0.1
+      ],
+      [
+        0,
+        0.2,
+        -0.2,
+        0
+      ],
+      [
+        0.1,
+        -0.1,
+        0.3,
+        -0.3
+      ]
+    ],
+    "rc_pct": [
+      [
+        10,
+        -10,
+        5,
+        -5
+      ],
+      [
+        8,
+        -8,
+        0,
+        4
+      ],
+      [
+        -10,
+        10,
+        3,
+        -3
+      ]
+    ],
+    "tau_pct": [
+      [
+        -10,
+        10,
+        -5,
+        5
+      ],
+      [
+        6,
+        -6,
+        2,
+        0
+      ],
+      [
+        10,
+        -10,
+        -3,
+        3
+      ]
+    ]
+  },
+  "request_t_s": [
+    0,
+    40,
+    160,
+    240,
+    360,
+    420,
+    480
+  ],
+  "request_i_a": [
+    0,
+    -19.440110686572044,
+    0,
+    9.7200553432860222,
+    0,
+    -38.880221373144089,
+    0
+  ],
+  "stop_time_s": 600,
+  "samples": 12004,
+  "tolerance_max_mv": 1,
+  "max_abs_mv": 0.00032217454970506765,
+  "rmse_mv": 7.1821521964619925E-5,
+  "max_abs_mv_per_group": [
+    0.00013940311971438746,
+    9.6642410962743952E-5,
+    0.00032217454970506765
+  ],
+  "reference_dt_s": 0.002,
+  "convergence_10ms_vs_2ms_mv": 0.0011557172410192607,
+  "equal_split_max_mv": 67.922970021107261,
+  "no_hysteresis_max_mv": 20.714403207125365,
+  "min_equal_split_mv": 1,
+  "min_no_hysteresis_mv": 5,
+  "deviation_left_out_max_mv": {
+    "capacity_pct": 1.6832445823409259,
+    "ocv_pct": 1.3322522207386278,
+    "r0_pct": 2.6974559717118929,
+    "rc_pct": 2.1584898786914941,
+    "tau_pct": 1.4527252829377169
+  },
+  "min_deviation_left_out_mv": 1,
+  "reference_tables": "read from the plant JSON (raw_tables), not through bms_engine.m50t_cell_params",
+  "loader_check": "bms_engine.m50t_cell_params tables equal the plant JSON (25 SOC x 3 T, 2 RC rows, hysteresis vectors)",
+  "circulating_current_at_rest_max_a": 10.007516017148012,
+  "soc_range": [
+    0.096873521919582081,
+    0.62
+  ],
+  "cell_current_range_a": [
+    -12.806210358095784,
+    10.007516017148012
+  ],
+  "group_voltage_range_v": [
+    2.85031515271125,
+    3.88674600258658
+  ],
+  "sim_wall_s": 32.3861935,
+  "job_wall_s": 42.7263714,
+  "reference_wall_s": 5.0523107,
+  "instantaneous_rejected": "bms_engine:runJob:instantaneousHysteresis",
+  "hysteresis_state_ignored_warning": "pack.initial_hysteresis_state is given, but stage S5 has no hysteresis model (hysteresis.model none): the state has no effect on the cell voltage and is ignored.",
+  "test_wall_s": 94.7380958
+}

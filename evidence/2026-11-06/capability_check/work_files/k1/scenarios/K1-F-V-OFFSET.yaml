@@ -1,0 +1,50 @@
+id: SCN-K1-F-V-OFFSET
+title: 'K1 fault check on max_group_voltage_v: rest 3 s, then 0.5C charge with the
+  top group at SOC 0.97'
+tier: B
+verifies:
+- REQ-COV-TRIP-01
+expect: trip_latched
+version: 0.1.0
+pack:
+  ns: 2
+  np: 4
+  cell_stage: S5
+  initial_soc:
+  - - 0.97
+    - 0.97
+    - 0.97
+    - 0.97
+  - - 0.85
+    - 0.85
+    - 0.85
+    - 0.85
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+stimulus:
+  mode: plant
+  stop_time_s: 15.0
+  request:
+    t:
+    - 0.0
+    - 3.0
+    i_a:
+    - 0.0
+    - 9.72
+segments: []
+faults:
+- type: offset
+  signal: max_group_voltage_v
+  t0_tick: 10
+  t1_tick: 90
+  value: 0.05
+generator:
+  family: CL
+  variant: K1-F-V-OFFSET
+  seed: 0
+notes: K1 capability check (scratch copy, not in the repository).
