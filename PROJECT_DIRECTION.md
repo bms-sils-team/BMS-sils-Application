@@ -82,6 +82,25 @@ The application must not output claims such as `ISO 26262 certified`,
 goals, hardware development, safety management, confirmation measures, and the
 complete safety case remain outside the SIL application's judgment scope.
 
+### Team-authored draft safety concept (amendment of 2026-11-06, decision D-01)
+
+The platform may carry a team-authored, DRAFT safety concept (safety goals,
+ASIL values, time budgets, hazard limits, detection thresholds, safe states,
+regulation references) as traceability metadata. It never determines, derives
+or judges these values. Checkable content of a safety requirement (a time
+budget, a safe state, a plausibility window) is verified like any other
+requirement (PASS / FAIL / INCONCLUSIVE). Classification metadata (ASIL, S/E/C,
+credit, regulation references) never changes a verdict. Statements about
+standards and regulations use only: evidence generated / partial / missing /
+not applicable in SIL.
+
+This paragraph adopts, word for word, the amendment proposed in
+`docs/safety/design_ev_bms_safety.md` section 1.5. It was approved by the team
+lead (safety-concept owner role) on 2026-11-06; the decision record is
+`docs/safety/decisions.md`. The rule above about HARA, ASIL determination and
+safety goals still holds: the values are team decisions, and the platform only
+stores and traces them.
+
 ## Role of Automotive SPICE
 
 The project uses selected Automotive SPICE 4.0 verification-process concepts as
