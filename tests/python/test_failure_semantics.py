@@ -275,6 +275,37 @@ def test_a_signature_mismatch_is_inconclusive_not_a_logic_fail(tmp_path, rs, cfg
     assert "C4028" in _all_dut(run_suite(specs, rs, cfg_v2, out / "bms_dut_v2.dll"), DUT_INTERFACE)
 
 
+@needs_msvc
+@pytest.mark.parametrize("variant", ["sigmismatch_kr", "sigmismatch_kr_pragma"])
+def test_an_old_style_entry_is_inconclusive_not_a_logic_fail(tmp_path, capsys, variant):
+    """Final check of 2026-11-09: the entry defined in the old (K&R) style with double inputs and
+    '#pragma warning(disable: 4131)' in front of it built 'ok', and the suite over the 174 M50T scenarios gave 170 logic
+    FAILs (exit 1). Now its build is interface_failed: the suite writes every scenario INCONCLUSIVE with one CHK-DUT
+    check DUT_INTERFACE and exits 3, and so does a single run (with its run record)."""
+    from bms_core.dut_build import build_dut
+    team = TEAM_FW / variant
+    res = build_dut([team / "Core" / "Src" / "team_bms_protect.c"], [team / "Core" / "Inc"], tmp_path / "build")
+    assert res.status == "interface_failed" and "old (K&R) style" in res.reason, res.reason
+    dll = tmp_path / "build" / "bms_dut_v2.dll"
+    out = tmp_path / "SUITE" / "suite_result.json"
+    rc = main(["suite", str(TIER_A), "--reqset", str(M50T), "--dut-params", str(PARAMS_V2), "--dll", str(dll), "--out", str(out)])
+    assert rc == EXIT_DUT and "DUT problem DUT_INTERFACE" in capsys.readouterr().out
+    d = json.loads(out.read_text(encoding="utf-8"))
+    assert len(d["results"]) == len(list(TIER_A.glob("*.yaml"))) == 174
+    assert d["counts"] == {INCONCLUSIVE: 174} and d["dut_problem"]["reason_code"] == DUT_INTERFACE
+    for r in d["results"]:
+        assert [(c["check_id"], c["verdict"], c["reason_code"]) for c in r["checks"]] == [(DUT_CHECK_ID, INCONCLUSIVE, DUT_INTERFACE)]
+        assert r["reason_codes"] == [DUT_INTERFACE] and "old (K&R) style" in r["checks"][0]["reason"]
+    assert all(t[PASS] == t[FAIL] == 0 for t in d["traceability"].values())
+    rc = main(["run", str(SCN_A[0]), "--reqset", str(M50T), "--dut-params", str(PARAMS_V2), "--dll", str(dll),
+               "--out", str(tmp_path / "runs")])
+    assert rc == EXIT_DUT
+    (run_dir,) = list((tmp_path / "runs").glob("RUN-*"))
+    rec = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8"))
+    assert rec["results"]["verdict"] == INCONCLUSIVE and rec["dut"]["problem"]["reason_code"] == DUT_INTERFACE
+    capsys.readouterr()
+
+
 # ============================================================================= Tier A: review of 2026-11-08
 BODY_MARK = "    ChannelConfig cfg[BMS_DUT_V2_CHANNELS];\n    float x[BMS_DUT_V2_CHANNELS];\n"
 SCN_FAR = TIER_A / "SCN-COV-THR-FAR-01.yaml"           # the only one of these scenarios with max_group_voltage_v > 4.3 V
@@ -723,11 +754,16 @@ def test_engine_errors_of_the_dut_map_to_dut_codes(tmp_path, rs, engine, fields,
     assert json.loads((tmp_path / "RUN" / "run_record.json").read_text(encoding="utf-8"))["results"]["checks"][0]["reason_code"] == code
 
 
-def test_matlab_not_found_is_recorded_and_run_b_ends_with_a_usage_error(tmp_path, engine, capsys):
+@pytest.mark.parametrize("message", [r"MATLAB R2026a not found at C:\nowhere\matlab.exe (set BMS_MATLAB_EXE)",
+                                     r"MATLAB R2026a not found at C:\nowhere\matlab.exe"], ids=["with_hint", "without_hint"])
+def test_matlab_not_found_is_recorded_and_run_b_ends_with_a_usage_error(tmp_path, engine, capsys, message):
     from bms_core.adapters import MatlabNotFound
-    fake = engine(raises=MatlabNotFound(r"MATLAB R2026a not found at C:\nowhere\matlab.exe (set BMS_MATLAB_EXE)"))
+    fake = engine(raises=MatlabNotFound(message))
     rc = main(["run-b", str(SCN_B), "--reqset", str(M50T), "--out", str(tmp_path / "runs"), "--no-coverage"])
-    assert rc == EXIT_USAGE and fake.calls == 1 and "BMS_MATLAB_EXE" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert rc == EXIT_USAGE and fake.calls == 1 and "BMS_MATLAB_EXE" in err
+    # the hint once: the adapter's own message already has it (final check of 2026-11-09: it was printed twice)
+    assert err.count("(set BMS_MATLAB_EXE)") == 1 and "MATLAB R2026a not found at" in err, err
     (run_dir,) = list((tmp_path / "runs").glob("RUN-*"))
     rec = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8"))
     assert [(c["check_id"], c["reason_code"]) for c in rec["results"]["checks"]] == [("CHK-ENGINE", "SIMULATION_ERROR")]
@@ -776,9 +812,12 @@ def test_a_malformed_descriptor_or_job_never_ends_in_a_traceback(tmp_path, rs, e
 @needs_msvc
 @pytest.mark.parametrize("variant, code, words", [("broken_hal", DUT_BUILD_FAILED, "C1083"),
                                                    ("broken_noentry", DUT_INTERFACE, "bms_dut_step_v2"),
-                                                   ("sigmismatch", DUT_INTERFACE, "C4028"), ("ok", None, "")])
+                                                   ("sigmismatch", DUT_INTERFACE, "C4028"),
+                                                   ("sigmismatch_kr", DUT_INTERFACE, "old (K&R) style"),
+                                                   ("sigmismatch_kr_pragma", DUT_INTERFACE, "old (K&R) style"), ("ok", None, "")])
 def test_preflight_on_the_capability_check_team_firmware(variant, code, words):
-    """The K2 team-firmware variants through the real host compile check, in seconds and without MATLAB."""
+    """The K2 team-firmware variants through the real host compile check, in seconds and without MATLAB; the old-style
+    (K&R) entry of the final check of 2026-11-09 too (it passed the pre-flight with interface_verified true)."""
     d = TEAM_FW / variant
     desc = {"entry": "bms_dut_step_v2", "sources": [str(p) for p in sorted((d / "Core" / "Src").glob("*.c"))],
             "include_dirs": [str(d / "Core" / "Inc")]}

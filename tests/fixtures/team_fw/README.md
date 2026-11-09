@@ -19,13 +19,20 @@ flags `/W4 /WX /TC /O2 /fp:precise`, the interface header `dut/interface/bms_dut
 | `broken_noentry` | the step function is named `TeamBms_ProtectionStep`; `bms_dut_step_v2` appears only in a comment and as the prototype in the copied contract header. `team_bms.def` is the team's own export file (exports the team name) | `interface_failed` (no object defines `bms_dut_step_v2`; with `team_bms.def` too) | none: INCONCLUSIVE, DUT_INTERFACE |
 | `sigmismatch` | `bms_dut_step_v2` is defined with `double` measurement inputs and its file includes `team_cfg.h` (the contract macros without the prototype) instead of the contract header, so it compiles on its own | `interface_failed`, only because the contract header is force-included: C4028 becomes an error under `/WX` | none: INCONCLUSIVE, DUT_INTERFACE (without the check it exported the entry and gave 170 false logic FAILs) |
 | `sigmismatch_pragma` | `sigmismatch` with one line `#pragma warning(disable: 4028)` before the definition (added 2026-11-09 from the review of 2026-11-08, which built it `ok` and got 170 false logic FAILs in Tier A and a FAIL in the closed loop) | `interface_failed`: the interface probe compiles the preprocessed source without its warning pragmas | none: INCONCLUSIVE, DUT_INTERFACE |
+| `sigmismatch_kr` | `sigmismatch` with the entry defined in the old (K&R) style: an identifier list, the four measurement inputs declared `double` after the `)` (definition on line 118). MSVC reports no C4028 for such a definition, only C4131 (level 4). Added 2026-11-09 from the final check of the P0 work | `interface_failed`: the entry must be defined in prototype form (DUT builder 1.2.0; builder 1.1.0 gave `build_failed` on C4131) | none: INCONCLUSIVE, DUT_INTERFACE |
+| `sigmismatch_kr_pragma` | `sigmismatch_kr` with one line `#pragma warning(disable: 4131)` before the definition (definition on line 119). The final check of 2026-11-09 built it `ok` with builder 1.1.0 and got 170 false logic FAILs in Tier A; the Tier B pre-flight let it through | `interface_failed`: the interface probe finds the old-style definition in the preprocessed text and compiles that text with C4131 as an error | none: INCONCLUSIVE, DUT_INTERFACE |
 
 The test also derives variants in a temporary folder instead of keeping more fixtures: the `ok` copy whose
 `bms_dut_v2.h` has two slot macros swapped (the check's `hdr` variant: a modified copy of the contract header
 behind the same include guard, `interface_failed`), the `ok` copy with `long long` as the return type of the
 entry (C2371, `interface_failed`), and `sigmismatch` with the other ways of hiding C4028 (`#pragma warning(push,
 0)`, `__pragma`, `_Pragma`, a definition written through a macro that hides it), all `interface_failed`, next to
-`ok` with its own `#pragma warning(disable: 4100 4189)`, which still builds the same DLL.
+`ok` with its own `#pragma warning(disable: 4100 4189)`, which still builds the same DLL. For the old-style entry
+it derives `sigmismatch_kr` with `push, 0`, with `__pragma` and with the identifier list written through a macro,
+and the `ok` copy with its entry in the K&R style with the contract's float types (the build fails on C4244 in the
+body) or with empty parentheses `()` (also behind `push, 0`): all `interface_failed` with the old-style reason. The
+`ok` entry defined as `(void)` behind `push, 0` is `interface_failed` on C4026, and an old-style helper function
+whose C4131 a pragma hides still builds (the record notes it).
 
 Not copied: the check's `mv_int` (integer-mV comparisons, a tolerance question, G11), `static_state` (hidden
 state, G18) and `hdr` (derived in the test, see above). The original work folder of the check lives in a

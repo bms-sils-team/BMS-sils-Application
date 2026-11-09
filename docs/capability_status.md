@@ -64,6 +64,18 @@ of them now end INCONCLUSIVE with a DUT_* reason and exit code 3 (or keep the re
   MATLAB; a harness used by a job of another MATLAB session for longer than 15 minutes could be evicted
   while it ran: a job now holds a lock file next to its harness (`engine/tests/test_harness_cache_lock.m`).
 
+The final check of 2026-11-09 found one more way around the signature check, fixed the same day: the entry
+defined in the old (K&R) style (an identifier list, the measurement inputs declared `double`) with
+`#pragma warning(disable: 4131)` in front of it built `ok` (MSVC reports no C4028 for an old-style
+definition), and the Tier A suite gave 170 logic FAILs. The DUT builder 1.2.0 refuses any old-style
+definition of the entry, whatever pragmas the sources hold (fixtures `tests/fixtures/team_fw/sigmismatch_kr`
+and `sigmismatch_kr_pragma`: `interface_failed`, all 174 scenarios INCONCLUSIVE with DUT_INTERFACE, exit
+code 3; the Tier B pre-flight refuses them before MATLAB). One case is left open on purpose: the Tier B
+smoke run uses its own inputs only (nominal values, every trip and recovery threshold of the DUT params,
+NaN), so a DUT that hangs or ends MATLAB only under closed-loop conditions outside those inputs is not
+found by the pre-flight. Its run is reported as CHK-ENGINE SIMULATION_TIMEOUT (after the job's timeout,
+1200 s by default) or SIMULATION_ERROR: INCONCLUSIVE with exit code 0, not DUT_RUNTIME.
+
 ## 요약 (한국어)
 
 - **2026-11-06 업데이트:** 아래 요약은 2026-11-03 점검 당시 상태입니다. 그 뒤 P0 항목 G1-G10이 구현되었습니다(G11은 팀 결정 대기). 팀 펌웨어를 UI(폴더 경로 또는 zip)나 CLI로 붙여 빌드·판정할 수 있고, 빌드나 인터페이스 문제는 PASS/FAIL이 아니라 DUT_* 사유의 INCONCLUSIVE와 exit code 3으로 기록됩니다. 근거와 남은 한계는 위의 "Update of 2026-11-06" 절에 있습니다.

@@ -23,9 +23,16 @@ Rules
   ``__pragma`` / ``_Pragma`` operators) could hide that diagnostic, so after the /W4 /WX compile every source is
   checked once more by an interface probe that does not depend on pragmas: it is preprocessed with the interface
   header force-included, every warning pragma is removed from the preprocessed text, and the text is compiled
-  with the declaration-conflict warnings (C4028 C4029 C4030 C4031 C4211 C4273) as errors. A conflict on the entry
-  (on the lines of its definition or declarations in the preprocessed text, so a definition written through a
+  with the declaration-conflict warnings (C4026 C4028 C4029 C4030 C4031 C4211 C4273) as errors. A conflict on the
+  entry (on the lines of its definition or declarations in the preprocessed text, so a definition written through a
   macro counts too) is ``interface_failed``; a conflict on another function is only noted in the record.
+* The entry must be defined in prototype form. An old-style (K&R) definition, with an identifier list (or empty
+  parentheses) and the parameter types declared after the ')', is not checked against the interface header: MSVC
+  reports no C4028 for it, only C4131 (level 4; C4026 for empty parentheses), which a pragma switches off. So an
+  old-style definition of the entry is ``interface_failed`` whatever pragmas the sources hold: the interface probe
+  looks for it in the preprocessed text (:func:`find_symbol_uses`, key ``old_style``) and also compiles with C4131
+  raised to level 1 and made an error. A failed /W4 /WX compile is classified the same way: C4131 on the entry, or
+  an old-style definition of the entry in the preprocessed text, comes before the other checks.
 * A header in the include or source folders that carries the include guard of the interface header but
   differs from it in code (comments and blank space do not count) is ``interface_failed``: the force-included
   platform header would silently replace it.
@@ -91,7 +98,8 @@ PLATFORM_FLAGS = ("/W4", "/WX", "/TC")
 RECORD_NAME = "build_record.json"
 LOG_NAME = "build.log"
 RECORD_SCHEMA = "bms_sils.dut_build_record/1"
-BUILDER_VERSION = "1.1.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe"
+BUILDER_VERSION = "1.2.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
+#                                     1.2.0 (2026-11-09): an old-style (K&R) definition of the entry is interface_failed
 ENV_VCVARS = "BMS_VCVARS64"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 TOOL_TIMEOUT_S = 300
@@ -374,6 +382,7 @@ _DIAG_TEXT = {
     "C4005": "{q}: macro redefinition",
     "C4013": "{q} undefined; assuming extern returning int",
     "C4018": "signed/unsigned mismatch",
+    "C4026": "function declared with formal parameter list, defined without one",
     "C4028": "formal parameter {n} different from declaration",
     "C4029": "declared formal parameter list different from definition",
     "C4030": "first formal parameter list longer than the second list",
@@ -383,6 +392,7 @@ _DIAG_TEXT = {
     "C4100": "{q}: unreferenced formal parameter",
     "C4101": "{q}: unreferenced local variable",
     "C4127": "conditional expression is constant",
+    "C4131": "{q}: uses old-style declarator",
     "C4133": "{q}: incompatible types",
     "C4142": "benign redefinition of type",
     "C4189": "{q}: local variable is initialized but not referenced",
@@ -415,8 +425,11 @@ _DIAG_TEXT = {
 }
 _LNK_STOPWORDS = {"unresolved", "external", "symbol", "referenced", "in", "function", "already", "defined", "obj",
                   "cannot", "open", "file", "error", "fatal", "warning", "the", "of", "lib", "def", "exp", "dll"}
-# codes that report a definition contradicting a declaration of the same function (types, count, linkage, convention)
-_ENTRY_CONFLICT_CODES = {"C2371", "C2373", "C2375", "C4028", "C4029", "C4030", "C4031", "C4211", "C4273"}
+# codes that report a definition contradicting a declaration of the same function (types, count, linkage, convention;
+# C4026: declared with parameters, defined with '()' or '(void)')
+_ENTRY_CONFLICT_CODES = {"C2371", "C2373", "C2375", "C4026", "C4028", "C4029", "C4030", "C4031", "C4211", "C4273"}
+# the code that reports an old-style (K&R) definition with an identifier list: 'uses old-style declarator' (level 4)
+_OLD_STYLE_CODES = {"C4131"}
 
 
 def parse_diagnostics(text: str) -> list[Diagnostic]:
@@ -538,17 +551,30 @@ def _without_preprocessor(clean: str) -> str:
     return "\n".join(out)
 
 
-def find_symbol_uses(text: str, symbol: str) -> dict:
-    """Where ``symbol`` occurs in C source text: {"definitions", "declarations", "uses", "mentions"} as line lists,
-    and "spans": (first line, last line) of every definition and declaration, from the name to the '{' or ';'.
+# words that cannot be parameter names: '(void)' is a prototype, not an identifier list
+_C_TYPE_WORDS = frozenset((
+    "void char short int long float double signed unsigned _Bool _Complex const volatile restrict register auto static "
+    "extern struct union enum typedef inline __int8 __int16 __int32 __int64 __cdecl __stdcall __fastcall __vectorcall "
+    "__declspec __restrict __unaligned __ptr32 __ptr64").split())
+_IDENTIFIER_LIST_RE = re.compile(r"\s*(?:[A-Za-z_]\w*\s*(?:,\s*[A-Za-z_]\w*\s*)*)?")
+# the parameter declarations of an old-style (K&R) definition: declarations that end with ';' (no braces), then the body
+_KR_DECLARATIONS_RE = re.compile(r"(?:[A-Za-z_][^;{}]*;\s*)+\{")
 
-    A definition is ``symbol ( ... ) {`` at file scope; a declaration ends with ';' or ','; a use is anything else
-    in code (a call, a function pointer); a mention is an occurrence only in a comment, a string or a dead
-    '#if 0' branch or directive.
+
+def find_symbol_uses(text: str, symbol: str) -> dict:
+    """Where ``symbol`` occurs in C source text: {"definitions", "declarations", "uses", "mentions", "old_style"} as
+    line lists, and "spans": (first line, last line) of every definition and declaration, from the name to the '{'
+    or ';'.
+
+    A definition is ``symbol ( ... ) {`` at file scope, or an old-style (K&R) definition ``symbol ( a, b ) double a;
+    float b; {``; a declaration ends with ';' or ','; a use is anything else in code (a call, a function pointer); a
+    mention is an occurrence only in a comment, a string or a dead '#if 0' branch or directive. "old_style" lists the
+    definitions written without a parameter type list: an identifier list, or empty parentheses (``(void)`` is a
+    prototype).
     """
     raw = _normalise_newlines(text)
     code = _without_preprocessor(strip_c_comments(raw))
-    res: dict = {"definitions": [], "declarations": [], "uses": [], "mentions": [], "spans": []}
+    res: dict = {"definitions": [], "declarations": [], "uses": [], "mentions": [], "spans": [], "old_style": []}
     word = re.compile(r"\b" + re.escape(symbol) + r"\b")
     code_lines: set = set()
     depth, pos = 0, 0
@@ -571,11 +597,24 @@ def find_symbol_uses(text: str, symbol: str) -> dict:
                     break
             k += 1
         rest = code[k + 1:].lstrip()
-        kind = "definitions" if rest.startswith("{") else ("declarations" if rest[:1] in (";", ",") else "uses")
+        end_at = k + 1 + (len(code[k + 1:]) - len(rest))      # the first character after ')' that is not blank
+        params = code[m.end():k]
+        old = _IDENTIFIER_LIST_RE.fullmatch(params) is not None and not set(re.findall(r"\w+", params)) & _C_TYPE_WORDS
+        if rest.startswith("{"):
+            kind = "definitions"
+        elif rest[:1] in (";", ","):
+            kind, old = "declarations", False
+        else:
+            kr = _KR_DECLARATIONS_RE.match(rest) if old and params.strip() else None
+            kind, old = ("definitions", True) if kr else ("uses", False)
+            if kr:
+                end_at += kr.end() - 1                          # the '{' of the body
         res[kind].append(line)
         if kind != "uses":
-            end = code.count("\n", 0, min(len(code), k + 1 + (len(code[k + 1:]) - len(rest)))) + 1
+            end = code.count("\n", 0, min(len(code), end_at)) + 1
             res["spans"].append((line, end))
+        if kind == "definitions" and old:
+            res["old_style"].append(line)
     for m in word.finditer(code):
         line = code.count("\n", 0, m.start()) + 1
         if line not in code_lines:
@@ -723,10 +762,12 @@ def coff_symbols(path: Union[str, Path]) -> Optional[tuple[set, set, set]]:
 
 
 # ---------------------------------------------------------------------------------------------- interface probe
-# The declaration-conflict warnings the probe turns into errors (/we): a definition that contradicts a declaration of
-# the same function in parameter types, count, return type, linkage or storage class. C2371 / C2373 / C2375 are errors
-# already and cannot be disabled by a pragma.
-PROBE_WARNINGS_AS_ERRORS = ("C4028", "C4029", "C4030", "C4031", "C4211", "C4273")
+# The warnings the probe turns into errors (/we): a definition that contradicts a declaration of the same function in
+# parameter types, count, return type, linkage or storage class, and an old-style (K&R) definition (C4131).
+# C2371 / C2373 / C2375 are errors already and cannot be disabled by a pragma.
+PROBE_WARNINGS_AS_ERRORS = ("C4026", "C4028", "C4029", "C4030", "C4031", "C4131", "C4211", "C4273")
+# C4131 ('uses old-style declarator') is a level-4 warning; the probe compiles at /W1 and raises it to level 1 (/w1)
+PROBE_LEVEL1_WARNINGS = ("C4131",)
 _PRAGMA_WARNING_LINE_RE = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+warning\b.*$", re.M)
 _LINE_MARK_RE = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?(\d+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*$')
 _PRAGMA_OPERATOR_RE = re.compile(r"(?<![A-Za-z0-9_])(__pragma|_Pragma)\s*\(")
@@ -790,6 +831,17 @@ def preprocessed_line_map(text: str) -> tuple[str, list]:
         if cur_line is not None:
             cur_line += 1
     return "\n".join(lines), origin
+
+
+def _where(file: Optional[str], line: Optional[int]) -> str:
+    """'name(line)' as diagnostics show a location."""
+    return (Path(file).name if file else "?") + (f"({line})" if line else "")
+
+
+def _origin_where(origin: list, line: Optional[int], fallback: str) -> str:
+    """'name(line)' in the original file of line ``line`` of a preprocessed text (origin of preprocessed_line_map)."""
+    ofile, oline = origin[line - 1] if line and 0 < line <= len(origin) else (None, None)
+    return _where(ofile or fallback, oline)
 
 
 # ---------------------------------------------------------------------------------------------- build
@@ -1001,9 +1053,9 @@ class _Builder:
             objs.append(obj)
         return ok, diags, objs
 
-    def _entry_conflicts(self, diags: list[Diagnostic]) -> list[Diagnostic]:
-        """Diagnostics that say the entry's definition contradicts a declaration of it (parameter or return types,
-        linkage, calling convention): on a line of the entry's definition or naming the entry."""
+    def _entry_spans(self) -> dict:
+        """{normalised source path: [(first line, last line), ...]}: the entry's definitions and declarations in the
+        sources as written (find_symbol_uses)."""
         spans: dict = {}
         for src in self.sources:
             try:
@@ -1011,19 +1063,69 @@ class _Builder:
                 spans[os.path.normcase(str(src))] = uses["spans"]
             except OSError:
                 pass
-        out = []
-        for d in diags:
-            if d.code not in _ENTRY_CONFLICT_CODES:
-                continue
-            q = re.search(r"'([^']+)'", d.message)
-            on_entry = d.line is not None and any(a <= d.line <= b for a, b in spans.get(os.path.normcase(os.path.abspath(d.file)), []))
-            if on_entry or (q and q.group(1) == self.entry):
-                out.append(d)
-        return out
+        return spans
+
+    def _on_entry(self, d: Diagnostic, spans: list) -> bool:
+        """The diagnostic names the entry, or lies on a line of its definition or declarations (``spans`` of the
+        diagnostic's file)."""
+        q = re.search(r"'([^']+)'", d.message)
+        return bool(q and q.group(1) == self.entry) or (d.line is not None and any(a <= d.line <= b for a, b in spans))
+
+    def _entry_diagnostics(self, diags: list[Diagnostic], codes: set, spans: dict) -> list[Diagnostic]:
+        return [d for d in diags
+                if d.code in codes and self._on_entry(d, spans.get(os.path.normcase(os.path.abspath(d.file)), []))]
+
+    def _entry_conflicts(self, diags: list[Diagnostic], spans: Optional[dict] = None) -> list[Diagnostic]:
+        """Diagnostics that say the entry's definition contradicts a declaration of it (parameter or return types,
+        linkage, calling convention): on a line of the entry's definition or naming the entry."""
+        return self._entry_diagnostics(diags, _ENTRY_CONFLICT_CODES, self._entry_spans() if spans is None else spans)
+
+    def old_style_failure(self, where: str) -> tuple:
+        """interface_failed for an old-style (K&R) definition of the entry at ``where`` ('file(line)')."""
+        return (STATUS_INTERFACE_FAILED,
+                f"interface check failed: {where}: {self.entry} is defined in the old (K&R) style, without a parameter "
+                f"type list; the entry must be defined in prototype form; an old-style (K&R) definition is not checked "
+                f"against {self.ih.name}", DUT_INTERFACE)
+
+    def preprocess(self, i: int, src: Path, pdir: Path, title: str) -> tuple:
+        """``cl /P`` of one source with the compile flags (the interface header force-included) into ``pdir``:
+        (unit, origin, warning pragmas removed, tool output). ``unit`` is the preprocessed text with its line markers
+        and warning pragmas blanked (preprocessed_line_map, strip_warning_pragmas), None when the source cannot be
+        preprocessed; ``origin[k]`` is the (file, line) its line k + 1 came from."""
+        pdir.mkdir(parents=True, exist_ok=True)
+        pre = pdir / f"{i:02d}_{src.stem}.i"
+        incs = [a for d in self.includes for a in ("/I", str(d))]
+        rc, out = self.run_tool([self.tc.cl, *self.compile_flags, *incs, "/LD", "/P", f"/Fi{pre}", str(src)], pdir,
+                                f"{title}: preprocess {src.name}")
+        if rc != 0 or not pre.is_file():
+            return None, [], 0, out
+        unit, origin = preprocessed_line_map(pre.read_bytes().decode("latin-1").replace("\r\n", "\n"))
+        unit, removed = strip_warning_pragmas(unit)
+        return unit, origin, removed, out
+
+    def old_style_in_sources(self) -> Optional[str]:
+        """'file(line)' of an old-style (K&R) definition of the entry in the preprocessed sources, or None (also when
+        no source can be preprocessed). Pragmas do not matter: the text itself is read."""
+        for i, src in enumerate(self.sources):
+            unit, origin, _n, _out = self.preprocess(i, src, self.tmp / "old_style", "old-style check")
+            if unit is not None:
+                lines = find_symbol_uses(unit, self.entry)["old_style"]
+                if lines:
+                    return _origin_where(origin, lines[0], src.name)
+        return None
 
     def classify_compile_failure(self, diags_fi: list[Diagnostic]) -> tuple:
         if self.ih is not None:
-            conflicts = self._entry_conflicts(diags_fi)
+            spans = self._entry_spans()
+            old = self._entry_diagnostics(diags_fi, _OLD_STYLE_CODES, spans)
+            if old:
+                return self.old_style_failure(_where(old[0].file, old[0].line))
+            # a pragma can hide C4131, and an old-style entry can fail for another reason (C4026 for '()', C4244 in the
+            # body of a K&R entry with float parameters, which are promoted to double): read the preprocessed text
+            where = self.old_style_in_sources()
+            if where:
+                return self.old_style_failure(where)
+            conflicts = self._entry_conflicts(diags_fi, spans)
             if conflicts:
                 return (STATUS_INTERFACE_FAILED,
                         f"interface check failed: the definition of {self.entry} does not match its declaration in the "
@@ -1062,46 +1164,43 @@ class _Builder:
 
     def interface_probe(self) -> Optional[tuple]:
         """Signature check that a warning pragma cannot switch off (module docstring): every source is preprocessed
-        with the interface header force-included, its warning pragmas are removed, and the preprocessed text is
-        compiled with the declaration-conflict warnings as errors. A conflict on the entry is interface_failed."""
+        with the interface header force-included and its warning pragmas removed. An old-style (K&R) definition of the
+        entry in that text is interface_failed. The text is then compiled with the declaration-conflict and old-style
+        warnings as errors (C4131 raised to level 1); such a diagnostic on the entry is interface_failed too."""
         pdir = self.tmp / "probe"
-        pdir.mkdir(parents=True, exist_ok=True)
-        incs = [a for d in self.includes for a in ("/I", str(d))]
-        we = [f"/we{c[1:]}" for c in PROBE_WARNINGS_AS_ERRORS]
+        we = [f"/w1{c[1:]}" for c in PROBE_LEVEL1_WARNINGS] + [f"/we{c[1:]}" for c in PROBE_WARNINGS_AS_ERRORS]
+        codes = _ENTRY_CONFLICT_CODES | _OLD_STYLE_CODES
         removed, hidden_other = 0, []
         for i, src in enumerate(self.sources):
-            pre = pdir / f"{i:02d}_{src.stem}.i"
-            rc, out = self.run_tool([self.tc.cl, *self.compile_flags, *incs, "/LD", "/P", f"/Fi{pre}", str(src)], pdir,
-                                    f"interface probe: preprocess {src.name}")
-            if rc != 0 or not pre.is_file():
+            unit, origin, n_removed, out = self.preprocess(i, src, pdir, "interface probe")
+            if unit is None:
                 d = _first_problem(parse_diagnostics(out))
                 return (STATUS_INTERFACE_FAILED, f"interface check failed: {src.name} could not be preprocessed for the "
                         f"signature check: " + (english_diagnostic(d) if d else "see build.log"), DUT_INTERFACE)
-            text = pre.read_bytes().decode("latin-1").replace("\r\n", "\n")
-            unit, origin = preprocessed_line_map(text)
-            unit, n_removed = strip_warning_pragmas(unit)
             removed += n_removed
+            uses = find_symbol_uses(unit, self.entry)
+            if uses["old_style"]:                   # read from the text: no pragma or warning level changes this
+                return self.old_style_failure(_origin_where(origin, uses["old_style"][0], src.name))
             unit_path = pdir / f"{i:02d}_probe.c"
             unit_path.write_bytes(unit.encode("latin-1"))
             rc, out = self.run_tool([self.tc.cl, "/nologo", "/c", "/TC", "/W1", *we, *self.opt, "/LD", unit_path.name,
                                      f"/Fo{pdir / (unit_path.stem + '.obj')}"], pdir, f"interface probe: compile {src.name}")
             diags = parse_diagnostics(out)
-            spans = find_symbol_uses(unit, self.entry)["spans"]
-            for d in (x for x in diags if x.code in _ENTRY_CONFLICT_CODES):
+            for d in (x for x in diags if x.code in codes):
                 ofile, oline = origin[d.line - 1] if d.line and 0 < d.line <= len(origin) else (None, None)
                 shown = Diagnostic(file=ofile or src.name, line=oline, severity="warning" if d.code.startswith("C4") else d.severity,
                                    code=d.code, message=d.message, raw=d.raw)
-                q = re.search(r"'([^']+)'", d.message)
-                on_entry = (d.line is not None and any(a <= d.line <= b for a, b in spans)) or bool(q and q.group(1) == self.entry)
-                if on_entry:
+                if self._on_entry(d, uses["spans"]):
+                    if d.code in _OLD_STYLE_CODES:
+                        return self.old_style_failure(_where(shown.file, shown.line))
                     return (STATUS_INTERFACE_FAILED,
                             f"interface check failed: the definition of {self.entry} does not match its declaration in the "
                             f"platform interface header {self.ih.name}: {english_diagnostic(shown)}; the sources hide this "
                             f"diagnostic with a warning pragma ('#pragma warning', __pragma or _Pragma), which the signature "
                             f"check does not accept", DUT_INTERFACE)
                 hidden_other.append(english_diagnostic(shown, warnings_are_errors=False))
-            others = [d for d in diags if d.severity in ("error", "fatal error") and d.code not in _ENTRY_CONFLICT_CODES]
-            if rc != 0 and (others or not any(d.code in _ENTRY_CONFLICT_CODES for d in diags)):
+            others = [d for d in diags if d.severity in ("error", "fatal error") and d.code not in codes]
+            if rc != 0 and (others or not any(d.code in codes for d in diags)):
                 d = _first_problem(others or diags)
                 return (STATUS_INTERFACE_FAILED, f"interface check failed: the signature check could not compile {src.name} "
                         f"after preprocessing: " + (english_diagnostic(d) if d else "see build.log"), DUT_INTERFACE)
@@ -1109,7 +1208,7 @@ class _Builder:
                                        "warnings_as_errors": list(PROBE_WARNINGS_AS_ERRORS),
                                        "hidden_conflicts_elsewhere": hidden_other}
         for h in hidden_other:
-            self.notes.append(f"a warning pragma hides a declaration conflict outside the entry: {h}")
+            self.notes.append(f"a warning pragma hides a declaration conflict or an old-style definition outside the entry: {h}")
         return None
 
     def classify_link_failure(self, out: str, objs: list[Path]) -> tuple:
@@ -1422,6 +1521,7 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
     .h with kind, size and sha256), ``ignored`` (every other file, not used), ``entry_defined`` (the entry is
     defined in code: a function body at file scope, not a declaration, a comment, a string or an '#if 0'
     branch), ``entry_definitions`` / ``entry_declarations`` / ``entry_mentions`` ({path, line} lists),
+    ``entry_old_style_definitions`` (the definitions written in the old K&R style, which the build refuses),
     ``interface_copies`` (headers that carry the guard of the platform interface header but differ from it),
     ``host_hints`` (#include lines of MCU headers such as the STM32 HAL) and ``notes`` (English sentences).
     Hidden folders (starting with '.') are skipped. Raises FileNotFoundError when ``folder`` is not a folder.
@@ -1442,7 +1542,7 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
             (c_files if ext == ".c" else h_files if ext == ".h" else ignored).append(p)
         if count > max_files:
             break
-    files, defs, decls, mentions, hints = [], [], [], [], []
+    files, defs, decls, mentions, hints, olds = [], [], [], [], [], []
     for p in c_files + h_files:
         data = p.read_bytes()
         files.append({"path": _posix(p), "kind": "source" if p.suffix.lower() == ".c" else "header",
@@ -1452,6 +1552,7 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
         defs += [{"path": _posix(p), "line": ln} for ln in uses["definitions"]]
         decls += [{"path": _posix(p), "line": ln} for ln in uses["declarations"]]
         mentions += [{"path": _posix(p), "line": ln} for ln in uses["mentions"]]
+        olds += [{"path": _posix(p), "line": ln} for ln in uses["old_style"]]
         hints += [{"path": _posix(p), "line": ln, "include": inc} for ln, inc in _host_hints(text)]
     include_dirs = sorted({h.parent for h in h_files}, key=lambda d: _posix(d).lower())
     descriptor = {"name": root.name, "entry": entry, "sources": [_posix(p) for p in c_files],
@@ -1473,6 +1574,10 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
         notes.append(f"{entry} is defined {len(defs)} times: the link will fail unless only one of these files is built")
     if any(d["path"].lower().endswith(".h") for d in defs):
         notes.append(f"{entry} is defined in a header: every source that includes it gets its own copy")
+    if olds and entry == DEFAULT_ENTRY:
+        notes.append(f"{entry} is defined in the old (K&R) style, without a parameter type list ({olds[0]['path']} line "
+                     f"{olds[0]['line']}): the build will report interface_failed; define it in prototype form with the "
+                     f"parameter types of {DEFAULT_INTERFACE_HEADER.name}")
     for c in copies:
         notes.append(f"{c} carries the include guard of the platform interface header but differs from it: the "
                      f"build will report interface_failed")
@@ -1484,7 +1589,8 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
     return {**descriptor, "descriptor": dict(descriptor), "descriptor_sha256": descriptor_sha256(descriptor),
             "folder": _posix(root), "files": files, "ignored": [_posix(p) for p in ignored],
             "entry_defined": bool(defs), "entry_definitions": defs, "entry_declarations": decls,
-            "entry_mentions": mentions, "interface_copies": copies, "host_hints": hints, "notes": notes}
+            "entry_mentions": mentions, "entry_old_style_definitions": olds, "interface_copies": copies,
+            "host_hints": hints, "notes": notes}
 
 
 # ---------------------------------------------------------------------------------------------- unit test (CLI)

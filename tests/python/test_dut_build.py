@@ -6,6 +6,8 @@ The team-firmware fixtures in tests/fixtures/team_fw (README there) are the vari
 * bad builds (its defect is logic: the oracle judges it FAIL, which is right for a well-formed DUT);
 * broken_hal is build_failed, broken_noentry and sigmismatch are interface_failed (sigmismatch only because the
   interface header is force-included with /W4 /WX);
+* sigmismatch_pragma, sigmismatch_kr and sigmismatch_kr_pragma are interface_failed whatever warning pragmas they
+  hold (the interface probe; an old-style K&R definition of the entry is refused);
 * only an ok build leaves a DLL, every build writes build_record.json, and a failed rebuild removes the old DLL;
 * the loader raises DutLoadError with a DUT_* reason code for every unusable DLL and never falls back to the v1
   entry when v2 is expected.
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -32,7 +35,10 @@ from bms_core.harness_a.dll_runner import DEFAULT_DLL, DEFAULT_DLL_V2, DutLoadEr
 ROOT = Path(__file__).resolve().parents[2]
 FIX = ROOT / "tests" / "fixtures" / "team_fw"
 EXPECTED = {"ok": "ok", "bad": "ok", "broken_hal": "build_failed", "broken_noentry": "interface_failed",
-            "sigmismatch": "interface_failed", "sigmismatch_pragma": "interface_failed"}
+            "sigmismatch": "interface_failed", "sigmismatch_pragma": "interface_failed",
+            "sigmismatch_kr": "interface_failed", "sigmismatch_kr_pragma": "interface_failed"}
+OLD_STYLE = ("the entry must be defined in prototype form; an old-style (K&R) definition is not checked against "
+             "bms_dut_v2.h")
 HAVE_MSVC = db.find_vcvars()[0] is not None
 needs_msvc = pytest.mark.skipif(not HAVE_MSVC, reason="MSVC x64 not found (vswhere / BMS_VCVARS64)")
 needs_v1_dll = pytest.mark.skipif(not DEFAULT_DLL.exists(), reason="v1 example DLL not built")
@@ -111,6 +117,8 @@ def test_ok_record_has_the_contract_fields(built):
     assert any(f.startswith("/FI") and f.endswith("bms_dut_v2.h") for f in rec["flags"].split())
     assert rec["interface"]["sha256"] == db._sha256_file(db.DEFAULT_INTERFACE_HEADER)
     assert rec["def_file"]["sha256"] == db._sha256_file(db.DEFAULT_DEF_FILE)
+    assert rec["builder"]["version"] == db.BUILDER_VERSION
+    assert {"C4026", "C4028", "C4131"} <= set(rec["interface_probe"]["warnings_as_errors"])
     assert rec["include_dirs"][-1] == db.DEFAULT_INTERFACE_HEADER.parent.as_posix()
     # a build of describe_folder's proposal carries the proposal's descriptor hash
     prop = describe_folder(FIX / "ok")
@@ -365,12 +373,16 @@ def test_entry_redefined_with_another_return_type_is_an_interface_failure(tmp_pa
     assert r.status == "interface_failed" and "C2371" in r.reason, r.reason
 
 
-def _sigmismatch_with(tmp_path: Path, edit) -> tuple[list[Path], list[Path]]:
+def _copy_with(tmp_path: Path, base: str, edit) -> tuple[list[Path], list[Path]]:
     team = tmp_path / "team"
-    shutil.copytree(FIX / "sigmismatch", team)
+    shutil.copytree(FIX / base, team)
     src = team / "Core" / "Src" / "team_bms_protect.c"
     src.write_text(edit(src.read_text(encoding="utf-8")), encoding="utf-8")
     return [src], [team / "Core" / "Inc"]
+
+
+def _sigmismatch_with(tmp_path: Path, edit) -> tuple[list[Path], list[Path]]:
+    return _copy_with(tmp_path, "sigmismatch", edit)
 
 
 def _before_entry(line: str):
@@ -418,6 +430,155 @@ def test_own_warning_pragmas_of_a_correct_copy_are_fine(built, tmp_path):
     assert r.record["dll"]["sha256"] == built["ok"].record["dll"]["sha256"], "a pragma line changes no code"
     probe = r.record["interface_probe"]
     assert probe["warning_pragmas_ignored"] >= 1 and probe["hidden_conflicts_elsewhere"] == []
+
+
+# ------------------------------------------------------------------------------------------- old-style (K&R) entry
+KR_FLOAT_HEAD = ("int bms_dut_step_v2(max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c,\n"
+                 "                    thresholds, delays, count_in, tripped_in, count_out, tripped_out,\n"
+                 "                    charge_enable_out, discharge_enable_out, fault_mask_out)\n"
+                 "    float max_group_voltage_v;\n    float min_group_voltage_v;\n    float pack_current_a;\n"
+                 "    float temperature_c;\n    const float *thresholds;\n    const uint32_t *delays;\n"
+                 "    const uint32_t *count_in;\n    const int32_t *tripped_in;\n    uint32_t *count_out;\n"
+                 "    int32_t *tripped_out;\n    int32_t *charge_enable_out;\n    int32_t *discharge_enable_out;\n"
+                 "    uint32_t *fault_mask_out;\n")
+
+
+def _entry_head(text: str) -> tuple[int, int]:
+    """(start of the entry's definition, its body's '{') in a fixture source."""
+    i = text.index("int bms_dut_step_v2(")
+    return i, text.index("{", i)
+
+
+def _entry_defined_as(head: str):
+    """The entry defined with another head and the body 'return 0;'; its old body stays behind '#if 0' (it reads the
+    parameters)."""
+    def edit(text: str) -> str:
+        i, j = _entry_head(text)
+        return text[:i] + head + "\n{\n    return 0;\n}\n#if 0\n" + text[j:] + "\n#endif\n"
+    return edit
+
+
+def _kr_float_entry(prefix: str):
+    """The ok copy with its entry rewritten in the K&R style with the contract's own (float) types."""
+    def edit(text: str) -> str:
+        i, j = _entry_head(text)
+        return text[:i] + prefix + KR_FLOAT_HEAD + text[j:]
+    return edit
+
+
+def _kr_entry_through_macro(text: str) -> str:
+    """The identifier list written through a macro that also switches C4131 off (__pragma inside the macro)."""
+    i = text.index("int bms_dut_step_v2(")
+    j = text.index(")", i) + 1
+    names = " ".join(text[text.index("(", i) + 1:j - 1].split())
+    return (text[:i] + "#define TEAM_KR_ENTRY(name, args) __pragma(warning(disable: 4131)) int name args\n"
+            + f"TEAM_KR_ENTRY(bms_dut_step_v2, ({names}))" + text[j:])
+
+
+@needs_msvc
+@pytest.mark.parametrize("variant, line", [("sigmismatch_kr", 118), ("sigmismatch_kr_pragma", 119)])
+def test_an_old_style_definition_of_the_entry_is_an_interface_failure(built, tmp_path, capsys, variant, line):
+    """Final check of 2026-11-09: the entry defined in the old (K&R) style, with an identifier list and the measurement
+    inputs declared double, is not checked against the force-included prototype (MSVC reports no C4028, only C4131 at
+    level 4). With '#pragma warning(disable: 4131)' (sigmismatch_kr_pragma) builder 1.1.0 built it 'ok' and the suite
+    gave 170 logic FAILs; without the pragma (sigmismatch_kr) it was build_failed. Both are interface_failed now."""
+    r = built[variant]
+    assert r.status == "interface_failed" and r.reason_code == "DUT_INTERFACE", r.reason
+    assert f"team_bms_protect.c({line}): bms_dut_step_v2 is defined in the old (K&R) style" in r.reason, r.reason
+    assert OLD_STYLE in r.reason and r.dll is None and r.record["dll"] is None
+    assert not (r.record_path.parent / "bms_dut_v2.dll").exists()
+    assert db.main(["build", "--source", str(_src(variant)[0]), "--include", str(_inc(variant)[0]),
+                    "--out", str(tmp_path / "cli")]) == 3
+    assert "[interface_failed]" in capsys.readouterr().out
+
+
+@needs_msvc
+@pytest.mark.parametrize("base, edit", [
+    ("sigmismatch_kr", _before_entry("#pragma warning(push, 0)")),
+    ("sigmismatch_kr", _before_entry("__pragma(warning(disable: 4131))")),
+    ("sigmismatch_kr", _kr_entry_through_macro),
+    ("ok", _kr_float_entry("#pragma warning(disable: 4131)\n")),
+    ("ok", _entry_defined_as("int bms_dut_step_v2()")),
+    ("ok", _entry_defined_as("#pragma warning(push, 0)\nint bms_dut_step_v2()")),
+], ids=["push0", "__pragma", "macro", "float_types_pragma", "empty_parens", "empty_parens_push0"])
+def test_no_pragma_lets_an_old_style_entry_through(tmp_path, base, edit):
+    """Other ways to write or hide an old-style entry: 'push, 0', __pragma, a macro that writes the identifier list,
+    the contract's own float types (the build fails on C4244 in the body, since K&R float parameters are promoted to
+    double), and empty parentheses (an empty identifier list; with 'push, 0' builder 1.1.0 built it 'ok', a DLL
+    whose entry reads none of its inputs)."""
+    r = build_dut(*_copy_with(tmp_path, base, edit), tmp_path / "out")
+    assert r.status == "interface_failed" and r.reason_code == "DUT_INTERFACE", r.reason
+    assert "bms_dut_step_v2 is defined in the old (K&R) style" in r.reason and OLD_STYLE in r.reason, r.reason
+    assert "team_bms_protect.c(" in r.reason and not (tmp_path / "out" / "bms_dut_v2.dll").exists()
+
+
+@needs_msvc
+def test_the_compiler_also_refuses_an_old_style_entry(tmp_path, monkeypatch):
+    """The old-style check has two parts: the text of the preprocessed sources, and the compiler (the interface probe
+    raises C4131 to level 1 and makes it an error; the /W4 /WX build reports it unless a pragma hides it). With the
+    text part switched off, the compiler part alone gives the same result."""
+    monkeypatch.setattr(db, "_KR_DECLARATIONS_RE", re.compile(r"(?!)"))      # the text check never finds a K&R list
+    for variant, line in (("sigmismatch_kr", 118), ("sigmismatch_kr_pragma", 119)):
+        r = build_dut(_src(variant), _inc(variant), tmp_path / variant)
+        assert r.status == "interface_failed", r.reason
+        assert f"team_bms_protect.c({line}): bms_dut_step_v2 is defined in the old (K&R) style" in r.reason, r.reason
+
+
+@needs_msvc
+def test_a_void_entry_hidden_by_a_pragma_is_an_interface_failure(tmp_path):
+    """'(void)' is a prototype, not an old-style list, but it contradicts the 13 parameters of the contract: C4026 (level
+    1), which '#pragma warning(push, 0)' hid from builder 1.1.0 (it built 'ok'). The probe makes C4026 an error."""
+    r = build_dut(*_copy_with(tmp_path, "ok", _entry_defined_as("#pragma warning(push, 0)\nint bms_dut_step_v2(void)")),
+                  tmp_path / "out")
+    assert r.status == "interface_failed" and r.reason_code == "DUT_INTERFACE", r.reason
+    assert "C4026" in r.reason and "warning pragma" in r.reason and "old (K&R) style" not in r.reason, r.reason
+
+
+@needs_msvc
+def test_an_old_style_helper_function_is_only_noted(tmp_path):
+    """Only the entry must be in prototype form: an old-style helper of the team's own code, with its C4131 switched
+    off by a pragma, builds; the record notes it."""
+    helper = "static int team_helper(a, b)\n    int a;\n    int b;\n{\n    return a + b;\n}\n\n"
+
+    def edit(text: str) -> str:
+        i, _ = _entry_head(text)
+        text = text[:i] + "#pragma warning(disable: 4131)\n" + helper + text[i:]
+        return text.replace("    uint32_t mask = 0U;\n", "    uint32_t mask = 0U;\n    (void)team_helper(1, 2);\n", 1)
+    r = build_dut(*_copy_with(tmp_path, "ok", edit), tmp_path / "out")
+    assert r.ok, r.reason
+    hidden = r.record["interface_probe"]["hidden_conflicts_elsewhere"]
+    assert len(hidden) == 1 and "C4131" in hidden[0] and "team_helper" in hidden[0], hidden
+    assert any("old-style definition outside the entry" in n and "team_helper" in n for n in r.record["notes"])
+
+
+def test_find_symbol_uses_tells_old_style_definitions_apart():
+    e = "bms_dut_step_v2"
+    cases = {   # text: (definitions, old_style)
+        "int bms_dut_step_v2(float a, float b)\n{\n    return 0;\n}\n": ([1], []),
+        "int bms_dut_step_v2(void) { return 0; }\n": ([1], []),
+        "int bms_dut_step_v2( void )\n{\n    return 0;\n}\n": ([1], []),
+        "int bms_dut_step_v2()\n{\n    return 0;\n}\n": ([1], [1]),
+        "int bms_dut_step_v2(a, b)\n    double a;\n    const float *b;\n{\n    return 0;\n}\n": ([1], [1]),
+        "int bms_dut_step_v2(a, b)      /* implicit int */\n{\n    return a + b;\n}\n": ([1], [1]),
+        "int bms_dut_step_v2(a, cb)\n    double a;\n    int (*cb)(int);\n{\n    return 0;\n}\n": ([1], [1]),
+        "int bms_dut_step_v2(/* x */ a, b) // y\n    double a, b;\n{\n    return 0;\n}\n": ([1], [1]),
+        "int bms_dut_step_v2(float a, float b);\nint bms_dut_step_v2();\n": ([], []),
+        "int team(void)\n{\n    return bms_dut_step_v2(a, b);\n}\n": ([], []),
+    }
+    for text, (defs, old) in cases.items():
+        uses = db.find_symbol_uses(text, e)
+        assert (uses["definitions"], uses["old_style"]) == (defs, old), (text, uses)
+    kr = db.find_symbol_uses("int bms_dut_step_v2(a, b)\n    double a;\n    double b;\n{\n    return 0;\n}\n", e)
+    assert kr["spans"] == [(1, 4)] and kr["uses"] == [] and kr["declarations"] == []     # from the name to the '{'
+
+
+def test_describe_folder_flags_an_old_style_entry():
+    for variant, line in (("sigmismatch_kr", 118), ("sigmismatch_kr_pragma", 119)):
+        d = describe_folder(FIX / variant)
+        assert d["entry_defined"] is True and [x["line"] for x in d["entry_definitions"]] == [line]
+        assert [x["line"] for x in d["entry_old_style_definitions"]] == [line]
+        assert any("old (K&R) style" in n and "interface_failed" in n for n in d["notes"]), d["notes"]
+    assert describe_folder(FIX / "ok")["entry_old_style_definitions"] == []
 
 
 @needs_msvc

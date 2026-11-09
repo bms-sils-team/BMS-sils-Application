@@ -551,7 +551,8 @@ def cmd_run_b(args) -> int:
     _print_engine_notes(eng)                       # run information, not verdicts (absent in older engine results)
     print(f"  -> {out_dir / 'run_record.json'}")
     if _is_matlab_missing(record):
-        print(f"ERROR: {eng.get('error')} (set BMS_MATLAB_EXE)", file=sys.stderr)
+        err = f"{eng.get('error')}"
+        print(f"ERROR: {err}" + ("" if "BMS_MATLAB_EXE" in err else " (set BMS_MATLAB_EXE)"), file=sys.stderr)
         return EXIT_USAGE
     if any(c.get("reason_code") == "SCENARIO_INVALID" for c in record["results"]["checks"]) and exit_code([verdict], record["results"]["checks"]) == EXIT_OK:
         print("ERROR: the closed loop cannot run this scenario (see CHK-SCENARIO)", file=sys.stderr)

@@ -107,10 +107,21 @@ requirement set; on the command line:
   after the compile, every source is preprocessed with the contract header force-included, every
   `#pragma warning(...)`, `__pragma(warning(...))` and `_Pragma("warning(...)")` is removed from
   the preprocessed text, and the text is compiled once more with the declaration-conflict warnings
-  (C4028 C4029 C4030 C4031 C4211 C4273) as errors. A conflict on the entry, also when the
-  definition is written through a macro, is `interface_failed`; pragmas the team uses for its
-  own code (for example `#pragma warning(disable: 4100)`) change nothing. The record keeps the
-  result in `interface_probe`.
+  (C4026 C4028 C4029 C4030 C4031 C4211 C4273; C4026 since 1.2.0) as errors. A conflict on the
+  entry, also when the definition is written through a macro, is `interface_failed`; pragmas the
+  team uses for its own code (for example `#pragma warning(disable: 4100)`) change nothing. The
+  record keeps the result in `interface_probe`.
+- The entry must be defined in prototype form (builder 1.2.0, 2026-11-09). MSVC does not check an
+  old-style (K&R) definition, `int bms_dut_step_v2(a, b, ...) double a; ... {`, against the
+  prototype: it reports no C4028, only C4131, a level-4 warning that a pragma switches off, and the
+  DLL then exports an entry that reads its inputs with the wrong types (170 false logic FAILs in the
+  final check of 2026-11-09). Any old-style definition of the entry, also with empty parentheses
+  `()`, is `interface_failed` ("the entry must be defined in prototype form; an old-style (K&R)
+  definition is not checked against bms_dut_v2.h") whatever pragmas the sources hold: the probe
+  finds it in the preprocessed text and also compiles with C4131 as an error, and a failed `/W4 /WX`
+  compile is classified the same way. An old-style helper function of the team's own code is only
+  noted in the record. A DLL built by builder 1.1.0 keeps its record and is still accepted by the
+  Tier A check: rebuild team firmware built with 1.1.0.
 - The objects must define the entry; the DLL is linked with `tools/bms_dut_v2.def` and
   `/Brepro` (the same sources and flags give the same SHA-256) and must export it.
 - A header that carries the include guard of the contract header (`BMS_DUT_V2_H`) but differs
@@ -132,7 +143,7 @@ requirement set; on the command line:
 |---|---|---|
 | `ok` | `ok` (byte-identical to the shipped example), `bad` (well-formed code, wrong logic) | none: the DUT is judged (PASS / FAIL / INCONCLUSIVE) |
 | `build_failed` | `broken_hal`: `team_bms_protect.c(7): fatal error C1083: cannot open include file 'stm32f4xx_hal.h'` | DUT_BUILD_FAILED (DUT_MISSING_SOURCE when a source or include folder does not exist) |
-| `interface_failed` | `broken_noentry` (entry name only in a comment), `sigmismatch` (inputs declared `double`: C4028), `sigmismatch_pragma` (the same with `#pragma warning(disable: 4028)`), a modified copy of `bms_dut_v2.h` | DUT_INTERFACE |
+| `interface_failed` | `broken_noentry` (entry name only in a comment), `sigmismatch` (inputs declared `double`: C4028), `sigmismatch_pragma` (the same with `#pragma warning(disable: 4028)`), `sigmismatch_kr` and `sigmismatch_kr_pragma` (the entry in the old K&R style, without and with `#pragma warning(disable: 4131)`), a modified copy of `bms_dut_v2.h` | DUT_INTERFACE |
 | `toolchain_missing` | no MSVC x64 | DUT_BUILD_FAILED |
 
 ### Attaching it
@@ -197,10 +208,14 @@ and the suite and run records are still written.
   the sources must pass the same host build as Tier A (DUT_BUILD_FAILED / DUT_INTERFACE), and the
   host-built DLL must return from a smoke run of a few hundred ticks in a worker process (nominal,
   every trip and recovery threshold of the job's DUT params, NaN): a DUT that ends the process or
-  loops is DUT_RUNTIME, one whose call raises DUT_INTERFACE. Without MSVC the signature cannot be
-  checked on the host, and Simulink's own build only warns on a mismatching signature: team firmware
-  (sources outside the repository's `dut/` folder) is then DUT_BUILD_FAILED ("interface not
-  verifiable"), while the shipped examples still run and the run record says
+  loops is DUT_RUNTIME, one whose call raises DUT_INTERFACE. The smoke run sees only those inputs: a
+  DUT that hangs or ends MATLAB only under closed-loop conditions outside them (for example a group
+  voltage beyond a trip threshold that the smoke run never applies) is not found before MATLAB
+  starts, and its run is reported as CHK-ENGINE SIMULATION_TIMEOUT (after the job's timeout, 1200 s
+  by default) or SIMULATION_ERROR: INCONCLUSIVE with exit code 0, not DUT_RUNTIME. Without MSVC the
+  signature cannot be checked on the host, and Simulink's own build only warns on a mismatching
+  signature: team firmware (sources outside the repository's `dut/` folder) is then DUT_BUILD_FAILED
+  ("interface not verifiable"), while the shipped examples still run and the run record says
   `interface_verified: false`. Errors of the Simulink custom-code build are classified by `run_job`
   from MATLAB error identifiers into `result.json` `error_class` (`dut_build_failed`,
   `dut_interface`, `dut_missing_source`, `engine_error`) with an English `error_reason`; the first
@@ -233,7 +248,10 @@ INCONCLUSIVE before MATLAB starts in Tier B; a failed rebuild into the folder of
 leaves no DLL and no stale PASS. The review of 2026-11-08 found ways around these rules (a warning
 pragma hiding C4028, a build with another name into the same folder, a record-less hand build,
 sources edited after the build, a DUT that exits or loops); the fixes of 2026-11-09 and their tests
-are in `tests/python/test_dut_build.py` and `tests/python/test_failure_semantics.py`.
+are in `tests/python/test_dut_build.py` and `tests/python/test_failure_semantics.py`. The final check
+of 2026-11-09 found one more: an old-style (K&R) definition of the entry with C4131 switched off by a
+pragma built `ok` and gave 170 logic FAILs; builder 1.2.0 refuses it (fixtures `sigmismatch_kr`,
+`sigmismatch_kr_pragma`: `interface_failed`, every scenario INCONCLUSIVE with DUT_INTERFACE, exit code 3).
 
 ## Tier A vs Tier B use of the entry point
 

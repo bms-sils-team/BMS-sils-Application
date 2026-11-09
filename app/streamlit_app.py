@@ -1068,7 +1068,7 @@ def page_pack() -> None:
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
-                              columns=[f"cell {j+1} cap %" for j in range(sec["np"])]), use_container_width=True)
+                              columns=[f"cell {j+1} cap %" for j in range(sec["np"])]), width="stretch")
     st.json({k: v for k, v in sec.items() if k != "deviation"}, expanded=False)
 
 
@@ -1150,7 +1150,7 @@ def _show_build(b: dict) -> None:
         hashed.append({"kind": "interface", "path": rec["interface"]["header"], "sha256": rec["interface"].get("sha256")})
     if hashed:
         with st.expander(f"Hashed inputs of the build record ({len(hashed)})"):
-            st.dataframe(pd.DataFrame(hashed), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(hashed), hide_index=True, width="stretch")
     log_tail = b.get("log_tail") or ""
     # the one-line reason above is English; the tool output is MSVC's own text, in the display language of Windows
     # (Korean on the demo laptop), so it stays folded
@@ -1195,10 +1195,10 @@ def _team_firmware() -> None:
     origin = fw.get("origin") or {}
     st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
                 f"`{origin.get('name') or origin.get('path') or ''}`")
-    st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, use_container_width=True)
+    st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
     if fw["n_skipped"]:
         with st.expander(f"Not copied ({fw['n_skipped']})"):
-            st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, use_container_width=True)
+            st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
     prop = fw.get("proposal") or {}
     if prop.get("error"):
         st.warning(f"No descriptor proposal: {prop['error']}")
@@ -1295,7 +1295,7 @@ def page_requirements() -> None:
     ctx = reqset_context(Path(st.session_state.reqset_path))
     summ = rs.summary()
     st.caption(f"{rs.id} v{rs.version} · sha256 {rs.sha256[:12]} · {summ['count']} requirements · status {summ['by_status']}")
-    st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], use_container_width=True, hide_index=True)
+    st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], width="stretch", hide_index=True)
 
     st.subheader("DUT configuration (thresholds and delays handed to the firmware)")
     st.caption("Recommended values are derived from the requirement set at the pack temperature and Np, and derived again "
@@ -1316,7 +1316,7 @@ def page_requirements() -> None:
                      "trip ticks": params["delays"][2 * i], "recovery ticks": params["delays"][2 * i + 1]})
     ident = hashlib.sha256(json.dumps([params["thresholds"], params["delays"], params.get("derived_from"),
                                        params.get("edited_in_ui")], default=str).encode()).hexdigest()[:10]
-    edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True, num_rows="fixed",
+    edited = st.data_editor(pd.DataFrame(rows), hide_index=True, width="stretch", num_rows="fixed",
                             key=f"dut_editor_{ident}")
     c1, c2, c3 = st.columns(3)
     if c1.button("Reset to recommended"):
@@ -1346,7 +1346,7 @@ def page_scenarios() -> None:
         specs = [ScenarioSpec.load(f) for f in ex]
         df = pd.DataFrame([{"use": s.id in {x.id for x in st.session_state.selected_specs}, "id": s.id, "tier": s.tier,
                             "verifies": ", ".join(s.verifies), "expect": s.expect, "title": s.title} for s in specs])
-        edited = st.data_editor(df, hide_index=True, use_container_width=True, disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
+        edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
         chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
         keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
@@ -1375,7 +1375,7 @@ def page_scenarios() -> None:
             rows.append({"id": s.id, "tier": s.tier, "expect": s.expect, "verifies": ", ".join(s.verifies),
                          "faults": ", ".join(f"{f.type}@{f.signal} [{f.t0_tick}..{f.t1_tick}]" for f in faults),
                          "fault notes": "; ".join(notes)})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
 def _dut_banner(dut: dict) -> None:
@@ -1626,7 +1626,7 @@ def page_run() -> None:
                               if c.get("verdict") != "PASS" and c.get("reason_code") not in (None, "OK")})
             rows.append({"job": j["id"], "status": j["status"], "verdict": BADGE.get(v, v), "reasons": ", ".join(reasons),
                          "run": j["out_dir"].name if j["out_dir"] else "", "error": _job_error(j)})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         active = [j for j in runner.jobs if j["status"] in ("QUEUED", "RUNNING")]
         if active and st.button("Cancel active jobs"):
             for j in active:
@@ -1636,7 +1636,7 @@ def page_run() -> None:
     if st.session_state.suite_results:
         last = st.session_state.suite_results[-1]
         st.subheader("Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else ""))
-        st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, width="stretch")
 
 
 def page_results() -> None:
@@ -1684,7 +1684,7 @@ def _show_run() -> None:
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
     png = plot_run(run_dir, rec, rs_ctx)
     if png:
-        st.image(f"data:image/png;base64,{png}", use_container_width=True)
+        st.image(f"data:image/png;base64,{png}", width="stretch")
         if (run_dir / "plant.csv").exists():
             st.caption("Group SOC (third panel, when the run records the stage capacity): derived from the logged pack current "
                        "with equal current sharing among the Np cells, from the job's initial SOCs and the stage capacity, as "
@@ -1692,7 +1692,7 @@ def _show_run() -> None:
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
-                 hide_index=True, use_container_width=True)
+                 hide_index=True, width="stretch")
     # engine run information (result.json from 2026-11-02 on; absent in older records), never a verdict
     from bms_core.adapters import engine_notes
     notes = engine_notes(rec.get("engine"))
@@ -1705,7 +1705,7 @@ def _show_run() -> None:
     cov = (rec.get("engine") or {}).get("coverage")
     if cov and cov.get("status") == "ok":
         from bms_core.report.render import coverage_rows
-        st.dataframe(pd.DataFrame(coverage_rows(cov)), hide_index=True, use_container_width=True)
+        st.dataframe(pd.DataFrame(coverage_rows(cov)), hide_index=True, width="stretch")
     with st.expander("Provenance (run_record.json)"):
         st.json({k: rec[k] for k in ("dut", "reqset", "harness", "engine") if k in rec}, expanded=False)
 
