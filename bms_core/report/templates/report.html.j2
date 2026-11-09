@@ -199,11 +199,11 @@
 {% if kill %}
 <h2>5. Mutation kill matrix (tool confidence evidence)</h2>
 <div class="muted">{{ kill.created }} · baseline {{ kill.baseline.dll }} (sha {{ kill.baseline.sha }}, entry {{ kill.baseline.entry }}) · {{ kill.baseline.n }} scenarios · baseline verdicts {{ kill.baseline.counts }}</div>
-<p><strong>{{ kill.killed }} / {{ kill.mutants }} mutants killed</strong>{% if kill.survived %} · survived: {{ kill.survived|join(', ') }}{% endif %}</p>
+<p><strong>{{ kill.killed }} / {{ kill.mutants }} mutants killed</strong>{% if kill.survived %} · survived: {{ kill.survived|join(', ') }}{% endif %}{% if kill.not_run %} · not run (DLL refused by the DUT check, left out of the kill rate): {{ kill.not_run|join(', ') }}{% endif %}</p>
 <table>
 <tr><th>mutant</th><th>seeded defect</th><th>killed</th><th class="num">killers</th><th>by family</th><th>reason codes</th></tr>
 {% for m in kill.rows %}
-<tr><td><code>{{ m.name }}</code></td><td>{{ m.description }}</td><td><span class="badge {{ 'PASS' if m.killed else 'FAIL' }}">{{ 'yes' if m.killed else 'NO' }}</span></td>
+<tr><td><code>{{ m.name }}</code></td><td>{{ m.description }}</td><td>{% if m.not_run %}<span class="badge INCONCLUSIVE">not run</span>{% else %}<span class="badge {{ 'PASS' if m.killed else 'FAIL' }}">{{ 'yes' if m.killed else 'NO' }}</span>{% endif %}</td>
 <td class="num">{{ m.n_killers }}</td><td class="muted">{{ m.families }}</td><td class="muted">{{ m.reason_codes }}</td></tr>
 {% endfor %}
 </table>

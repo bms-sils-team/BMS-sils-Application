@@ -557,3 +557,30 @@ def test_report_lists_only_stage_files_in_section_1c(tmp_path):
     assert [s["stage"] for s in ctx["stages"]] == ["S3", "S4", "S10"]
     html = build_report(out=tmp_path / "r.html", plant_dir=pd).read_text(encoding="utf-8")
     assert "Stage SPREAD" not in html and "m50t_spread.json" not in html and "Stage S10" in html
+
+
+def test_report_shows_the_compiler_of_old_and_new_build_records(tmp_path):
+    """Integration of the DUT builder (2026-11-06): build records of bms_core.dut_build carry the compiler as a dict
+    {path, version, name, ...}; the run section shows its name, as it shows the string of an older record."""
+    from bms_core.report.render import _compiler_text, _run_context
+
+    assert _compiler_text({"path": "C:/x/cl.EXE", "version": "19.44.35215", "name": "MSVC cl 19.44.35215 (x64)"}) == "MSVC cl 19.44.35215 (x64)"
+    assert _compiler_text({"version": "19.44.35215"}) == "19.44.35215"
+    assert _compiler_text("cl 19.44 x64") == "cl 19.44 x64" and _compiler_text(None) == ""
+    runs = []
+    for k, (compiler, flags) in enumerate(((
+            {"path": "C:/x/cl.EXE", "version": "19.44.35215", "name": "MSVC cl 19.44.35215 (x64)"}, "/W4 /WX /TC /O2 /fp:precise /LD"),
+            ("cl 19.44.35215 x64", "/W4 /WX /TC /O2 /fp:precise"))):
+        d = tmp_path / f"RUN-{k + 1}"
+        d.mkdir()
+        rec = {"run_id": d.name, "tier": "A", "created_utc": "2026-11-06T00:00:00+00:00",
+               "scenario": {"id": f"SCN-{k}", "verifies": [], "expect": "trip", "faults": []},
+               "dut": {"dll": "C:/b/bms_dut_v2.dll", "dll_sha256": "ab" * 32, "entry": "caller",
+                       "build_record": {"status": "ok", "compiler": compiler, "flags": flags}},
+               "harness": {"ts_s": 0.1}, "results": {"verdict": "PASS", "basis": ["assumed"], "checks": []}}
+        (d / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
+        runs.append(d)
+    ctx = [_run_context(r, None)["dut"] for r in runs]
+    assert [c["compiler"] for c in ctx] == ["MSVC cl 19.44.35215 (x64)", "cl 19.44.35215 x64"]
+    html = build_report(out=tmp_path / "r.html", runs=runs, reqset=M50T).read_text(encoding="utf-8")
+    assert "MSVC cl 19.44.35215 (x64) /W4 /WX /TC /O2 /fp:precise /LD" in html and "{&#39;path&#39;" not in html and "{'path'" not in html

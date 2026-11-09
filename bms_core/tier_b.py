@@ -1,27 +1,49 @@
 """Tier B: run a closed-loop scenario through MATLAB and judge the exported logs.
 
-Flow: ScenarioSpec (tier B) + DUT descriptor + DUT params -> job.json -> MATLAB
-bms_engine.run_job (batch adapter) -> signals.csv / plant.csv / result.json ->
-oracle (tick checks at Tier B tolerance, reference trace, physical cutoff, outcome
-bounds, plant validity gate on the outcome bounds only) -> run record (with the run's
-plant envelope as run information). MATLAB never judges.
+Flow: ScenarioSpec (tier B) + DUT descriptor + DUT params -> pre-flight of the DUT (every
+descriptor file on disk, host compile check through bms_core.dut_build) -> job.json -> MATLAB
+bms_engine.run_job (batch or engine adapter) -> signals.csv / plant.csv / result.json ->
+oracle (requirement applicability, tick checks at Tier B tolerance, reference trace, physical
+cutoff, outcome bounds, plant validity gate on the outcome bounds only) -> run record (with the
+run's plant envelope and the applicability of every verified requirement as run information).
+MATLAB never judges.
+
+Failure semantics (docs/capability_status.md, gap G3). A problem of the DUT build or interface
+is never a FAIL and never a PASS: the run is INCONCLUSIVE with one CHK-DUT check whose reason
+code is DUT_MISSING_SOURCE (a descriptor file is not on disk), DUT_BUILD_FAILED (the DUT does not
+compile: host compile check or Simulink custom-code build; or its interface cannot be verified
+because there is no host C compiler and the DUT is not a shipped example), DUT_INTERFACE (the
+entry is missing, is not the v2 entry, or its signature does not match the v2 contract) or
+DUT_RUNTIME (the host-built DUT did not return from a short smoke run in a worker process: it
+ended the process or looped). The pre-flight finds these in seconds, without starting MATLAB;
+the engine's classification of its own errors (``error_class`` in result.json:
+``dut_build_failed``, ``dut_interface``) maps to the same codes. run_record.json is written in
+every case.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+import re
+import shutil
+import tempfile
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 
+import numpy as np
+
 from bms_core import __version__
-from bms_core.evidence.suite import designed_outcome_met, reconcile
+from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RUNTIME, ENTRY_V2, DutProblem,
+                                     designed_outcome_met, dut_problem_check, reconcile, trace_checks)
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
+from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
+                                           not_applicable_check, tier_b_conditions)
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
-from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec
 
@@ -33,6 +55,17 @@ HARNESS_FAULT = {"offset": "offset", "noise": "noise", "frozen": "frozen", "drop
 # time constant); each a scalar or an Ns x Np matrix of percent deviations.
 DEFAULT_PACK = {"ns": 3, "np": 4, "cell_stage": None, "initial_soc": 0.5, "temperature_c": 25.0,
                 "deviation": {"capacity_pct": 0, "r0_pct": 0, "ocv_pct": 0, "rc_pct": 0, "tau_pct": 0}}
+# result.json error classes written by bms_engine.run_job for DUT problems ("engine_error" and "" are not DUT
+# problems), and the Simulink error identifiers that mean the same in an engine result without a class (results
+# written before the classes existed)
+ENGINE_ERROR_CLASS = {"dut_build_failed": DUT_BUILD_FAILED, "dut_interface": DUT_INTERFACE, "dut_missing_source": DUT_MISSING_SOURCE}
+ENGINE_ERROR_IDENTIFIER = {"Simulink:CustomCode:CustomCodeLibBuildError": DUT_BUILD_FAILED,
+                           "Simulink:CustomCode:CustomCodeUndefinedFcnFilteredOut": DUT_INTERFACE}
+# result.json fields that carry the one-line cause of an engine error, best first: error_reason (English, written with
+# error_class), error_compiler_line (the compiler diagnostic verbatim), then error (MATLAB's message, which may be in
+# the Korean locale)
+ENGINE_REASON_FIELDS = ("error_reason", "error_compiler_line", "error")
+SCENARIO_INVALID = "SCENARIO_INVALID"
 
 
 def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_s: float, coverage: bool = True) -> dict:
@@ -69,12 +102,34 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     return {
         "id": f"JOB-{spec.id}",
         "pack": pack,
-        "dut": {"entry": dut_desc["entry"], "sources": list(dut_desc["sources"]), "include_dirs": list(dut_desc["include_dirs"]),
+        "dut": {"entry": dut_desc["entry"], "sources": list(dut_desc["sources"]), "include_dirs": list(dut_desc.get("include_dirs") or []),
                 "params": {"thresholds": list(dut_params["thresholds"]), "delays": list(dut_params["delays"])}},
         "stimulus": stim,
         "faults": faults,
         "sim": {"coverage": bool(coverage)},
     }
+
+
+def scenario_conditions(spec: ScenarioSpec) -> RunConditions:
+    """Run conditions of a Tier B scenario as its job will declare them (pack defaults of scenario_to_job applied),
+    for a note before MATLAB starts; judging reads them from the run's job.json."""
+    pack = {**DEFAULT_PACK, **(spec.pack or {})}
+    stim = {"mode": "plant", **(spec.stimulus or {})}
+    return tier_b_conditions(pack, stim, source="scenario")
+
+
+def run_conditions_b(spec: ScenarioSpec, out_dir: Path) -> RunConditions:
+    """Run conditions of an exported Tier B run: job.json (pack, stimulus) when present, else the scenario's own pack
+    and stimulus without defaults (a dimension the scenario does not state is then not checked)."""
+    job_file = Path(out_dir) / "job.json"
+    if job_file.is_file():
+        try:
+            job = json.loads(job_file.read_text(encoding="utf-8"))
+            if isinstance(job, dict):
+                return tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
+        except (OSError, ValueError):
+            pass
+    return tier_b_conditions(spec.pack, spec.stimulus, source="scenario")
 
 
 def run_plant_envelope(out_dir: Path, plant: Optional[dict] = None) -> Optional[dict]:
@@ -96,19 +151,35 @@ def run_plant_envelope(out_dir: Path, plant: Optional[dict] = None) -> Optional[
     return env
 
 
+def _leading_part(slog: SignalLog, plant: Optional[dict], k: int) -> tuple[SignalLog, Optional[dict]]:
+    """The first ``k`` ticks of the DUT log, and the plant samples before the time of tick ``k``."""
+    part = SignalLog(t=slog.t[:k], ts_s=slog.ts_s, signals={n: v[:k] for n, v in slog.signals.items()},
+                     tripped={ch: v[:k] for ch, v in slog.tripped.items()}, charge_enable=slog.charge_enable[:k],
+                     discharge_enable=slog.discharge_enable[:k], status=slog.status[:k], fault_mask=slog.fault_mask[:k])
+    if plant is None or "t" not in plant:
+        return part, plant
+    keep = np.asarray(plant["t"], dtype=float) < k * slog.ts_s - 1e-9
+    return part, {n: np.asarray(v)[keep] for n, v in plant.items()}
+
+
 def judge_tier_b(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple[str, list[CheckResult]]:
     """Judge an exported Tier B run folder (signals.csv, plant.csv) against the scenario's requirements."""
     verdict, checks, _ = judge_tier_b_full(spec, rs, out_dir)
     return verdict, checks
 
 
-def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> tuple[str, list[CheckResult], Optional[dict]]:
+def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
+                      *, conditions: Optional[RunConditions] = None) -> tuple[str, list[CheckResult], Optional[dict]]:
     """As judge_tier_b, plus the run's plant envelope (run information for the run record and the report).
 
-    The cell-model envelope gates only the plant-dependent checks (kind ``outcome``):
-    see bms_core/oracle/plant_validity.py and docs/architecture.md, "Plant validity gate".
+    Before a verified requirement is judged, its applicability is compared with the run's conditions
+    (``conditions``, by default read from the run's job.json; bms_core/oracle/applicability.py): a requirement that
+    does not apply gets one CHK-APPLICABILITY NOT_APPLICABLE and none of its checks. The cell-model envelope gates
+    only the plant-dependent checks (kind ``outcome``): see bms_core/oracle/plant_validity.py and
+    docs/architecture.md, "Plant validity gate".
     """
     out_dir = Path(out_dir)
+    cond = conditions if conditions is not None else run_conditions_b(spec, out_dir)
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     slog = SignalLog.from_csv(out_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(out_dir / "plant.csv") if (out_dir / "plant.csv").exists() else None
@@ -116,6 +187,8 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> 
     checks: list[CheckResult] = []
     trip_reqs = []
     outcome_ids: list[str] = []
+    out_of_scope: set = set()
+    follow_from: dict = {}
     for rid in spec.verifies:
         lr = rs.by_id(rid)
         r = req_by_id[rid]
@@ -123,66 +196,387 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path) -> 
             checks.append(CheckResult("CHK-REQ-USABLE", rid, INCONCLUSIVE, reason_code="REQ_INVALID",
                                       reason="; ".join(lr.problems), basis=lr.effective_status))
             continue
+        app = assess_requirement(r, cond)
+        if not app["applicable"]:                 # judged for nothing: one NOT_APPLICABLE, none of its checks
+            checks.append(not_applicable_check(r, app))
+            if r["kind"] == "trip":
+                out_of_scope.add(r["channel"])
+            continue
+        # a requested current that leaves the requirement's range later in the run: judged on the leading part only
+        k_until = judged_until_tick(app, slog.t)
+        log_r, plant_r = (slog, plant) if k_until is None else _leading_part(slog, plant, k_until)
+        first = len(checks)
         if r["kind"] == "trip":
             trip_reqs.append(r)
-            checks += evaluate_trip_requirement(r, slog, tier="B")
-            if plant is not None and act is not None:
-                checks += evaluate_physical_cutoff(r, act, slog, plant)
+            checks += evaluate_trip_requirement(r, log_r, tier="B")
+            if plant_r is not None and act is not None:
+                checks += evaluate_physical_cutoff(r, act, log_r, plant_r)
+            if k_until is not None:
+                follow_from[r["channel"]] = min(k_until, follow_from.get(r["channel"], k_until))
         elif r["kind"] == "fail_safe":
-            checks += evaluate_fail_safe_requirement(r, slog)
+            checks += evaluate_fail_safe_requirement(r, log_r)
         elif r["kind"] == "outcome":
             outcome_ids.append(rid)
-            if plant is None:
+            if plant_r is None:
                 checks.append(CheckResult("CHK-OUTCOME-BOUND", rid, INCONCLUSIVE, reason_code="MISSING_SIGNAL", reason="plant.csv"))
             else:
-                checks += evaluate_outcome_bound(r, plant)
+                checks += evaluate_outcome_bound(r, plant_r)
         else:
             checks.append(CheckResult("CHK-KIND", rid, INCONCLUSIVE, reason_code="KIND_NOT_EVALUATED",
                                       reason=f"kind '{r['kind']}' has no Tier B check yet", basis=lr.effective_status))
+        if k_until is not None:                   # say so on every check of this requirement
+            note = "; ".join(app.get("partial") or [])
+            checks[first:] = [replace(c, reason=(f"{c.reason}; " if c.reason else "") + note) for c in checks[first:]]
     if trip_reqs:
         try:
             lat = max(int(r.get("tolerance", {}).get("latency_ticks", 0)) for r in trip_reqs)
-            checks += compare_trace(reference_trace(rules_from_requirements(trip_reqs), slog), slog,
-                                    req_ids=[r["id"] for r in trip_reqs], latency_ticks=lat)
-        except ValueError as e:
+        except (TypeError, ValueError) as e:
             checks.append(CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
                                       reason_code="REQ_AMBIGUOUS", reason=str(e)))
+        else:
+            checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, latency_ticks=lat, follow_from=follow_from)
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
     return aggregate(checks), checks, env
 
 
+# ----------------------------------------------------------------------------- DUT pre-flight (before MATLAB)
+def _resolve(p) -> Path:
+    """A descriptor path: absolute, or relative to the repository root (as bms_engine.run_job reads it)."""
+    return ROOT / str(p)
+
+
+def _file_sha256(p: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _content_key(entry: str, sources: list[Path], include_dirs: list[Path]) -> str:
+    """Identity of a host compile check: entry, every source and every header of the include folders, by content."""
+    h = hashlib.sha256(f"entry={entry}\n".encode())
+    for s in sources:
+        h.update(f"src={s}={_file_sha256(s)}\n".encode())
+    for d in include_dirs:
+        for f in sorted(Path(d).glob("*.h")):
+            h.update(f"hdr={f}={_file_sha256(f)}\n".encode())
+    return h.hexdigest()
+
+
+_HOST_CHECKS: dict = {}          # content key -> result of a deterministic host compile check (ok / build_failed / interface_failed)
+
+
+def smoke_inputs(params: dict) -> np.ndarray:
+    """A short v2 tick sequence for the pre-flight smoke run, from the DUT params (12 thresholds and delays): nominal
+    values, then every channel at its trip threshold for its trip delay + 2 ticks and at its recovery threshold for its
+    recovery delay + 2 ticks, then NaN on the max group voltage (the fail-safe path). Columns: max / min group voltage,
+    pack current, temperature."""
+    t = [float(x) for x in params["thresholds"]]
+    d = [int(x) for x in params["delays"]]
+    if len(t) != 12 or len(d) != 12:
+        raise ValueError(f"the closed loop needs 12 thresholds and delays, got {len(t)}/{len(d)}")
+    v_nom, i_nom, temp_nom = (t[0] + t[2]) / 2.0, 0.0, (t[8] + t[10]) / 2.0
+    rows: list = [[v_nom, v_nom, i_nom, temp_nom]] * 10
+    for ch in range(6):
+        for j, value in ((2 * ch, t[2 * ch]), (2 * ch + 1, t[2 * ch + 1])):
+            row = [v_nom, v_nom, i_nom, temp_nom]
+            if ch == 0:
+                row[0] = value
+            elif ch == 1:
+                row[0], row[1] = max(v_nom, value), value
+            elif ch in (2, 3):
+                row[2] = value
+            else:
+                row[3] = value
+            rows += [row] * (max(1, d[j]) + 2)
+        rows += [[v_nom, v_nom, i_nom, temp_nom]] * 5
+    rows += [[float("nan"), v_nom, i_nom, temp_nom]] * 3 + [[v_nom, v_nom, i_nom, temp_nom]] * 5
+    return np.asarray(rows, dtype=np.float64)
+
+
+def smoke_run(dll: Path, params: dict) -> dict:
+    """Run the host-built DUT once over smoke_inputs in a worker process (bms_core/harness_a/worker.py), before MATLAB
+    starts: a DUT that ends the process (exit, abort, a fatal crash) or does not return gives "failed" with DUT_RUNTIME,
+    one whose call raises (an access violation) "failed" with DUT_INTERFACE. The outputs are not judged here.
+
+    Returns {"status": ok | failed | skipped, "reason", "reason_code" (failed only), "ticks"}."""
+    from bms_core.harness_a import DutConfig
+    from bms_core.harness_a.dll_runner import DutLoadError, DutRuntimeError
+    from bms_core.harness_a.worker import IsolatedDut, WorkerUnavailable
+    try:
+        stim = smoke_inputs(params)
+        cfg = DutConfig.from_flat(params["thresholds"], params["delays"])
+    except (KeyError, TypeError, ValueError) as e:
+        return {"status": "skipped", "reason": f"no smoke run: the DUT params cannot be used ({e})"}
+    try:
+        dut = IsolatedDut(dll, interface="v2")
+    except WorkerUnavailable as e:
+        return {"status": "skipped", "reason": f"no smoke run: {e}"}
+    except DutLoadError as e:
+        return {"status": "failed", "reason_code": e.reason_code, "reason": f"the host-built DUT cannot be loaded: {e.reason}"}
+    try:
+        dut.run_sequence(cfg, stim)
+        return {"status": "ok", "ticks": int(len(stim)),
+                "reason": f"the host-built DUT returned on all {len(stim)} ticks of the smoke run (nominal, every trip and "
+                          f"recovery threshold, NaN) in a worker process"}
+    except DutRuntimeError as e:
+        return {"status": "failed", "reason_code": e.reason_code, "ticks": int(len(stim)),
+                "reason": f"smoke run of the host-built DUT ({len(stim)} ticks): {e.reason}"}
+    except Exception as e:  # noqa: BLE001 - a harness problem of the smoke run is reported, never a traceback
+        return {"status": "skipped", "reason": f"no smoke run: {type(e).__name__}: {e}"}
+    finally:
+        dut.close()
+
+
+def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None) -> dict:
+    """Compile and export check of the DUT on the host with the platform flags (bms_core.dut_build.build_dut: /W4 /WX,
+    /FI dut/interface/bms_dut_v2.h, the pragma-proof interface probe, export check after linking) into a temporary
+    folder that is removed afterwards; with ``params`` (the job's 12 thresholds and delays) an ok build is also run once
+    in a worker process (smoke_run).
+
+    Returns {"status": ok | build_failed | interface_failed | toolchain_missing | skipped, "reason", "record", "smoke",
+    "cached"}. ``skipped`` when bms_core.dut_build is not available or the check itself could not run; a result for
+    the same sources, headers and params (by content) is reused within the process."""
+    key = _content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
+    if key in _HOST_CHECKS:
+        return {**_HOST_CHECKS[key], "cached": True}
+    try:
+        from bms_core.dut_build import build_dut
+    except ImportError as e:
+        return {"status": "skipped", "reason": f"no host compile check: bms_core.dut_build is not available ({e})", "record": None,
+                "smoke": None, "cached": False}
+    tmp = Path(tempfile.mkdtemp(prefix="bms_dut_hostcheck_"))
+    try:
+        res = build_dut(list(sources), list(include_dirs), tmp, entry=entry)
+        rec = getattr(res, "record", None)
+        out = {"status": str(getattr(res, "status", "") or "skipped"), "reason": " ".join(str(getattr(res, "reason", "") or "").split()),
+               "record": rec if isinstance(rec, dict) else None, "log_tail": str(getattr(res, "log_tail", "") or "")[-2000:],
+               "smoke": None}
+        dll = getattr(res, "dll", None)
+        if out["status"] == "ok" and params is not None and dll is not None and Path(dll).is_file():
+            out["smoke"] = smoke_run(Path(dll), params)
+    except Exception as e:  # noqa: BLE001 - a broken check is reported, never a traceback; MATLAB still decides
+        out = {"status": "skipped", "reason": f"the host compile check could not run: {type(e).__name__}: {e}", "record": None,
+               "smoke": None}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    if out["status"] in ("ok", "build_failed", "interface_failed") and (out.get("smoke") or {}).get("status") != "skipped":
+        _HOST_CHECKS[key] = out
+    return {**out, "cached": False}
+
+
+def platform_example(sources: list[Path]) -> bool:
+    """True when every source lies in the repository's dut/ folder (the shipped examples and the v1 code behind the
+    adapter), whose interface the platform's own build checks; team firmware lies elsewhere (runs/ui/fw/... or a team
+    folder)."""
+    base = (ROOT / "dut").resolve()
+    for s in sources:
+        try:
+            Path(s).resolve().relative_to(base)
+        except (ValueError, OSError):
+            return False
+    return bool(sources)
+
+
+@dataclass
+class Preflight:
+    """What the pre-flight found about a Tier B DUT descriptor."""
+    entry: str
+    sources: list = field(default_factory=list)          # [{path, resolved, sha256 (None when missing)}]
+    include_dirs: list = field(default_factory=list)
+    missing: list = field(default_factory=list)
+    host_build: Optional[dict] = None
+    problem: Optional[DutProblem] = None
+    # whether the host compile check verified the entry signature (True), or why not (the reason string)
+    interface_verified: Optional[bool] = None
+    interface_note: str = ""
+
+    def to_dict(self) -> dict:
+        return {"entry": self.entry, "sources": self.sources, "include_dirs": self.include_dirs, "missing": self.missing,
+                "host_build": self.host_build, "interface_verified": self.interface_verified, "interface_note": self.interface_note,
+                "problem": self.problem.to_dict() if self.problem else None}
+
+
+def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[dict] = None) -> Preflight:
+    """Checks of a Tier B DUT descriptor before MATLAB starts, in this order: every source file and include folder
+    exists (else DUT_MISSING_SOURCE); the descriptor names the v2 entry bms_dut_step_v2, the only entry the harness's C
+    Caller can drive (else DUT_INTERFACE, without compiling); the host compile check (host_compile_check) passes
+    (build_failed -> DUT_BUILD_FAILED, interface_failed -> DUT_INTERFACE); with ``params`` the host-built DUT returns
+    from a short smoke run in a worker process (else DUT_RUNTIME, or DUT_INTERFACE when a call raised). Without a host
+    toolchain (or when the check cannot run) the signature cannot be verified: a DUT whose sources are not all in the
+    repository's dut/ folder (team firmware) is then DUT_BUILD_FAILED, while for the shipped examples MATLAB's own build
+    decides. ``host_check=False`` skips the host checks on request. Never raises."""
+    desc = dut_desc if isinstance(dut_desc, dict) else {}
+    entry = str(desc.get("entry") or "").strip()
+    sources = [str(s) for s in (desc.get("sources") or [])] if isinstance(desc.get("sources"), (list, tuple)) else []
+    incs = [str(d) for d in (desc.get("include_dirs") or [])] if isinstance(desc.get("include_dirs"), (list, tuple)) else []
+    pf = Preflight(entry=entry, include_dirs=incs)
+    for s in sources:
+        p = _resolve(s)
+        pf.sources.append({"path": s, "resolved": str(p), "sha256": _file_sha256(p) if p.is_file() else None})
+        if not p.is_file():
+            pf.missing.append(s)
+    pf.missing += [f"{d} (include folder)" for d in incs if not _resolve(d).is_dir()]
+    if not sources:
+        pf.problem = DutProblem(DUT_MISSING_SOURCE, "the DUT descriptor names no source file", {"descriptor": desc})
+    elif pf.missing:
+        more = f" and {len(pf.missing) - 3} more" if len(pf.missing) > 3 else ""
+        pf.problem = DutProblem(DUT_MISSING_SOURCE, f"DUT file not found: {', '.join(pf.missing[:3])}{more}", {"missing": pf.missing})
+    elif not entry:
+        pf.problem = DutProblem(DUT_INTERFACE, f"the DUT descriptor names no entry function (the v2 contract entry is {ENTRY_V2})")
+    elif entry != ENTRY_V2:
+        pf.problem = DutProblem(DUT_INTERFACE, f"the DUT descriptor names the entry {entry!r}, but the closed loop drives the v2 entry "
+                                               f"{ENTRY_V2} only (the harness's C Caller has the v2 signature)", {"entry": entry})
+    elif not host_check:
+        pf.host_build = {"status": "skipped", "reason": "host compile check not requested", "record": None, "cached": False}
+        pf.interface_verified, pf.interface_note = False, "host compile check not requested"
+    else:
+        resolved = [_resolve(s) for s in sources]
+        hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params)
+        pf.host_build = hb
+        status = hb.get("status")
+        why = hb.get("reason") or f"status {status}"
+        smoke = hb.get("smoke") or {}
+        if status == "build_failed":
+            pf.problem = DutProblem(DUT_BUILD_FAILED, f"host compile check: {why}", {"host_build_status": "build_failed"})
+        elif status == "interface_failed":
+            pf.problem = DutProblem(DUT_INTERFACE, f"host compile check: {why}", {"host_build_status": "interface_failed"})
+        elif status == "ok":
+            pf.interface_verified, pf.interface_note = True, "the host compile check verified the entry signature"
+            if smoke.get("status") == "failed":
+                pf.problem = DutProblem(smoke.get("reason_code") or DUT_RUNTIME, str(smoke.get("reason") or "smoke run failed"),
+                                        {"host_build_status": "ok", "smoke": "failed"})
+        else:                                   # toolchain_missing / skipped: the signature cannot be verified on the host
+            pf.interface_verified, pf.interface_note = False, f"the host compile check did not run ({status}: {why})"
+            if not platform_example(resolved):
+                pf.problem = DutProblem(DUT_BUILD_FAILED, f"interface not verifiable: the host compile check did not run ({why}); "
+                                                          f"install Visual Studio 2022 Build Tools (C++ x64) or set BMS_VCVARS64, "
+                                                          f"so the signature of {ENTRY_V2} can be checked before the closed loop runs "
+                                                          f"team firmware", {"host_build_status": status})
+    return pf
+
+
+def _clean_line(text, limit: int = 300) -> str:
+    """One line of an engine message: MATLAB hyperlink tags removed, whitespace collapsed, cut to ``limit`` characters."""
+    s = re.sub(r"<a\s[^>]*>(.*?)</a>", r"\1", str(text or ""), flags=re.S | re.I)
+    s = " ".join(s.split())
+    return s if len(s) <= limit else s[: limit - 3] + "..."
+
+
+def classify_engine_error(engine: dict) -> Optional[DutProblem]:
+    """A failed engine run that is a DUT problem: by the engine's ``error_class`` (dut_build_failed, dut_interface,
+    dut_missing_source; any other class is not a DUT problem), or, in a result without a class, by the Simulink error
+    identifier (custom-code build error, entry undefined in the custom code). None for every other engine error
+    (simulation, timeout, cancel, harness), which stays CHK-ENGINE SIMULATION_ERROR."""
+    if not isinstance(engine, dict):
+        return None
+    cls = str(engine.get("error_class") or "").strip().lower()
+    ident = str(engine.get("error_identifier") or "").strip()
+    code = ENGINE_ERROR_CLASS.get(cls) if cls else ENGINE_ERROR_IDENTIFIER.get(ident)
+    if code is None:
+        return None
+    reason = _clean_line(engine.get("error_reason"))
+    if not reason:
+        line = next((_clean_line(engine.get(k)) for k in ENGINE_REASON_FIELDS if _clean_line(engine.get(k))), "no message")
+        what = {DUT_BUILD_FAILED: "the DUT does not compile in the Simulink custom-code build",
+                DUT_INTERFACE: "the DUT entry does not match the harness C Caller (v2 contract)",
+                DUT_MISSING_SOURCE: "a DUT file is missing"}[code]
+        reason = f"{what} ({ident or cls}): {line}"
+    return DutProblem(code, reason, {"error_class": cls or None, "error_identifier": ident or None,
+                                     "compiler_line": _clean_line(engine.get("error_compiler_line")) or None})
+
+
+def _sha_files(paths) -> Optional[str]:
+    """One SHA-256 over the files in order (the DUT sources of a run); None when one of them cannot be read."""
+    h = hashlib.sha256()
+    for p in paths:
+        try:
+            h.update(Path(p).read_bytes())
+        except OSError:
+            return None
+    return h.hexdigest()
+
+
+def _json_sha(obj) -> Optional[str]:
+    """SHA-256 of a JSON value with sorted keys (the DUT params and the descriptor of a run)."""
+    try:
+        return hashlib.sha256(json.dumps(obj, sort_keys=True).encode()).hexdigest()
+    except (TypeError, ValueError):
+        return None
+
+
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
-               cancel=None, coverage: bool = True) -> dict:
-    """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json).
+               cancel=None, coverage: bool = True, host_check: bool = True) -> dict:
+    """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json, in every case).
+
+    The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
+    CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
+    as a DUT problem gives the same check; any other engine error stays CHK-ENGINE (SIMULATION_ERROR / timeout / cancel).
+    A scenario the closed loop cannot run (scenario_to_job refuses it) gives CHK-SCENARIO INCONCLUSIVE SCENARIO_INVALID.
 
     The record's ``engine`` section is the engine result (result.json) as returned by the adapter; its run
     information fields ``warnings`` (list of strings) and ``pack_initial_hysteresis_state_ignored`` (bool),
-    written by the engine from 2026-11-02 on, are carried in one representation (bms_core.adapters.normalise_engine_notes)."""
+    written by the engine from 2026-11-02 on, are carried in one representation (bms_core.adapters.normalise_engine_notes).
+    ``results.applicability`` is the applicability of every verified requirement to the run's conditions."""
     from bms_core.adapters import choose_adapter, normalise_engine_notes, run_job_batch, run_job_engine
 
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
-    job = scenario_to_job(spec, dut_desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
-    job_file = out_dir / "job.json"
-    job_file.write_text(json.dumps(job, indent=2), encoding="utf-8")
-    adapter = choose_adapter(adapter)
-    if adapter == "engine":
-        engine = run_job_engine(job_file, out_dir, timeout_s=timeout_s, cancel=cancel)
-    else:
-        engine = run_job_batch(job_file, out_dir, timeout_s=timeout_s, cancel=cancel)
-    engine = normalise_engine_notes(engine)
-    status = engine.get("engine_status")
-    envelope = None
-    if status == "ok":
-        verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir)
-    else:
+    desc = dut_desc if isinstance(dut_desc, dict) else {}
+    pf = preflight_dut(desc, host_check=host_check, params=dut_params if isinstance(dut_params, dict) else None)
+    job, scenario_error = None, None
+    try:
+        job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
+    except (ValueError, KeyError, TypeError) as e:
+        scenario_error = f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e)
+    if job is not None:
+        (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+    cond = (tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json") if job is not None
+            else scenario_conditions(spec))
+    req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
+    unknown = [rid for rid in spec.verifies if rid not in req_by_id]
+    applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
+    envelope, used_adapter, problem = None, None, pf.problem
+    if pf.problem is not None or unknown or job is None:
+        # nothing is simulated: the DUT cannot be judged (pre-flight), the scenario names requirements the set does not
+        # hold, or the closed loop cannot run this scenario
         verdict = INCONCLUSIVE
-        code = {"cancelled": "CANCELLED", "timeout": "SIMULATION_TIMEOUT"}.get(status, "SIMULATION_ERROR")
-        checks = [CheckResult("CHK-ENGINE", ",".join(spec.verifies), INCONCLUSIVE, reason_code=code,
-                              reason=str(engine.get("error", "engine failed"))[:500])]
+        if pf.problem is not None:
+            checks = [dut_problem_check(spec.verifies, pf.problem)]
+            why = f"DUT pre-flight: {pf.problem.reason_code}: {pf.problem.reason}"
+        elif unknown:
+            checks = [CheckResult("CHK-REQ-USABLE", ",".join(unknown), INCONCLUSIVE, reason_code="REQ_UNKNOWN",
+                                  reason=f"scenario verifies unknown requirement ids {unknown}")]
+            why = f"requirement set {rs.id} holds no {', '.join(unknown)}"
+        else:
+            checks = [CheckResult("CHK-SCENARIO", ",".join(spec.verifies), INCONCLUSIVE, reason_code=SCENARIO_INVALID,
+                                  reason=f"the closed-loop job cannot be built: {scenario_error}")]
+            why = f"job not built: {scenario_error}"
+        engine = {"engine_status": "not_run", "error": why}
+    else:
+        try:
+            used_adapter = choose_adapter(adapter)
+            run = run_job_engine if used_adapter == "engine" else run_job_batch
+            engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel)
+        except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback
+            engine = {"engine_status": "error", "error": f"{type(e).__name__}: {e}", "adapter_exception": type(e).__name__}
+        engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
+        status = engine.get("engine_status")
+        problem = classify_engine_error(engine) if status != "ok" else None
+        if status == "ok" and (out_dir / "signals.csv").is_file():
+            verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)
+        elif problem is not None:
+            verdict, checks = INCONCLUSIVE, [dut_problem_check(spec.verifies, problem)]
+        else:
+            verdict = INCONCLUSIVE
+            code = {"cancelled": "CANCELLED", "timeout": "SIMULATION_TIMEOUT"}.get(status, "SIMULATION_ERROR")
+            why = (engine.get("error", "engine failed") if status != "ok"
+                   else "the engine reported ok but wrote no signals.csv")
+            checks = [CheckResult("CHK-ENGINE", ",".join(spec.verifies), INCONCLUSIVE, reason_code=code, reason=str(why)[:500])]
+    sources = list(desc.get("sources") or []) if isinstance(desc.get("sources"), (list, tuple)) else []
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -190,25 +584,25 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         "scenario": {"id": spec.id, "version": spec.version, "sha256": spec.sha256(), "title": spec.title,
                      "path": str(scenario_path) if scenario_path else None, "expect": spec.expect,
                      "verifies": spec.verifies, "generator": spec.generator,
-                     "pack": job["pack"], "stimulus": job["stimulus"], "faults": job["faults"]},
+                     "pack": (job or {}).get("pack", spec.pack), "stimulus": (job or {}).get("stimulus", spec.stimulus),
+                     "faults": (job or {}).get("faults", [])},
         "reqset": rs.summary() | {"path": str(rs.path)},
-        "dut": {"entry": dut_desc["entry"], "sources": dut_desc["sources"],
-                "sources_sha256": _sha_files([ROOT / s for s in dut_desc["sources"]]),
-                "params_sha256": hashlib.sha256(json.dumps(dut_params, sort_keys=True).encode()).hexdigest()},
+        "dut": {"entry": desc.get("entry"), "sources": sources, "include_dirs": pf.include_dirs,
+                "sources_sha256": _sha_files([_resolve(s) for s in sources]) if sources else None,
+                "params_sha256": _json_sha(dut_params),
+                "descriptor_sha256": _json_sha(desc),
+                "files": pf.sources, "missing": pf.missing, "host_build": pf.host_build,
+                "interface_verified": pf.interface_verified, "interface_note": pf.interface_note,
+                "problem": problem.to_dict() if problem else None},
         "engine": engine,
-        "harness": {"bms_core": __version__, "ts_s": rs.ts_s, "adapter": adapter},
+        "harness": {"bms_core": __version__, "ts_s": rs.ts_s, "adapter": used_adapter},
         "results": {"verdict": verdict, "basis": sorted({c.basis for c in checks}), "checks": [c.to_dict() for c in checks],
                     # run information, not a check: gates only the outcome checks (CHK-PLANT-VALIDITY appears only then)
                     "plant_envelope": envelope,
-                    "designed_outcome_met": designed_outcome_met(spec.expect, checks)},
+                    "designed_outcome_met": designed_outcome_met(spec.expect, checks),
+                    # run information: which verified requirements apply to this run's conditions (NOT_APPLICABLE checks)
+                    "applicability": applicability},
         "artifacts": {"job": "job.json", "signals_csv": "signals.csv", "plant_csv": "plant.csv", "engine_result": "result.json"},
     }
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     return record
-
-
-def _sha_files(paths) -> str:
-    h = hashlib.sha256()
-    for p in paths:
-        h.update(Path(p).read_bytes())
-    return h.hexdigest()

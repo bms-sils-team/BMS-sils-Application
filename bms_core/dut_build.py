@@ -1,0 +1,1604 @@
+"""Build DUT C sources into a Tier A DLL, check the DUT interface and always write a build record (gap G1).
+
+One set of rules for every DUT build: the three example targets of ``tools/build_dut_dll.ps1`` and team
+firmware attached through the CLI or the UI all go through :func:`build_dut`.
+
+Rules
+-----
+* MSVC x64 is found with vswhere: Visual Studio 2022 (any edition, or the Build Tools) with the C++ x64 tools,
+  else a newer one with those tools; the environment variable ``BMS_VCVARS64`` (full path of ``vcvars64.bat``)
+  overrides the search. No compiler gives the status ``toolchain_missing``.
+* Before building, ``build_record.json``, ``build.log`` and the previous ``<name>.dll`` / ``.lib`` / ``.exp`` in
+  the output folder are deleted, and so is the DLL the previous record of that folder names when it has another
+  name, so a failed build never leaves an old DLL behind. A DLL that another process still holds is moved aside
+  (``<name>.dll.stale-<ms>``); if even that fails for this build's own DLL, the build stops as ``build_failed``
+  and the record says why.
+* Every source is compiled with the platform flags ``/nologo /W4 /WX /TC /O2 /fp:precise`` plus ``/FI <interface
+  header>``. A definition of the entry whose signature differs from the contract then fails to compile (C4028
+  and the like become errors under /WX). When the build fails, the sources are compiled once more without
+  ``/FI``: if they compile on their own, the failure is the interface (``interface_failed``), otherwise it is
+  the code (``build_failed``). The v2 entry is always built with the platform interface header
+  (``interface_header=None`` is refused for it).
+* A warning pragma in the sources (``#pragma warning(disable: 4028)``, ``push, 0``, ``suppress``, or the
+  ``__pragma`` / ``_Pragma`` operators) could hide that diagnostic, so after the /W4 /WX compile every source is
+  checked once more by an interface probe that does not depend on pragmas: it is preprocessed with the interface
+  header force-included, every warning pragma is removed from the preprocessed text, and the text is compiled
+  with the declaration-conflict warnings (C4028 C4029 C4030 C4031 C4211 C4273) as errors. A conflict on the entry
+  (on the lines of its definition or declarations in the preprocessed text, so a definition written through a
+  macro counts too) is ``interface_failed``; a conflict on another function is only noted in the record.
+* A header in the include or source folders that carries the include guard of the interface header but
+  differs from it in code (comments and blank space do not count) is ``interface_failed``: the force-included
+  platform header would silently replace it.
+* The objects must define the entry with external linkage (read from the COFF symbol tables), the DLL is
+  linked with the .def file and ``/Brepro`` (same sources and flags give the same SHA-256) and must export the
+  entry (read from the PE export table). Otherwise ``interface_failed``; so is a symbol the .def file lists that
+  no source defines.
+* ``build_record.json`` is always written: status, compiler, flags, SHA-256 of every source, of every header in
+  the include folders and of every non-system header the compiler opened, of the interface header, the .def
+  file and the DLL, the log tail, a one-line English reason and the suggested verdict reason code. After a
+  successful build the record is written first and the DLL is then moved into place.
+
+MSVC on this laptop prints Korean messages (no English language pack), so the one-line reason is rebuilt in
+English from the diagnostic code (``C1083``, ``C4028``, ``LNK2019`` ...); ``build.log`` keeps the compiler's own
+text.
+
+Reason codes for verdicts (``CheckResult.reason_code``): a DUT build or interface problem is INCONCLUSIVE, never a
+FAIL and never a PASS. ``build_failed`` and ``toolchain_missing`` -> DUT_BUILD_FAILED (DUT_MISSING_SOURCE when a
+source file or include folder does not exist), ``interface_failed`` -> DUT_INTERFACE, a DLL that does not match
+its build record, or whose recorded sources or headers changed after the build -> DUT_RECORD_MISMATCH (see
+:func:`verify_build_record`).
+
+Command line (``tools/build_dut_dll.ps1`` uses ``build``)::
+
+    python -m bms_core.dut_build build --source a.c [--source b.c] [--include DIR] --out DIR [--name bms_dut_v2]
+        [--entry bms_dut_step_v2] [--interface-header H|none] [--def F|none] [--flags "/O2 /fp:precise"]
+        [--unit-test test.c --unit-test-exe tests.exe]
+    python -m bms_core.dut_build describe <folder> [--entry bms_dut_step_v2]
+    python -m bms_core.dut_build verify <dll>
+
+Exit codes: 0 = built / verified; 1 = the unit test of ``--unit-test`` failed; 2 = usage error (bad arguments, an
+output path that is not a folder); 3 = DUT build or interface problem (build_failed, interface_failed,
+toolchain_missing, record mismatch).
+"""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+import hashlib
+import json
+import os
+import re
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import traceback
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Iterable, Optional, Sequence, Union
+
+ROOT = Path(__file__).resolve().parents[1]
+DEFAULT_INTERFACE_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2.h"
+DEFAULT_DEF_FILE = ROOT / "tools" / "bms_dut_v2.def"
+DEFAULT_NAME = "bms_dut_v2"
+DEFAULT_ENTRY = "bms_dut_step_v2"
+DEFAULT_OPT_FLAGS = ("/O2", "/fp:precise")
+PLATFORM_FLAGS = ("/W4", "/WX", "/TC")
+RECORD_NAME = "build_record.json"
+LOG_NAME = "build.log"
+RECORD_SCHEMA = "bms_sils.dut_build_record/1"
+BUILDER_VERSION = "1.1.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe"
+ENV_VCVARS = "BMS_VCVARS64"
+VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
+TOOL_TIMEOUT_S = 300
+
+STATUS_OK = "ok"
+STATUS_BUILD_FAILED = "build_failed"
+STATUS_INTERFACE_FAILED = "interface_failed"
+STATUS_TOOLCHAIN_MISSING = "toolchain_missing"
+STATUSES = (STATUS_OK, STATUS_BUILD_FAILED, STATUS_INTERFACE_FAILED, STATUS_TOOLCHAIN_MISSING)
+
+# verdict reason codes (bms_core.oracle CheckResult.reason_code) for DUT build and interface problems
+DUT_BUILD_FAILED = "DUT_BUILD_FAILED"
+DUT_INTERFACE = "DUT_INTERFACE"
+DUT_MISSING_SOURCE = "DUT_MISSING_SOURCE"
+DUT_RECORD_MISMATCH = "DUT_RECORD_MISMATCH"
+# a built and loaded DUT whose call did not complete: it ended the worker process that ran it (exit, abort, a fatal
+# crash) or did not return within the time limit (bms_core/harness_a/worker.py); not a build status
+DUT_RUNTIME = "DUT_RUNTIME"
+REASON_CODE_BY_STATUS ={STATUS_OK: None, STATUS_BUILD_FAILED: DUT_BUILD_FAILED,
+                         STATUS_INTERFACE_FAILED: DUT_INTERFACE, STATUS_TOOLCHAIN_MISSING: DUT_BUILD_FAILED}
+
+# compiler flags a caller may not pass: they would undo or bypass the platform rules
+_FORBIDDEN_FLAG_PREFIXES = ("/W", "-W", "/w", "-w", "/T", "-T", "/FI", "-FI", "/Fe", "-Fe", "/Fo", "-Fo", "/Fd", "-Fd",
+                            "/link", "-link", "/LD", "-LD", "/LN", "-LN", "/Zs", "-Zs", "/showIncludes", "-showIncludes",
+                            "/clr", "-clr", "@")
+_FORBIDDEN_FLAGS = {"/c", "-c", "/E", "-E", "/EP", "-EP", "/P", "-P"}
+
+PE_MACHINES = {0x8664: "x64", 0x014C: "x86", 0xAA64: "arm64", 0x01C4: "arm"}
+PE_MACHINE_X64 = 0x8664
+
+
+# ---------------------------------------------------------------------------------------------- result
+@dataclass
+class BuildResult:
+    """Outcome of :func:`build_dut`. ``record`` is exactly what ``record_path`` holds."""
+    status: str                 # "ok" | "build_failed" | "interface_failed" | "toolchain_missing"
+    dll: Optional[Path]         # set only when status == "ok"
+    record_path: Path           # <out_dir>/build_record.json, always written
+    record: dict
+    log_tail: str
+    reason: str                 # one English line for reports
+
+    @property
+    def ok(self) -> bool:
+        return self.status == STATUS_OK
+
+    @property
+    def reason_code(self) -> Optional[str]:
+        """Suggested verdict reason code (None when ok): DUT_BUILD_FAILED, DUT_INTERFACE or DUT_MISSING_SOURCE."""
+        return self.record.get("reason_code", REASON_CODE_BY_STATUS.get(self.status))
+
+
+# ---------------------------------------------------------------------------------------------- helpers
+def _posix(p: Union[str, Path, None]) -> Optional[str]:
+    return None if p is None else Path(p).as_posix()
+
+
+def _sha256_bytes(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _sha256_file(p: Path) -> Optional[str]:
+    try:
+        return _sha256_bytes(Path(p).read_bytes())
+    except OSError:
+        return None
+
+
+def _canonical(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def descriptor_sha256(descriptor: dict) -> str:
+    """SHA-256 of the canonical JSON (sorted keys, no spaces, UTF-8) of what a descriptor asks to build: its entry,
+    sources and include_dirs, in the given order. The name is a label and does not count. :func:`build_dut` and
+    :func:`describe_folder` both use it, so a build of a proposal carries the proposal's hash."""
+    return _sha256_bytes(_canonical({k: descriptor.get(k) for k in ("entry", "sources", "include_dirs")}))
+
+
+def _decode(b: bytes) -> str:
+    """Tool output: UTF-8 if it is valid UTF-8, else the Windows ANSI code page (cp949 on the demo laptop)."""
+    try:
+        return b.decode("utf-8")
+    except UnicodeDecodeError:
+        try:
+            return b.decode("mbcs", errors="replace")
+        except LookupError:          # not Windows
+            return b.decode("latin-1")
+
+
+def _write_json_atomic(path: Path, obj) -> None:
+    tmp = path.with_name(f"{path.name}.tmp-{os.getpid()}")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _try_unlink(p: Path) -> bool:
+    try:
+        p.unlink()
+        return True
+    except FileNotFoundError:
+        return True
+    except OSError:
+        return False
+
+
+def _same_file(a: Path, b: Path) -> bool:
+    try:
+        return a.resolve() == b.resolve() or (a.exists() and b.exists() and os.path.samefile(a, b))
+    except OSError:
+        return False
+
+
+def _env_get(env: dict, key: str) -> Optional[str]:
+    for k, v in env.items():
+        if k.upper() == key.upper():
+            return v
+    return None
+
+
+def _one_line(text: str, limit: int = 400) -> str:
+    s = " ".join(str(text).split())
+    return s if len(s) <= limit else s[: limit - 3] + "..."
+
+
+# ---------------------------------------------------------------------------------------------- toolchain
+class ToolchainMissing(Exception):
+    """MSVC x64 is not available; the message says what was searched."""
+
+
+@dataclass
+class Toolchain:
+    vcvars: Path
+    cl: Path
+    version: str
+    found_by: str
+    env: dict = field(repr=False, default_factory=dict)
+
+    def system_include_dirs(self) -> list[str]:
+        return [os.path.normcase(os.path.normpath(p)) for p in (_env_get(self.env, "INCLUDE") or "").split(";") if p.strip()]
+
+    def describe(self) -> dict:
+        return {"path": _posix(self.cl), "version": self.version, "name": f"MSVC cl {self.version} (x64)",
+                "vcvars": _posix(self.vcvars), "found_by": self.found_by,
+                "toolset": _env_get(self.env, "VCToolsVersion"),
+                "windows_sdk": (_env_get(self.env, "WindowsSDKVersion") or "").rstrip("\\") or None,
+                "target_arch": _env_get(self.env, "VSCMD_ARG_TGT_ARCH")}
+
+
+_TOOLCHAINS: dict[str, Toolchain] = {}
+
+
+def _find_vswhere() -> Optional[Path]:
+    for var in ("ProgramFiles(x86)", "ProgramFiles"):
+        base = os.environ.get(var)
+        if base:
+            p = Path(base) / "Microsoft Visual Studio" / "Installer" / "vswhere.exe"
+            if p.is_file():
+                return p
+    w = shutil.which("vswhere")
+    return Path(w) if w else None
+
+
+def find_vcvars() -> tuple[Optional[Path], str]:
+    """(path of vcvars64.bat or None, how it was found or why it was not).
+
+    BMS_VCVARS64 overrides the search. Otherwise vswhere picks the newest Visual Studio 2022 (version 17) with the
+    C++ x64 tools, the toolchain the shipped DLLs and their SHA-256 come from, and any newer edition with those
+    tools when there is no 2022.
+    """
+    override = os.environ.get(ENV_VCVARS, "").strip().strip('"')
+    if override:
+        p = Path(override)
+        if p.is_file():
+            return p, f"{ENV_VCVARS}={p}"
+        return None, f"{ENV_VCVARS} is set to {p}, which does not exist"
+    vswhere = _find_vswhere()
+    if vswhere is None:
+        return None, "vswhere.exe was not found (the Visual Studio Installer is not installed)"
+    paths: list[str] = []
+    for version in (["-version", "[17.0,18.0)"], []):
+        try:
+            r = subprocess.run([str(vswhere), "-latest", "-products", "*", "-requires", VC_COMPONENT, *version,
+                                "-property", "installationPath", "-nologo"], capture_output=True, timeout=120)
+        except (OSError, subprocess.SubprocessError) as e:
+            return None, f"vswhere.exe could not be run: {e}"
+        paths = [ln.strip() for ln in _decode(r.stdout).splitlines() if ln.strip()] if r.returncode == 0 else []
+        if paths:
+            break
+    if not paths:
+        return None, (f"vswhere found no Visual Studio installation with the C++ x64 build tools "
+                      f"(component {VC_COMPONENT})")
+    vcvars = Path(paths[0]) / "VC" / "Auxiliary" / "Build" / "vcvars64.bat"
+    if not vcvars.is_file():
+        return None, f"vswhere names {paths[0]}, but {vcvars} does not exist"
+    return vcvars, f"vswhere: {paths[0]}"
+
+
+def get_toolchain(refresh: bool = False) -> Toolchain:
+    """The MSVC x64 toolchain (environment of vcvars64.bat, cached per process). Raises ToolchainMissing."""
+    vcvars, how = find_vcvars()
+    if vcvars is None:
+        raise ToolchainMissing(how)
+    key = os.path.normcase(str(vcvars))
+    if not refresh and key in _TOOLCHAINS:
+        return _TOOLCHAINS[key]
+    # cmd /u writes the output of the internal 'set' as UTF-16, independent of the console code page
+    cmd = f'cmd.exe /d /u /s /c ""{vcvars}" >nul 2>&1 && set"'
+    try:
+        r = subprocess.run(cmd, capture_output=True, timeout=TOOL_TIMEOUT_S)
+    except (OSError, subprocess.SubprocessError) as e:
+        raise ToolchainMissing(f"{vcvars} could not be run: {e}") from e
+    env: dict = {}
+    for line in r.stdout.decode("utf-16-le", errors="replace").splitlines():
+        k, sep, v = line.partition("=")
+        if sep and k and not k.startswith("="):
+            env[k] = v
+    path = _env_get(env, "PATH")
+    cl = shutil.which("cl", path=path) if (r.returncode == 0 and path) else None
+    if not cl:
+        raise ToolchainMissing(f"{vcvars} did not put cl.exe on PATH (exit {r.returncode})")
+    arch = (_env_get(env, "VSCMD_ARG_TGT_ARCH") or "x64").lower()
+    if arch != "x64":
+        raise ToolchainMissing(f"{vcvars} set up the {arch} compiler; the Tier A harness needs x64")
+    version = "unknown"
+    try:
+        b = subprocess.run([cl], capture_output=True, env=env, timeout=120)
+        m = re.search(r"(\d{2}\.\d{2}\.\d{4,6}(?:\.\d+)?)", _decode(b.stdout + b.stderr))
+        version = m.group(1) if m else "unknown"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    tc = Toolchain(vcvars=Path(vcvars), cl=Path(cl), version=version, found_by=how, env=env)
+    _TOOLCHAINS[key] = tc
+    return tc
+
+
+def _run(args: Sequence, cwd: Path, env: dict, timeout: int = TOOL_TIMEOUT_S) -> tuple[int, str]:
+    args = [str(a) for a in args]
+    try:
+        p = subprocess.run(args, cwd=str(cwd), env=env, capture_output=True, timeout=timeout)
+        return p.returncode, _decode(p.stdout) + _decode(p.stderr)
+    except subprocess.TimeoutExpired:
+        return -1, f"timed out after {timeout} s: {Path(args[0]).name}"
+    except OSError as e:
+        return -1, f"could not start {args[0]}: {e}"
+
+
+# ---------------------------------------------------------------------------------------------- diagnostics
+@dataclass
+class Diagnostic:
+    file: str
+    line: Optional[int]
+    severity: str               # "fatal error" | "error" | "warning"
+    code: str                   # C1083, C4028, LNK2019, D8021 ...
+    message: str                # the tool's own (possibly localized) text
+    raw: str
+
+
+_DIAG_RE = re.compile(r"(?P<sev>fatal error|error|warning)\s+(?P<code>(?:C|D|LNK|CVT)\d{4})\s*:\s*(?P<msg>.*)$")
+_FILE_LINE_RE = re.compile(r"^(?P<file>.*?)\((?P<line>\d+)(?:,\d+)?\)$")
+_INCLUDE_NOTE_RE = re.compile(r"^(?P<prefix>[^\\/]+?):\s+(?P<path>(?:[A-Za-z]:[\\/]|\\\\).+?)\s*$")
+
+# English text per diagnostic code (MSVC keeps the code and the words error/warning in English, but the message is
+# localized). {q} = the first quoted name of the message, {n} = its first number, {syms} = the symbols it names.
+_DIAG_TEXT = {
+    "C1004": "unexpected end of file",
+    "C1083": "cannot open include file {q}",
+    "C2059": "syntax error",
+    "C2061": "syntax error: identifier {q}",
+    "C2065": "{q}: undeclared identifier",
+    "C2084": "function {q} already has a body",
+    "C2143": "syntax error",
+    "C2146": "syntax error",
+    "C2220": "warning treated as error",
+    "C2371": "{q}: redefinition; different basic types",
+    "C2373": "{q}: redefinition; different type modifiers",
+    "C2375": "{q}: redefinition; different linkage",
+    "C2440": "cannot convert between incompatible types",
+    "C2449": "found '{' at file scope (missing function header?)",
+    "C4005": "{q}: macro redefinition",
+    "C4013": "{q} undefined; assuming extern returning int",
+    "C4018": "signed/unsigned mismatch",
+    "C4028": "formal parameter {n} different from declaration",
+    "C4029": "declared formal parameter list different from definition",
+    "C4030": "first formal parameter list longer than the second list",
+    "C4031": "second formal parameter list longer than the first list",
+    "C4047": "{q}: different levels of indirection",
+    "C4057": "{q}: indirection to slightly different base types",
+    "C4100": "{q}: unreferenced formal parameter",
+    "C4101": "{q}: unreferenced local variable",
+    "C4127": "conditional expression is constant",
+    "C4133": "{q}: incompatible types",
+    "C4142": "benign redefinition of type",
+    "C4189": "{q}: local variable is initialized but not referenced",
+    "C4200": "nonstandard extension used: zero-sized array in struct/union",
+    "C4201": "nonstandard extension used: nameless struct/union",
+    "C4204": "nonstandard extension used: non-constant aggregate initializer",
+    "C4211": "nonstandard extension used: redefined extern to static",
+    "C4242": "conversion, possible loss of data",
+    "C4244": "conversion, possible loss of data",
+    "C4245": "conversion, signed/unsigned mismatch",
+    "C4267": "conversion from size_t, possible loss of data",
+    "C4273": "{q}: inconsistent DLL linkage",
+    "C4305": "truncation (for example from double to float)",
+    "C4389": "signed/unsigned mismatch",
+    "C4456": "declaration of {q} hides a previous local declaration",
+    "C4457": "declaration of {q} hides a function parameter",
+    "C4459": "declaration of {q} hides a global declaration",
+    "C4701": "potentially uninitialized local variable {q} used",
+    "C4703": "potentially uninitialized local pointer variable {q} used",
+    "C4706": "assignment within conditional expression",
+    "C4715": "{q}: not all control paths return a value",
+    "C4996": "{q}: deprecated or unsafe function",
+    "D8021": "invalid command-line argument",
+    "LNK1104": "cannot open file {q}",
+    "LNK1120": "unresolved externals",
+    "LNK1169": "one or more multiply defined symbols found",
+    "LNK2001": "unresolved external symbol {syms}",
+    "LNK2005": "symbol already defined in another object {syms}",
+    "LNK2019": "unresolved external symbol {syms}",
+}
+_LNK_STOPWORDS = {"unresolved", "external", "symbol", "referenced", "in", "function", "already", "defined", "obj",
+                  "cannot", "open", "file", "error", "fatal", "warning", "the", "of", "lib", "def", "exp", "dll"}
+# codes that report a definition contradicting a declaration of the same function (types, count, linkage, convention)
+_ENTRY_CONFLICT_CODES = {"C2371", "C2373", "C2375", "C4028", "C4029", "C4030", "C4031", "C4211", "C4273"}
+
+
+def parse_diagnostics(text: str) -> list[Diagnostic]:
+    out = []
+    for raw in text.splitlines():
+        m = _DIAG_RE.search(raw)
+        if not m:
+            continue
+        prefix = raw[: m.start()].strip().rstrip(":").strip()
+        fm = _FILE_LINE_RE.match(prefix)
+        file, line = (fm.group("file"), int(fm.group("line"))) if fm else (prefix, None)
+        out.append(Diagnostic(file=file, line=line, severity=m.group("sev"), code=m.group("code"),
+                              message=m.group("msg").strip(), raw=raw.strip()))
+    return out
+
+
+def english_diagnostic(d: Diagnostic, warnings_are_errors: bool = True, *, names: Optional[Sequence[str]] = None,
+                       where: Optional[str] = None) -> str:
+    """One English line for a compiler or linker diagnostic, whatever the tool's language. ``names`` replaces the
+    symbol names read from the message (the Korean linker text runs two names together); ``where`` replaces the
+    file name shown."""
+    if where is None:
+        where = Path(d.file).name if d.file and d.file.upper() not in ("CL", "LINK") else (d.file or "")
+    if d.line is not None:
+        where = f"{where}({d.line})"
+    sev = f"{d.severity} {d.code}" + (" (treated as error)" if d.severity == "warning" and warnings_are_errors else "")
+    q = re.search(r"'([^']+)'", d.message)
+    n = re.search(r"(?<![\w.])(\d+)(?!\d)", d.message, re.ASCII)
+    syms = list(names) if names else [t for t in re.findall(r"[A-Za-z_][A-Za-z0-9_@$?]{2,}", d.message)
+                                      if t.lower() not in _LNK_STOPWORDS]
+    tmpl = _DIAG_TEXT.get(d.code)
+    if tmpl:
+        text = (tmpl.replace("{q}", f"'{q.group(1)}'" if q else "").replace("{n}", n.group(1) if n else "")
+                .replace("{syms}", ", ".join(dict.fromkeys(syms))))
+        text = " ".join(text.split()).strip(" :")
+    else:
+        text = ((f"'{q.group(1)}' " if q else "") + "(the compiler's message is in build.log)").strip()
+    return _one_line(f"{where + ': ' if where else ''}{sev}: {text}", 300)
+
+
+def _first_problem(diags: Iterable[Diagnostic]) -> Optional[Diagnostic]:
+    diags = list(diags)
+    # C2220 only announces that warnings are errors, LNK1120 only counts unresolved symbols: report the cause
+    real = [d for d in diags if d.code not in ("C2220", "LNK1120")]
+    return (real or diags or [None])[0]
+
+
+# ---------------------------------------------------------------------------------------------- C source scanning
+def _blank(s: str) -> str:
+    return re.sub(r"[^\n]", " ", s)
+
+
+def _normalise_newlines(text: str) -> str:
+    return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def strip_c_comments(text: str, *, keep_literals: bool = False) -> str:
+    """Replace comments (and, unless keep_literals, string and character literals) by blanks; newlines stay."""
+    text = _normalise_newlines(text)
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        c = text[i]
+        nxt = text[i + 1] if i + 1 < n else ""
+        if c == "/" and nxt == "/":
+            j = i + 2
+            while j < n and not (text[j] == "\n" and text[j - 1] != "\\"):
+                j += 1
+            out.append(_blank(text[i:j]))
+            i = j
+        elif c == "/" and nxt == "*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(_blank(text[i:j]))
+            i = j
+        elif c in "\"'":
+            j = i + 1
+            while j < n and text[j] != c and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n) if j < n and text[j] == c else min(j, n)
+            out.append(text[i:j] if keep_literals else _blank(text[i:j]))
+            i = j
+        else:
+            out.append(c)
+            i += 1
+    return "".join(out)
+
+
+def _without_preprocessor(clean: str) -> str:
+    """Blank preprocessor directives (with their continuation lines) and the dead branch of '#if 0'."""
+    lines = clean.split("\n")
+    out: list[str] = []
+    skip = 0
+    i = 0
+    while i < len(lines):
+        if lines[i].lstrip().startswith("#"):
+            j = i
+            directive = lines[i]
+            while lines[j].rstrip().endswith("\\") and j + 1 < len(lines):
+                j += 1
+                directive += " " + lines[j]
+            d = " ".join(directive.strip()[1:].split())
+            kw = (re.match(r"(\w+)", d) or [""])[0]
+            zero = re.fullmatch(r"(?:if|elif)\s*\(?\s*0\s*\)?", d) is not None
+            if skip:
+                if kw in ("if", "ifdef", "ifndef"):
+                    skip += 1
+                elif kw == "endif":
+                    skip -= 1
+                elif skip == 1 and (kw == "else" or (kw == "elif" and not zero)):
+                    skip = 0
+            elif kw == "if" and zero:
+                skip = 1
+            out.extend([""] * (j - i + 1))
+            i = j + 1
+            continue
+        out.append("" if skip else lines[i])
+        i += 1
+    return "\n".join(out)
+
+
+def find_symbol_uses(text: str, symbol: str) -> dict:
+    """Where ``symbol`` occurs in C source text: {"definitions", "declarations", "uses", "mentions"} as line lists,
+    and "spans": (first line, last line) of every definition and declaration, from the name to the '{' or ';'.
+
+    A definition is ``symbol ( ... ) {`` at file scope; a declaration ends with ';' or ','; a use is anything else
+    in code (a call, a function pointer); a mention is an occurrence only in a comment, a string or a dead
+    '#if 0' branch or directive.
+    """
+    raw = _normalise_newlines(text)
+    code = _without_preprocessor(strip_c_comments(raw))
+    res: dict = {"definitions": [], "declarations": [], "uses": [], "mentions": [], "spans": []}
+    word = re.compile(r"\b" + re.escape(symbol) + r"\b")
+    code_lines: set = set()
+    depth, pos = 0, 0
+    for m in re.finditer(r"\b" + re.escape(symbol) + r"\s*\(", code):
+        seg = code[pos:m.start()]
+        depth += seg.count("{") - seg.count("}")
+        pos = m.start()
+        line = code.count("\n", 0, m.start()) + 1
+        code_lines.add(line)
+        if depth > 0:
+            res["uses"].append(line)
+            continue
+        k, par = m.end() - 1, 0
+        while k < len(code):
+            if code[k] == "(":
+                par += 1
+            elif code[k] == ")":
+                par -= 1
+                if par == 0:
+                    break
+            k += 1
+        rest = code[k + 1:].lstrip()
+        kind = "definitions" if rest.startswith("{") else ("declarations" if rest[:1] in (";", ",") else "uses")
+        res[kind].append(line)
+        if kind != "uses":
+            end = code.count("\n", 0, min(len(code), k + 1 + (len(code[k + 1:]) - len(rest)))) + 1
+            res["spans"].append((line, end))
+    for m in word.finditer(code):
+        line = code.count("\n", 0, m.start()) + 1
+        if line not in code_lines:
+            code_lines.add(line)
+            res["uses"].append(line)
+    for m in word.finditer(raw):
+        line = raw.count("\n", 0, m.start()) + 1
+        if line not in code_lines and line not in res["mentions"]:
+            res["mentions"].append(line)
+    return res
+
+
+def include_guard(text: str) -> Optional[str]:
+    """The include-guard macro of a header (``#ifndef X`` directly followed by ``#define X``), or None."""
+    clean = strip_c_comments(text)
+    m = re.search(r"#\s*ifndef\s+(\w+)\s+#\s*define\s+(\w+)\b", clean)
+    if m and m.group(1) == m.group(2):
+        return m.group(1)
+    m = re.search(r"#\s*if\s+!\s*defined\s*\(?\s*(\w+)\s*\)?\s+#\s*define\s+(\w+)\b", clean)
+    return m.group(1) if m and m.group(1) == m.group(2) else None
+
+
+def _code_tokens(text: str) -> str:
+    return " ".join(strip_c_comments(text, keep_literals=True).split())
+
+
+def modified_interface_copies(interface_header: Path, headers: Iterable[Path]) -> list[Path]:
+    """Headers that carry the include guard of the interface header but differ from it in code."""
+    try:
+        itext = Path(interface_header).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    guard = include_guard(itext)
+    if not guard:
+        return []
+    itok = _code_tokens(itext)
+    bad = []
+    for h in dict.fromkeys(Path(x) for x in headers):
+        if _same_file(h, Path(interface_header)):
+            continue
+        try:
+            t = h.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        if include_guard(t) == guard and _code_tokens(t) != itok:
+            bad.append(h)
+    return bad
+
+
+_HOST_HINT_RE = re.compile(r"(^stm32|_hal(_\w+)?\.h$|^hal_|cmsis|^core_cm\d|^freertos\.h$|^cmsis_os|^arm_math\.h$)", re.I)
+
+
+def _host_hints(text: str) -> list[tuple[int, str]]:
+    hints = []
+    clean = strip_c_comments(text, keep_literals=True)
+    for m in re.finditer(r"^[ \t]*#[ \t]*include[ \t]*[<\"]([^>\"]+)[>\"]", clean, re.M):
+        name = Path(m.group(1)).name
+        if _HOST_HINT_RE.search(name):
+            hints.append((clean.count("\n", 0, m.start()) + 1, m.group(1)))
+    return hints
+
+
+# ---------------------------------------------------------------------------------------------- PE / COFF
+def pe_info(path_or_bytes: Union[str, Path, bytes]) -> tuple[int, list[str]]:
+    """(machine, exported names) of a Windows DLL. Raises ValueError when the data is not a PE image."""
+    data = path_or_bytes if isinstance(path_or_bytes, (bytes, bytearray)) else Path(path_or_bytes).read_bytes()
+    try:
+        if data[:2] != b"MZ":
+            raise ValueError("no MZ header")
+        pe = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[pe:pe + 4] != b"PE\0\0":
+            raise ValueError("no PE signature")
+        machine, nsec = struct.unpack_from("<HH", data, pe + 4)
+        opt_size = struct.unpack_from("<H", data, pe + 20)[0]
+        opt = pe + 24
+        magic = struct.unpack_from("<H", data, opt)[0]
+        if magic == 0x20B:
+            ndirs_off, dirs_off = opt + 108, opt + 112
+        elif magic == 0x10B:
+            ndirs_off, dirs_off = opt + 92, opt + 96
+        else:
+            raise ValueError(f"unknown optional header magic {magic:#x}")
+        if struct.unpack_from("<I", data, ndirs_off)[0] < 1:
+            return machine, []
+        exp_rva, _exp_size = struct.unpack_from("<II", data, dirs_off)
+        if exp_rva == 0:
+            return machine, []
+        sections = []
+        for i in range(nsec):
+            s = opt + opt_size + 40 * i
+            vsize, va, rsize, rptr = struct.unpack_from("<IIII", data, s + 8)
+            sections.append((va, max(vsize, rsize), rptr))
+
+        def off(rva: int) -> int:
+            for va, size, rptr in sections:
+                if va <= rva < va + size:
+                    return rptr + rva - va
+            raise ValueError(f"RVA {rva:#x} outside every section")
+
+        # IMAGE_EXPORT_DIRECTORY: NumberOfNames at +24, AddressOfNames at +32
+        e = off(exp_rva)
+        n_names = struct.unpack_from("<I", data, e + 24)[0]
+        names_rva = struct.unpack_from("<I", data, e + 32)[0]
+        names = []
+        if n_names:
+            base = off(names_rva)
+            for i in range(n_names):
+                p = off(struct.unpack_from("<I", data, base + 4 * i)[0])
+                names.append(data[p:data.index(b"\0", p)].decode("ascii", errors="replace"))
+        return machine, names
+    except (struct.error, IndexError) as ex:
+        raise ValueError(f"truncated or damaged PE image ({ex})") from ex
+
+
+def coff_symbols(path: Union[str, Path]) -> Optional[tuple[set, set, set]]:
+    """(externally defined names, file-scope static names, referenced but undefined external names) of a COFF
+    object, or None for formats this reader does not know (/GL or /bigobj objects)."""
+    try:
+        data = Path(path).read_bytes()
+        machine, nsec, _ts, symptr, nsyms = struct.unpack_from("<HHIII", data, 0)
+        if machine == 0 and nsec == 0xFFFF:
+            return None
+        strtab = symptr + 18 * nsyms
+        defined, static, undefined = set(), set(), set()
+        i = 0
+        while i < nsyms:
+            o = symptr + 18 * i
+            raw = data[o:o + 8]
+            if raw[:4] == b"\0\0\0\0":
+                so = strtab + struct.unpack_from("<I", data, o + 4)[0]
+                name = data[so:data.index(b"\0", so)].decode("ascii", errors="replace")
+            else:
+                name = raw.rstrip(b"\0").decode("ascii", errors="replace")
+            _value, secnum, _typ, sclass, naux = struct.unpack_from("<IhHBB", data, o + 8)
+            if secnum > 0 and sclass == 2:
+                defined.add(name)
+            elif secnum > 0 and sclass == 3:
+                static.add(name)
+            elif secnum == 0 and sclass == 2:
+                undefined.add(name)
+            i += 1 + naux
+        return defined, static, undefined
+    except (OSError, struct.error, ValueError, IndexError):
+        return None
+
+
+# ---------------------------------------------------------------------------------------------- interface probe
+# The declaration-conflict warnings the probe turns into errors (/we): a definition that contradicts a declaration of
+# the same function in parameter types, count, return type, linkage or storage class. C2371 / C2373 / C2375 are errors
+# already and cannot be disabled by a pragma.
+PROBE_WARNINGS_AS_ERRORS = ("C4028", "C4029", "C4030", "C4031", "C4211", "C4273")
+_PRAGMA_WARNING_LINE_RE = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+warning\b.*$", re.M)
+_LINE_MARK_RE = re.compile(r'^[ \t]*#[ \t]*(?:line[ \t]+)?(\d+)(?:[ \t]+"((?:[^"\\]|\\.)*)")?[ \t]*$')
+_PRAGMA_OPERATOR_RE = re.compile(r"(?<![A-Za-z0-9_])(__pragma|_Pragma)\s*\(")
+
+
+def strip_warning_pragmas(text: str) -> tuple[str, int]:
+    """``text`` with every warning pragma blanked (newlines kept, so line numbers stay): ``#pragma warning(...)`` lines
+    and the operators ``__pragma(warning(...))`` / ``_Pragma("warning(...)")``. Other pragmas stay. Returns (text,
+    number of pragmas removed)."""
+    count = len(_PRAGMA_WARNING_LINE_RE.findall(text))
+    text = _PRAGMA_WARNING_LINE_RE.sub("", text)
+    out, i, n = [], 0, len(text)
+    while True:
+        m = _PRAGMA_OPERATOR_RE.search(text, i)
+        if not m:
+            out.append(text[i:])
+            break
+        out.append(text[i:m.start()])
+        j, depth = m.end(), 1
+        while j < n and depth:
+            c = text[j]
+            if c in "\"'":                       # a literal may hold parentheses
+                k = j + 1
+                while k < n and text[k] != c and text[k] != "\n":
+                    k += 2 if text[k] == "\\" else 1
+                j = k
+            elif c == "(":
+                depth += 1
+            elif c == ")":
+                depth -= 1
+            j += 1
+        inner = text[m.end():j - 1].strip()
+        if m.group(1) == "_Pragma":
+            inner = inner.strip().strip('"').replace('\\"', '"').replace("\\\\", "\\")
+        if re.match(r"\s*warning\b", inner):
+            out.append(_blank(text[m.start():j]))
+            count += 1
+        else:
+            out.append(text[m.start():j])
+        i = j
+    return "".join(out), count
+
+
+def preprocessed_line_map(text: str) -> tuple[str, list]:
+    """(text with every ``#line`` marker blanked, origin) for the output of ``cl /P`` (or /E): origin[k] is the
+    (file, line) the k-th line (0-based) came from, or (None, None) for a marker line. Blanking the markers keeps the
+    line count, so a diagnostic of the compiled text on line L maps back to origin[L - 1]."""
+    lines = text.split("\n")
+    origin: list = []
+    cur_file, cur_line = None, None
+    for k, ln in enumerate(lines):
+        m = _LINE_MARK_RE.match(ln) if ln.lstrip().startswith("#") else None
+        if m:
+            cur_line = int(m.group(1))
+            if m.group(2) is not None:
+                cur_file = m.group(2).replace("\\\\", "\\")
+            lines[k] = ""
+            origin.append((None, None))
+            continue
+        origin.append((cur_file, cur_line))
+        if cur_line is not None:
+            cur_line += 1
+    return "\n".join(lines), origin
+
+
+# ---------------------------------------------------------------------------------------------- build
+def _check_name(name: str) -> str:
+    stem = name[:-4] if name.lower().endswith(".dll") else name
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*", stem or ""):
+        raise ValueError(f"DLL name must be a plain file name without folders, got {name!r}")
+    return stem
+
+
+def _opt_flags(flags: Union[str, Sequence[str], None]) -> list[str]:
+    if flags is None:
+        return list(DEFAULT_OPT_FLAGS)
+    items = flags.split() if isinstance(flags, str) else [str(f) for f in flags]
+    for f in items:
+        if f in _FORBIDDEN_FLAGS or any(f.startswith(p) for p in _FORBIDDEN_FLAG_PREFIXES):
+            raise ValueError(f"compiler flag {f!r} is set by the platform build rules and cannot be passed")
+    return items
+
+
+@contextlib.contextmanager
+def _out_dir_lock(out_dir: Path, wait_s: float = 600.0, stale_s: float = 900.0):
+    """One build at a time per output folder; a lock older than stale_s, or waited on for wait_s, is broken."""
+    lock = out_dir / ".dut_build.lock"
+    t0 = time.monotonic()
+    while True:
+        try:
+            fd = os.open(str(lock), os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            os.write(fd, f"{os.getpid()} {time.time():.0f}".encode())
+            os.close(fd)
+            break
+        except FileExistsError:
+            try:
+                age = time.time() - lock.stat().st_mtime
+            except OSError:
+                continue
+            if age > stale_s or time.monotonic() - t0 > wait_s:
+                _try_unlink(lock)
+                continue
+            time.sleep(0.2)
+    try:
+        yield
+    finally:
+        _try_unlink(lock)
+
+
+class _Builder:
+    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, flags):
+        self.out_dir = out_dir
+        self.name = name
+        self.entry = entry
+        self.sources = list(dict.fromkeys(Path(os.path.abspath(s)) for s in sources))
+        self.user_includes = list(dict.fromkeys(Path(os.path.abspath(d)) for d in include_dirs))
+        self.ih = Path(os.path.abspath(interface_header)) if interface_header else None
+        self.df = Path(os.path.abspath(def_file)) if def_file else None
+        self.opt = flags
+        self.includes = list(self.user_includes)
+        if self.ih is not None and not any(_same_file(self.ih.parent, d) for d in self.includes):
+            self.includes.append(self.ih.parent)     # '#include "bms_dut_v2.h"' works without a team copy
+        self.record_path = out_dir / RECORD_NAME
+        self.dll_path = out_dir / f"{name}.dll"
+        self.tc: Optional[Toolchain] = None
+        self.tmp: Optional[Path] = None
+        self.log: list[str] = []
+        self.tool_output: list[str] = []
+        self.notes: list[str] = []
+        self.included: dict = {}
+        self.headers: list[Path] = []
+        self.exports: list[str] = []
+        self.machine = 0
+        self.symbols: Optional[tuple] = None
+        descriptor = {"name": name, "entry": entry, "sources": [_posix(s) for s in self.sources],
+                      "include_dirs": [_posix(d) for d in self.user_includes]}
+        self.compile_flags = ["/nologo", *PLATFORM_FLAGS, *self.opt] + ([f"/FI{self.ih}"] if self.ih else [])
+        self.link_flags = ["/LD", "/link"] + ([f"/DEF:{self.df}"] if self.df else []) + ["/Brepro"]
+        self.rec: dict = {
+            "schema": RECORD_SCHEMA, "status": None, "created_utc": datetime.now(timezone.utc).isoformat(),
+            "name": name, "entry": entry,
+            "interface": {"header": _posix(self.ih), "sha256": None, "include_guard": None},
+            "sources": [], "headers": [], "included_headers": [],
+            "include_dirs": [_posix(d) for d in self.includes],
+            "compiler": None,
+            "flags": " ".join(self.compile_flags[1:] + ["/LD"]),
+            "link_flags": " ".join(self.link_flags),
+            "def_file": {"path": _posix(self.df), "sha256": None} if self.df else None,
+            "dll": None, "log": LOG_NAME, "log_tail": "", "reason": "", "reason_code": None,
+            "descriptor": descriptor, "descriptor_sha256": descriptor_sha256(descriptor), "inputs_sha256": None,
+            "notes": [], "builder": {"module": "bms_core.dut_build", "version": BUILDER_VERSION},
+        }
+
+    # -- steps -----------------------------------------------------------------------------------------
+    def previous_record_dll_stems(self) -> list[str]:
+        """DLL base names (other than this build's) that the previous record of the output folder names: the DLL of
+        an earlier build with another name, which must not outlive the record that vouched for it."""
+        try:
+            prev = json.loads(self.record_path.read_text(encoding="utf-8-sig")) if self.record_path.is_file() else None
+        except (OSError, ValueError):
+            return []
+        if not isinstance(prev, dict):
+            return []
+        names = []
+        d = prev.get("dll")
+        if isinstance(d, dict) and d.get("path"):
+            names.append(Path(str(d["path"])).name)
+        if prev.get("name"):
+            names.append(f"{prev['name']}.dll")
+        names += [Path(str(a.get("path", ""))).name for a in prev.get("artifacts") or [] if isinstance(a, dict)]
+        stems = []
+        for nm in names:
+            if nm.lower().endswith(".dll") and re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*", nm[:-4]) \
+                    and nm[:-4].lower() != self.name.lower() and nm[:-4] not in stems:
+                stems.append(nm[:-4])
+        return stems
+
+    def clean_previous(self) -> Optional[str]:
+        """Delete the record first (a later failure must never leave an 'ok' record), then the old outputs: this
+        build's DLL and the DLL of the previous record when it has another name."""
+        others = self.previous_record_dll_stems()
+        for p in (self.record_path, self.out_dir / LOG_NAME):
+            if not _try_unlink(p):
+                return f"could not delete the previous {p.name} in {self.out_dir}"
+        for p in self.out_dir.glob(".dut_build_tmp_*"):
+            shutil.rmtree(p, ignore_errors=True)
+        for stem in [self.name, *others]:
+            for p in self.out_dir.glob(f"{stem}.dll.stale-*"):
+                _try_unlink(p)
+            for ext in (".dll", ".lib", ".exp"):
+                p = self.out_dir / f"{stem}{ext}"
+                if not (p.exists() or p.is_symlink()):
+                    continue
+                if _try_unlink(p):
+                    if stem != self.name and ext == ".dll":
+                        self.notes.append(f"the previous build of this folder made {p.name}; it was deleted")
+                    continue
+                aside = p.with_name(f"{p.name}.stale-{int(time.time() * 1000)}")
+                try:
+                    p.rename(aside)
+                    self.notes.append(f"the previous {p.name} was in use by another program and was moved to {aside.name}")
+                except OSError as e:
+                    if ext == ".dll" and stem == self.name:
+                        return (f"the previous {p.name} in {self.out_dir} could not be deleted or moved aside "
+                                f"({e.strerror or e}); close the program that loaded it and build again")
+                    if ext == ".dll":
+                        self.notes.append(f"the previous {p.name} could not be deleted ({e.strerror or e}); the build "
+                                          f"record of this folder no longer vouches for it, so it is refused when loaded")
+        return None
+
+    def check_inputs(self) -> Optional[tuple]:
+        self.rec["sources"] = [{"path": _posix(s), "sha256": _sha256_file(s) if s.is_file() else None}
+                               for s in self.sources]
+        if self.ih is not None:
+            self.rec["interface"]["sha256"] = _sha256_file(self.ih) if self.ih.is_file() else None
+            if self.ih.is_file():
+                self.rec["interface"]["include_guard"] = include_guard(self.ih.read_text(encoding="utf-8", errors="replace"))
+        if self.df is not None:
+            self.rec["def_file"]["sha256"] = _sha256_file(self.df) if self.df.is_file() else None
+        headers: list[Path] = []
+        for d in self.includes:
+            if d.is_dir():
+                headers += sorted(p for p in d.rglob("*") if p.suffix.lower() == ".h" and p.is_file())[:5000]
+        for s in self.sources:
+            if s.parent.is_dir():
+                headers += sorted(p for p in s.parent.glob("*") if p.suffix.lower() == ".h" and p.is_file())
+        self.headers = list(dict.fromkeys(headers))
+        self.rec["headers"] = [{"path": _posix(h), "sha256": _sha256_file(h)} for h in self.headers]
+        if not self.sources:
+            return STATUS_BUILD_FAILED, "build failed: no source files were given", DUT_MISSING_SOURCE
+        missing = [s for s in self.sources if not s.is_file()] + [d for d in self.user_includes if not d.is_dir()]
+        if missing:
+            what = ", ".join(_posix(m) for m in missing[:5]) + (" ..." if len(missing) > 5 else "")
+            return (STATUS_BUILD_FAILED, f"build failed: {len(missing)} source file(s) or include folder(s) "
+                    f"missing on disk: {what}", DUT_MISSING_SOURCE)
+        if self.ih is not None and not self.ih.is_file():
+            return STATUS_BUILD_FAILED, f"build failed: the interface header {_posix(self.ih)} does not exist", DUT_BUILD_FAILED
+        if self.df is not None and not self.df.is_file():
+            return STATUS_BUILD_FAILED, f"build failed: the export file {_posix(self.df)} does not exist", DUT_BUILD_FAILED
+        return None
+
+    def run_tool(self, args: list, cwd: Path, title: str) -> tuple[int, str]:
+        rc, out = _run(args, cwd, self.tc.env)
+        shown, includes = [], []
+        for ln in out.splitlines():
+            m = _INCLUDE_NOTE_RE.match(ln.rstrip())
+            if m and "/showIncludes" in args and not _DIAG_RE.search(ln):
+                includes.append(m.group("path").strip())
+            else:
+                shown.append(ln)
+        sysdirs = self.tc.system_include_dirs()
+        for inc in includes:
+            norm = os.path.normcase(os.path.normpath(inc))
+            if not any(norm.startswith(s.rstrip("\\") + "\\") for s in sysdirs):
+                self.included.setdefault(norm, inc)
+        self.log.append(f"$ {subprocess.list2cmdline([str(a) for a in args])}\n" + "\n".join(shown) + f"\n[{title}: exit {rc}]")
+        self.tool_output += [ln for ln in shown if ln.strip()]
+        return rc, "\n".join(shown)
+
+    def compile_all(self, force_include: bool, objdir: Path) -> tuple[bool, list[Diagnostic], list[Path]]:
+        objdir.mkdir(parents=True, exist_ok=True)
+        flags = self.compile_flags if force_include else [f for f in self.compile_flags if not f.startswith("/FI")]
+        incs = [a for d in self.includes for a in ("/I", str(d))]
+        ok, diags, objs = True, [], []
+        for i, src in enumerate(self.sources):
+            obj = objdir / f"{i:02d}_{src.stem}.obj"
+            args = [self.tc.cl, *flags, "/showIncludes", *incs, "/LD", "/c", str(src), f"/Fo{obj}"]
+            rc, out = self.run_tool(args, objdir, f"compile {src.name}" + ("" if force_include else " without /FI"))
+            diags += parse_diagnostics(out)
+            if rc != 0 or not obj.is_file():
+                ok = False
+            objs.append(obj)
+        return ok, diags, objs
+
+    def _entry_conflicts(self, diags: list[Diagnostic]) -> list[Diagnostic]:
+        """Diagnostics that say the entry's definition contradicts a declaration of it (parameter or return types,
+        linkage, calling convention): on a line of the entry's definition or naming the entry."""
+        spans: dict = {}
+        for src in self.sources:
+            try:
+                uses = find_symbol_uses(src.read_text(encoding="utf-8", errors="replace"), self.entry)
+                spans[os.path.normcase(str(src))] = uses["spans"]
+            except OSError:
+                pass
+        out = []
+        for d in diags:
+            if d.code not in _ENTRY_CONFLICT_CODES:
+                continue
+            q = re.search(r"'([^']+)'", d.message)
+            on_entry = d.line is not None and any(a <= d.line <= b for a, b in spans.get(os.path.normcase(os.path.abspath(d.file)), []))
+            if on_entry or (q and q.group(1) == self.entry):
+                out.append(d)
+        return out
+
+    def classify_compile_failure(self, diags_fi: list[Diagnostic]) -> tuple:
+        if self.ih is not None:
+            conflicts = self._entry_conflicts(diags_fi)
+            if conflicts:
+                return (STATUS_INTERFACE_FAILED,
+                        f"interface check failed: the definition of {self.entry} does not match its declaration in the "
+                        f"platform interface header {self.ih.name}: {english_diagnostic(conflicts[0])}", DUT_INTERFACE)
+            plain_ok, diags_plain, _ = self.compile_all(False, self.tmp / "plain")
+            if plain_ok:
+                seen = {(d.code, os.path.normcase(d.file), d.line) for d in diags_plain}
+                new = [d for d in diags_fi if (d.code, os.path.normcase(d.file), d.line) not in seen] or diags_fi
+                d = _first_problem(new)
+                return (STATUS_INTERFACE_FAILED,
+                        f"interface check failed: the sources compile on their own but not against the platform "
+                        f"interface header {self.ih.name} (force-included): "
+                        + (english_diagnostic(d) if d else "see build.log"), DUT_INTERFACE)
+        d = _first_problem(diags_fi)
+        return STATUS_BUILD_FAILED, "build failed: " + (english_diagnostic(d) if d else "see build.log"), DUT_BUILD_FAILED
+
+    def check_entry_defined(self, objs: list[Path]) -> Optional[tuple]:
+        defined, static, undefined = set(), set(), set()
+        for o in objs:
+            r = coff_symbols(o)
+            if r is None:
+                self.symbols = None
+                return None                 # unknown object format: the link and export checks decide
+            defined |= r[0]
+            static |= r[1]
+            undefined |= r[2]
+        self.symbols = (defined, static, undefined)
+        if self.entry in defined:
+            return None
+        if self.entry in static:
+            why = f"{self.entry} is defined static (file scope only), so the DLL cannot export it"
+        else:
+            why = (f"no source file defines {self.entry} (a declaration, a mention in a comment or a function with "
+                   f"another name is not a definition of the entry)")
+        return STATUS_INTERFACE_FAILED, f"interface check failed: {why}", DUT_INTERFACE
+
+    def interface_probe(self) -> Optional[tuple]:
+        """Signature check that a warning pragma cannot switch off (module docstring): every source is preprocessed
+        with the interface header force-included, its warning pragmas are removed, and the preprocessed text is
+        compiled with the declaration-conflict warnings as errors. A conflict on the entry is interface_failed."""
+        pdir = self.tmp / "probe"
+        pdir.mkdir(parents=True, exist_ok=True)
+        incs = [a for d in self.includes for a in ("/I", str(d))]
+        we = [f"/we{c[1:]}" for c in PROBE_WARNINGS_AS_ERRORS]
+        removed, hidden_other = 0, []
+        for i, src in enumerate(self.sources):
+            pre = pdir / f"{i:02d}_{src.stem}.i"
+            rc, out = self.run_tool([self.tc.cl, *self.compile_flags, *incs, "/LD", "/P", f"/Fi{pre}", str(src)], pdir,
+                                    f"interface probe: preprocess {src.name}")
+            if rc != 0 or not pre.is_file():
+                d = _first_problem(parse_diagnostics(out))
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: {src.name} could not be preprocessed for the "
+                        f"signature check: " + (english_diagnostic(d) if d else "see build.log"), DUT_INTERFACE)
+            text = pre.read_bytes().decode("latin-1").replace("\r\n", "\n")
+            unit, origin = preprocessed_line_map(text)
+            unit, n_removed = strip_warning_pragmas(unit)
+            removed += n_removed
+            unit_path = pdir / f"{i:02d}_probe.c"
+            unit_path.write_bytes(unit.encode("latin-1"))
+            rc, out = self.run_tool([self.tc.cl, "/nologo", "/c", "/TC", "/W1", *we, *self.opt, "/LD", unit_path.name,
+                                     f"/Fo{pdir / (unit_path.stem + '.obj')}"], pdir, f"interface probe: compile {src.name}")
+            diags = parse_diagnostics(out)
+            spans = find_symbol_uses(unit, self.entry)["spans"]
+            for d in (x for x in diags if x.code in _ENTRY_CONFLICT_CODES):
+                ofile, oline = origin[d.line - 1] if d.line and 0 < d.line <= len(origin) else (None, None)
+                shown = Diagnostic(file=ofile or src.name, line=oline, severity="warning" if d.code.startswith("C4") else d.severity,
+                                   code=d.code, message=d.message, raw=d.raw)
+                q = re.search(r"'([^']+)'", d.message)
+                on_entry = (d.line is not None and any(a <= d.line <= b for a, b in spans)) or bool(q and q.group(1) == self.entry)
+                if on_entry:
+                    return (STATUS_INTERFACE_FAILED,
+                            f"interface check failed: the definition of {self.entry} does not match its declaration in the "
+                            f"platform interface header {self.ih.name}: {english_diagnostic(shown)}; the sources hide this "
+                            f"diagnostic with a warning pragma ('#pragma warning', __pragma or _Pragma), which the signature "
+                            f"check does not accept", DUT_INTERFACE)
+                hidden_other.append(english_diagnostic(shown, warnings_are_errors=False))
+            others = [d for d in diags if d.severity in ("error", "fatal error") and d.code not in _ENTRY_CONFLICT_CODES]
+            if rc != 0 and (others or not any(d.code in _ENTRY_CONFLICT_CODES for d in diags)):
+                d = _first_problem(others or diags)
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: the signature check could not compile {src.name} "
+                        f"after preprocessing: " + (english_diagnostic(d) if d else "see build.log"), DUT_INTERFACE)
+        self.rec["interface_probe"] = {"sources": len(self.sources), "warning_pragmas_ignored": removed,
+                                       "warnings_as_errors": list(PROBE_WARNINGS_AS_ERRORS),
+                                       "hidden_conflicts_elsewhere": hidden_other}
+        for h in hidden_other:
+            self.notes.append(f"a warning pragma hides a declaration conflict outside the entry: {h}")
+        return None
+
+    def classify_link_failure(self, out: str, objs: list[Path]) -> tuple:
+        diags = parse_diagnostics(out)
+        for d in diags:
+            if d.code == "LNK2001" and d.file.lower().endswith(".def"):
+                if re.search(r"\b" + re.escape(self.entry) + r"\b", d.message):
+                    return (STATUS_INTERFACE_FAILED, f"interface check failed: the export file lists {self.entry}, but no "
+                            f"source defines it ({english_diagnostic(d)})", DUT_INTERFACE)
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: the export file {Path(d.file).name} lists a "
+                        f"symbol that no source defines ({english_diagnostic(d)}); the DLL must define and export "
+                        f"{self.entry}", DUT_INTERFACE)
+        d = _first_problem(diags)
+        if d is None:
+            return STATUS_BUILD_FAILED, "link failed: see build.log", DUT_BUILD_FAILED
+        names = None
+        if d.code in ("LNK2001", "LNK2019") and self.symbols is not None:
+            # names the objects reference but do not define, in the order the message gives them
+            missing = self.symbols[2] - self.symbols[0]
+            names = sorted((s for s in missing if s in d.message), key=d.message.find) or None
+        src_of_obj = {o.name.lower(): s.name.replace(s.suffix, ".obj") for o, s in zip(objs, self.sources)}
+        where = src_of_obj.get(Path(d.file).name.lower()) if d.file else None
+        return (STATUS_BUILD_FAILED, "link failed: " + english_diagnostic(d, names=names, where=where), DUT_BUILD_FAILED)
+
+    def check_dll(self, dll: Path) -> Optional[tuple]:
+        try:
+            machine, exports = pe_info(dll)
+        except (OSError, ValueError) as e:
+            return STATUS_BUILD_FAILED, f"build failed: the linker output is not a valid DLL ({e})", DUT_BUILD_FAILED
+        self.exports, self.machine = exports, machine
+        if machine != PE_MACHINE_X64:
+            return (STATUS_BUILD_FAILED, f"build failed: the DLL is built for {PE_MACHINES.get(machine, hex(machine))}; "
+                    f"the Tier A harness (64-bit Python) needs x64", DUT_BUILD_FAILED)
+        if self.entry not in exports:
+            hint = f"; list it in the export file {self.df.name}" if self.df else ""
+            return (STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export {self.entry} "
+                    f"(exports: {', '.join(exports) or 'none'}){hint}", DUT_INTERFACE)
+        return None
+
+    # -- record ------------------------------------------------------------------------------------------
+    def finish(self, status: str, reason: str, reason_code: Optional[str], dll: Optional[Path] = None) -> BuildResult:
+        self.rec["included_headers"] = [{"path": _posix(p), "sha256": _sha256_file(Path(p))}
+                                        for p in sorted(self.included.values(), key=lambda s: s.lower())]
+        if self.tc is not None:
+            self.rec["inputs_sha256"] = _sha256_bytes(_canonical({
+                k: self.rec[k] for k in ("name", "entry", "interface", "sources", "headers", "included_headers",
+                                         "flags", "link_flags", "def_file")} | {"compiler": self.tc.version}))
+        tail = self.tool_output[-40:]
+        self.rec.update(status=status, reason=_one_line(reason), reason_code=reason_code,
+                        log_tail="\n".join(tail)[-4000:], notes=list(self.notes))
+        header = (f"DUT build {self.rec['created_utc']}  name={self.name}  entry={self.entry}\n"
+                  f"compiler: {(self.rec.get('compiler') or {}).get('path')} {(self.rec.get('compiler') or {}).get('version', '')}\n")
+        try:
+            (self.out_dir / LOG_NAME).write_text(header + "\n\n".join(self.log) + f"\n\nstatus: {status}\nreason: {self.rec['reason']}\n",
+                                                 encoding="utf-8")
+        except OSError:
+            pass
+        _write_json_atomic(self.record_path, self.rec)
+        return BuildResult(status=status, dll=dll, record_path=self.record_path, record=self.rec,
+                           log_tail=self.rec["log_tail"], reason=self.rec["reason"])
+
+    def run(self) -> BuildResult:
+        try:
+            problem = self.clean_previous()
+            if problem:
+                return self.finish(STATUS_BUILD_FAILED, f"build failed: {problem}", DUT_BUILD_FAILED)
+            problem = self.check_inputs()
+            if problem:
+                return self.finish(*problem)
+            try:
+                self.tc = get_toolchain()
+            except ToolchainMissing as e:
+                return self.finish(STATUS_TOOLCHAIN_MISSING,
+                                   f"MSVC x64 C compiler not found: {e}. Install Visual Studio 2022 Build Tools with "
+                                   f"'Desktop development with C++', or set {ENV_VCVARS} to the full path of vcvars64.bat",
+                                   DUT_BUILD_FAILED)
+            self.rec["compiler"] = self.tc.describe()
+            if self.ih is not None:
+                copies = modified_interface_copies(self.ih, self.headers)
+                if copies:
+                    return self.finish(STATUS_INTERFACE_FAILED,
+                                       f"interface check failed: {_posix(copies[0])} carries the include guard of the "
+                                       f"platform interface header {self.ih.name} but differs from it in code; the build "
+                                       f"force-includes the platform header, so make the copy identical or remove it",
+                                       DUT_INTERFACE)
+            self.tmp = Path(tempfile.mkdtemp(prefix=".dut_build_tmp_", dir=str(self.out_dir)))
+            ok, diags, objs = self.compile_all(True, self.tmp / "obj")
+            if not ok:
+                return self.finish(*self.classify_compile_failure(diags))
+            problem = self.check_entry_defined(objs)
+            if problem:
+                return self.finish(*problem)
+            if self.ih is not None:
+                problem = self.interface_probe()
+                if problem:
+                    return self.finish(*problem)
+            link_dir = self.tmp / "link"
+            link_dir.mkdir()
+            tmp_dll = link_dir / self.dll_path.name
+            rc, out = self.run_tool([self.tc.cl, "/nologo", *objs, f"/Fe{tmp_dll}", *self.link_flags], link_dir, "link")
+            if rc != 0 or not tmp_dll.is_file() or tmp_dll.stat().st_size == 0:
+                return self.finish(*self.classify_link_failure(out, objs))
+            problem = self.check_dll(tmp_dll)
+            if problem:
+                return self.finish(*problem)
+            data = tmp_dll.read_bytes()
+            self.rec["dll"] = {"path": _posix(self.dll_path), "sha256": _sha256_bytes(data), "size": len(data),
+                               "machine": PE_MACHINES.get(self.machine, hex(self.machine)), "exports": self.exports}
+            sig = (f"defined with the signature of {self.ih.name} and exported" if self.ih is not None
+                   else "exported (signature not checked: no interface header)")
+            result = self.finish(STATUS_OK, f"built {self.dll_path.name} from {len(self.sources)} source file(s) with "
+                                 f"cl {self.tc.version}; {self.entry} is {sig}", None, dll=self.dll_path)
+            try:
+                for ext in (".lib", ".exp"):
+                    side = link_dir / f"{self.name}{ext}"
+                    if side.is_file():
+                        os.replace(side, self.out_dir / side.name)
+                os.replace(tmp_dll, self.dll_path)
+            except OSError as e:
+                self.rec["dll"] = None
+                _try_unlink(self.dll_path)
+                return self.finish(STATUS_BUILD_FAILED, f"build failed: the new DLL could not be moved to "
+                                   f"{_posix(self.dll_path)} ({e.strerror or e})", DUT_BUILD_FAILED)
+            return result
+        except Exception as e:  # noqa: BLE001 - an internal error must still leave a record, never a DLL
+            self.log.append(traceback.format_exc())
+            self.rec["dll"] = None
+            _try_unlink(self.dll_path)
+            return self.finish(STATUS_BUILD_FAILED, f"build failed: internal error of the DUT builder "
+                               f"({type(e).__name__}: {e})", DUT_BUILD_FAILED)
+        finally:
+            if self.tmp is not None:
+                shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+def build_dut(sources: Sequence[Union[str, Path]], include_dirs: Sequence[Union[str, Path]], out_dir: Union[str, Path], *,
+              name: str = DEFAULT_NAME, entry: str = DEFAULT_ENTRY,
+              interface_header: Union[str, Path, None] = DEFAULT_INTERFACE_HEADER,
+              def_file: Union[str, Path, None] = DEFAULT_DEF_FILE,
+              flags: Union[str, Sequence[str], None] = None) -> BuildResult:
+    """Build ``sources`` into ``<out_dir>/<name>.dll`` under the platform rules (module docstring).
+
+    ``include_dirs`` are searched in order; the folder of ``interface_header`` is appended so that sources
+    including the contract header by name compile without their own copy. ``flags`` replaces the optimisation
+    flags (default ``/O2 /fp:precise``); the warning, language, force-include and output flags are fixed.
+    ``interface_header=None`` skips the signature check (refused for the v2 entry ``bms_dut_step_v2``, which is
+    always checked against the platform header), ``def_file=None`` links without a .def file. Always writes
+    ``<out_dir>/build_record.json``; returns a :class:`BuildResult` (``dll`` only when ``status == "ok"``). Raises
+    ValueError for bad arguments (name, entry, flags, an output path that exists and is not a folder) before the
+    output folder is touched.
+    """
+    stem = _check_name(name)
+    if not re.fullmatch(r"[A-Za-z_]\w*", entry or ""):
+        raise ValueError(f"entry must be a C identifier, got {entry!r}")
+    if interface_header is None and entry == DEFAULT_ENTRY:
+        raise ValueError(f"the v2 entry {DEFAULT_ENTRY} is always built against the platform interface header "
+                         f"{_posix(DEFAULT_INTERFACE_HEADER)} (its signature check); interface_header=None is only "
+                         f"for other entries")
+    opt = _opt_flags(flags)
+    out = Path(os.path.abspath(out_dir))
+    if out.exists() and not out.is_dir():
+        raise ValueError(f"the output folder {_posix(out)} exists and is not a folder")
+    out.mkdir(parents=True, exist_ok=True)
+    with _out_dir_lock(out):
+        return _Builder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt).run()
+
+
+# ---------------------------------------------------------------------------------------------- record checks
+def read_build_record(dll: Union[str, Path]) -> Optional[dict]:
+    """The build_record.json next to ``dll`` (None when absent). Raises ValueError when it is not valid JSON."""
+    p = Path(dll).parent / RECORD_NAME
+    if not p.is_file():
+        return None
+    try:
+        rec = json.loads(p.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        raise ValueError(f"{p} is not a readable JSON build record ({e})") from e
+    if not isinstance(rec, dict):
+        raise ValueError(f"{p} is not a JSON object")
+    return rec
+
+
+def record_names_dll(rec: dict, dll: Path) -> bool:
+    """True when the record describes this DLL (same file name), whatever the folder it was moved to."""
+    d = rec.get("dll")
+    if isinstance(d, dict) and d.get("path"):
+        return Path(str(d["path"])).name.lower() == dll.name.lower()
+    if rec.get("name"):
+        return str(rec["name"]).lower() == dll.stem.lower()
+    return any(Path(str(a.get("path", ""))).name.lower() == dll.name.lower()
+               for a in rec.get("artifacts", []) if isinstance(a, dict))
+
+
+def legacy_record_sha256(rec: dict, dll: Path) -> Optional[str]:
+    """SHA-256 a record written by the build script before 2026-11-06 (no 'status', 'artifacts' list) gives for
+    this DLL, or None."""
+    if "status" in rec:
+        return None
+    for a in rec.get("artifacts", []) or []:
+        if isinstance(a, dict) and Path(str(a.get("path", ""))).name.lower() == dll.name.lower():
+            return a.get("sha256")
+    return None
+
+
+def stale_build_inputs(rec: dict) -> tuple[list[str], list[str]]:
+    """(changed, missing) input files of a build record: the sources, the headers the compiler opened and the interface
+    header whose content today differs from the SHA-256 recorded at the build, and the ones that no longer exist (not
+    checked). A DLL with a changed input was built from older code than the sources on disk."""
+    items = []
+    for key in ("sources", "included_headers"):
+        items += [it for it in rec.get(key) or [] if isinstance(it, dict)]
+    iface = rec.get("interface")
+    if isinstance(iface, dict) and iface.get("header"):
+        items.append({"path": iface.get("header"), "sha256": iface.get("sha256")})
+    changed, missing, seen = [], [], set()
+    for it in items:
+        if not it.get("path") or not it.get("sha256"):
+            continue
+        p = Path(str(it["path"]))
+        key = os.path.normcase(os.path.normpath(str(p)))
+        if key in seen:
+            continue
+        seen.add(key)
+        if not p.is_file():
+            missing.append(_posix(p))
+        elif (_sha256_file(p) or "").lower() != str(it["sha256"]).lower():
+            changed.append(_posix(p))
+    return changed, missing
+
+
+def _record_dll_name(rec: dict) -> Optional[str]:
+    d = rec.get("dll")
+    if isinstance(d, dict) and d.get("path"):
+        return Path(str(d["path"])).name
+    return f"{rec['name']}.dll" if rec.get("name") else None
+
+
+def check_build_record(dll: Union[str, Path], sha256: str) -> tuple[bool, str, Optional[str], Optional[dict]]:
+    """(ok, reason, reason_code, record) for a DLL whose content has the given SHA-256 (strict rule of
+    :func:`verify_build_record`; reason_code is None when ok)."""
+    dll = Path(dll)
+    try:
+        rec = read_build_record(dll)
+    except ValueError as e:
+        return False, str(e), DUT_RECORD_MISMATCH, None
+    if rec is None:
+        return (False, f"no {RECORD_NAME} next to {_posix(dll)}: the DLL's provenance is unknown (build it with "
+                f"tools/build_dut_dll.ps1 or bms_core.dut_build)", DUT_RECORD_MISMATCH, None)
+    if not record_names_dll(rec, dll):
+        other = _record_dll_name(rec)
+        if "status" in rec and other:
+            return (False, f"the last build in this folder made {other}, not {dll.name}: {dll.name} is left over from an "
+                    f"earlier build (rebuild it)", DUT_RECORD_MISMATCH, rec)
+        return False, f"the {RECORD_NAME} next to {dll.name} describes another DLL", DUT_RECORD_MISMATCH, rec
+    status = rec.get("status")
+    if status is None:
+        return (False, f"the {RECORD_NAME} next to {dll.name} was written by an older build script (no status); "
+                f"rebuild with tools/build_dut_dll.ps1", DUT_RECORD_MISMATCH, rec)
+    if status != STATUS_OK:
+        code = DUT_INTERFACE if status == STATUS_INTERFACE_FAILED else DUT_BUILD_FAILED
+        return (False, f"the last build of {dll.name} failed ({status}: {rec.get('reason', 'no reason recorded')}); "
+                f"this DLL is left over from an earlier build", code, rec)
+    want = (rec.get("dll") or {}).get("sha256")
+    if not want:
+        return False, f"the {RECORD_NAME} next to {dll.name} has no DLL hash", DUT_RECORD_MISMATCH, rec
+    if want.lower() != sha256.lower():
+        return (False, f"{dll.name} (sha256 {sha256[:12]}...) is not the DLL its build record describes "
+                f"(sha256 {want[:12]}...): it was replaced or modified after the build", DUT_RECORD_MISMATCH, rec)
+    changed, _missing = stale_build_inputs(rec)
+    if changed:
+        names = ", ".join(Path(c).name for c in changed[:3]) + (f" and {len(changed) - 3} more" if len(changed) > 3 else "")
+        return (False, f"{dll.name} was built from older code: {names} changed after the build "
+                f"({rec.get('created_utc', '?')}); rebuild it", DUT_RECORD_MISMATCH, rec)
+    return True, f"build record ok (built {rec.get('created_utc', '?')}, sha256 {sha256[:12]}...)", None, rec
+
+
+def verify_build_record(dll: Union[str, Path]) -> tuple[bool, str]:
+    """(ok, reason): the build_record.json next to ``dll`` exists, describes this DLL, has status ok, its dll.sha256
+    equals the SHA-256 of the file now on disk, and its recorded sources and opened headers are unchanged. When the DLL
+    is missing, the reason quotes the record of its folder (e.g. the failed last build)."""
+    dll = Path(dll)
+    try:
+        data = dll.read_bytes()
+    except OSError as e:
+        why = f"DUT DLL not readable: {_posix(dll)} ({e.strerror or e})"
+        try:
+            rec = read_build_record(dll)
+        except ValueError:
+            rec = None
+        if isinstance(rec, dict) and "status" in rec:
+            status = rec.get("status")
+            if not record_names_dll(rec, dll):
+                why = f"no DLL at {_posix(dll)}: the last build in this folder made {_record_dll_name(rec) or 'another DLL'}"
+            elif status != STATUS_OK:
+                why = (f"no DLL at {_posix(dll)}: the last build in this folder ended with {status}: "
+                       f"{rec.get('reason') or 'no reason recorded'}")
+            else:
+                why = f"no DLL at {_posix(dll)}, although its build record says ok: the DLL was deleted after the build (rebuild it)"
+        return False, why
+    ok, reason, _code, _rec = check_build_record(dll, _sha256_bytes(data))
+    return ok, reason
+
+
+# ---------------------------------------------------------------------------------------------- describe
+def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max_files: int = 5000) -> dict:
+    """Propose a DUT descriptor for a folder of C sources and headers.
+
+    Returns a dict whose keys ``name``, ``entry``, ``sources`` and ``include_dirs`` form the proposed descriptor
+    (also given alone as ``descriptor``, with ``descriptor_sha256``), plus ``folder``, ``files`` (every .c and
+    .h with kind, size and sha256), ``ignored`` (every other file, not used), ``entry_defined`` (the entry is
+    defined in code: a function body at file scope, not a declaration, a comment, a string or an '#if 0'
+    branch), ``entry_definitions`` / ``entry_declarations`` / ``entry_mentions`` ({path, line} lists),
+    ``interface_copies`` (headers that carry the guard of the platform interface header but differ from it),
+    ``host_hints`` (#include lines of MCU headers such as the STM32 HAL) and ``notes`` (English sentences).
+    Hidden folders (starting with '.') are skipped. Raises FileNotFoundError when ``folder`` is not a folder.
+    """
+    root = Path(os.path.abspath(folder))
+    if not root.is_dir():
+        raise FileNotFoundError(f"not a folder: {root}")
+    c_files, h_files, ignored = [], [], []
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith(".") and d != "__pycache__")
+        for fn in sorted(filenames):
+            count += 1
+            if count > max_files:
+                break
+            p = Path(dirpath) / fn
+            ext = p.suffix.lower()
+            (c_files if ext == ".c" else h_files if ext == ".h" else ignored).append(p)
+        if count > max_files:
+            break
+    files, defs, decls, mentions, hints = [], [], [], [], []
+    for p in c_files + h_files:
+        data = p.read_bytes()
+        files.append({"path": _posix(p), "kind": "source" if p.suffix.lower() == ".c" else "header",
+                      "size": len(data), "sha256": _sha256_bytes(data)})
+        text = data.decode("utf-8", errors="replace")
+        uses = find_symbol_uses(text, entry)
+        defs += [{"path": _posix(p), "line": ln} for ln in uses["definitions"]]
+        decls += [{"path": _posix(p), "line": ln} for ln in uses["declarations"]]
+        mentions += [{"path": _posix(p), "line": ln} for ln in uses["mentions"]]
+        hints += [{"path": _posix(p), "line": ln, "include": inc} for ln, inc in _host_hints(text)]
+    include_dirs = sorted({h.parent for h in h_files}, key=lambda d: _posix(d).lower())
+    descriptor = {"name": root.name, "entry": entry, "sources": [_posix(p) for p in c_files],
+                  "include_dirs": [_posix(d) for d in include_dirs]}
+    copies = [_posix(p) for p in modified_interface_copies(DEFAULT_INTERFACE_HEADER, h_files)] \
+        if entry == DEFAULT_ENTRY and DEFAULT_INTERFACE_HEADER.is_file() else []
+    notes = []
+    if not c_files:
+        notes.append("no .c file found: there is nothing to build")
+    if not defs:
+        where = []
+        if decls:
+            where.append(f"declared in {len(decls)} place(s)")
+        if mentions:
+            where.append(f"mentioned in {len(mentions)} comment, string or dead-code line(s)")
+        notes.append(f"{entry} is not defined in any file" + (f" ({', '.join(where)})" if where else "")
+                     + f": the platform calls the DUT only through {entry}")
+    elif len(defs) > 1:
+        notes.append(f"{entry} is defined {len(defs)} times: the link will fail unless only one of these files is built")
+    if any(d["path"].lower().endswith(".h") for d in defs):
+        notes.append(f"{entry} is defined in a header: every source that includes it gets its own copy")
+    for c in copies:
+        notes.append(f"{c} carries the include guard of the platform interface header but differs from it: the "
+                     f"build will report interface_failed")
+    if hints:
+        notes.append(f"{len(hints)} #include line(s) name MCU headers (for example {hints[0]['include']}); host builds "
+                     f"need these stubbed or the files left out")
+    if count > max_files:
+        notes.append(f"stopped after {max_files} files")
+    return {**descriptor, "descriptor": dict(descriptor), "descriptor_sha256": descriptor_sha256(descriptor),
+            "folder": _posix(root), "files": files, "ignored": [_posix(p) for p in ignored],
+            "entry_defined": bool(defs), "entry_definitions": defs, "entry_declarations": decls,
+            "entry_mentions": mentions, "interface_copies": copies, "host_hints": hints, "notes": notes}
+
+
+# ---------------------------------------------------------------------------------------------- unit test (CLI)
+def build_and_run_unit_test(result: BuildResult, test_source: Union[str, Path], exe_name: str, *,
+                            flags: Union[str, Sequence[str], None] = None) -> dict:
+    """Compile the DUT sources of a successful build with a C test program (with ``main``) into
+    ``<out_dir>/<exe_name>``, run it, and add ``unit_test`` to the build record. Used for the v1 example."""
+    rec = result.record
+    out_dir = result.record_path.parent
+    exe = out_dir / exe_name
+    _try_unlink(exe)
+    info = {"source": _posix(Path(os.path.abspath(test_source))), "exe": _posix(exe), "sha256": None,
+            "exit_code": None, "status": "not_run", "output_tail": ""}
+    if not result.ok:
+        info["status"] = "not_built"
+    else:
+        tc = get_toolchain()
+        compile_flags = ["/nologo", *PLATFORM_FLAGS, *_opt_flags(flags)]
+        if (rec.get("interface") or {}).get("header"):
+            compile_flags.append(f"/FI{Path(rec['interface']['header'])}")
+        incs = [a for d in rec.get("include_dirs", []) for a in ("/I", str(Path(d)))]
+        srcs = [str(Path(s["path"])) for s in rec.get("sources", [])] + [str(Path(os.path.abspath(test_source)))]
+        tmp = Path(tempfile.mkdtemp(prefix=".dut_build_tmp_", dir=str(out_dir)))
+        try:
+            tmp_exe = tmp / exe_name
+            rc, out = _run([tc.cl, *compile_flags, *incs, *srcs, f"/Fe{tmp_exe}", f"/Fo{tmp}\\", "/link", "/Brepro"], tmp, tc.env)
+            if rc != 0 or not tmp_exe.is_file():
+                d = _first_problem(parse_diagnostics(out))
+                info.update(status="build_failed", output_tail="\n".join(out.splitlines()[-20:]),
+                            reason="unit test build failed: " + (english_diagnostic(d) if d else "see output"))
+            else:
+                os.replace(tmp_exe, exe)
+                info["sha256"] = _sha256_file(exe)
+                try:
+                    p = subprocess.run([str(exe)], cwd=str(out_dir), capture_output=True, timeout=TOOL_TIMEOUT_S)
+                    info["exit_code"] = p.returncode
+                    info["output_tail"] = "\n".join(_decode(p.stdout + p.stderr).splitlines()[-20:])
+                except subprocess.TimeoutExpired:
+                    info["exit_code"] = -1
+                    info["output_tail"] = f"timed out after {TOOL_TIMEOUT_S} s"
+                info["status"] = "passed" if info["exit_code"] == 0 else "failed"
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)
+    rec["unit_test"] = info
+    _write_json_atomic(result.record_path, rec)
+    return info
+
+
+# ---------------------------------------------------------------------------------------------- CLI
+def _arg_path_or_none(v: Optional[str]) -> Optional[Path]:
+    return None if v is None or v.strip().lower() in ("", "none") else Path(v)
+
+
+def main(argv: Optional[Sequence[str]] = None) -> int:
+    ap = argparse.ArgumentParser(prog="python -m bms_core.dut_build",
+                                 description="Build DUT sources into a Tier A DLL with an interface check and a build record.")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    b = sub.add_parser("build", help="build sources into <out>/<name>.dll and write <out>/build_record.json")
+    b.add_argument("--source", action="append", required=True, help="C source file (repeat for several)")
+    b.add_argument("--include", action="append", default=[], help="include folder (repeat for several)")
+    b.add_argument("--out", required=True, help="output folder")
+    b.add_argument("--name", default=DEFAULT_NAME, help="DLL base name (default %(default)s)")
+    b.add_argument("--entry", default=DEFAULT_ENTRY, help="entry function (default %(default)s)")
+    b.add_argument("--interface-header", default=str(DEFAULT_INTERFACE_HEADER), help="force-included contract header, or 'none'")
+    b.add_argument("--def", dest="def_file", default=str(DEFAULT_DEF_FILE), help="export (.def) file, or 'none'")
+    b.add_argument("--flags", default=" ".join(DEFAULT_OPT_FLAGS), help="optimisation flags (default %(default)s)")
+    b.add_argument("--unit-test", help="C test program built with the sources and run after a successful build")
+    b.add_argument("--unit-test-exe", default="unit_tests.exe", help="file name of the unit-test executable")
+    b.add_argument("--json", action="store_true", help="print the whole build record")
+    d = sub.add_parser("describe", help="propose a descriptor for a folder of .c/.h files (JSON)")
+    d.add_argument("folder")
+    d.add_argument("--entry", default=DEFAULT_ENTRY)
+    v = sub.add_parser("verify", help="check a DLL against the build_record.json next to it")
+    v.add_argument("dll")
+    args = ap.parse_args(argv)
+
+    if args.cmd == "describe":
+        try:
+            print(json.dumps(describe_folder(Path(args.folder), entry=args.entry), indent=2, ensure_ascii=False))
+        except FileNotFoundError as e:
+            print(f"ERROR: {e}")
+            return 2
+        return 0
+    if args.cmd == "verify":
+        ok, reason = verify_build_record(Path(args.dll))
+        print(("OK: " if ok else "NOT OK: ") + reason)
+        return 0 if ok else 3
+    try:
+        res = build_dut([Path(s) for s in args.source], [Path(i) for i in args.include], Path(args.out),
+                        name=args.name, entry=args.entry, interface_header=_arg_path_or_none(args.interface_header),
+                        def_file=_arg_path_or_none(args.def_file), flags=args.flags)
+    except (ValueError, OSError) as e:          # bad arguments, or an output folder that cannot be made: usage error
+        print(f"ERROR: {e}")
+        return 2
+    print(f"[{res.status}] {res.reason}")
+    print(f"  record: {res.record_path}")
+    rc = 0 if res.ok else 3
+    if res.ok:
+        print(f"  dll:    {res.dll}  sha256 {res.record['dll']['sha256']}")
+    elif res.log_tail:
+        print("  log tail:\n    " + "\n    ".join(res.log_tail.splitlines()[-12:]))
+    if args.unit_test:
+        info = build_and_run_unit_test(res, Path(args.unit_test), args.unit_test_exe, flags=args.flags)
+        print(f"  unit test {Path(args.unit_test).name}: {info['status']}" +
+              (f" (exit {info['exit_code']})" if info.get("exit_code") is not None else "") +
+              (f" - {info['reason']}" if info.get("reason") else ""))
+        if info.get("output_tail"):
+            print("    " + "\n    ".join(info["output_tail"].splitlines()[-8:]))
+        if res.ok and info["status"] != "passed":
+            rc = 1
+    if args.json:
+        print(json.dumps(res.record, indent=2, ensure_ascii=False))
+    return rc
+
+
+if __name__ == "__main__":
+    sys.exit(main())

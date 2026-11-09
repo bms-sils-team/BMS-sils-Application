@@ -2,6 +2,33 @@
 
 Used by the CLI (``run``, ``suite``), the regression-gate test, the mutation kill matrix
 and the traceability matrix of the report.
+
+Failure semantics (docs/capability_status.md, gap G2). A problem of the DUT build or of its
+interface is never a FAIL of the DUT's logic and never a PASS: ``open_dut`` checks the DLL
+before any scenario runs, and when it cannot be judged every scenario is INCONCLUSIVE with
+one CHK-DUT check whose reason code says why, while the suite result is still written:
+
+* DUT_BUILD_FAILED: no DLL at the path, an empty or unloadable DLL, or a build record next
+  to it whose status is not ``ok`` (the last build of that folder failed);
+* DUT_INTERFACE: the DLL exports neither the v2 entry ``bms_dut_step_v2`` nor the v1 entries,
+  its interface does not match the DUT configuration (a v2 configuration never falls back to
+  a v1 DLL), the build record says ``interface_failed``, or a call into the DUT raised;
+* DUT_RECORD_MISMATCH: the build record next to the DLL does not describe the loaded file
+  (its DLL SHA-256 differs, it cannot be read, it names another DLL because the last build of
+  that folder made another file, or the sources and headers it records changed after the
+  build), or a DLL that exports the v2 entry has no proof that its signature was checked
+  (no build record, a record built without the interface header, against another version of
+  it, or by the builder before the pragma-proof probe of 2026-11-09); ``allow_unverified``
+  (CLI ``--allow-unverified-dll``) judges such a DLL anyway and the suite records it;
+* DUT_RUNTIME: the DUT ended the worker process that runs it (exit, abort, a fatal crash) or
+  did not return within the time limit of a scenario (bms_core/harness_a/worker.py); that
+  scenario is INCONCLUSIVE and the next one runs in a new worker.
+
+The DUT runs in a worker process (``isolate``, default on), so a DUT that ends the process or
+never returns cannot end or block the judging process: the suite result is always written.
+A v1 DLL without a build record (built by hand, the mutants) is judged; the suite result says
+that no record was found. Requirement applicability (bms_core/oracle/applicability.py) is
+checked before a requirement is judged, against the conditions declared for the run.
 """
 
 from __future__ import annotations
@@ -14,15 +41,363 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
-from bms_core.harness_a import DutConfig, DutDll, run_sequence
-from bms_core.harness_a.dll_runner import to_signal_log
+from bms_core.harness_a import DutConfig, DutDll
+from bms_core.harness_a import run_sequence as _run_sequence_here
+from bms_core.harness_a.dll_runner import DutRuntimeError, to_signal_log
 from bms_core.oracle import INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
+from bms_core.oracle.applicability import (applicability_record, assess, assess_requirement, follow_logged_channels,
+                                           not_applicable_check, tier_a_conditions)
 from bms_core.oracle.checks import CheckResult, evaluate_fail_safe_requirement
 from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec, realise_tier_a
 
 from .trace import TRACE_BASIS, traceability_matrix
+
+# ----------------------------------------------------------------------------- DUT problems (both tiers)
+DUT_BUILD_FAILED = "DUT_BUILD_FAILED"
+DUT_INTERFACE = "DUT_INTERFACE"
+DUT_MISSING_SOURCE = "DUT_MISSING_SOURCE"
+DUT_RECORD_MISMATCH = "DUT_RECORD_MISMATCH"
+DUT_RUNTIME = "DUT_RUNTIME"
+DUT_REASON_CODES = (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RECORD_MISMATCH, DUT_RUNTIME)
+DUT_CHECK_ID = "CHK-DUT"
+BUILD_RECORD = "build_record.json"
+ENTRY_V2 = "bms_dut_step_v2"
+PLATFORM_INTERFACE_HEADER = Path(__file__).resolve().parents[2] / "dut" / "interface" / "bms_dut_v2.h"
+# the DUT builder version whose signature check a warning pragma cannot switch off (bms_core/dut_build.py 1.1.0)
+SIGNATURE_PROBE_SINCE = (1, 1, 0)
+
+
+@dataclass
+class DutProblem:
+    """Why a DUT cannot be judged: one of DUT_REASON_CODES and one English line for reports."""
+    reason_code: str
+    reason: str
+    detail: dict = field(default_factory=dict)
+
+    def to_dict(self) -> dict:
+        return asdict(self)
+
+
+class DutCallError(RuntimeError):
+    """A call into the DUT raised (a crash inside the DUT or an entry signature that does not match the contract)."""
+
+    def __init__(self, problem: DutProblem):
+        super().__init__(problem.reason)
+        self.problem = problem
+
+
+def is_dut_problem(reason_code) -> bool:
+    return str(reason_code or "") in DUT_REASON_CODES
+
+
+def dut_problem_check(verifies, problem: DutProblem) -> CheckResult:
+    """The one check every scenario gets when its DUT cannot be judged: INCONCLUSIVE, never PASS or FAIL."""
+    return CheckResult(DUT_CHECK_ID, ",".join(verifies or []), INCONCLUSIVE, reason_code=problem.reason_code,
+                       reason=problem.reason, evidence=[problem.detail] if problem.detail else [])
+
+
+def _file_sha256(p: Path) -> Optional[str]:
+    try:
+        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _verify_contract_record(dll_path: Path, rec: dict) -> tuple[bool, str]:
+    """verify_build_record of bms_core.dut_build (the build contract); a local check of the same rule when that
+    module is not available: status ok and the recorded DLL SHA-256 equals the file."""
+    try:
+        from bms_core.dut_build import verify_build_record
+    except ImportError:
+        verify_build_record = None
+    if verify_build_record is not None:
+        try:
+            ok, reason = verify_build_record(Path(dll_path))
+            return bool(ok), str(reason or "")
+        except Exception as e:  # noqa: BLE001 - a failing check must not become a traceback
+            return False, f"build record check raised {type(e).__name__}: {e}"
+    want = str((rec.get("dll") or {}).get("sha256") or "").lower() if isinstance(rec.get("dll"), dict) else ""
+    got = _file_sha256(dll_path) or ""
+    if not want:
+        return False, "the build record names no DLL SHA-256"
+    if want != got:
+        return False, f"the build record's DLL SHA-256 {want[:12]}... differs from the loaded DLL {got[:12]}..."
+    return True, "build record matches the DLL"
+
+
+def _record_names_dll(rec: dict, dll_path: Path) -> bool:
+    """True when a build record describes this DLL (its dll.path, its name or one of its artifacts has the DLL's file
+    name), as bms_core.dut_build.record_names_dll decides; a record about another DLL of the folder is not its record."""
+    try:
+        from bms_core.dut_build import record_names_dll
+        return bool(record_names_dll(rec, Path(dll_path)))
+    except ImportError:
+        pass
+    d = rec.get("dll")
+    if isinstance(d, dict) and d.get("path"):
+        return Path(str(d["path"])).name.lower() == dll_path.name.lower()
+    if rec.get("name"):
+        return str(rec["name"]).lower() == dll_path.stem.lower()
+    return any(Path(str(a.get("path", ""))).name.lower() == dll_path.name.lower()
+               for a in rec.get("artifacts") or [] if isinstance(a, dict))
+
+
+def _exports_v2(dll_path: Path) -> bool:
+    """True when the file is a DLL that exports the v2 entry (read from its PE export table; nothing is loaded)."""
+    try:
+        from bms_core.dut_build import pe_info
+        return ENTRY_V2 in pe_info(dll_path)[1]
+    except Exception:  # noqa: BLE001 - no file or not a PE image: the loader reports that
+        return False
+
+
+def _version_tuple(v) -> tuple:
+    try:
+        return tuple(int(x) for x in str(v).split(".")[:3])
+    except (TypeError, ValueError):
+        return ()
+
+
+def interface_verification(status: str, rec: Optional[dict]) -> tuple[str, str]:
+    """Whether the entry signature of a DLL that exports the v2 entry was checked when it was built, from its build
+    record as check_build_record found it: ("verified" | "legacy" | "unverified", why).
+
+    verified: a record of the build contract with status ok, made for bms_dut_step_v2 against today's platform
+    interface header (its SHA-256) by a builder whose signature check a warning pragma cannot switch off (1.1.0 or
+    later, the record has ``interface_probe``). legacy: a record of tools/build_dut_dll.ps1 written before 2026-11-06
+    (only the shipped examples have one) whose artifact hash matches; accepted as before. Anything else is
+    unverified: no record, a record built without the interface header or against another version of it, or by the
+    builder of 2026-11-06."""
+    if status == "legacy":
+        return "legacy", ("a record of the platform build script before 2026-11-06 (shipped examples only) whose DLL hash "
+                          "matches; that script did not check the signature")
+    if status != "ok" or not isinstance(rec, dict):
+        return "unverified", ("there is no build record next to it, so its entry signature was never checked" if status == "absent"
+                              else f"its build record status is {status}")
+    iface = rec.get("interface") if isinstance(rec.get("interface"), dict) else {}
+    if str(rec.get("entry") or "") != ENTRY_V2:
+        return "unverified", f"its build record was made for the entry {rec.get('entry')!r}, not {ENTRY_V2}"
+    if not iface.get("header"):
+        return "unverified", "it was built without the interface header, so its entry signature was not checked"
+    want = _file_sha256(PLATFORM_INTERFACE_HEADER)
+    got = str(iface.get("sha256") or "").lower()
+    if want and got != want.lower():
+        return "unverified", (f"it was built against another version of the interface header ({Path(str(iface.get('header'))).name} "
+                              f"sha256 {got[:12]}..., the platform header today {want[:12]}...)")
+    version = _version_tuple((rec.get("builder") or {}).get("version") if isinstance(rec.get("builder"), dict) else None)
+    if "interface_probe" not in rec and version < SIGNATURE_PROBE_SINCE:
+        return "unverified", ("it was built by the DUT builder before 2026-11-09, whose signature check a warning pragma in the "
+                              "sources could switch off")
+    return "verified", f"its signature was checked at build time against {PLATFORM_INTERFACE_HEADER.name}"
+
+
+def _unverified_problem(dll_path: Path, why: str, detail: dict) -> DutProblem:
+    return DutProblem(DUT_RECORD_MISMATCH, f"the entry signature of {dll_path.name} is not verified: {why}; build it with "
+                                           f"bms_core.dut_build (tools/build_dut_dll.ps1 for the shipped examples), or judge it "
+                                           f"anyway with --allow-unverified-dll", {**detail, "interface_check": "unverified"})
+
+
+def check_build_record(dll_path: Path, *, allow_unverified: bool = False) -> tuple[str, Optional[dict], Optional[DutProblem]]:
+    """The build record next to a DUT DLL (``build_record.json`` in its folder) against the DLL.
+
+    Returns (status, record, problem). status: ``absent`` (no record, or an old-format record about another DLL of the
+    folder), ``ok``, ``legacy`` (a record of tools/build_dut_dll.ps1 written before the build contract: its artifact
+    SHA-256 must equal the DLL), ``build_failed`` / ``interface_failed`` / ``toolchain_missing`` / other (the record's
+    own status: the last build failed; build_failed and toolchain_missing give DUT_BUILD_FAILED, interface_failed
+    DUT_INTERFACE), ``other_dll`` (a record of the build contract about another DLL: the last build of the folder made
+    another file, so this one is left over), ``stale`` (the record's sources or opened headers changed after the
+    build), ``mismatch`` or ``unreadable`` (all three DUT_RECORD_MISMATCH). A DLL that exports the v2 entry must also
+    have a verified signature (interface_verification), else DUT_RECORD_MISMATCH unless ``allow_unverified``.
+    problem is None when the DLL may be judged. The same rules as the loader (bms_core.harness_a.dll_runner), checked
+    first so that a failed build whose DLL is gone still reports its own status."""
+    dll_path = Path(dll_path)
+    rec_path = dll_path.parent / BUILD_RECORD
+    if not rec_path.is_file():
+        if not allow_unverified and _exports_v2(dll_path):
+            return "absent", None, _unverified_problem(dll_path, interface_verification("absent", None)[1], {"dll": str(dll_path)})
+        return "absent", None, None
+    try:
+        rec = json.loads(rec_path.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError) as e:
+        return "unreadable", None, DutProblem(DUT_RECORD_MISMATCH, f"the build record {rec_path} cannot be read ({e}); rebuild the DUT",
+                                              {"build_record": str(rec_path)})
+    if not isinstance(rec, dict):
+        return "unreadable", None, DutProblem(DUT_RECORD_MISMATCH, f"the build record {rec_path} is not a JSON object; rebuild the DUT",
+                                              {"build_record": str(rec_path)})
+    detail = {"build_record": str(rec_path)}
+    if not _record_names_dll(rec, dll_path):
+        if "status" in rec:                     # the build contract's record of the last build: another DLL
+            other = Path(str((rec.get("dll") or {}).get("path"))).name if isinstance(rec.get("dll"), dict) and (rec.get("dll") or {}).get("path") \
+                else f"{rec.get('name') or 'another DLL'}" + (".dll" if rec.get("name") else "")
+            last = f"the last build in this folder made {other} (status {rec.get('status')}), not {dll_path.name}"
+            if not dll_path.is_file():
+                return "other_dll", rec, DutProblem(DUT_BUILD_FAILED, f"DUT DLL not found: {dll_path} ({last}; build the DUT first)",
+                                                    {**detail, "names": other})
+            return "other_dll", rec, DutProblem(DUT_RECORD_MISMATCH, f"{last}: {dll_path.name} is left over from an earlier build "
+                                                                     f"(rebuild it)", {**detail, "names": other})
+        if not allow_unverified and _exports_v2(dll_path):
+            return "absent", None, _unverified_problem(dll_path, interface_verification("absent", None)[1], {"dll": str(dll_path)})
+        return "absent", None, None
+    if "status" not in rec:                     # tools/build_dut_dll.ps1 before the build contract: artifacts [{path, sha256}]
+        if not dll_path.is_file():
+            return "legacy", rec, None          # the missing DLL is reported by open_dut
+        arts = rec.get("artifacts") if isinstance(rec.get("artifacts"), list) else []
+        want = next((str(a.get("sha256") or "").lower() for a in arts
+                     if isinstance(a, dict) and Path(str(a.get("path") or "")).name.lower() == dll_path.name.lower()), "")
+        got = _file_sha256(dll_path) or ""
+        if not want:
+            return "legacy", rec, DutProblem(DUT_RECORD_MISMATCH, f"the build record next to the DLL names no artifact {dll_path.name}; "
+                                                                  "it does not describe this DLL (rebuild the DUT)", detail)
+        if want != got:
+            return "legacy", rec, DutProblem(DUT_RECORD_MISMATCH, f"the build record's artifact SHA-256 {want[:12]}... differs from the "
+                                                                  f"loaded DLL {got[:12]}...: the DLL is not the product of the recorded "
+                                                                  "build (rebuild the DUT)", {**detail, "recorded": want, "loaded": got})
+        return "legacy", rec, None
+    status = str(rec.get("status") or "")
+    if status != "ok":
+        code = DUT_INTERFACE if status == "interface_failed" else DUT_BUILD_FAILED
+        what = {"build_failed": "the DUT build failed", "interface_failed": "the DUT interface check failed",
+                "toolchain_missing": "the DUT was not built (no compiler toolchain)"}.get(status, f"the DUT build ended with status '{status}'")
+        reason = " ".join(str(rec.get("reason") or "").split()) or f"{what} (build record {rec_path.name})"
+        if dll_path.is_file():
+            reason += f"; the {dll_path.name} in that folder is not a product of that build"
+        return status or "unknown", rec, DutProblem(code, reason, {**detail, "status": status})
+    if not dll_path.is_file():
+        return "ok", rec, DutProblem(DUT_RECORD_MISMATCH, f"the build record says ok but the DLL {dll_path} is missing; rebuild the DUT", detail)
+    ok, reason = _verify_contract_record(dll_path, rec)
+    if not ok:
+        want = str((rec.get("dll") or {}).get("sha256") or "").lower() if isinstance(rec.get("dll"), dict) else ""
+        stale = bool(want) and want == (_file_sha256(dll_path) or "")       # the right DLL, built from older code
+        return ("stale" if stale else "mismatch"), rec, DutProblem(DUT_RECORD_MISMATCH, reason or "the build record does not match the DLL",
+                                                                   detail)
+    if not allow_unverified and _exports_v2(dll_path):
+        state, why = interface_verification("ok", rec)
+        if state == "unverified":
+            return "ok", rec, _unverified_problem(dll_path, why, detail)
+    return "ok", rec, None
+
+
+def _load_problem(e: Exception, dll_path: Path) -> DutProblem:
+    """A failed DutDll(...) as a DutProblem. A loader exception that carries a DUT reason code (``reason_code``)
+    keeps it; otherwise the exception type decides."""
+    code = getattr(e, "reason_code", None)
+    msg = " ".join(str(getattr(e, "reason", None) or e).split())
+    detail = {"exception": type(e).__name__, "dll": str(dll_path)}
+    if code in DUT_REASON_CODES:
+        return DutProblem(code, msg, detail)
+    if isinstance(e, FileNotFoundError):
+        return DutProblem(DUT_BUILD_FAILED, f"DUT DLL not found: {dll_path} (build the DUT first)", detail)
+    if isinstance(e, AttributeError):
+        return DutProblem(DUT_INTERFACE, f"the DLL {dll_path.name} exports neither bms_dut_step_v2 nor the v1 entries ({msg})", detail)
+    if isinstance(e, OSError):
+        return DutProblem(DUT_BUILD_FAILED, f"the DLL {dll_path.name} cannot be loaded ({msg}): not a usable x64 build product", detail)
+    return DutProblem(DUT_INTERFACE, f"the DLL {dll_path.name} cannot be used: {type(e).__name__}: {msg}", detail)
+
+
+@dataclass
+class DutHandle:
+    """A Tier A DUT opened for judging: the loaded DLL (in a worker process when isolated), or the problem that keeps it
+    from being judged. ``close()`` stops the worker."""
+    path: Path
+    dll: Optional[DutDll] = None
+    problem: Optional[DutProblem] = None
+    sha256: Optional[str] = None
+    build: dict = field(default_factory=dict)       # {"record_path", "status", "record"}
+    isolation: dict = field(default_factory=dict)   # {"mode": "worker" | "in-process", "why", time limits}
+    interface_check: dict = field(default_factory=dict)   # {"state": verified | legacy | unverified | not v2, "why", ...}
+
+    def info(self) -> dict:
+        return {"dll": str(self.path), "dll_sha256": self.sha256, "interface": getattr(self.dll, "interface", None),
+                "loaded_path": str(getattr(self.dll, "loaded_path", "") or "") or None,
+                "build_record_path": self.build.get("record_path"), "build_record_status": self.build.get("status"),
+                "build_record": self.build.get("record"), "interface_check": self.interface_check or None,
+                "isolation": self.isolation or None, "problem": self.problem.to_dict() if self.problem else None}
+
+    def close(self) -> None:
+        closer = getattr(self.dll, "close", None)
+        if callable(closer):
+            try:
+                closer()
+            except Exception:  # noqa: BLE001 - stopping a worker never fails the judging
+                pass
+
+
+def expected_interface(cfg: Optional[DutConfig]) -> Optional[str]:
+    """The DUT interface a configuration is written for: 12 thresholds -> v2, 8 -> v1."""
+    if cfg is None:
+        return None
+    return "v2" if len(cfg.channels) == 6 else "v1"
+
+
+def _load(p: Path, entry: str, h: DutHandle, isolate: bool, time_limit_s: Optional[float]):
+    """The DLL loaded in a worker process (isolate) or in this one; a worker that cannot start at all (an environment
+    problem, not a DUT problem) falls back to this process, and h.isolation records why."""
+    if isolate:
+        from bms_core.harness_a.worker import TIME_LIMIT_PER_TICK_S, IsolatedDut, WorkerUnavailable, default_time_limit_base_s
+        base = default_time_limit_base_s() if time_limit_s is None else float(time_limit_s)
+        try:
+            dll = IsolatedDut(p, entry=entry, time_limit_base_s=base)
+            h.isolation = {"mode": "worker", "time_limit_base_s": base, "time_limit_per_tick_s": TIME_LIMIT_PER_TICK_S}
+            return dll
+        except WorkerUnavailable as e:
+            h.isolation = {"mode": "in-process", "why": f"{e}; the DUT runs in the judging process (a DUT that ends the process "
+                                                          f"or never returns would end or block it)"}
+    else:
+        h.isolation = {"mode": "in-process", "why": "isolation not requested"}
+    return DutDll(p, entry=entry)
+
+
+def open_dut(dll_path, *, entry: str = "caller", cfg: Optional[DutConfig] = None, isolate: bool = True,
+             allow_unverified: bool = False, time_limit_s: Optional[float] = None) -> DutHandle:
+    """Check and load a Tier A DUT DLL; never raises for a DUT problem (``DutHandle.problem`` says what is wrong).
+
+    ``isolate`` (default) loads it in a worker process (bms_core/harness_a/worker.py); ``time_limit_s`` replaces the
+    base of the per-scenario time limit there (default 5 s or BMS_DUT_TIME_LIMIT_S, plus 1 ms per tick). ``allow_unverified`` judges a DLL that
+    exports the v2 entry although its signature check is not proven by its build record (interface_verification).
+    Call ``close()`` on the handle when done."""
+    p = Path(dll_path)
+    h = DutHandle(path=p, sha256=_file_sha256(p) if p.is_file() else None)
+    status, rec, problem = check_build_record(p, allow_unverified=True)      # the signature rule is applied after loading
+    h.build = {"record_path": str(p.parent / BUILD_RECORD) if rec is not None or status != "absent" else None,
+               "status": status, "record": rec}
+    if problem is not None:
+        h.problem = problem
+        return h
+    if not p.is_file():
+        h.problem = DutProblem(DUT_BUILD_FAILED, f"DUT DLL not found: {p} (no build product; build the DUT first)", {"dll": str(p)})
+        return h
+    if p.stat().st_size == 0:
+        h.problem = DutProblem(DUT_BUILD_FAILED, f"the DLL {p.name} is empty (0 bytes): a failed link leaves such a file", {"dll": str(p)})
+        return h
+    try:
+        dll = _load(p, entry, h, isolate, time_limit_s)
+    except Exception as e:  # noqa: BLE001 - every loader failure is a DUT problem, never a traceback
+        h.problem = _load_problem(e, p)
+        return h
+    h.sha256 = getattr(dll, "sha256", None) or h.sha256          # the hash of the bytes that were loaded
+    want, got = expected_interface(cfg), getattr(dll, "interface", None)
+    if want == "v2" and got != "v2":
+        h.problem = DutProblem(DUT_INTERFACE, f"the DUT configuration is v2 (12 thresholds) but {p.name} exports no bms_dut_step_v2 "
+                                              f"(found the {got} entries); a v2 DUT is never run through the v1 entry", {"dll": str(p)})
+    elif want == "v1" and got == "v2":
+        h.problem = DutProblem(DUT_INTERFACE, f"{p.name} exports the v2 entry bms_dut_step_v2 but the DUT configuration has 8 thresholds "
+                                              "(v1); use a v2 configuration (12 thresholds)", {"dll": str(p)})
+    elif got == "v2":
+        state, why = interface_verification(status, rec)
+        h.interface_check = {"state": state, "why": why, "allow_unverified": bool(allow_unverified)}
+        if state == "unverified" and not allow_unverified:
+            h.problem = _unverified_problem(p, why, {"dll": str(p), "build_record_status": status})
+    else:
+        h.interface_check = {"state": "not v2", "why": "the v1 interface has no signature check (the v1 example and its mutants)"}
+    if h.problem is not None:
+        h.dll = dll
+        h.close()
+        h.dll = None
+        return h
+    h.dll = dll
+    return h
 
 # INCONCLUSIVE results that are the *designed* outcome of a scenario class, keyed by the
 # check they may appear on. They are reported as PASS with reason NOT_REACHED_BY_DESIGN so
@@ -101,10 +476,23 @@ class SuiteResult:
     reqset_sha256: str
     dut_entry: str = "caller"
     results: list[ScenarioResult] = field(default_factory=list)
+    # Tier A (run_suite): the DUT check before the first scenario ({dll, dll_sha256, interface, build_record_path,
+    # build_record_status, build_record, problem}); dut_problem is set when the DUT could not be judged (every scenario then
+    # INCONCLUSIVE with a DUT_* reason code); the conditions declared for the run and the applicability of every
+    # verified requirement to them (bms_core/oracle/applicability.py). None in Tier B suites and older files.
+    dut_check: Optional[dict] = None
+    dut_problem: Optional[dict] = None
+    run_conditions: Optional[dict] = None
+    applicability: Optional[dict] = None
 
     @property
     def counts(self) -> dict:
         return dict(collections.Counter(r.verdict for r in self.results))
+
+    @property
+    def dut_problem_codes(self) -> list[str]:
+        """DUT_* reason codes found in the results (a DUT that could not be built, loaded or called)."""
+        return sorted({c for r in self.results for c in r.reason_codes if is_dut_problem(c)})
 
     def by_family(self) -> dict:
         out: dict = collections.defaultdict(collections.Counter)
@@ -118,11 +506,15 @@ class SuiteResult:
         return traceability_matrix(self.results)
 
     def to_dict(self) -> dict:
-        return {"created_utc": self.created_utc, "dut_dll": self.dut_dll, "dut_dll_sha256": self.dut_dll_sha256,
-                "dut_entry": self.dut_entry,
-                "reqset_id": self.reqset_id, "reqset_sha256": self.reqset_sha256, "counts": self.counts,
-                "by_family": self.by_family(), "traceability": self.traceability(), "traceability_basis": TRACE_BASIS,
-                "results": [asdict(r) for r in self.results]}
+        d = {"created_utc": self.created_utc, "dut_dll": self.dut_dll, "dut_dll_sha256": self.dut_dll_sha256,
+             "dut_entry": self.dut_entry,
+             "reqset_id": self.reqset_id, "reqset_sha256": self.reqset_sha256, "counts": self.counts,
+             "by_family": self.by_family(), "traceability": self.traceability(), "traceability_basis": TRACE_BASIS,
+             "results": [asdict(r) for r in self.results]}
+        for key in ("dut_check", "dut_problem", "run_conditions", "applicability"):   # written only when set (Tier A run_suite)
+            if getattr(self, key) is not None:
+                d[key] = getattr(self, key)
+        return d
 
     def save(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -145,20 +537,74 @@ def latest_suite_file(runs_root: Path) -> Optional[Path]:
     return best[2] if best else None
 
 
+def trace_checks(trip_reqs: list[dict], slog, *, out_of_scope: Iterable[str] = (), latency_ticks: Optional[int] = None,
+                 follow_from: Optional[dict] = None) -> list[CheckResult]:
+    """CHK-TRACE-REFMODEL over the applicable trip requirements of a scenario. The trip flags of ``out_of_scope``
+    channels (verified requirements that do not apply to the run) are taken from the log, not judged
+    (bms_core.oracle.applicability.follow_logged_channels); ``follow_from`` {channel: tick} does the same from that tick
+    on for a requirement judged on the leading part of the run only. With neither, this is the trace as before."""
+    if not trip_reqs:
+        return []
+    try:
+        ref = reference_trace(rules_from_requirements(trip_reqs), slog)
+        starts = {ch: 0 for ch in set(out_of_scope) - {r["channel"] for r in trip_reqs}}
+        for ch, k in (follow_from or {}).items():
+            starts[ch] = min(int(k), starts.get(ch, int(k)))
+        ref = follow_logged_channels(ref, slog, starts)
+        kw = {} if latency_ticks is None else {"latency_ticks": latency_ticks}
+        return compare_trace(ref, slog, req_ids=[r["id"] for r in trip_reqs], **kw)
+    except ValueError as e:
+        return [CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
+                            reason_code="REQ_AMBIGUOUS", reason=str(e))]
+
+
+def run_sequence(dll, cfg: DutConfig, stim, **kw) -> dict:
+    """One tick sequence through the DUT: in its worker process when open_dut loaded it isolated, else in this process
+    (bms_core.harness_a.run_sequence)."""
+    if getattr(dll, "isolated", False):
+        return dll.run_sequence(cfg, stim, **kw)
+    return _run_sequence_here(dll, cfg, stim, **kw)
+
+
 def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id: dict, rs: RequirementSet,
-                      *, ts_s: float) -> tuple[str, list[CheckResult], dict]:
-    """Run one Tier A scenario and judge it. Returns (verdict, checks, raw log dict)."""
+                      *, ts_s: float, conditions=None) -> tuple[str, list[CheckResult], dict]:
+    """Run one Tier A scenario and judge it. Returns (verdict, checks, raw log dict).
+
+    ``conditions``: the conditions declared for the run (a dict with ns / np / temperature_c, or a RunConditions);
+    a verified requirement whose applicability excludes them gets one CHK-APPLICABILITY NOT_APPLICABLE instead of
+    its checks. A call into the DUT that does not complete is a DutCallError, never a FAIL: one that raised
+    (ctypes OSError, e.g. an access violation inside the DUT) gives DUT_INTERFACE, a DUT that ended its worker process
+    or did not return in time gives DUT_RUNTIME. Any other error is the harness's own and is raised as it is."""
     stim = realise_tier_a(spec, req_by_id)
-    log = run_sequence(dll, cfg, stim, ts_s=ts_s)
+    if getattr(stim, "ndim", 0) != 2 or not len(stim):
+        raise ValueError(f"{spec.id}: the scenario realises no Tier A ticks")
+    try:
+        log = run_sequence(dll, cfg, stim, ts_s=ts_s)
+    except DutRuntimeError as e:          # the worker reported it, or the call did not complete there
+        raise DutCallError(DutProblem(e.reason_code, " ".join(str(e.reason).split()),
+                                      {**e.detail, "scenario": spec.id})) from e
+    except OSError as e:                  # ctypes in this process: an exception inside the DUT
+        msg = " ".join(str(e).split())
+        raise DutCallError(DutProblem(DUT_INTERFACE, f"the call into the DUT raised {type(e).__name__}: {msg} (a crash inside the DUT "
+                                                     "or an entry signature that does not match the v2 contract)",
+                                      {"exception": type(e).__name__, "scenario": spec.id})) from e
     slog = to_signal_log(log)
+    cond = tier_a_conditions(conditions)
     checks: list[CheckResult] = []
     trip_reqs = []
+    out_of_scope: set = set()
     for rid in spec.verifies:
         lr = rs.by_id(rid)
         r = req_by_id[rid]
         if not lr.usable:
             checks.append(CheckResult("CHK-REQ-USABLE", rid, INCONCLUSIVE, reason_code="REQ_INVALID",
                                       reason="; ".join(lr.problems), basis=lr.effective_status))
+            continue
+        app = assess_requirement(r, cond)
+        if not app["applicable"]:                 # judged for nothing: one NOT_APPLICABLE, none of its checks
+            checks.append(not_applicable_check(r, app))
+            if r["kind"] == "trip":
+                out_of_scope.add(r["channel"])
             continue
         if r["kind"] == "trip":
             trip_reqs.append(r)
@@ -168,43 +614,60 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
         else:
             checks.append(CheckResult("CHK-KIND", rid, INCONCLUSIVE, reason_code="KIND_NOT_EVALUATED",
                                       reason=f"kind '{r['kind']}' has no Tier A check yet", basis=lr.effective_status))
-    if trip_reqs:
-        try:
-            checks += compare_trace(reference_trace(rules_from_requirements(trip_reqs), slog), slog,
-                                    req_ids=[r["id"] for r in trip_reqs])
-        except ValueError as e:
-            checks.append(CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
-                                      reason_code="REQ_AMBIGUOUS", reason=str(e)))
+    checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope)
     checks = reconcile(checks, spec.expect)
     return aggregate(checks), checks, log
 
 
 def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig, dll_path: Path,
               *, out: Optional[Path] = None, entry: str = "caller",
-              progress: Optional[Callable[[int, int, ScenarioResult], None]] = None) -> SuiteResult:
-    dll = DutDll(dll_path, entry=entry)
+              progress: Optional[Callable[[int, int, ScenarioResult], None]] = None, conditions=None,
+              isolate: bool = True, allow_unverified: bool = False, time_limit_s: Optional[float] = None) -> SuiteResult:
+    """Judge every scenario against one DUT DLL. A DUT that cannot be judged (open_dut) gives every scenario one
+    CHK-DUT INCONCLUSIVE with a DUT_* reason code, and the suite result is still built and written; ``conditions``
+    are the run conditions declared for the applicability guard (see evaluate_scenario). The DUT runs in a worker
+    process (``isolate``): a scenario whose call ends the worker or does not return within the time limit is
+    INCONCLUSIVE with DUT_RUNTIME and the next scenario runs in a new worker. ``allow_unverified`` and
+    ``time_limit_s``: see open_dut."""
     specs = list(specs)
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
-    sr = SuiteResult(created_utc=datetime.now(timezone.utc).isoformat(), dut_dll=str(dll_path),
-                     dut_dll_sha256=hashlib.sha256(Path(dll_path).read_bytes()).hexdigest(),
-                     reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=entry)
-    for i, spec in enumerate(specs):
-        missing = [v for v in spec.verifies if v not in req_by_id]
-        if missing:
-            checks = [CheckResult("CHK-REQ-USABLE", ",".join(missing), INCONCLUSIVE, reason_code="REQ_UNKNOWN",
-                                  reason=f"scenario verifies unknown requirement ids {missing}")]
-            verdict, ticks = INCONCLUSIVE, 0
-        else:
-            verdict, checks, log = evaluate_scenario(dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s)
-            ticks = int(len(log["t"]))
-        res = ScenarioResult(
-            scenario_id=spec.id, family=spec.generator.get("family", "?"), variant=spec.generator.get("variant", "?"),
-            verifies=list(spec.verifies), expect=spec.expect, verdict=verdict, ticks=ticks,
-            reason_codes=sorted({c.reason_code for c in checks if c.reason_code != "OK"}),
-            checks=[c.to_dict() for c in checks], scenario_sha256=spec.sha256())
-        sr.results.append(res)
-        if progress:
-            progress(i + 1, len(specs), res)
+    cond = tier_a_conditions(conditions)
+    dut = open_dut(dll_path, entry=entry, cfg=cfg, isolate=isolate, allow_unverified=allow_unverified, time_limit_s=time_limit_s)
+    try:
+        verified = list(dict.fromkeys(rid for s in specs for rid in s.verifies if rid in req_by_id))
+        sr = SuiteResult(created_utc=datetime.now(timezone.utc).isoformat(), dut_dll=str(dll_path),
+                         dut_dll_sha256=dut.sha256 or "", reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=entry,
+                         dut_check=dut.info(), dut_problem=dut.problem.to_dict() if dut.problem else None,
+                         run_conditions=cond.to_dict(),
+                         applicability=applicability_record(assess([req_by_id[rid] for rid in verified], cond), cond))
+        for i, spec in enumerate(specs):
+            missing = [v for v in spec.verifies if v not in req_by_id]
+            if missing:
+                checks = [CheckResult("CHK-REQ-USABLE", ",".join(missing), INCONCLUSIVE, reason_code="REQ_UNKNOWN",
+                                      reason=f"scenario verifies unknown requirement ids {missing}")]
+                verdict, ticks = INCONCLUSIVE, 0
+            elif dut.problem is not None:
+                checks = [dut_problem_check(spec.verifies, dut.problem)]
+                verdict, ticks = INCONCLUSIVE, 0
+            else:
+                try:
+                    verdict, checks, log = evaluate_scenario(dut.dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s, conditions=cond)
+                    ticks = int(len(log["t"]))
+                except DutCallError as e:
+                    checks = [dut_problem_check(spec.verifies, e.problem)]
+                    verdict, ticks = INCONCLUSIVE, 0
+            res = ScenarioResult(
+                scenario_id=spec.id, family=spec.generator.get("family", "?"), variant=spec.generator.get("variant", "?"),
+                verifies=list(spec.verifies), expect=spec.expect, verdict=verdict, ticks=ticks,
+                reason_codes=sorted({c.reason_code for c in checks if c.reason_code != "OK"}),
+                checks=[c.to_dict() for c in checks], scenario_sha256=spec.sha256())
+            sr.results.append(res)
+            if progress:
+                progress(i + 1, len(specs), res)
+        if sr.dut_check is not None:
+            sr.dut_check["worker_restarts"] = int(getattr(dut.dll, "restarts", 0) or 0) if dut.dll is not None else 0
+    finally:
+        dut.close()
     if out:
         sr.save(out)
     return sr

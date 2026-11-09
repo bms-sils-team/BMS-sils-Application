@@ -1,8 +1,8 @@
 """Command-line entry point.
 
     python -m bms_core generate --reqset <set.yaml> [--req ID ...] [--families THR,TIM] [--out dir]
-    python -m bms_core run <scenario.yaml|json> --reqset <set.yaml> [--dut-params <json>] [--dll <dll>] [--out runs/]
-    python -m bms_core suite <dir|file ...> --reqset <set.yaml> [--dut-params] [--dll] [--out <json>]
+    python -m bms_core run <scenario.yaml|json> --reqset <set.yaml> [--dut-params <json>] [--dll <dll>] [--out runs/] [--ns N --np N --temperature C]
+    python -m bms_core suite <dir|file ...> --reqset <set.yaml> [--dut-params] [--dll] [--out <json>] [--ns N --np N --temperature C]
     python -m bms_core mutants --reqset <set.yaml> [--scenarios dir] [--mutants dir] [--out reports/kill_matrix.json]
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
 
@@ -10,6 +10,17 @@
 ``suite`` runs a folder of scenarios and writes suite_result.json + .jsonl (one verdict per line).
 ``mutants`` runs the suite on the baseline DUT and every mutant DLL and writes the kill matrix.
 ``replay`` evaluates an existing tick log (e.g. exported by MATLAB) against one requirement.
+
+Exit codes (every judging command): 0 = finished, no FAIL (PASS and INCONCLUSIVE, e.g. NOT_APPLICABLE or a
+plant-validity gate); 1 = at least one FAIL; 2 = usage error (bad arguments or input files, MATLAB not found) or an
+unexpected error; 3 = DUT problem (the DUT could not be built, loaded or called, ended its worker process or did not
+return in time: every affected scenario is INCONCLUSIVE with a DUT_* reason code, and the suite / run records are still
+written). A FAIL wins over 3. ``mutants``: 1 when a judged mutant survived, else 3 when a mutant's DLL could not be
+judged (not run), else 0.
+``run`` and ``suite`` take ``--ns / --np / --temperature``: the pack the Tier A run stands for, against which the
+applicability of every verified requirement is checked (not declared: not checked); Tier B reads them from the job.
+``run``, ``suite`` and ``mutants`` load the DUT in a worker process (bms_core/harness_a/worker.py) and refuse a DLL that
+exports bms_dut_step_v2 without a build record that proves its signature check, unless ``--allow-unverified-dll``.
 """
 
 from __future__ import annotations
@@ -18,9 +29,11 @@ import argparse
 import hashlib
 import json
 import platform
+import re
 import subprocess
 import sys
 import time
+import traceback
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -34,9 +47,65 @@ from bms_core.scenarios import ScenarioSpec
 
 ROOT = Path(__file__).resolve().parents[1]
 
+EXIT_OK, EXIT_FAIL, EXIT_USAGE, EXIT_DUT = 0, 1, 2, 3
 
-def _sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()
+
+class UsageError(Exception):
+    """Bad arguments or input files: the command prints the message and ends with exit code 2."""
+
+
+def _field(c, name: str):
+    return c.get(name) if isinstance(c, dict) else getattr(c, name, None)
+
+
+def exit_code(verdicts, checks=()) -> int:
+    """The exit code of a judging command from its verdicts and checks: 1 when any verdict or check is FAIL, else 3
+    when any check carries a DUT_* reason code (the DUT could not be built, loaded or called), else 0."""
+    if any(str(v).upper() == "FAIL" for v in verdicts) or any(str(_field(c, "verdict")).upper() == "FAIL" for c in checks):
+        return EXIT_FAIL
+    from bms_core.evidence.suite import is_dut_problem
+    if any(is_dut_problem(_field(c, "reason_code")) for c in checks):
+        return EXIT_DUT
+    return EXIT_OK
+
+
+def _sha(p: Path):
+    try:
+        return hashlib.sha256(Path(p).read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _read_json(path, what: str) -> dict:
+    """A JSON input file of the command (DUT params, DUT descriptor); a missing or unreadable file is a usage error."""
+    p = Path(path)
+    try:
+        d = json.loads(p.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        raise UsageError(f"{what} not found: {p}") from None
+    except (OSError, ValueError) as e:
+        raise UsageError(f"{what} {p} cannot be read: {e}") from None
+    if not isinstance(d, dict):
+        raise UsageError(f"{what} {p} is not a JSON object")
+    return d
+
+
+def _check_params(params: dict, path: Path, *, need: int | None = None) -> None:
+    t, d = params.get("thresholds"), params.get("delays")
+    if not isinstance(t, list) or not isinstance(d, list) or len(t) != len(d) or len(t) not in (8, 12):
+        raise UsageError(f"DUT params {path}: 'thresholds' and 'delays' must be lists of 8 (v1) or 12 (v2) values")
+    if need is not None and len(t) != need:
+        raise UsageError(f"DUT params {path}: the closed loop calls the v2 entry and needs 12 thresholds and delays, got {len(t)}")
+
+
+def _declared_conditions(args) -> dict:
+    """The pack a Tier A run stands for (--ns / --np / --temperature), for the applicability guard; empty = not declared."""
+    out = {k: getattr(args, k, None) for k in ("ns", "np")}
+    out["temperature_c"] = getattr(args, "temperature", None)
+    out = {k: v for k, v in out.items() if v is not None}
+    if out:
+        out["source"] = "declared on the command line"
+    return out
 
 
 def _git_commit() -> dict:
@@ -68,18 +137,27 @@ def _write_signals_csv(path: Path, log: dict) -> None:
 
 
 def _dut(args):
-    """DUT configuration + DLL path from the CLI arguments (DUT data: the oracle never sees it)."""
+    """DUT configuration + DLL path from the CLI arguments (DUT data: the oracle never sees it). A params file that is
+    missing or malformed is a usage error; whether the DLL can be judged is decided by open_dut (DUT_* reason codes)."""
     from bms_core.harness_a import DutConfig
     from bms_core.harness_a.dll_runner import DEFAULT_DLL, DEFAULT_DLL_V2
 
     params_path = Path(args.dut_params) if getattr(args, "dut_params", None) else ROOT / "dut" / "dut_params.json"
-    params = json.loads(params_path.read_text(encoding="utf-8"))
-    cfg = DutConfig.from_flat(params["thresholds"], params["delays"])
+    params = _read_json(params_path, "DUT params")
+    _check_params(params, params_path)
+    try:
+        cfg = DutConfig.from_flat(params["thresholds"], params["delays"])
+    except (TypeError, ValueError) as e:
+        raise UsageError(f"DUT params {params_path}: {e}") from None
     is_v2 = str(params.get("interface", "")).startswith("bms_dut_step_v2")
     dll_path = Path(args.dll) if getattr(args, "dll", None) else (DEFAULT_DLL_V2 if is_v2 else DEFAULT_DLL)
-    if not dll_path.exists():
-        raise SystemExit(f"DUT DLL not found: {dll_path} (run tools/build_dut_dll.ps1)")
     return cfg, dll_path, params_path
+
+
+def _print_dut_problem(problem: dict | None, indent: str = "  ") -> None:
+    if problem:
+        print(f"{indent}DUT problem {problem.get('reason_code')}: {problem.get('reason')}", flush=True)
+        print(f"{indent}(not a FAIL of the DUT's logic: every affected scenario is INCONCLUSIVE; exit code {EXIT_DUT})", flush=True)
 
 
 def _load_specs(paths) -> list[ScenarioSpec]:
@@ -110,8 +188,12 @@ def _print_engine_notes(eng: dict, indent: str = "  ") -> None:
 
 # ---------------------------------------------------------------------------- commands
 def cmd_run(args) -> int:
-    from bms_core.evidence import evaluate_scenario
-    from bms_core.harness_a import DutDll
+    """One Tier A scenario -> run record. A DUT that cannot be judged still gets a run record (INCONCLUSIVE, CHK-DUT
+    with a DUT_* reason code, no signals.csv) and exit code 3."""
+    from bms_core.evidence.suite import DutCallError, dut_problem_check, evaluate_scenario, open_dut
+    from bms_core.oracle import INCONCLUSIVE
+    from bms_core.oracle.applicability import applicability_record, assess, tier_a_conditions
+    from bms_core.scenarios import realise_tier_a
 
     spec = ScenarioSpec.load(args.scenario)
     rs = load_requirement_set(args.reqset)
@@ -119,42 +201,65 @@ def cmd_run(args) -> int:
     missing = [v for v in spec.verifies if v not in req_by_id]
     if missing:
         print(f"ERROR: scenario verifies unknown requirement ids {missing}", file=sys.stderr)
-        return 2
+        return EXIT_USAGE
+    try:
+        realise_tier_a(spec, req_by_id)                  # a scenario that cannot be realised is a usage error: no run folder
+    except (ValueError, KeyError, IndexError) as e:
+        print(f"ERROR: scenario {spec.id} cannot be realised for Tier A: {e}", file=sys.stderr)
+        return EXIT_USAGE
     cfg, dll_path, params_path = _dut(args)
-    dll = DutDll(dll_path, entry=args.entry)
+    cond = tier_a_conditions(_declared_conditions(args))
+    dut = open_dut(dll_path, entry=args.entry, cfg=cfg, allow_unverified=args.allow_unverified_dll)
 
     out_root = Path(args.out) if args.out else ROOT / "runs"
     out_dir = _new_run_dir(out_root)
     run_id = out_dir.name
 
-    verdict, checks, log = evaluate_scenario(dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s)
-    _write_signals_csv(out_dir / "signals.csv", log)
-    build_rec = dll_path.parent / "build_record.json"
+    problem, log = dut.problem, None
+    try:
+        if problem is None:
+            try:
+                verdict, checks, log = evaluate_scenario(dut.dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s, conditions=cond)
+            except DutCallError as e:
+                problem = e.problem
+    finally:
+        dut.close()                                   # the DUT's worker process
+    if problem is not None:
+        verdict, checks = INCONCLUSIVE, [dut_problem_check(spec.verifies, problem)]
+    if log is not None:
+        _write_signals_csv(out_dir / "signals.csv", log)
     record = {
         "run_id": run_id,
         "created_utc": datetime.now(timezone.utc).isoformat(),
         "tier": "A",
         "scenario": {"id": spec.id, "version": spec.version, "sha256": spec.sha256(), "path": str(Path(args.scenario)),
-                     "ticks": int(len(log["t"])), "expect": spec.expect, "verifies": spec.verifies,
+                     "ticks": int(len(log["t"])) if log is not None else 0, "expect": spec.expect, "verifies": spec.verifies,
                      "generator": spec.generator},
         "reqset": rs.summary() | {"path": str(rs.path)},
-        "dut": {"dll": str(dll_path), "dll_sha256": _sha(dll_path), "entry": args.entry,
-                "build_record": json.loads(build_rec.read_text(encoding="utf-8-sig")) if build_rec.exists() else None,
+        # the build record next to the DLL is checked against it (open_dut); build_record_status says what was found
+        "dut": {"dll": str(dll_path), "dll_sha256": dut.sha256, "entry": args.entry,
+                "interface": getattr(dut.dll, "interface", None),
+                "build_record": dut.build.get("record"), "build_record_status": dut.build.get("status"),
+                "interface_check": dut.interface_check or None, "isolation": dut.isolation or None,
+                "problem": problem.to_dict() if problem is not None else None,
                 "params_path": str(params_path), "params_sha256": _sha(params_path),
                 "git": _git_commit()},
         "harness": {"bms_core": __version__, "python": platform.python_version(), "numpy": np.__version__,
                     "ts_s": rs.ts_s, "host": platform.node(), "os": platform.platform()},
         "results": {"verdict": verdict,
                     "basis": sorted({c.basis for c in checks}),
-                    "checks": [c.to_dict() for c in checks]},
-        "artifacts": {"signals_csv": "signals.csv"},
+                    "checks": [c.to_dict() for c in checks],
+                    # run information: which verified requirements apply to the declared conditions (NOT_APPLICABLE checks)
+                    "applicability": applicability_record(assess([req_by_id[rid] for rid in spec.verifies], cond), cond)},
+        "artifacts": {"signals_csv": "signals.csv"} if log is not None else {},
     }
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     print(f"{run_id}  {spec.id}  {verdict}")
     _print_checks(checks)
+    _print_dut_problem(problem.to_dict() if problem is not None else None)
     print(f"  -> {out_dir / 'run_record.json'}")
     _shutdown_private_engine()
-    return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
+    return exit_code([verdict], checks)
 
 
 def _shutdown_private_engine() -> None:
@@ -177,7 +282,7 @@ def cmd_replay(args) -> int:
     print(f"{Path(args.signals).name}  {args.req}  {verdict}")
     for c in checks:
         print(f"  {c.check_id:28s} {c.verdict:12s} {c.reason_code}  expected={c.expected} measured={c.measured}")
-    return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
+    return exit_code([verdict], checks)
 
 
 def cmd_generate(args) -> int:
@@ -204,54 +309,81 @@ def cmd_generate(args) -> int:
     return 0
 
 
+def _suite_exit_code(results) -> int:
+    """Exit code of a suite from its scenario results (objects or dicts with verdict, reason_codes, checks)."""
+    verdicts = [_field(r, "verdict") for r in results]
+    checks = [c for r in results for c in (_field(r, "checks") or [])]
+    checks += [{"reason_code": code} for r in results for code in (_field(r, "reason_codes") or [])]
+    return exit_code(verdicts, checks)
+
+
 def cmd_suite(args) -> int:
+    """A folder of Tier A scenarios -> suite_result.json + .jsonl. A DUT that cannot be judged still gets both files,
+    every scenario INCONCLUSIVE with a DUT_* reason code, and exit code 3."""
     from bms_core.evidence import run_suite
 
     rs = load_requirement_set(args.reqset)
     specs = _load_specs(args.scenarios)
     if not specs:
         print("ERROR: no scenarios found", file=sys.stderr)
-        return 2
+        return EXIT_USAGE
     cfg, dll_path, _ = _dut(args)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else ROOT / "runs" / f"SUITE-{stamp}" / "suite_result.json"
-    sr = run_suite(specs, rs, cfg, dll_path, out=out, entry=args.entry)
+    sr = run_suite(specs, rs, cfg, dll_path, out=out, entry=args.entry, conditions=_declared_conditions(args),
+                   allow_unverified=args.allow_unverified_dll)
     jsonl = out.with_suffix(".jsonl")
     with jsonl.open("w", encoding="utf-8") as fh:
         for r in sr.results:
             fh.write(json.dumps({"scenario_id": r.scenario_id, "family": r.family, "variant": r.variant,
                                  "verifies": r.verifies, "expect": r.expect, "verdict": r.verdict,
                                  "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
-    print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {sr.dut_dll_sha256[:12]}, reqset {rs.id}")
+    print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
+    _print_dut_problem(sr.dut_problem)
+    na = (sr.applicability or {}).get("not_applicable") or []
+    if na:
+        print(f"  not applicable to the declared conditions (NOT_APPLICABLE, judged for nothing): {', '.join(na)}")
     print(f"  {'family':8s} {'PASS':>5s} {'FAIL':>5s} {'INCONCL':>8s}")
     for fam, c in sr.by_family().items():
         print(f"  {fam:8s} {c.get('PASS', 0):5d} {c.get('FAIL', 0):5d} {c.get('INCONCLUSIVE', 0):8d}")
     c = sr.counts
     print(f"  {'total':8s} {c.get('PASS', 0):5d} {c.get('FAIL', 0):5d} {c.get('INCONCLUSIVE', 0):8d}")
     for r in sr.results:
-        if r.verdict != "PASS":
+        if r.verdict != "PASS" and not sr.dut_problem:
             print(f"  {r.verdict:12s} {r.scenario_id:34s} {','.join(r.reason_codes)}")
     print(f"  -> {out}")
     print(f"  -> {jsonl}")
-    return 0 if c.get("FAIL", 0) == 0 else 1
+    return _suite_exit_code(sr.results)
 
 
 def cmd_mutants(args) -> int:
     from bms_core.evidence import discover_mutants, run_kill_matrix, to_markdown
+    from bms_core.evidence.suite import open_dut
 
     rs = load_requirement_set(args.reqset)
     specs = _load_specs([args.scenarios or (ROOT / "scenarios" / "generated" / rs.id)])
     cfg, dll_path, _ = _dut(args)
+    base = open_dut(dll_path, entry=args.entry, cfg=cfg, allow_unverified=args.allow_unverified_dll)
+    base.close()
+    if base.problem is not None:                         # no kill matrix against a baseline that cannot be judged
+        print(f"ERROR: baseline DUT {dll_path}: {base.problem.reason_code}: {base.problem.reason}", file=sys.stderr)
+        return EXIT_DUT
     mutants = discover_mutants(Path(args.mutants))
     if not mutants:
         print(f"ERROR: no mutant DLLs under {args.mutants} (run tools/mutants/make_mutants.py)", file=sys.stderr)
         return 2
     out = Path(args.out) if args.out else ROOT / "reports" / "kill_matrix.json"
-    rep = run_kill_matrix(specs, rs, cfg, dll_path, mutants, out_json=out, out_md=out.with_suffix(".md"), entry=args.entry)
+    rep = run_kill_matrix(specs, rs, cfg, dll_path, mutants, out_json=out, out_md=out.with_suffix(".md"), entry=args.entry,
+                          allow_unverified=args.allow_unverified_dll)
     print(to_markdown(rep))
     print(f"-> {out}")
     print(f"-> {out.with_suffix('.md')}")
-    return 0 if not rep["summary"]["survived"] else 1
+    if rep["summary"]["survived"]:
+        return EXIT_FAIL                                # a judged mutant survived: a blind spot of the suite
+    if rep["summary"].get("not_run"):
+        print(f"  {len(rep['summary']['not_run'])} mutant(s) not run: the DUT check refused their DLL (exit code {EXIT_DUT})")
+        return EXIT_DUT
+    return EXIT_OK
 
 
 def cmd_dut_config(args) -> int:
@@ -300,39 +432,80 @@ def cmd_generate_b(args) -> int:
     return 0
 
 
+def _tier_b_inputs(args) -> tuple[dict, dict]:
+    """DUT params and descriptor of run-b / suite-b; a missing or malformed file is a usage error. Whether the DUT the
+    descriptor names can be built is decided per run by the pre-flight of run_tier_b (DUT_* reason codes)."""
+    params_path = Path(args.dut_params) if args.dut_params else ROOT / "dut" / "dut_params_v2.json"
+    desc_path = Path(args.dut_desc) if args.dut_desc else ROOT / "dut" / "dut_v2_example.json"
+    dut_params = _read_json(params_path, "DUT params")
+    _check_params(dut_params, params_path, need=12)
+    return dut_params, _read_json(desc_path, "DUT descriptor")
+
+
+def _num_text(x, fmt: str = ".1f") -> str:
+    try:
+        return format(float(x), fmt)
+    except (TypeError, ValueError):
+        return "n/a"
+
+
+def _print_not_applicable(spec, rs, indent: str = "  ") -> None:
+    """Before MATLAB starts: the verified requirements whose applicability excludes the scenario's pack (their checks
+    will be NOT_APPLICABLE, judged for nothing)."""
+    from bms_core.oracle.applicability import assess
+    from bms_core.tier_b import scenario_conditions
+
+    req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
+    res = assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], scenario_conditions(spec))
+    for rid, a in res.items():
+        if not a["applicable"]:
+            print(f"{indent}note: {rid} does not apply to this run ({'; '.join(a['violations'])}): it will be NOT_APPLICABLE", flush=True)
+
+
+def _is_matlab_missing(rec: dict) -> bool:
+    return str(((rec or {}).get("engine") or {}).get("adapter_exception") or "") == "MatlabNotFound"
+
+
 def cmd_suite_b(args) -> int:
-    """Run a folder of closed-loop scenarios sequentially (MATLAB batch) and write a Tier B suite result."""
+    """Run a folder of closed-loop scenarios sequentially (MATLAB batch) and write a Tier B suite result. A DUT that
+    cannot be built is found by the pre-flight before MATLAB starts: every run still gets its run record and the suite
+    its result files, every scenario INCONCLUSIVE with a DUT_* reason code, exit code 3."""
+    from bms_core import tier_b
     from bms_core.evidence.suite import ScenarioResult, SuiteResult
-    from bms_core.tier_b import run_tier_b
 
     rs = load_requirement_set(args.reqset)
     specs = [s for s in _load_specs(args.scenarios) if s.tier == "B"]
     if not specs:
         print("ERROR: no Tier B scenarios found", file=sys.stderr)
-        return 2
-    params_path = Path(args.dut_params) if args.dut_params else ROOT / "dut" / "dut_params_v2.json"
-    desc_path = Path(args.dut_desc) if args.dut_desc else ROOT / "dut" / "dut_v2_example.json"
-    dut_params = json.loads(params_path.read_text(encoding="utf-8"))
-    dut_desc = json.loads(desc_path.read_text(encoding="utf-8"))
+        return EXIT_USAGE
+    dut_params, dut_desc = _tier_b_inputs(args)
+    sources = dut_desc.get("sources") if isinstance(dut_desc.get("sources"), list) else []
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out_root = Path(args.out) if args.out else ROOT / "runs" / f"SUITE-B-{stamp}"
     out_root.mkdir(parents=True, exist_ok=True)
-    sr = SuiteResult(created_utc=datetime.now(timezone.utc).isoformat(), dut_dll=", ".join(dut_desc["sources"]),
-                     dut_dll_sha256="", reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=dut_desc["entry"])
+    sr = SuiteResult(created_utc=datetime.now(timezone.utc).isoformat(), dut_dll=", ".join(str(s) for s in sources),
+                     dut_dll_sha256="", reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=str(dut_desc.get("entry") or ""))
+    matlab_missing = []
     for k, spec in enumerate(specs, 1):
         run_dir = _new_run_dir(ROOT / "runs")
         print(f"[{k}/{len(specs)}] {spec.id} ...", flush=True)
-        rec = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout, coverage=not args.no_coverage,
-                         adapter=args.adapter)
-        checks = rec["results"]["checks"]
+        _print_not_applicable(spec, rs, indent="      ")
+        rec = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout,
+                                coverage=not args.no_coverage, adapter=args.adapter)
+        res = rec.get("results") or {}
+        checks = res.get("checks") or []
         sr.results.append(ScenarioResult(
             scenario_id=spec.id, family=spec.generator.get("family", "CL"), variant=spec.generator.get("variant", "?"),
-            verifies=list(spec.verifies), expect=spec.expect, verdict=rec["results"]["verdict"],
-            ticks=int(rec["engine"].get("ticks") or 0), reason_codes=sorted({c["reason_code"] for c in checks if c["reason_code"] != "OK"}),
+            verifies=list(spec.verifies), expect=spec.expect, verdict=res.get("verdict", "INCONCLUSIVE"),
+            ticks=int((rec.get("engine") or {}).get("ticks") or 0),
+            reason_codes=sorted({c.get("reason_code") for c in checks if c.get("reason_code") not in (None, "OK")}),
             checks=checks, scenario_sha256=spec.sha256(), run_id=run_dir.name))
-        sr.dut_dll_sha256 = rec["dut"].get("sources_sha256", "")
-        print(f"      {rec['results']['verdict']}  ({run_dir.name}, {', '.join(sr.results[-1].reason_codes) or 'all checks OK'})", flush=True)
-        _print_engine_notes(rec["engine"], indent="      ")
+        sr.dut_dll_sha256 = (rec.get("dut") or {}).get("sources_sha256") or ""
+        print(f"      {res.get('verdict')}  ({run_dir.name}, {', '.join(sr.results[-1].reason_codes) or 'all checks OK'})", flush=True)
+        _print_dut_problem((rec.get("dut") or {}).get("problem"), indent="      ")
+        _print_engine_notes(rec.get("engine") or {}, indent="      ")
+        if _is_matlab_missing(rec):
+            matlab_missing.append(spec.id)
     sr.save(out_root / "suite_result.json")
     with (out_root / "suite_result.jsonl").open("w", encoding="utf-8") as fh:
         for r in sr.results:
@@ -340,35 +513,50 @@ def cmd_suite_b(args) -> int:
                                  "verdict": r.verdict, "reason_codes": r.reason_codes, "ticks": r.ticks, "run_id": r.run_id}) + "\n")
     print(f"suite-b: {sr.counts}  -> {out_root / 'suite_result.json'}")
     _shutdown_private_engine()
-    return 0 if sr.counts.get("FAIL", 0) == 0 else 1
+    rc = _suite_exit_code(sr.results)
+    if rc == EXIT_OK and matlab_missing:
+        print("ERROR: MATLAB R2026a was not found, so no scenario was simulated (set BMS_MATLAB_EXE)", file=sys.stderr)
+        return EXIT_USAGE
+    return rc
 
 
 def cmd_run_b(args) -> int:
-    """Tier B: closed-loop scenario through MATLAB (batch adapter), judged by the oracle."""
-    from bms_core.tier_b import run_tier_b
+    """Tier B: closed-loop scenario through MATLAB (batch adapter), judged by the oracle. The run record is written in
+    every case; a DUT problem (pre-flight or engine) gives exit code 3."""
+    from bms_core import tier_b
 
     spec = ScenarioSpec.load(args.scenario)
     rs = load_requirement_set(args.reqset)
-    params_path = Path(args.dut_params) if args.dut_params else ROOT / "dut" / "dut_params_v2.json"
-    desc_path = Path(args.dut_desc) if args.dut_desc else ROOT / "dut" / "dut_v2_example.json"
-    dut_params = json.loads(params_path.read_text(encoding="utf-8"))
-    dut_desc = json.loads(desc_path.read_text(encoding="utf-8"))
+    dut_params, dut_desc = _tier_b_inputs(args)
     out_root = Path(args.out) if args.out else ROOT / "runs"
     out_dir = _new_run_dir(out_root)
-    record = run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
-                        timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter)
+    _print_not_applicable(spec, rs)
+    record = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
+                               timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter)
     verdict = record["results"]["verdict"]
     eng = record["engine"]
-    print(f"{out_dir.name}  {spec.id}  {verdict}   ({eng.get('adapter', 'batch')}: {eng.get('engine_status')}, "
-          f"{eng.get('ticks', '?')} ticks, sim {eng.get('sim_wall_s', float('nan')):.1f} s, total {eng.get('wall_s', float('nan')):.1f} s)")
+    print(f"{out_dir.name}  {spec.id}  {verdict}   ({eng.get('adapter') or record['harness'].get('adapter') or 'no adapter'}: "
+          f"{eng.get('engine_status')}, {eng.get('ticks', '?')} ticks, sim {_num_text(eng.get('sim_wall_s'))} s, "
+          f"total {_num_text(eng.get('wall_s'))} s)")
     for c in record["results"]["checks"]:
         print(f"  {c['check_id']:28s} {c['verdict']:12s} {c['reason_code']}")
+    _print_dut_problem((record.get("dut") or {}).get("problem"))
+    dut_rec = record.get("dut") or {}
+    if dut_rec.get("interface_verified") is False and not dut_rec.get("problem"):
+        print(f"  WARNING: the DUT's entry signature was not verified on the host ({dut_rec.get('interface_note')}); "
+              f"Simulink's own build only warns on a mismatching signature", flush=True)
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
     _print_engine_notes(eng)                       # run information, not verdicts (absent in older engine results)
     print(f"  -> {out_dir / 'run_record.json'}")
-    return 0 if verdict == "PASS" else (1 if verdict == "FAIL" else 3)
+    if _is_matlab_missing(record):
+        print(f"ERROR: {eng.get('error')} (set BMS_MATLAB_EXE)", file=sys.stderr)
+        return EXIT_USAGE
+    if any(c.get("reason_code") == "SCENARIO_INVALID" for c in record["results"]["checks"]) and exit_code([verdict], record["results"]["checks"]) == EXIT_OK:
+        print("ERROR: the closed loop cannot run this scenario (see CHK-SCENARIO)", file=sys.stderr)
+        return EXIT_USAGE
+    return exit_code([verdict], record["results"]["checks"])
 
 
 def cmd_report(args) -> int:
@@ -451,15 +639,60 @@ def cmd_coverage(args) -> int:
     return 0
 
 
+def dll_status(path: Path) -> tuple[bool, str]:
+    """(usable, detail) of a shipped DUT DLL for the pre-flight, by the build-record rule of the Tier A DUT check
+    (bms_core.evidence.suite.check_build_record, as open_dut applies it): a record that does not describe the DLL, or a
+    failed last build in its folder, would make every scenario INCONCLUSIVE with a DUT_* reason."""
+    from bms_core.evidence.suite import check_build_record
+
+    path = Path(path)
+    if not path.is_file():
+        return False, f"missing: run tools/build_dut_dll.ps1 ({path})"
+    status, _rec, problem = check_build_record(path)
+    what = {"ok": "build record verified", "legacy": "build record of the build script before 2026-11-06 (hash matches; "
+            "rebuild with tools/build_dut_dll.ps1 for a full record)", "absent": "no build record"}.get(status, f"build record {status}")
+    detail = f"{path} sha {(_sha(path) or '?')[:12]}, {what}"
+    if problem is not None:
+        detail += f": {problem.reason_code}: {problem.reason} (rebuild with tools/build_dut_dll.ps1)"
+    return problem is None, detail
+
+
+def harness_cache_status(hdir: Path) -> tuple[bool, str]:
+    """(usable, detail) of the closed-loop harness cache. Harness builder 0.4.0 keeps one harness per DUT and topology,
+    bms_harness_<ns>s<np>p_<DUT key>.slx with its .json sidecar, which is written last: a model without it is an
+    unfinished build. The unkeyed bms_harness_<ns>s<np>p.* files of the builders before 0.4.0 are no longer used."""
+    hdir = Path(hdir)
+    keyed = sorted(h for h in hdir.glob("bms_harness_*.slx") if re.fullmatch(r"bms_harness_\d+s\d+p_[0-9a-f]{8}\.slx", h.name))
+    complete = [h for h in keyed if h.with_suffix(".json").is_file()]
+    old = [h for h in hdir.glob("bms_harness_*.slx") if re.fullmatch(r"bms_harness_\d+s\d+p\.slx", h.name)]
+    detail = ", ".join(h.name for h in complete) if complete else "none yet (the first closed-loop run of a DUT builds its harness, ~1 min)"
+    if len(keyed) > len(complete):
+        detail += f"; {len(keyed) - len(complete)} without sidecar (unfinished builds, removed by the next build)"
+    if old:
+        detail += f"; {len(old)} unkeyed harness file(s) of builders before 0.4.0, no longer used (may be deleted)"
+    return bool(complete), detail
+
+
 def cmd_healthcheck(args) -> int:
-    """Demo pre-flight: DLLs, requirement sets, MATLAB, shared session, harness cache, latest evidence."""
+    """Demo pre-flight: DUT DLLs and their build records, MSVC, requirement sets, MATLAB, shared session, harness cache,
+    latest evidence."""
     from bms_core.adapters import engine_available, shared_sessions
     from bms_core.adapters.batch import DEFAULT_MATLAB
     from bms_core.harness_a.dll_runner import DEFAULT_DLL, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2
 
     rows: list[tuple[str, bool, str]] = []
     for name, path in (("DUT DLL v1", DEFAULT_DLL), ("DUT DLL v2", DEFAULT_DLL_V2), ("DUT DLL v1-as-v2", DEFAULT_DLL_V1_AS_V2)):
-        rows.append((name, path.exists(), f"{path} sha {_sha(path)[:12]}" if path.exists() else f"missing: run tools/build_dut_dll.ps1 ({path})"))
+        rows.append((name, *dll_status(path)))
+    try:
+        from bms_core.dut_build import ToolchainMissing, get_toolchain
+        try:
+            tc = get_toolchain()
+            rows.append(("MSVC x64 (DUT builds)", True, f"{tc.describe().get('name')} via {tc.found_by}"))
+        except ToolchainMissing as e:
+            rows.append(("MSVC x64 (DUT builds)", False, f"not found: {e}; team firmware cannot be built (install Visual Studio 2022 "
+                                                         "Build Tools with the C++ x64 tools, or set BMS_VCVARS64)"))
+    except ImportError as e:
+        rows.append(("MSVC x64 (DUT builds)", False, f"bms_core.dut_build not importable: {e}"))
     for f in sorted((ROOT / "requirements").glob("REQSET-*.yaml")):
         try:
             rs = load_requirement_set(f)
@@ -472,14 +705,13 @@ def cmd_healthcheck(args) -> int:
     rows.append(("MATLAB engine package", engine_available(), "importable (PYTHONPATH or engine dist)" if engine_available() else "not importable: closed loop falls back to matlab -batch"))
     sess = shared_sessions()
     rows.append(("shared MATLAB session", bool(sess), ", ".join(sess) if sess else "none (run matlab.engine.shareEngine('BMS_SILS') in MATLAB for fast runs)"))
-    harness = sorted((ROOT / "engine" / "harness").glob("bms_harness_*.slx"))
-    rows.append(("harness cache", bool(harness), ", ".join(h.name for h in harness) if harness else "none yet (first closed-loop run builds it, ~2 min)"))
+    rows.append(("harness cache", *harness_cache_status(ROOT / "engine" / "harness")))
     runs = sorted(p for p in (ROOT / "runs").glob("RUN-*") if (p / "run_record.json").exists())
     rows.append(("evidence on disk", bool(runs), f"{len(runs)} run folder(s), latest {runs[-1].name}" if runs else "no runs yet"))
     rows.append(("kill matrix", (ROOT / "reports" / "kill_matrix.json").exists(), str(ROOT / "reports" / "kill_matrix.json")))
     ok_all = True
     for name, ok, detail in rows:
-        hard = name.startswith(("DUT DLL", "reqset", "MATLAB R2026a"))
+        hard = name.startswith(("DUT DLL", "reqset", "MATLAB R2026a", "MSVC"))
         ok_all &= ok or not hard
         print(f"  [{'OK' if ok else ('!!' if hard else '--')}] {name:24s} {detail}")
     print("healthcheck:", "ready" if ok_all else "NOT ready (fix the !! lines)")
@@ -558,6 +790,16 @@ def main(argv=None) -> int:
     g.add_argument("--out")
     g.set_defaults(fn=cmd_generate)
 
+    def _conditions(sp) -> None:
+        sp.add_argument("--ns", type=int, help="series groups of the pack this run stands for (applicability check; default: not declared)")
+        sp.add_argument("--np", type=int, help="cells in parallel of the pack this run stands for (applicability check; default: not declared)")
+        sp.add_argument("--temperature", type=float, help="cell temperature in degC this run stands for (applicability check; default: not declared)")
+
+    def _unverified(sp) -> None:
+        sp.add_argument("--allow-unverified-dll", action="store_true",
+                        help="judge a DLL that exports bms_dut_step_v2 although no build record proves its signature check "
+                             "(built by hand or by an older builder); without it such a DLL is INCONCLUSIVE DUT_RECORD_MISMATCH")
+
     r = sub.add_parser("run", help="run one Tier A scenario against the DUT DLL and write a run record")
     r.add_argument("scenario")
     r.add_argument("--reqset", required=True)
@@ -565,6 +807,8 @@ def main(argv=None) -> int:
     r.add_argument("--dll")
     r.add_argument("--entry", choices=["caller", "step"], default="caller", help="DUT entry point (caller = the Simulink C Caller path)")
     r.add_argument("--out")
+    _conditions(r)
+    _unverified(r)
     r.set_defaults(fn=cmd_run)
 
     s = sub.add_parser("suite", help="run a folder of Tier A scenarios and write suite_result.json/.jsonl")
@@ -574,6 +818,8 @@ def main(argv=None) -> int:
     s.add_argument("--dll")
     s.add_argument("--entry", choices=["caller", "step"], default="caller", help="DUT entry point (caller = the Simulink C Caller path)")
     s.add_argument("--out")
+    _conditions(s)
+    _unverified(s)
     s.set_defaults(fn=cmd_suite)
 
     m = sub.add_parser("mutants", help="mutation kill matrix: suite vs baseline DUT and every mutant DLL")
@@ -584,6 +830,7 @@ def main(argv=None) -> int:
     m.add_argument("--dll")
     m.add_argument("--entry", choices=["caller", "step"], default="caller", help="DUT entry point (caller = the Simulink C Caller path)")
     m.add_argument("--out")
+    _unverified(m)
     m.set_defaults(fn=cmd_mutants)
 
     hc = sub.add_parser("healthcheck", help="demo pre-flight: DLLs, requirement sets, MATLAB, shared session, evidence")
@@ -598,7 +845,15 @@ def main(argv=None) -> int:
     rp.set_defaults(fn=cmd_replay)
 
     args = p.parse_args(argv)
-    return args.fn(args)
+    try:
+        return args.fn(args)
+    except UsageError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return EXIT_USAGE
+    except Exception:  # noqa: BLE001 - an unexpected error must not end with exit code 1, the code of a FAIL
+        traceback.print_exc()
+        print("ERROR: the command stopped on an unexpected error (traceback above); exit code 2, not a verdict", file=sys.stderr)
+        return EXIT_USAGE
 
 
 if __name__ == "__main__":

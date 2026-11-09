@@ -1,9 +1,56 @@
 function h = build_harness(ns, np, dut, opts)
-%BUILD_HARNESS Build (or reuse) the static Ns x Np closed-loop SIL harness model.
+%BUILD_HARNESS Build (or reuse) the static Ns x Np closed-loop SIL harness model of one DUT.
 %   h = bms_engine.build_harness(3, 4, dut)
+%   h = bms_engine.build_harness(3, 4, dut, KeyOnly = true)   % names and DUT key only
 %
 %   dut: struct with sources (string array, absolute .c paths), include_dirs (string
 %        array, absolute), entry ("bms_dut_step_v2").
+%
+%   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.0):
+%   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
+%     bms_harness_<ns>s<np>p_<key>.json. <key> is the first 8 hex digits of the DUT key
+%     h.dut_key_sha256, the SHA-256 of the DUT identity: the entry, every source path with
+%     the SHA-256 of its content, and the include folders (paths canonicalised). So a team
+%     DUT never builds into, rebuilds or overwrites the harness of another DUT (the shipped
+%     example's included), and two DUTs no longer rebuild each other's cache. Headers are not
+%     part of the key (Simulink rebuilds the custom code when a header changes); the SHA-256
+%     of every .h directly in the include folders is returned in h.headers for the run record.
+%   - The sidecar is the commit marker of a cache entry: a model is reused only when its
+%     sidecar exists and records the same build signature (h.cache.signature_sha256). A
+%     (re)build first deletes the sidecar, builds the model in a private temporary folder,
+%     and only after the whole build has succeeded moves the model file into place and then
+%     writes the sidecar. A failed build therefore never leaves an empty model, or a sidecar
+%     that describes another DUT, in the cache (gap G4 of the capability check of 2026-11-03).
+%   - At most opts.CacheLimit keyed harnesses are kept (default 8; the environment variable
+%     BMS_HARNESS_CACHE_LIMIT overrides the default). After every build or reuse the least
+%     recently used ones (sidecar time, refreshed on every use) are removed first, and a model
+%     file without its sidecar, or a sidecar without its model file, is removed; never the one
+%     in use now, one loaded in this MATLAB session, one used in the last 15 minutes, or one
+%     with a lock file of a running job (below).
+%     The removed models are listed in h.cache.evicted. Files of the earlier naming
+%     (bms_harness_<ns>s<np>p.slx, harness builder 0.3.0 and before) are never used, counted
+%     or removed.
+%   - Lock = true (run_job uses it) writes a lock file <model>.inuse-<pid>-<ms> next to the
+%     harness before the cache bound is applied and returns its path in h.lock_file; the
+%     caller deletes it when its job ends (bms_engine.run_job does this with onCleanup and
+%     then touches the sidecar, so a long job also counts as a recent use). The cache bound
+%     never removes a model that has a lock file younger than 6 hours, whatever MATLAB
+%     session wrote it, so a job longer than the 15-minute grace keeps its harness (review of
+%     2026-11-08); a lock older than 6 hours is left by a job that ended without its cleanup
+%     and is deleted.
+%   - h: model, file, sidecar, ns, np, dut_key, dut_key_sha256, entry, sources and
+%     include_dirs (canonical), source_sha256 (combined SHA-256 of the sources in order),
+%     source_files / headers (cell arrays of {path, sha256}), lib, built, status
+%     ("built" | "cached" | "key_only"), file_sha256 (the model file used), build_s,
+%     cache {dir, limit, signature_sha256, evicted}, lock_file ("" without Lock).
+%
+%   Errors (thrown; bms_engine.run_job classifies them in result.json):
+%     bms_engine:buildHarness:missingSource  a DUT source file or include folder does not exist
+%     bms_engine:buildHarness:badEntry       the entry name is not a C identifier
+%     bms_engine:buildHarness:portLayout     the entry prototype the C Caller parsed from
+%                                            bms_dut_v2.h is not the v2 one (13 arguments of
+%                                            the v2 types, int return), or the block ports differ
+%     Simulink:CustomCode:*                  Simulink's custom-code build (passed through)
 %
 %   The model is STATIC: every run-specific value is a workspace variable, set through
 %   Simulink.SimulationInput.setVariable by run_job (no set_param at run time), which
@@ -50,45 +97,113 @@ arguments
     dut struct
     opts.Directory string = fullfile(bms_engine.repo_root(), "engine", "harness")
     opts.Rebuild (1, 1) logical = false
+    opts.CacheLimit (1, 1) double {mustBeInteger, mustBePositive} = default_cache_limit()
+    opts.KeyOnly (1, 1) logical = false
+    opts.Lock (1, 1) logical = false
 end
 
-model = sprintf("bms_harness_%ds%dp", ns, np);
-file = fullfile(opts.Directory, model + ".slx");
-side = fullfile(opts.Directory, model + ".json");
-if ~isfolder(opts.Directory)
-    mkdir(opts.Directory);
+builder_version = "0.4.0";   % the cache layout and the build signature; the lock files (2026-11-09) change neither
+id = dut_identity(dut);   % checks that every DUT file exists, hashes them, computes the DUT key
+model = sprintf("bms_harness_%ds%dp_%s", ns, np, id.key);
+dirc = string(opts.Directory);
+file = fullfile(dirc, model + ".slx");
+side = fullfile(dirc, model + ".json");
+h = struct("model", string(model), "file", string(file), "sidecar", string(side), "ns", ns, "np", np, ...
+    "dut_key", id.key, "dut_key_sha256", id.key_sha256, "entry", id.entry, "sources", id.sources, ...
+    "include_dirs", id.include_dirs, "source_sha256", id.source_sha256, ...
+    "source_files", {id.source_files}, "headers", {id.headers}, "lib", struct(), ...
+    "built", false, "status", "key_only", "file_sha256", "", "build_s", [], ...
+    "cache", struct("dir", dirc, "limit", opts.CacheLimit, "signature_sha256", "", "evicted", {{}}), "lock_file", "");
+if opts.KeyOnly
+    return
+end
+if ~isfolder(dirc)
+    mkdir(dirc);
 end
 lib = bms_engine.build_pack_library(np, bms_engine.m50t_cell_params("S0"));
+h.lib = lib;
 
-sig = struct("ns", ns, "np", np, "entry", string(dut.entry), ...
-    "sources", string(dut.sources(:)'), "include_dirs", string(dut.include_dirs(:)'), ...
-    "source_sha256", bms_engine.sha256_files(dut.sources), "builder_version", "0.3.0", ...
-    "pack_library", lib.name);
-if isfile(file) && isfile(side) && ~opts.Rebuild
-    old = jsondecode(fileread(side));
-    if isequal(jsonencode(old), jsonencode(sig))
+% build signature: everything the model file depends on (the sidecar records it)
+sig = struct("ns", ns, "np", np, "entry", id.entry, "sources", {cellstr(id.sources)}, ...
+    "include_dirs", {cellstr(id.include_dirs)}, "source_sha256", id.source_sha256, ...
+    "dut_key_sha256", id.key_sha256, "builder_version", builder_version, "pack_library", string(lib.name));
+sig_sha256 = sha256_text(jsonencode(sig));
+h.cache.signature_sha256 = sig_sha256;
+
+% ---- reuse: the sidecar exists and records this signature
+if ~opts.Rebuild && isfile(file) && isfile(side)
+    meta = read_json(side);
+    if isstruct(meta) && isfield(meta, "signature_sha256") && string(meta.signature_sha256) == sig_sha256
+        if bdIsLoaded(model) && ~same_path(get_param(model, "FileName"), file)
+            close_system(model, 0);   % a model of this name from another folder
+        end
         if ~bdIsLoaded(model)
             load_system(lib.name + "_lib");
             load_system(file);
         end
-        h = struct("model", model, "file", file, "ns", ns, "np", np, "lib", lib, "built", false);
-        return
+        if getSimulinkBlockHandle(char(model + "/DUT")) ~= -1
+            touch(side);   % last use, for the cache bound
+            h.status = "cached";
+            h.file_sha256 = bms_engine.sha256_files(file);
+            h.lock_file = take_lock(dirc, string(model), opts.Lock);
+            h.cache.evicted = prune_cache(dirc, string(model), opts.CacheLimit);
+            return
+        end
+        close_system(model, 0);   % defensive: a model without the DUT block is never run; rebuild it
     end
 end
 
+% ---- (re)build into a private folder; the cache entry changes only after success
 t0 = tic;
+if isfile(side)
+    delete(side);   % the entry is invalid from here until the new model is in place
+end
 if bdIsLoaded(model)
     close_system(model, 0);
 end
-if isfile(file)
-    delete(file);
+remove_stale_work_folders();
+[~, unique_name] = fileparts(tempname);
+work = fullfile(work_root(), model + "_" + string(unique_name));
+mkdir(work);
+tmp_file = fullfile(work, model + ".slx");
+tmp_side = fullfile(work, model + ".json");
+try
+    build_model(model, tmp_file, ns, np, lib, id);
+    close_system(model, 0);
+    build_s = toc(t0);
+    write_json(tmp_side, struct("model", string(model), "dut_key", id.key, "dut_key_sha256", id.key_sha256, ...
+        "signature", sig, "signature_sha256", sig_sha256, "source_files", {id.source_files}, ...
+        "built_utc", string(datetime("now", "TimeZone", "UTC", "Format", "yyyy-MM-dd'T'HH:mm:ss'Z'")), ...
+        "build_s", round(build_s, 1), "matlab", string(version)));
+    movefile(tmp_file, file, "f");
+    movefile(tmp_side, side, "f");   % commit: the cache entry is valid from here
+catch err
+    if bdIsLoaded(model)
+        close_system(model, 0);
+    end
+    remove_folder(work);
+    rethrow(err);
 end
+remove_folder(work);
+load_system(lib.name + "_lib");
+load_system(file);
+h.built = true;
+h.status = "built";
+h.build_s = build_s;
+h.file_sha256 = bms_engine.sha256_files(file);
+h.lock_file = take_lock(dirc, string(model), opts.Lock);
+h.cache.evicted = prune_cache(dirc, string(model), opts.CacheLimit);
+fprintf("[bms_engine] built harness %s (%dS%dP, %s, DUT key %s) in %.1f s -> %s\n", model, ns, np, id.entry, id.key, build_s, file);
+end
+
+
+function build_model(model, file, ns, np, lib, id)
+% Builds the whole harness as `model` and saves it to `file` (a temporary location).
 load_system(lib.name + "_lib");
 load_system("fl_lib");
 load_system("nesl_utility");
 new_system(model);
 save_system(model, file);
-cleanup = onCleanup(@() close_if_dirty(model));
 assign_defaults(model, ns, np);
 
 % ---- solver and custom code (absolute paths: no dependence on the model folder)
@@ -98,8 +213,8 @@ set_param(model, "SolverType", "Variable-step", "Solver", "ode23t", "MaxStep", "
 set_param(model, "ZeroCrossControl", "DisableAll");
 set_param(model, "SimAnalyzeCustomCode", "on");   % lets Simulink Coverage instrument the DUT source (spike S8)
 set_param(model, "SimCustomHeaderCode", "#include ""bms_dut_v2.h""", ...
-    "SimUserSources", strjoin("""" + string(dut.sources(:)') + """", " "), ...
-    "SimUserIncludeDirs", strjoin("""" + string(dut.include_dirs(:)') + """", " "));
+    "SimUserSources", strjoin("""" + id.sources + """", " "), ...
+    "SimUserIncludeDirs", strjoin("""" + id.include_dirs + """", " "));
 
 % ---- plant: ns parallel assemblies in series, a voltage sensor per group
 y0 = 100;
@@ -231,8 +346,9 @@ end
 % ---- DUT: C Caller to the v2 entry
 caller = model + "/DUT";
 add_block("simulink/User-Defined Functions/C Caller", caller, "Position", [1400, 140, 1650, 520]);
-set_param(caller, "FunctionName", char(dut.entry), "SampleTime", "ts_s");
+set_param(caller, "FunctionName", char(id.entry), "SampleTime", "ts_s");
 ps = get_param(caller, "FunctionPortSpecification");
+check_prototype(ps, id.entry);   % before the port spec is indexed: a wrong prototype is an interface error
 ps.InputArguments(5).Size = "12";
 ps.InputArguments(6).Size = "12";
 ps.InputArguments(7).Size = "6";
@@ -244,7 +360,10 @@ for k = 9:13
 end
 set_param(model, "SimulationCommand", "update");
 ports = get_param(caller, "Ports");
-assert(ports(1) == 8 && ports(2) == 6, "unexpected C Caller port layout for %s: [%d %d]", dut.entry, ports(1), ports(2));
+if ~(ports(1) == 8 && ports(2) == 6)
+    error("bms_engine:buildHarness:portLayout", ...
+        "the C Caller of the DUT entry %s has %d inputs and %d outputs, the v2 interface needs 8 and 6", id.entry, ports(1), ports(2));
+end
 for s = 1:4
     add_line(model, sprintf("single_%s/1", names(s)), sprintf("DUT/%d", s), "autorouting", "on");
 end
@@ -304,11 +423,300 @@ add_line(model, "Pack to source sign/1", "I cmd PS/1", "autorouting", "on");
 
 set_param(model, "SimulationCommand", "update");
 save_system(model, file);
-fid = fopen(side, "w", "n", "UTF-8");
-fwrite(fid, jsonencode(sig, "PrettyPrint", true), "char");
+end
+
+
+function check_prototype(ps, entry)
+% The C Caller parses the entry prototype from the first bms_dut_v2.h on the DUT include path.
+% It must be the v2 contract (dut/interface/bms_dut_v2.h): 13 arguments of these types, int return.
+want = ["single", "single", "single", "single", "single", "uint32", "uint32", "int32", ...
+    "uint32", "int32", "int32", "int32", "uint32"];
+args = ps.InputArguments;
+got = strings(1, numel(args));
+for k = 1:numel(args)
+    got(k) = string(args(k).Type);
+end
+ret = "void";
+if ~isempty(ps.ReturnArgument)
+    ret = string(ps.ReturnArgument.Type);
+end
+if numel(got) == numel(want) && all(got == want) && ret == "int32"
+    return
+end
+error("bms_engine:buildHarness:portLayout", ...
+    "the prototype of the DUT entry %s that Simulink parsed from bms_dut_v2.h does not match the v2 interface: " + ...
+    "%d arguments (%s) returning %s, expected 13 (%s) returning int32", ...
+    entry, numel(got), strjoin(got, ", "), ret, strjoin(want, ", "));
+end
+
+
+function id = dut_identity(dut)
+% Canonical DUT files, their SHA-256 and the DUT key. Every file must exist.
+assert(isfield(dut, "entry") && isfield(dut, "sources"), "bms_engine:buildHarness:descriptor", ...
+    "the DUT needs an entry and sources");
+entry = string(dut.entry);
+assert(isscalar(entry) && ~isempty(regexp(entry, "^[A-Za-z_][A-Za-z0-9_]*$", "once")), ...
+    "bms_engine:buildHarness:badEntry", "the DUT entry '%s' is not a C identifier", strjoin(entry, ","));
+sources = canon_paths(dut.sources);
+incs = strings(1, 0);
+if isfield(dut, "include_dirs")
+    incs = canon_paths(dut.include_dirs);
+end
+assert(~isempty(sources), "bms_engine:buildHarness:missingSource", "the DUT names no source file");
+for f = sources
+    assert(isfile(f), "bms_engine:buildHarness:missingSource", "DUT source file not found: %s", f);
+end
+for d = incs
+    assert(isfolder(d), "bms_engine:buildHarness:missingSource", "DUT include folder not found: %s", d);
+end
+sha = strings(1, numel(sources));
+files = cell(1, numel(sources));
+for k = 1:numel(sources)
+    sha(k) = bms_engine.sha256_files(sources(k));
+    files{k} = struct("path", sources(k), "sha256", sha(k));
+end
+hdr = header_files(incs);
+headers = cell(1, numel(hdr));
+for k = 1:numel(hdr)
+    headers{k} = struct("path", hdr(k), "sha256", bms_engine.sha256_files(hdr(k)));
+end
+key_src = struct("entry", entry, "sources", {cellstr(sources)}, "sources_sha256", {cellstr(sha)}, ...
+    "include_dirs", {cellstr(incs)});
+key_sha = sha256_text(jsonencode(key_src));
+id = struct("entry", entry, "sources", sources, "include_dirs", incs, ...
+    "source_sha256", bms_engine.sha256_files(sources), "source_files", {files}, "headers", {headers}, ...
+    "key_sha256", key_sha, "key", extractBefore(key_sha, 9));
+end
+
+
+function p = canon_paths(list)
+% Absolute paths in one spelling (separators, case and 8.3 names as the file system has them).
+if ischar(list)
+    list = string(list);
+end
+list = string(list(:)');
+list = list(strlength(list) > 0);
+p = strings(1, numel(list));
+for k = 1:numel(list)
+    q = list(k);
+    try
+        q = string(char(java.io.File(char(q)).getCanonicalPath()));
+    catch
+        q = strrep(q, "/", filesep);
+    end
+    p(k) = q;
+end
+end
+
+
+function f = header_files(dirs)
+% Every .h file directly in the include folders, sorted by name per folder.
+f = strings(1, 0);
+for d = dirs
+    L = dir(fullfile(d, "*.h"));
+    L = L(~[L.isdir]);
+    if isempty(L)
+        continue
+    end
+    names = sort(string({L.name}));
+    names = names(endsWith(lower(names), ".h"));
+    f = [f, fullfile(d, names)]; %#ok<AGROW>
+end
+end
+
+
+function evicted = prune_cache(dirc, keep, limit)
+% Keeps at most `limit` keyed harnesses in dirc: the one in use (`keep`) first, then the most
+% recently used ones (sidecar time); removes a keyed model file without a sidecar (left by a
+% failed rebuild) and a keyed sidecar without a model file. Never removes `keep`, a model
+% loaded in this session, one used in the last 15 minutes, or one with a lock file younger
+% than 6 hours (a job of any MATLAB session is running on it; take_lock). Older lock files are
+% deleted. Files of the earlier naming are not keyed and never touched.
+grace_days = 15 / (24 * 60);
+lock_days = 6 / 24;
+evicted = {};
+try
+    L = dir(fullfile(dirc, "bms_harness_*.slx"));
+    names = strings(1, 0);
+    used = zeros(1, 0);
+    valid = false(1, 0);
+    for k = 1:numel(L)
+        nm = string(erase(L(k).name, ".slx"));
+        if isempty(regexp(nm, "^bms_harness_\d+s\d+p_[0-9a-f]{8}$", "once"))
+            continue
+        end
+        S = dir(fullfile(dirc, nm + ".json"));
+        names(end + 1) = nm; %#ok<AGROW>
+        if isscalar(S)
+            used(end + 1) = S.datenum; %#ok<AGROW>
+            valid(end + 1) = true; %#ok<AGROW>
+        else
+            used(end + 1) = L(k).datenum; %#ok<AGROW>
+            valid(end + 1) = false; %#ok<AGROW>
+        end
+    end
+    % a keyed sidecar whose model file is gone (deleted by hand) is listed too, as an invalid entry
+    J = dir(fullfile(dirc, "bms_harness_*.json"));
+    for k = 1:numel(J)
+        nm = string(erase(J(k).name, ".json"));
+        if ~isempty(regexp(nm, "^bms_harness_\d+s\d+p_[0-9a-f]{8}$", "once")) && ~isfile(fullfile(dirc, nm + ".slx"))
+            names(end + 1) = nm; %#ok<AGROW>
+            used(end + 1) = J(k).datenum; %#ok<AGROW>
+            valid(end + 1) = false; %#ok<AGROW>
+        end
+    end
+    if isempty(names)
+        return
+    end
+    age_days = days(datetime("now") - datetime(used, "ConvertFrom", "datenum"));
+    locked = false(size(names));
+    for i = 1:numel(names)
+        K = dir(fullfile(dirc, names(i) + ".inuse-*"));
+        for j = 1:numel(K)
+            if days(datetime("now") - datetime(K(j).datenum, "ConvertFrom", "datenum")) < lock_days
+                locked(i) = true;
+            else
+                try
+                    delete(fullfile(dirc, K(j).name));   % left by a job that ended without its cleanup
+                catch
+                end
+            end
+        end
+    end
+    protected = names == keep | reshape(bdIsLoaded(cellstr(names)), 1, []) | age_days < grace_days | locked;
+    drop = ~valid & ~protected;
+    [~, order] = sort(used, "descend");
+    order = [find(names == keep), order(names(order) ~= keep)];
+    kept = 0;
+    for i = order
+        if ~valid(i)
+            continue
+        end
+        if kept < limit || protected(i)
+            kept = kept + 1;
+        else
+            drop(i) = true;
+        end
+    end
+    for i = find(drop)
+        remove_entry(dirc, names(i));
+        evicted{end + 1} = char(names(i)); %#ok<AGROW>
+    end
+    if ~isempty(evicted)
+        fprintf("[bms_engine] harness cache (limit %d): removed %s\n", limit, strjoin(string(evicted), ", "));
+    end
+catch perr
+    warning("bms_engine:buildHarness:prune", "harness cache bound not applied: %s", perr.message);
+end
+end
+
+
+function remove_entry(dirc, name)
+% Sidecar first (the entry is invalid from then on), then the model and its Simulink cache file.
+for f = [fullfile(dirc, name + ".json"), fullfile(dirc, name + ".slx")]
+    if isfile(f)
+        delete(f);
+    end
+end
+try
+    slxc = fullfile(string(Simulink.fileGenControl("get", "CacheFolder")), name + ".slxc");
+    if isfile(slxc)
+        delete(slxc);
+    end
+catch
+end
+end
+
+
+function f = take_lock(dirc, model, want)
+% A lock file <model>.inuse-<pid>-<ms> that keeps the cache bound of every MATLAB session from
+% removing this harness while a job runs on it; the caller deletes it (run_job: onCleanup).
+f = "";
+if ~want
+    return
+end
+try
+    f = fullfile(dirc, model + ".inuse-" + string(feature("getpid")) + "-" + ...
+        string(round(posixtime(datetime("now")) * 1000)));
+    write_json(f, struct("model", model, "pid", feature("getpid"), ...
+        "created_utc", string(datetime("now", "TimeZone", "UTC", "Format", "yyyy-MM-dd'T'HH:mm:ss'Z'"))));
+catch lerr
+    warning("bms_engine:buildHarness:lock", "no lock file for %s: %s", model, lerr.message);
+    f = "";
+end
+end
+
+
+function r = work_root()
+r = fullfile(string(tempdir), "bms_engine_harness_build");
+end
+
+
+function remove_stale_work_folders()
+% Build folders older than 6 hours are left over by an interrupted MATLAB; remove them.
+W = dir(work_root());
+W = W([W.isdir] & ~ismember({W.name}, {'.', '..'}));
+for k = 1:numel(W)
+    if datetime("now") - datetime(W(k).datenum, "ConvertFrom", "datenum") > hours(6)
+        remove_folder(fullfile(W(k).folder, W(k).name));
+    end
+end
+end
+
+
+function remove_folder(d)
+if isfolder(d)
+    try
+        rmdir(d, "s");
+    catch
+    end
+end
+end
+
+
+function n = default_cache_limit()
+n = 8;
+v = str2double(getenv("BMS_HARNESS_CACHE_LIMIT"));
+if isfinite(v) && v >= 1 && v == round(v)
+    n = v;
+end
+end
+
+
+function touch(f)
+try
+    java.io.File(char(f)).setLastModified(java.lang.System.currentTimeMillis());
+catch
+end
+end
+
+
+function tf = same_path(a, b)
+tf = strcmpi(canon_paths(a), canon_paths(b));
+end
+
+
+function s = read_json(f)
+try
+    s = jsondecode(fileread(f));
+catch
+    s = [];
+end
+end
+
+
+function write_json(f, s)
+fid = fopen(f, "w", "n", "UTF-8");
+assert(fid > 0, "bms_engine:buildHarness:sidecar", "cannot write %s", f);
+fwrite(fid, jsonencode(s, "PrettyPrint", true), "char");
 fclose(fid);
-fprintf("[bms_engine] built harness %s (%dS%dP, %s) in %.1f s -> %s\n", model, ns, np, dut.entry, toc(t0), file);
-h = struct("model", model, "file", file, "ns", ns, "np", np, "lib", lib, "built", true);
+end
+
+
+function h = sha256_text(txt)
+md = java.security.MessageDigest.getInstance("SHA-256");
+md.update(unicode2native(char(txt), "UTF-8"));
+h = string(lower(reshape(dec2hex(typecast(md.digest(), "uint8"))', 1, [])));
 end
 
 
@@ -357,13 +765,6 @@ for n = ["vmax", "vmin", "i", "temp"]
     assignin(mws, sprintf("inj_%s_value", n), 0);
     assignin(mws, sprintf("inj_%s_step", n), 1);
     assignin(mws, sprintf("inj_%s_noise_ts", n), timeseries(zeros(size(tgrid)), tgrid));
-end
-end
-
-
-function close_if_dirty(model)
-if bdIsLoaded(model) && strcmp(get_param(model, "Dirty"), "on")
-    close_system(model, 0);
 end
 end
 

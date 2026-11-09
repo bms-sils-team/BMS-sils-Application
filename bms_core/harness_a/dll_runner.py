@@ -1,6 +1,6 @@
-"""ctypes binding for the DUT DLLs built by tools/build_dut_dll.ps1.
+"""ctypes binding for the DUT DLLs built by bms_core.dut_build (and tools/build_dut_dll.ps1).
 
-Two DUT interfaces are supported and detected from the DLL's exports:
+Two DUT interfaces are supported:
 
 * **v2** (``bms_dut_step_v2``, dut/interface/bms_dut_v2.h): 4 inputs (max/min group
   voltage, pack current, temperature), 6 channels (COV CUV OCC OCD OT UT), flat
@@ -12,16 +12,53 @@ Two DUT interfaces are supported and detected from the DLL's exports:
 
 The harness owns the state (caller-owned by contract) and feeds state_out of tick k
 into state_in of tick k+1, exactly like the Simulink Unit Delay loop.
+
+Loading rules (gap G2; a DUT build or interface problem is never a logic verdict):
+
+* Every problem that makes the DLL unusable raises :class:`DutLoadError` with a verdict
+  reason code: DUT_BUILD_FAILED (DLL missing, empty, not an x64 DLL, not loadable, or
+  the last build in its folder failed), DUT_INTERFACE (the expected entry is not
+  exported, or the last build failed its interface check), DUT_RECORD_MISMATCH (the
+  build record next to the DLL describes other bytes or is unreadable, or is missing
+  while ``require_record=True``). Callers report every scenario INCONCLUSIVE with that
+  code; loading never raises OSError or AttributeError.
+* The expected interface is ``interface=`` when given, else the entry named by the
+  build record next to the DLL, else v2 for a file named ``bms_dut_v2.dll``. When v2 is
+  expected and ``bms_dut_step_v2`` is not exported, loading fails (DUT_INTERFACE): there
+  is no silent fallback to the v1 entry. Only a DLL with no expectation (no record,
+  another name, e.g. the mutant DLLs) is auto-detected (v2 preferred, then v1).
+* A build record next to the DLL is always checked: its status must be ok, its DLL
+  SHA-256 must equal the bytes that are loaded, and the sources and headers it records
+  must be unchanged since the build. A record of the build contract that names another
+  DLL (the last build of that folder made another file) refuses this one. A record written
+  by the build script before 2026-11-06 (no status) is accepted only when its artifact hash
+  matches and ``require_record`` is False. ``require_record=True`` also refuses a DLL
+  without a record.
+* The bytes that are loaded are a copy in the temp folder named by their SHA-256
+  (``shadow_copy``, default on). So this process never locks the DLL in the build folder
+  (a rebuild can delete it), and a rebuilt DLL at the same path is really loaded instead
+  of the module Windows already holds for that path.
+* A DUT runs in the process that loads it. The judging commands load it in a worker
+  process instead (bms_core/harness_a/worker.py), so a DUT that ends the process or never
+  returns cannot end or block them; a call that does not complete there raises
+  :class:`DutRuntimeError`.
 """
 
 from __future__ import annotations
 
 import ctypes as C
+import hashlib
+import os
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Iterable, Optional
 
 import numpy as np
+
+from bms_core.dut_build import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH, PE_MACHINE_X64, PE_MACHINES,
+                                check_build_record, legacy_record_sha256, pe_info, read_build_record, record_names_dll)
 
 CHANNELS_V1 = ("COV", "CUV", "OCC", "OCD")
 CHANNELS_V2 = ("COV", "CUV", "OCC", "OCD", "OT", "UT")
@@ -34,6 +71,44 @@ _ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DLL = _ROOT / "build" / "dut" / "bms_protection.dll"
 DEFAULT_DLL_V2 = _ROOT / "build" / "dut_v2" / "bms_dut_v2.dll"
 DEFAULT_DLL_V1_AS_V2 = _ROOT / "build" / "dut_v1_as_v2" / "bms_dut_v2.dll"
+
+ENTRY_V2 = "bms_dut_step_v2"
+ENTRY_V1_CALLER = "bms_protection_caller_step"
+SHADOW_DIR = Path(tempfile.gettempdir()) / "bms_sils_dut_cache"
+SHADOW_KEEP_DAYS = 14
+
+
+class DutLoadError(RuntimeError):
+    """The DUT DLL cannot be used. Always a DUT build or interface problem, never a logic verdict:
+    callers report every affected scenario INCONCLUSIVE with ``reason_code``.
+
+    ``reason_code``: DUT_BUILD_FAILED | DUT_INTERFACE | DUT_RECORD_MISMATCH; ``reason``: one English
+    line for reports; ``path``: the DLL that was asked for.
+    """
+
+    def __init__(self, reason_code: str, reason: str, path=None):
+        super().__init__(f"{reason_code}: {reason}")
+        self.reason_code = reason_code
+        self.reason = reason
+        self.path = Path(path) if path is not None else None
+
+
+class DutRuntimeError(RuntimeError):
+    """A call into a loaded DUT did not complete normally. Never a logic verdict: the scenario it was running is
+    INCONCLUSIVE with ``reason_code``.
+
+    ``reason_code``: DUT_INTERFACE when the call raised (ctypes turns an exception inside the DUT, such as an access
+    violation, into OSError: a crash inside the DUT, or an entry signature that does not match the contract);
+    DUT_RUNTIME when the DUT ended the worker process running it (exit, abort, a fatal crash) or did not return within
+    the time limit (bms_core/harness_a/worker.py); DUT_RECORD_MISMATCH when a restarted worker found other bytes at the
+    DLL path. ``reason``: one English line; ``detail``: a small dict for the evidence.
+    """
+
+    def __init__(self, reason_code: str, reason: str, detail: Optional[dict] = None):
+        super().__init__(f"{reason_code}: {reason}")
+        self.reason_code = reason_code
+        self.reason = reason
+        self.detail = dict(detail or {})
 
 
 # ------------------------------------------------------------------ v1 struct layouts
@@ -132,21 +207,114 @@ class TickResult:
 
 
 # ------------------------------------------------------------------ DLL wrapper
-class DutDll:
-    """Thin wrapper around the exported C functions (v2 preferred, v1 fallback)."""
+V1_EXPORTS = ("bms_protection_caller_step", "bms_protection_step", "bms_protection_reset")
 
-    def __init__(self, path: Optional[Path] = None, entry: str = "caller"):
-        self.path = Path(path or DEFAULT_DLL)
-        if not self.path.exists():
-            raise FileNotFoundError(f"DUT DLL not built: {self.path} (run tools/build_dut_dll.ps1)")
-        self._lib = C.CDLL(str(self.path))
+
+def _expected_from_record(rec: Optional[dict]) -> Optional[str]:
+    """'v2' / 'v1' when a build record names the entry (new records: 'entry'; older ones: 'interface')."""
+    if not rec:
+        return None
+    entry = str(rec.get("entry") or "")
+    iface = rec.get("interface")
+    iface = str(iface.get("header") or "") if isinstance(iface, dict) else str(iface or "")
+    if entry == ENTRY_V2 or (not entry and iface.startswith(ENTRY_V2)):
+        return "v2"
+    if entry == ENTRY_V1_CALLER or (not entry and iface.startswith(ENTRY_V1_CALLER)):
+        return "v1"
+    return None
+
+
+def _prune_shadow_dir() -> None:
+    """Delete shadow copies not touched for SHADOW_KEEP_DAYS (a copy still loaded somewhere cannot be deleted)."""
+    try:
+        limit = time.time() - SHADOW_KEEP_DAYS * 86400
+        for p in SHADOW_DIR.glob("*.dll"):
+            try:
+                if p.stat().st_mtime < limit:
+                    p.unlink()
+            except OSError:
+                pass
+    except OSError:
+        pass
+
+
+def _shadow_copy(path: Path, data: bytes, sha: str) -> Optional[Path]:
+    """A copy of the DLL bytes named by their SHA-256 in SHADOW_DIR (reused when present), or None if it cannot be made."""
+    try:
+        SHADOW_DIR.mkdir(parents=True, exist_ok=True)
+        target = SHADOW_DIR / f"{path.stem}__{sha[:16]}{path.suffix or '.dll'}"
         try:
-            self._v2 = self._lib.bms_dut_step_v2
-        except AttributeError:
-            self._v2 = None
-        if self._v2 is not None:
+            if target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == sha:
+                os.utime(target)
+                return target
+        except OSError:
+            pass
+        tmp = SHADOW_DIR / f".{target.name}.{os.getpid()}.tmp"
+        tmp.write_bytes(data)
+        try:
+            os.replace(tmp, target)
+        except OSError:
+            # another process holds a copy with this name: it is usable if its bytes are the same
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            if not (target.is_file() and hashlib.sha256(target.read_bytes()).hexdigest() == sha):
+                return None
+        _prune_shadow_dir()
+        return target
+    except OSError:
+        return None
+
+
+class DutDll:
+    """Thin wrapper around the exported C functions of a v2 or v1 DUT DLL (loading rules: module docstring).
+
+    ``interface``: "v2" / "v1" to require that interface, None to use the build record, the file name or
+    auto-detection. ``require_record``: refuse a DLL without a matching build record. ``shadow_copy``: load a
+    copy named by the SHA-256 (default) instead of the file itself. Raises :class:`DutLoadError`.
+
+    After loading: ``sha256`` (of the loaded bytes), ``loaded_path``, ``exports``, ``build_record`` (the
+    checked record or None) and ``record_status`` ("ok", "legacy" for an older record whose hash matches,
+    "missing").
+    """
+
+    def __init__(self, path: Optional[Path] = None, entry: str = "caller", *, interface: Optional[str] = None,
+                 require_record: bool = False, shadow_copy: bool = True):
+        self.path = Path(path or DEFAULT_DLL)
+        if interface not in (None, "v1", "v2"):
+            raise ValueError(f"interface must be 'v1', 'v2' or None, got {interface!r}")
+        data = self._read(self.path)
+        self.sha256 = hashlib.sha256(data).hexdigest()
+        self.build_record, self.record_status = self._check_record(require_record)
+        try:
+            machine, exports = pe_info(data)
+        except ValueError as e:
+            raise DutLoadError(DUT_BUILD_FAILED, f"{self.path.name} is not a Windows DLL ({e})", self.path) from None
+        if machine != PE_MACHINE_X64:
+            raise DutLoadError(DUT_BUILD_FAILED, f"{self.path.name} is built for {PE_MACHINES.get(machine, hex(machine))}; "
+                               f"the Tier A harness (64-bit Python) needs an x64 DLL", self.path)
+        self.exports = list(exports)
+        expected = interface or _expected_from_record(self.build_record) or ("v2" if self.path.stem.lower() == "bms_dut_v2" else None)
+        has_v2 = ENTRY_V2 in self.exports
+        has_v1 = all(e in self.exports for e in V1_EXPORTS)
+        if expected == "v2" and not has_v2:
+            raise DutLoadError(DUT_INTERFACE, f"{self.path.name} does not export {ENTRY_V2}, the v2 entry the DUT must provide "
+                               f"(exports: {', '.join(self.exports) or 'none'})", self.path)
+        if expected == "v1" and not has_v1:
+            raise DutLoadError(DUT_INTERFACE, f"{self.path.name} does not export the v1 entries {', '.join(V1_EXPORTS)} "
+                               f"(exports: {', '.join(self.exports) or 'none'})", self.path)
+        if expected is None and not (has_v2 or has_v1):
+            raise DutLoadError(DUT_INTERFACE, f"{self.path.name} exports neither {ENTRY_V2} (v2) nor the v1 entries "
+                               f"{', '.join(V1_EXPORTS)} (exports: {', '.join(self.exports) or 'none'})", self.path)
+        use_v2 = expected == "v2" or (expected is None and has_v2)
+        if not use_v2 and entry not in ("caller", "step"):
+            raise ValueError(f"entry must be 'caller' or 'step', got {entry!r}")
+        self._lib, self.loaded_path = self._load(data, shadow_copy)
+        if use_v2:
             self.interface, self.entry = "v2", "v2"
             self.channels, self.signals = CHANNELS_V2, SIGNALS_V2
+            self._v2 = self._function(ENTRY_V2)
             self._v2.restype = C.c_int
             self._v2.argtypes = [C.c_float, C.c_float, C.c_float, C.c_float,
                                  C.POINTER(C.c_float), C.POINTER(C.c_uint32),
@@ -154,23 +322,90 @@ class DutDll:
                                  C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
                                  C.POINTER(C.c_int32), C.POINTER(C.c_int32), C.POINTER(C.c_uint32)]
             return
-        if entry not in ("caller", "step"):
-            raise ValueError(f"entry must be 'caller' or 'step', got {entry!r}")
+        self._v2 = None
         self.interface, self.entry = "v1", entry
         self.channels, self.signals = CHANNELS_V1, SIGNALS_V1
-        self._caller = self._lib.bms_protection_caller_step
+        self._caller = self._function("bms_protection_caller_step")
         self._caller.restype = C.c_int
         self._caller.argtypes = [C.c_float, C.c_float, C.c_float,
                                  C.POINTER(C.c_float), C.POINTER(C.c_uint32),
                                  C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
                                  C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
                                  C.POINTER(C.c_int32), C.POINTER(C.c_int32), C.POINTER(C.c_uint32)]
-        self._step = self._lib.bms_protection_step
+        self._step = self._function("bms_protection_step")
         self._step.restype = C.c_int
         self._step.argtypes = [C.POINTER(_Inputs), C.POINTER(_Config), C.POINTER(_State), C.POINTER(_State), C.POINTER(_Outputs)]
-        self._reset = self._lib.bms_protection_reset
+        self._reset = self._function("bms_protection_reset")
         self._reset.restype = None
         self._reset.argtypes = [C.POINTER(_State)]
+
+    # -- loading -----------------------------------------------------------------------------------------
+    def _read(self, path: Path) -> bytes:
+        if not path.is_file():
+            why = "not built"
+            try:
+                rec = read_build_record(path)
+                if rec and rec.get("status") and rec.get("status") != "ok":
+                    why = f"the last build in its folder ended {rec.get('status')}: {rec.get('reason', '')}"
+            except ValueError:
+                pass
+            raise DutLoadError(DUT_BUILD_FAILED, f"DUT DLL not found: {path} ({why}; build it with "
+                               f"tools/build_dut_dll.ps1 or bms_core.dut_build)", path)
+        try:
+            data = path.read_bytes()
+        except OSError as e:
+            raise DutLoadError(DUT_BUILD_FAILED, f"DUT DLL not readable: {path} ({e.strerror or e})", path) from None
+        if not data:
+            raise DutLoadError(DUT_BUILD_FAILED, f"DUT DLL is empty (0 bytes): {path}; a failed link leaves such a file, "
+                               f"rebuild the DUT", path)
+        return data
+
+    def _check_record(self, require_record: bool) -> tuple[Optional[dict], str]:
+        try:
+            rec = read_build_record(self.path)
+        except ValueError as e:
+            raise DutLoadError(DUT_RECORD_MISMATCH, str(e), self.path) from None
+        if rec is not None and record_names_dll(rec, self.path) and "status" not in rec and not require_record:
+            # record of the build script before 2026-11-06: usable only when its hash matches the loaded bytes
+            want = legacy_record_sha256(rec, self.path)
+            if want is not None and want.lower() == self.sha256:
+                return rec, "legacy"
+            raise DutLoadError(DUT_RECORD_MISMATCH, f"{self.path.name} (sha256 {self.sha256[:12]}...) is not the DLL its "
+                               f"build record describes (sha256 {str(want)[:12]}...)", self.path)
+        if rec is not None and "status" in rec and not record_names_dll(rec, self.path):
+            # a record of the build contract about another DLL: the last build of this folder made another file, so
+            # this one is left over from an earlier build (a failed build deletes it, unless it could not be deleted)
+            ok, reason, code, _rec = check_build_record(self.path, self.sha256)
+            raise DutLoadError(code or DUT_RECORD_MISMATCH, reason, self.path)
+        if (rec is None or not record_names_dll(rec, self.path)) and not require_record:
+            return None, "missing"      # no record, or an old-format record about another DLL of the folder
+        ok, reason, code, rec = check_build_record(self.path, self.sha256)
+        if ok:
+            return rec, "ok"
+        raise DutLoadError(code or DUT_RECORD_MISMATCH, reason, self.path)
+
+    def _load(self, data: bytes, shadow_copy: bool):
+        errors = []
+        candidates = []
+        if shadow_copy:
+            shadow = _shadow_copy(self.path, data, self.sha256)
+            if shadow is not None:
+                candidates.append(shadow)
+        candidates.append(self.path)
+        for p in candidates:
+            try:
+                if p == self.path and hashlib.sha256(p.read_bytes()).hexdigest() != self.sha256:
+                    raise DutLoadError(DUT_RECORD_MISMATCH, f"{self.path.name} changed on disk while it was being loaded", self.path)
+                return C.CDLL(str(p)), p
+            except OSError as e:
+                errors.append(f"{p.name}: {e}")
+        raise DutLoadError(DUT_BUILD_FAILED, f"{self.path.name} could not be loaded ({'; '.join(errors)})", self.path)
+
+    def _function(self, name: str):
+        try:
+            return getattr(self._lib, name)
+        except AttributeError:
+            raise DutLoadError(DUT_INTERFACE, f"{self.path.name} does not provide {name}", self.path) from None
 
     def reset_state(self):
         if self.interface == "v2":

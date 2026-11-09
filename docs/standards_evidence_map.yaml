@@ -55,7 +55,7 @@ items:
   - ref: "Automotive SPICE 4.0 SWE.5 (software component verification and integration verification)"
     principle: "Integration of the unit with its environment, verification of interfaces"
     status: partial
-    evidence: "DUT interface v2 contract + adapter + interface checks (build/entry); closed-loop runs"
+    evidence: "DUT interface v2 contract + adapter + interface checks at build time (bms_core/dut_build.py: every source compiled with /W4 /WX and the contract header force-included, so an entry with another signature fails the build; entry definition and DLL export checked; since builder 1.1.0 the preprocessed sources are compiled once more without their warning pragmas, so a pragma cannot hide a signature mismatch; build_record.json with status ok / build_failed / interface_failed / toolchain_missing; Tier A judges a v2 DLL only with a record that proves its signature check and unchanged sources, and runs it in a worker process so a DUT that exits, crashes fatally or never returns ends only that scenario); a DUT build or interface problem makes every affected scenario INCONCLUSIVE with a DUT_* reason code (never PASS or FAIL, CLI exit code 3) in Tier A and, through a pre-flight before MATLAB starts and the engine error classes, in Tier B; closed-loop runs. Limits: host build (MSVC x64), not the target toolchain; v2 carries aggregated inputs only"
 
   - ref: "Automotive SPICE 4.0 SWE.6 (software verification)"
     principle: "Verification against software requirements with regression"
@@ -65,7 +65,7 @@ items:
   - ref: "Automotive SPICE 4.0 SUP.8 (configuration management)"
     principle: "Versions and hashes of every artefact that produced a result are recorded"
     status: generated
-    evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256, plant file sha256; the plant files are byte-reproducible from code and data (no wall-clock fields; identified_from records generator, options, input sha256 and the rule-4 decision; engine/tests/test_ident_m50t_real.m regenerates them and compares byte for byte)"
+    evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), the checked build_record.json of the DUT DLL (sha256 of every source and header, descriptor hash; a record that does not describe the loaded DLL is refused as DUT_RECORD_MISMATCH), the DUT files and the harness of a closed-loop run, requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256, plant file sha256; the plant files are byte-reproducible from code and data (no wall-clock fields; identified_from records generator, options, input sha256 and the rule-4 decision; engine/tests/test_ident_m50t_real.m regenerates them and compares byte for byte)"
 
   - ref: "ISO 26262-6:2018 cl. 9.4.3 (test environment: differences to target)"
     principle: "Differences between the test environment and the target environment are analysed"

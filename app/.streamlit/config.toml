@@ -1,0 +1,13 @@
+# Streamlit settings of the BMS SILS UI. Streamlit reads the .streamlit/config.toml next to the main script after the
+# user's and the working folder's config files, so these settings hold however app/streamlit_app.py is started;
+# command-line flags (app/run_app.ps1 passes them) still override them.
+
+[server]
+# This PC only. The UI compiles the C sources it is given and loads the DLL into its own process, and it reads folders
+# of this PC by path, so it must not listen on the network. The opt-in for LAN access is app/run_app.ps1 -Lan (read
+# its warning first); without it the app also refuses browsers that connect from another address.
+address = "127.0.0.1"
+enableXsrfProtection = true
+
+[browser]
+gatherUsageStats = false

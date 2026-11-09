@@ -2,13 +2,14 @@
 
 ```
 [Streamlit UI / CLI] ──job.json──▶ [MATLAB bms_engine.run_job]  (Tier B, closed loop)
-        │                                  │  static harness bms_harness_<ns>s<np>p.slx
+        │   (DUT pre-flight first)         │  harness per DUT: bms_harness_<ns>s<np>p_<DUT key>.slx
         │                                  ▼
         │                     signals.csv · plant.csv · result.json · coverage/
         ▼                                  │
 [bms_core: requirements · generator · oracle · evidence · report] ◀──────┘
         │
-        └─────▶ [DUT DLL via ctypes] (Tier A, tick level, ~3 ms per 100-tick scenario)
+        └─────▶ [bms_core.dut_build: DLL + build_record.json] ──▶ [DUT DLL via ctypes]
+                                                    (Tier A, tick level, ~3 ms per 100-tick scenario)
 ```
 
 **Rule: MATLAB never judges.** The engine simulates, logs what the DUT saw and did, and
@@ -22,12 +23,13 @@ and the logs only (an import-ban test and DUT-vs-requirement mismatch tests enfo
 | requirements | `bms_core/requirements.py`, `requirements/*.yaml`, `schema/` | load, validate (schema + semantic rules), approvals, derived ticks / float32 values |
 | recommendation | `bms_core/recommend.py`, `bms_core/dut_config.py` | datasheet-derived thresholds with source/derivation/assumptions; DUT config derived from a requirement set at given conditions |
 | scenarios | `bms_core/scenarios.py`, `generator.py`, `generator_b.py` | spec format (symbolic float32 values, faults), Tier A families, closed-loop families |
-| harness A | `bms_core/harness_a/dll_runner.py` | ctypes driver for v1/v2 DUT DLLs (auto-detected), float32-exact stimulus |
-| harness B | `engine/+bms_engine/` | pack library (Simscape Battery, Detailed cells with two RC pairs and the one-state OCV hysteresis, library `bms_pack_<np>p_rc2h`; per-cell deviation of capacity, R0, OCV, RC resistances and RC time constants), static harness (builder 0.3.0) with sensor-fault injector, bidirectional FET model, v2 C Caller, Simulink Coverage, CSV export |
-| oracle | `bms_core/oracle/` | event checks (trip/recovery latency, FET, mask), fail-safe check, reference-model trace, physical cutoff/resume, outcome bounds, plant validity gate |
+| DUT build | `bms_core/dut_build.py`, `tools/build_dut_dll.ps1` | builds DUT C sources into a Tier A DLL with the platform flags and the contract header force-included (`/W4 /WX`, `/FI`) plus an interface probe that warning pragmas cannot switch off (builder 1.1.0), checks the entry definition and export, deletes the old DLL (and the DLL the previous record of the folder names) first and always writes `build_record.json` (status `ok` / `build_failed` / `interface_failed` / `toolchain_missing`, per-file SHA-256, compiler, flags); `describe_folder` proposes a descriptor for a team folder (`docs/dut_interface.md`) |
+| harness A | `bms_core/harness_a/dll_runner.py`, `bms_core/harness_a/worker.py`, `bms_core/evidence/suite.py` `open_dut` | ctypes driver for v1/v2 DUT DLLs, float32-exact stimulus, run in a worker process per suite (a DUT that exits, crashes fatally or does not return in time ends only its worker: DUT_RUNTIME for that scenario); the expected interface comes from the build record or the file name (auto-detected only without either, no fallback from v2 to the v1 entry), a build record next to the DLL must describe the loaded bytes and unchanged sources, a v2 DLL needs a record that proves its signature check, the bytes are loaded from a shadow copy named by their SHA-256; every problem is a `DutLoadError` / DUT_* reason, never a traceback |
+| harness B | `engine/+bms_engine/` | pack library (Simscape Battery, Detailed cells with two RC pairs and the one-state OCV hysteresis, library `bms_pack_<np>p_rc2h`; per-cell deviation of capacity, R0, OCV, RC resistances and RC time constants), one harness per DUT and Ns x Np (builder 0.4.0: file `bms_harness_<ns>s<np>p_<DUT key>.slx`, built in a private folder and moved into the cache only after a successful build, sidecar written last, at most 8 kept, never one a running job holds a lock file for) with sensor-fault injector, bidirectional FET model, v2 C Caller, Simulink Coverage, CSV export |
+| oracle | `bms_core/oracle/` | requirement applicability guard (`applicability.py`), event checks (trip/recovery latency, FET, mask), fail-safe check, reference-model trace, physical cutoff/resume, outcome bounds, plant validity gate |
 | evidence | `bms_core/evidence/` | suite runs, per-requirement traceability (`trace.py`), mutation kill matrix |
 | report | `bms_core/report/` | self-contained HTML with plots, coverage, limitations, standards evidence map |
-| UI | `app/streamlit_app.py` | 7 pages, background MATLAB worker with cancel |
+| UI | `app/streamlit_app.py` | 7 pages (team firmware attach and build on page ②), background MATLAB worker with cancel |
 | plant identification | `engine/+bms_engine/+ident/` | ECM simulate (0-2 RC pairs, one-state hysteresis), OCV/R0/RC/hysteresis fits, hold-out validation per SOC bin, incremental study S0..S6, strict validity maps, shipped-stage decision |
 
 **Simscape plant settings that matter for the evidence (R2026a).** The cell block is the
@@ -81,7 +83,9 @@ show them, marked as run information. They never change a check.
 - INCONCLUSIVE sources: condition not reached, requirement undefined or invalid, ambiguous
   onset inside the tolerance band, simulation error, a plant-dependent outcome bound judged
   outside the cell model's validity envelope (see "Plant validity gate"), behaviour after a
-  fail-safe tick (REQ-FS-AFTER-01).
+  fail-safe tick (REQ-FS-AFTER-01), a verified requirement that does not apply to the run
+  (NOT_APPLICABLE, see "Requirement applicability"), and a DUT that could not be built, loaded
+  or called (DUT_* reason codes, see "DUT problems").
 - A scenario's designed outcome class (`expect`) may turn a *specific* INCONCLUSIVE into PASS
   with reason `NOT_REACHED_BY_DESIGN` (e.g. "condition never reached" on a no-trip
   scenario); the mapping is explicit in `bms_core/evidence/suite.py`. The plant validity
@@ -92,6 +96,43 @@ show them, marked as run information. They never change a check.
 - Tick semantics: trip on the N-th consecutive qualifying tick (inclusive float32
   comparison), recovery on the M-th consecutive recovery-qualifying tick, counters reset
   on any non-qualifying tick; fail-safe on an invalid input tick.
+
+**DUT problems.** A problem of the DUT build or of its interface is never a FAIL of the DUT's logic
+and never a PASS. Tier A checks the DLL before the first scenario (`open_dut`): no DLL, an empty,
+non-x64 or unloadable file, or a build record whose status is `build_failed` / `toolchain_missing`
+gives DUT_BUILD_FAILED; a record saying `interface_failed`, a v2 configuration without the exported
+`bms_dut_step_v2`, or a call into the DUT that raises gives DUT_INTERFACE; a build record that does
+not describe the loaded bytes, names another DLL (left over from an earlier build of that folder) or
+records sources and headers that changed after the build gives DUT_RECORD_MISMATCH, and so does a
+DLL that exports `bms_dut_step_v2` without a build record that proves its signature check (no
+record, a record without the contract header, another version of it, or a builder before 1.1.0)
+unless the run allows unverified DLLs (`--allow-unverified-dll`). The DUT runs in a worker process
+(`bms_core/harness_a/worker.py`): a DUT that ends that process or does not return within 5 s + 1 ms
+per tick gives DUT_RUNTIME for that scenario, and the next one runs in a new worker. Tier B runs a
+pre-flight before MATLAB starts (`bms_core/tier_b.py` `preflight_dut`: every descriptor file exists,
+else DUT_MISSING_SOURCE; the entry is `bms_dut_step_v2`, else DUT_INTERFACE; the sources pass the
+Tier A build rules, else DUT_BUILD_FAILED / DUT_INTERFACE; the host build returns from a smoke run
+in a worker process, else DUT_RUNTIME; without a host compiler, team firmware is DUT_BUILD_FAILED
+because its signature cannot be verified) and maps the engine's own classification of a failed
+custom-code build (`result.json` `error_class`) to the same codes. Every affected scenario then gets
+one CHK-DUT INCONCLUSIVE with that code instead of its checks, the suite and run records are still
+written, and the CLI ends with exit code 3 (0: no FAIL, 1: at least one FAIL, which wins over 3, 2:
+usage error). A v1 DLL without any build record (the mutants) is judged, and the suite records that
+no record was found; a mutant whose DLL cannot be judged is listed as not run in the kill matrix.
+
+**Requirement applicability** (`bms_core/oracle/applicability.py`). Before a verified requirement is
+judged, its `applicability` (tiers and the closed ranges of ns, np, temperature, requested current
+and initial SOC) is compared with what the run declares: in Tier B the job's pack and current
+request, in Tier A the conditions given with `--ns / --np / --temperature` (a dimension the run does
+not declare is not checked, and the record says so). A requirement that does not apply gets exactly
+one CHK-APPLICABILITY, INCONCLUSIVE with reason NOT_APPLICABLE, and none of its own checks; the
+reference trace of the requirements that do apply takes the trip flag of such a channel from the log
+without judging it. The requested current is a schedule: only the levels in force on the tick grid
+until the end of the run count (as `run_job` holds them), and when the level at the start is in the
+requirement's range but a later one is not (a charge-then-discharge profile against the charge-only
+COV requirement), the requirement is judged on the logs before that level only (`judged_until_s`;
+its checks say so, and the reference trace follows its channel's logged flag from there). The
+per-requirement result is run information (`results.applicability`).
 
 **Traceability is per requirement** (`bms_core/evidence/trace.py`; `suite_result.json`
 `traceability` with its rule in `traceability_basis`, Tier A and Tier B). The verdict of
@@ -289,7 +330,11 @@ entry point (`docs/dut_interface.md`).
 
 Every run record carries the DUT source and DLL hashes (reproducible `/Brepro` builds),
 compiler and flags, requirement-set and scenario hashes, MATLAB version and toolboxes,
-harness model hash, solver settings and seeds. Snapshots of generated scenarios are
+harness model hash, solver settings and seeds. A Tier A suite or run record embeds the checked
+build record of its DLL (SHA-256 of every source, of every header in the include folders and of
+every header the compiler opened, the descriptor hash, compiler and flags) and its status; a Tier B
+run record names the DUT files with their hashes, the descriptor hash, the pre-flight result and the
+harness the job used (`result.json` `harness`: model, DUT key, built or cached, file hash). Snapshots of generated scenarios are
 committed per requirement set and checked against a fresh generation by the tests.
 
 **Deterministic plant identity.** The committed plant files (`engine/plant/m50t_s1..s6.json`,

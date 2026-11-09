@@ -1,7 +1,72 @@
 # Capability status: what the app can do today (state of 2026-11-03/06)
 
+## Update of 2026-11-06: P0 gaps G1-G10 implemented
+
+The P0 gaps G1-G10 of this check were implemented on 2026-11-06 (G11 waits for the team decision on the
+Tier A tolerance). The rest of this page records the capability check of 2026-11-03 as it was found and is
+not rewritten; this section says what changed and where the new evidence is. The end-to-end checks ran on
+the demo laptop with the check's own team-firmware variants (now kept as `tests/fixtures/team_fw`, see its
+`README.md`) and wrote their outputs to `runs/_p0_e2e/` (git-ignored, like all of `runs/`): `tierA/`,
+`tierB/`, `ui/` and `closed_loop_regression/`, each with a `summary.json`.
+
+What a team gets now for Q2: attach the C sources and headers in the UI (folder path or zip) or on the
+command line, build them with the platform's rules, and have Tier A and the closed loop judge them; a DUT
+that does not build or does not match the interface is INCONCLUSIVE with a DUT_* reason and exit code 3,
+never PASS or FAIL. What it must provide and how it is built: `docs/dut_interface.md`, "Team firmware".
+
+| gap | implemented | evidence (2026-11-06) | still open |
+|---|---|---|---|
+| G1 generic DUT builder | `bms_core/dut_build.py` (`build_dut`, `describe_folder`, `verify_build_record`; CLI `python -m bms_core.dut_build build / describe / verify`), used by `tools/build_dut_dll.ps1` for its three targets: MSVC found with vswhere (`BMS_VCVARS64` overrides), old DLL and record deleted before building, every source compiled with `/W4 /WX` and `/FI dut/interface/bms_dut_v2.h`, entry definition (COFF) and export (PE) checked, a modified copy of the contract header refused, `build_record.json` always written (status `ok` / `build_failed` / `interface_failed` / `toolchain_missing`, compiler, flags, SHA-256 of every source and header, English reason) | `tests/python/test_dut_build.py` (30 tests). `runs/_p0_e2e/tierA/summary.json`: `ok` builds byte-identical to the shipped example (`af6ca54e...`), `bad` builds, `broken_hal` build_failed (C1083 `stm32f4xx_hal.h`), `broken_noentry` and `sigmismatch` (C4028) interface_failed, the check's `hdr` variant interface_failed; a failed rebuild into the folder of a good build leaves no DLL. `build/` rebuilt by the script on 2026-11-06: v1 `0646d464...` and v2 `af6ca54e...` unchanged, v1-as-v2 `378d4644...` -> `f53a666c...` (identical logs on all 174 M50T scenarios) | `tools/mutants/make_mutants.py` builds the mutants with its own `cl` line (without `/WX` on purpose) and finds MSVC through the same vswhere search; its DLLs get no build record |
+| G2 Tier A failure semantics | `bms_core/evidence/suite.py` `open_dut` checks the DLL and its build record before the first scenario; `bms_core/harness_a/dll_runner.py` raises `DutLoadError` with a DUT_* code instead of OSError / AttributeError, has no fallback from v2 to the v1 entry and loads a shadow copy named by the SHA-256; every scenario of a DUT that cannot be judged gets one CHK-DUT INCONCLUSIVE (DUT_BUILD_FAILED / DUT_INTERFACE / DUT_RECORD_MISMATCH), the suite and run records are still written; CLI exit codes 0 no FAIL, 1 FAIL, 2 usage error, 3 DUT problem (`bms_core/cli.py`) | `tests/python/test_failure_semantics.py` (35 tests). `runs/_p0_e2e/tierA`: `broken_hal`, `broken_noentry`, `sigmismatch` each 174 INCONCLUSIVE with DUT_BUILD_FAILED / DUT_INTERFACE / DUT_INTERFACE and exit 3 (a single `run` too, with its run record); `bad` FAILs exactly the 23 scenarios of `A_bad` with the same checks, exit 1; `ok` gives the same verdicts and checks as the shipped example on all 174 scenarios, exit 0; after a good build and a failed one in the same folder, 174 INCONCLUSIVE instead of the 167 PASS of `A_stale_after_failed_build` | a v1 DLL without any build record (the mutants) is still judged, with `build_record_status: absent`; since 2026-11-09 a v2 DLL is judged only with a record that proves its signature check (else DUT_RECORD_MISMATCH, unless `--allow-unverified-dll`), see "Review of 2026-11-08" below |
+| G3 Tier B pre-flight and failure classes | `bms_core/tier_b.py` `preflight_dut` before MATLAB starts: every descriptor file must exist (DUT_MISSING_SOURCE) and the sources must pass the Tier A build (DUT_BUILD_FAILED / DUT_INTERFACE; skipped without MSVC); `engine/+bms_engine/run_job.m` classifies its errors by MATLAB identifier into `result.json` `error_class` (`dut_build_failed`, `dut_interface`, `dut_missing_source`, `engine_error`) with an English `error_reason`, which `run-b` maps to the same codes; the run record is always written | `runs/_p0_e2e/tierB/summary.json`: `broken_hal` DUT_BUILD_FAILED, `broken_noentry` and `sigmismatch` DUT_INTERFACE, a missing source DUT_MISSING_SOURCE, each in 1-6 s with `engine_status: not_run` and exit 3 (the check's `B_missing_src` ended with a FileNotFoundError and no record). `engine/tests/test_harness_cache_integrity.m` (rerun 2026-11-06, PASS): the same failures inside Simulink give `dut_build_failed` (C1083, C1189) and `dut_interface` (entry not defined, not declared, 3-argument and `double` prototypes) | Simulink still compiles the custom code with its own settings (a mismatching signature is only a warning there); the pre-flight applies the Tier A rules first, and since 2026-11-09 it refuses team firmware when no host compiler can check it |
+| G4 harness-cache integrity | `engine/+bms_engine/build_harness.m` 0.4.0: one harness per DUT and topology (`bms_harness_<Ns>s<Np>p_<DUT key>.slx`, key over entry, source paths and hashes, include folders), built in a private folder and moved into the cache only after the whole build succeeded, sidecar written last, at most 8 kept (`BMS_HARNESS_CACHE_LIMIT`); `result.json` names the harness used | `engine/tests/test_harness_cache_integrity.m` PASS (180 s, `runs/harness_cache_integrity/summary.json`): failed builds leave the cache entries byte-identical, the example and the team copy run again from the cache with the same signals. `runs/_p0_e2e/tierB`: the correct team copy builds its own `bms_harness_3s4p_803c4f5f` (72.9 s) next to the example's `bms_harness_3s4p_01d36beb`; the cache files are unchanged by the broken runs; the example and the team copy then run from the cache with identical logs. Closed-loop regression below | every `.c` edit of a team copy still builds a new harness (about 30-75 s at 3S4P; G26). The unkeyed `bms_harness_<Ns>s<Np>p.*` files of the earlier builders are no longer used and may be deleted |
+| G5 UI firmware attach | page ② "team firmware": folder path or zip upload; only `.c` / `.h` copied into `runs/ui/fw/<content SHA-256>/src` (unsafe zips refused as a whole, size caps); file list with hashes, descriptor proposal of `describe_folder`, "Build for Tier A (MSVC)" through `build_dut`; the interface status is the build result; Tier A runs the team DLL, the closed loop its descriptor, only after a passed build of an unchanged copy | `tests/python/test_app_firmware.py` (22 tests). `runs/_p0_e2e/ui/summary.json` (AppTest with the fixtures): `ok` attached by path and by zip (same content folder), build ok with a DLL byte-identical to the example, Tier A run without a FAIL; `broken_hal` shows build_failed and "Runs of this firmware are INCONCLUSIVE (DUT_BUILD_FAILED), never PASS or FAIL", its Tier A run is all INCONCLUSIVE and the closed-loop button is disabled; a zip with a `..` member is refused | no UI-driven closed-loop run of team firmware was made in these checks (the queue was checked with a recorder in the tests, the run itself through `run-b`) |
+| G6 claims corrected | the page text, `docs/dut_interface.md` and `docs/standards_evidence_map.yaml` now describe the behaviour the code has (the build and interface checks above) | `test_page_text_makes_no_false_claims`; this update | none |
+| G7 applicability guard | `bms_core/oracle/applicability.py`: before a verified requirement is judged, its applicability (tiers, ns, np, temperature, requested current, initial SOC) is compared with the run's conditions (Tier B: the job; Tier A: `--ns / --np / --temperature`); outside it one CHK-APPLICABILITY INCONCLUSIVE NOT_APPLICABLE and none of its checks | `tests/python/test_applicability.py` (13 tests: the K1 runs 1S1P, 2S3P, 4S2P and 16S8P re-judged NOT_APPLICABLE for REQ-OCD-TRIP-01; the 14 runs of `SUITE-B-20261103-164352` re-judged byte-identically). `runs/_p0_e2e/tierB`: a 2S3P copy of SCN-OCD-CL-302 gives REQ-OCD-TRIP-01 NOT_APPLICABLE (np 3 outside [4, 4]), exit 0 | Tier A checks the pack only when it is declared; OCC/OCD requirements for Np other than 4 are G13 |
+| G8 UI DUT configuration follows the pack | the DUT configuration is re-derived when Np or the temperature changes, or cleared with a note; runs are blocked with the reason per channel when no OCC / OCD requirement applies; the caption and the sidebar follow the current pack | `tests/python/test_app_smoke.py` (4 new tests). `runs/_p0_e2e/ui`: Np 4 -> 3 clears the configuration and blocks runs ("no OCD trip requirement applies at Np 3"), 3 -> 4 re-derives the Np 4 values | none |
+| G9 SOC in the run graph | `bms_core/report/render.py` `plot_run`: a group-SOC panel for closed-loop runs, Coulomb-counted from the logged pack current with the validity gate's equal-sharing rule and the stage capacity, labelled "derived (equal current sharing), not logged by the plant" (page ⑥ and the report) | `tests/python/test_app_smoke.py` (plot tests). `runs/_p0_e2e/ui`: the plot of `runs/RUN-20261103-0001` has the panels V, A, SOC, trip, FET and page ⑥ shows the caption | real per-cell SOC and current logging is G14 |
+| G10 UI fault tab | seconds rounded to ticks (`round`, not `int`), faults kept in the session across reruns and pages, one fault per signal on several signals, per-type validation (step > 0, sigma > 0, to > from), noise seed, remove buttons | `tests/python/test_app_faults.py` (12 tests). `runs/_p0_e2e/ui`: 0.3 s -> tick 3 and 2.3 s -> tick 23 (`int` gave 2 and 22), two faults kept after a rerun and a page change, quantize step 0 refused | the fault types themselves are unchanged (G21) |
+
+**Closed-loop regression.** The 14-scenario suite of 2026-11-03 was rerun on 2026-11-06 with the new code
+exactly as recorded (`suite-b`, engine adapter, the 11 generated scenarios and the examples 301, 302, 303):
+`runs/SUITE-B-20261106-191029` (runs `RUN-20261106-0001..0014`, 175.3 s of `run_job` time with the cached
+harness) gives the same 8 PASS / 6 INCONCLUSIVE, the same checks of every run, byte-identical `signals.csv`
+and `plant.csv`, the same job files, plant envelopes, coverage and traceability as `SUITE-B-20261103-164352`;
+the only difference is the harness file name (`bms_harness_3s4p_01d36beb`, keyed). Comparison:
+`runs/_p0_e2e/closed_loop_regression/comparison.json`.
+
+**Tests.** Full pytest suite green on the final working copy (2026-11-08: 491 passed, 2 skipped network
+tests; log `runs/_p0_e2e/pytest_final.log`); MATLAB on 2026-11-06:
+`engine/tests/test_harness_cache_integrity.m`, `smoke_tier_b.m` and `test_plant_rc_consistency.m` PASS, and
+`test_ecm_simscape_equivalence.m` and `test_parallel_group_equivalence.m` PASS with their documented numbers
+(logs in `runs/_p0_e2e/matlab_tests/`).
+
+**Review of 2026-11-08 (fixed 2026-11-09).** A review of the P0 work found ways around the rules above; all
+of them now end INCONCLUSIVE with a DUT_* reason and exit code 3 (or keep the recorded verdict), with tests in
+`tests/python/test_dut_build.py`, `test_failure_semantics.py` and `test_applicability.py`:
+- a `#pragma warning(disable: 4028)` (or `push, 0`, `__pragma`, `_Pragma`, a definition through a macro) hid
+  the signature mismatch, which then gave 170 logic FAILs in Tier A and a FAIL in the closed loop: the DUT
+  builder (1.1.0) compiles the preprocessed sources once more without their warning pragmas
+  (fixture `tests/fixtures/team_fw/sigmismatch_pragma`);
+- a DUT that called `exit(0)` ended the Tier A suite with exit code 0 and no result, `abort()` with
+  0xC0000409, an endless loop never returned: Tier A runs the DUT in a worker process with a time limit
+  (DUT_RUNTIME for that scenario), and the Tier B pre-flight runs the host build for a few hundred ticks in
+  that worker before MATLAB starts;
+- a failed build with another `--name` left the old DLL, which was judged; a hand-built v2 DLL without a
+  record, or built with `--interface-header none`, was judged; a DLL whose sources changed after the build
+  was judged as ok: the builder deletes the DLL of the folder's previous record, `--interface-header none`
+  is refused for the v2 entry, and the Tier A check refuses a DLL whose folder record names another DLL,
+  whose recorded sources changed, or (v2) whose signature check no record proves (`--allow-unverified-dll`);
+- an unloadable mutant counted as survived: it is listed as not run and left out of the kill rate;
+- a current level scheduled after the end of a Tier B run made a recorded FAIL NOT_APPLICABLE: only levels
+  in force count, and a later out-of-range level limits the judgement to the run before it;
+- a non-v2 entry in a Tier B descriptor, and team firmware without a host compiler, are refused before
+  MATLAB; a harness used by a job of another MATLAB session for longer than 15 minutes could be evicted
+  while it ran: a job now holds a lock file next to its harness (`engine/tests/test_harness_cache_lock.m`).
+
 ## 요약 (한국어)
 
+- **2026-11-06 업데이트:** 아래 요약은 2026-11-03 점검 당시 상태입니다. 그 뒤 P0 항목 G1-G10이 구현되었습니다(G11은 팀 결정 대기). 팀 펌웨어를 UI(폴더 경로 또는 zip)나 CLI로 붙여 빌드·판정할 수 있고, 빌드나 인터페이스 문제는 PASS/FAIL이 아니라 DUT_* 사유의 INCONCLUSIVE와 exit code 3으로 기록됩니다. 근거와 남은 한계는 위의 "Update of 2026-11-06" 절에 있습니다.
 - 팀장이 물은 세 가지, (1) 사용자가 정한 Ns x Np의 M50T 가상 팩, (2) 팀의 호스트 BMS C 소스·헤더를 DUT로 연결, (3) 결함 주입에 대해 앱이 지금 무엇을 할 수 있는지를 2026-11-03 기능 점검 결과로 정리했습니다. 점검이 가리킨 코드는 2026-11-06까지 바뀌지 않았습니다(아래 "How current this is").
 - (1) **동작함, 제한 있음.** UI는 Ns 1-16, Np 1-8을 받고, 1S1P, 2S3P, 2S4P, 4S2P, 4S4P, 16S8P를 실제로 만들어 closed loop로 돌렸습니다. 트립, FET, 차단, 재개 판정은 모든 구성에서 PASS였습니다. 제한: oracle이 요구사항의 Np 적용 범위를 보지 않아 4P용 OCD 요구사항이 1P, 2P, 3P, 8P에서도 PASS로 기록됩니다. OCC/OCD 요구사항과 DUT 임계값은 Np = 4만 있습니다. 셀 모델은 25 °C 전용이고 검증 구간은 SOC 한 구간(S5)뿐입니다. SOC와 셀별 전류는 로그에 없습니다. 16S8P는 4 s 시뮬레이션에 395 s와 4.5 GB가 듭니다.
 - (2) **CLI와 파일로만 가능.** 손으로 빌드한 올바른 팀 사본은 Tier A 174개 시나리오에서 예제와 같은 판정을 받았습니다. 한 tick 일찍 트립하도록 만든 결함 사본은 미리 예측한 23개 시나리오에서만 FAIL했습니다. Tier B(`run-b --dut-desc`)도 동작했습니다. 아직 없는 것: UI 첨부, 범용 빌드, Tier A에서 빌드·인터페이스 실패를 INCONCLUSIVE로 보고하는 처리(지금은 FAIL과 같은 exit 1), 실패한 재빌드 뒤 남는 예전 DLL과 빈 harness 캐시에 대한 보호, 헤더 해시 기록.
@@ -46,9 +111,10 @@ firmware page (`app/streamlit_app.py` lines 49 and 250-251), the INCONCLUSIVE pr
 (263-264), `int(t0 / ts)` in the fault tab (345), `suite-b` run folders under `ROOT / "runs"`
 (`bms_core/cli.py` 323), the four-panel run plot (`bms_core/report/render.py` `plot_run`), and the
 hard-coded VS 2022 Community `vcvars64.bat` and the three fixed targets of
-`tools/build_dut_dll.ps1`. So no gap was closed between the check and 2026-11-06. One documentation step of G6 was taken on 2026-11-06: `docs/dut_interface.md` now
-carries a status note under its "Plugging in team firmware" steps; the UI text and
-`docs/standards_evidence_map.yaml` are unchanged.
+`tools/build_dut_dll.ps1`. So no gap was closed between the check and the morning of 2026-11-06. One documentation step of G6 was taken on 2026-11-06: `docs/dut_interface.md` then
+carried a status note under its "Plugging in team firmware" steps. Later that day the P0 gaps G1-G10 were implemented;
+see "Update of 2026-11-06" at the top (the status note, the UI text and `docs/standards_evidence_map.yaml` were
+replaced with the new behaviour).
 
 **Status words.** The status column uses the check's five words: *works (verified now)* (run in this
 check and judged as expected), *works with limits*, *possible via CLI/files only* (not through the
@@ -142,7 +208,14 @@ names without a path are in `runs/_capcheck_k1/` (`K1-*`) or `runs/_capcheck_k2/
 - Comparisons in float32: `threshold_abs_tierA = 0` in `requirements/REQSET-M50T-3S4P-V0.yaml` makes
   1 mV-resolution code FAIL boundary scenarios, unless the team decides on a tolerance (G11).
 
-### Attaching team code today (the CLI path the check used)
+### Attaching team code (updated 2026-11-06)
+
+Superseded by the P0 work: attach the folder on page ② of the UI, or build it with
+`py -3.12 -m bms_core.dut_build build --source <a.c> --include <dir> --out <folder>` and run Tier A with `--dll`
+and the closed loop with `run-b --dut-desc <descriptor>.json` (`docs/dut_interface.md`, "Team firmware"). A failed
+build or interface check is now reported as INCONCLUSIVE (DUT_*) with exit code 3, a failed rebuild leaves no
+DLL, and each DUT has its own harness file, so nothing has to be deleted by hand after a failed team build. The
+path the check used on 2026-11-03, kept for the record:
 
 1. **Build for Tier A** with the flags of `tools/build_dut_dll.ps1`, from a shell where
    `vcvars64.bat` of Visual Studio 2022 has run (`<repo>` is the repository folder):
@@ -197,21 +270,21 @@ names without a path are in `runs/_capcheck_k1/` (`K1-*`) or `runs/_capcheck_k2/
 
 Priorities and efforts as the check set them on 2026-11-03. Efforts are developer-days for one
 developer working with the assistant, including tests and one re-run; team decisions are not
-counted. None of these gaps was closed by 2026-11-06 (see "How current this is"); G6 has one
-documentation step done.
+counted. None of these gaps was closed by the check's follow-up on the morning of 2026-11-06 (see "How current this
+is"); the P0 gaps G1-G10 were implemented later that day (marked below; evidence in "Update of 2026-11-06").
 
 | gap | priority | question | effort | what to build |
 |---|---|---|---|---|
-| G1 | P0 | Q2 | 1-1.5 d | Generic DUT builder (new bms_core/dut_build.py, or arguments for tools/build_dut_dll.ps1): sources, include dirs and output folder as inputs; vcvars found with vswhere instead of the hard-coded VS 2022 Community path; previous DLL and build_record.json deleted before building; compile with /FI dut/interface/bms_dut_v2.h /W4 /WX so a wrong entry signature fails the build (C4028 -> C2220, shown by K2); export checked after linking; build_record.json always written (status ok / build_failed / interface_failed, compiler version and flags, SHA-256 of every .c and .h, log tail). |
-| G2 | P0 | Q2 | 0.5-1 d | Tier A failure semantics (bms_core/cli.py `_dut`, cmd_run, cmd_suite; bms_core/evidence/suite.py run_suite; bms_core/harness_a/dll_runner.py 142-161): a missing or unloadable DLL, a missing bms_dut_step_v2 or a failed build_record gives suite_result.json and run records with every scenario INCONCLUSIVE (DUT_BUILD_FAILED / DUT_INTERFACE) and an exit code other than FAIL's 1; no silent v1 fallback for a v2 descriptor; refuse a build_record whose artifact hash differs from the loaded DLL. |
-| G3 | P0 | Q2 | 0.5 d | Tier B pre-flight and failure classes (bms_core/tier_b.py run_tier_b): check every descriptor file before MATLAB starts; map Simulink CustomCodeLibBuildError and CustomCodeUndefinedFcnFilteredOut (and the port-layout assert in build_harness.m) to DUT_BUILD_FAILED / DUT_INTERFACE INCONCLUSIVE with the compiler line as the reason; always write run_record.json. |
-| G4 | P0 | Q2 | 1-1.5 d | Harness-cache integrity (engine/+bms_engine/build_harness.m 63-90 and 306-308): build into a temporary file and swap it in only on success (at minimum delete the sidecar before rebuilding), and keep team DUT builds from overwriting the shared demo harness (e.g. one harness file per DUT source hash). Re-test with a failing and then a passing team build. |
-| G5 | P0 | Q2 | 1.5-2 d | UI page 2 firmware attach (app/streamlit_app.py DUT_CHOICES 49-52, page_firmware 242-264, page_run): folder path input and/or zip upload copied to `runs/ui/fw/<sha>/`, list of .c/.h with hashes, generated descriptor preview, Build through G1, interface status taken from the build result (compiled, export found, signature checked) instead of the text search; Tier A and Tier B then use the chosen team DUT; AppTest for the page. |
-| G6 | P0 | Q2 | 0.25 d | Until G1-G5 land, correct the claims: the UI text at streamlit_app.py 263-264, docs/dut_interface.md 61-73 and docs/standards_evidence_map.yaml ('interface checks (build/entry)') promise INCONCLUSIVE on build/interface failure, which Tier A does not do. |
-| G7 | P0 | Q1 | 0.5 d | Applicability guard in the oracle (bms_core/tier_b.py judge_tier_b_full and the Tier A run/suite path): compare each verified requirement's applicability (ns, np, temperature, current) with the run's pack and return INCONCLUSIVE NOT_APPLICABLE instead of a verdict; regression test on the 1S1P and 2S3P records in runs/_capcheck_k1. |
-| G8 | P0 | Q1 | 0.5 d | UI DUT config follows the pack: re-derive or clear dut_params when Np or temperature changes, block a run with a clear message when no OCC/OCD requirement applies, fix the 'edited in UI' caption when params is None and the sidebar that lags one rerun. |
-| G9 | P0 | Q1 | 0.5 d | SOC in the run graph (the team documents promise V/I/SOC): a group-SOC panel in bms_core/report/render.py plot_run, computed from the logged current with the equal-sharing rule the validity gate already uses and labelled 'derived'; real per-cell logging is G14. |
-| G10 | P0 | Q3 | 0.5-1 d | UI fault tab (app/streamlit_app.py 333-346): round(t / ts) instead of int(); keep applied faults in session state so a rerun does not drop them; one fault per signal on several signals; per-type validation (quantize step > 0, noise sigma > 0, to > from); a seed input; AppTest. |
+| G1 | P0 | Q2 | 1-1.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Generic DUT builder (new bms_core/dut_build.py, or arguments for tools/build_dut_dll.ps1): sources, include dirs and output folder as inputs; vcvars found with vswhere instead of the hard-coded VS 2022 Community path; previous DLL and build_record.json deleted before building; compile with /FI dut/interface/bms_dut_v2.h /W4 /WX so a wrong entry signature fails the build (C4028 -> C2220, shown by K2); export checked after linking; build_record.json always written (status ok / build_failed / interface_failed, compiler version and flags, SHA-256 of every .c and .h, log tail). |
+| G2 | P0 | Q2 | 0.5-1 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Tier A failure semantics (bms_core/cli.py `_dut`, cmd_run, cmd_suite; bms_core/evidence/suite.py run_suite; bms_core/harness_a/dll_runner.py 142-161): a missing or unloadable DLL, a missing bms_dut_step_v2 or a failed build_record gives suite_result.json and run records with every scenario INCONCLUSIVE (DUT_BUILD_FAILED / DUT_INTERFACE) and an exit code other than FAIL's 1; no silent v1 fallback for a v2 descriptor; refuse a build_record whose artifact hash differs from the loaded DLL. |
+| G3 | P0 | Q2 | 0.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Tier B pre-flight and failure classes (bms_core/tier_b.py run_tier_b): check every descriptor file before MATLAB starts; map Simulink CustomCodeLibBuildError and CustomCodeUndefinedFcnFilteredOut (and the port-layout assert in build_harness.m) to DUT_BUILD_FAILED / DUT_INTERFACE INCONCLUSIVE with the compiler line as the reason; always write run_record.json. |
+| G4 | P0 | Q2 | 1-1.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Harness-cache integrity (engine/+bms_engine/build_harness.m 63-90 and 306-308): build into a temporary file and swap it in only on success (at minimum delete the sidecar before rebuilding), and keep team DUT builds from overwriting the shared demo harness (e.g. one harness file per DUT source hash). Re-test with a failing and then a passing team build. |
+| G5 | P0 | Q2 | 1.5-2 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). UI page 2 firmware attach (app/streamlit_app.py DUT_CHOICES 49-52, page_firmware 242-264, page_run): folder path input and/or zip upload copied to `runs/ui/fw/<sha>/`, list of .c/.h with hashes, generated descriptor preview, Build through G1, interface status taken from the build result (compiled, export found, signature checked) instead of the text search; Tier A and Tier B then use the chosen team DUT; AppTest for the page. |
+| G6 | P0 | Q2 | 0.25 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Until G1-G5 land, correct the claims: the UI text at streamlit_app.py 263-264, docs/dut_interface.md 61-73 and docs/standards_evidence_map.yaml ('interface checks (build/entry)') promise INCONCLUSIVE on build/interface failure, which Tier A does not do. |
+| G7 | P0 | Q1 | 0.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). Applicability guard in the oracle (bms_core/tier_b.py judge_tier_b_full and the Tier A run/suite path): compare each verified requirement's applicability (ns, np, temperature, current) with the run's pack and return INCONCLUSIVE NOT_APPLICABLE instead of a verdict; regression test on the 1S1P and 2S3P records in runs/_capcheck_k1. |
+| G8 | P0 | Q1 | 0.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). UI DUT config follows the pack: re-derive or clear dut_params when Np or temperature changes, block a run with a clear message when no OCC/OCD requirement applies, fix the 'edited in UI' caption when params is None and the sidebar that lags one rerun. |
+| G9 | P0 | Q1 | 0.5 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). SOC in the run graph (the team documents promise V/I/SOC): a group-SOC panel in bms_core/report/render.py plot_run, computed from the logged current with the equal-sharing rule the validity gate already uses and labelled 'derived'; real per-cell logging is G14. |
+| G10 | P0 | Q3 | 0.5-1 d | **Implemented 2026-11-06** (see "Update of 2026-11-06"). UI fault tab (app/streamlit_app.py 333-346): round(t / ts) instead of int(); keep applied faults in session state so a rerun does not drop them; one fault per signal on several signals; per-type validation (quantize step > 0, noise sigma > 0, to > from); a seed input; AppTest. |
 | G11 | P0 (team decision first) | Q2 | team decision, then 0.5 d | Tier A tolerance for real firmware: threshold_abs_tierA = 0 in requirements/REQSET-M50T-3S4P-V0.yaml makes 1 mV-resolution code FAIL 10 one-ulp boundary scenarios (A_mv_int). Decide between a measurement-resolution tolerance and 'the DUT must compare in float32', then implement and document it. |
 | G12 | P1, recommended for the demo's sensor-fault step | Q3 | 1-1.5 d + team FTTI values | Plant-side exposure check: from plant.csv, time from the true signal crossing the trip threshold to the safe state (current cut) against qualification time + FTTI; until FTTI is approved, report it next to the PASS as INCONCLUSIVE REQ_UNDEFINED or as an observation (vmax frozen: 10.9 s vs 4.9 s). Sensor-plausibility requirements (stuck, rate, range, redundancy) go into the safety design. |
 | G13 | P1 | Q1 | 1-1.5 d + team approval of values | OCC/OCD requirements for Np other than 4: Np-parameterised entries, or one requirement set per Np generated with bms_core/recommend.py (it already scales with np_cells), status assumed, so dut-config, UI recommendations and judged OCC/OCD work for Np 1-8. |
@@ -239,6 +312,7 @@ documentation step done.
   - fault-tab fixes (G10, 0.5-1 day);
   - one team decision on the Tier A tolerance for integer firmware (G11).
 - The plan freezes features on 11/14, which is 8 working days from 11/04, so this is tight.
+- Status on 2026-11-06: G1-G10 are implemented ("Update of 2026-11-06"); G11 waits for the team decision.
 - If it does not fit, the minimum honest set takes about 2 days:
   - correct the UI and document claims, and show team firmware through the CLI (G6);
   - add the applicability check and the DUT-settings reset (G7, G8);

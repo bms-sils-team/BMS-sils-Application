@@ -109,12 +109,17 @@ def _thresholds_for(rs_ctx: Optional[dict], req_ids: Iterable[str]) -> dict:
 
 # ----------------------------------------------------------------------------- plots
 def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[str]:
+    """Run plot (base64 PNG): group voltages and what the DUT saw, current, trips, FET permissions, and for a closed-loop
+    run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged pack current
+    with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the job's initial
+    SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says so."""
     try:
         import matplotlib
         matplotlib.use("Agg")
         import matplotlib.pyplot as plt
     except Exception:
         return None
+    run_dir = Path(run_dir)
     sig_path = run_dir / "signals.csv"
     if not sig_path.exists():
         return None
@@ -124,10 +129,43 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     faults = record.get("scenario", {}).get("faults", []) or []
     ts = record.get("harness", {}).get("ts_s", 0.1)
 
-    fig, axes = plt.subplots(4, 1, figsize=(9.5, 8.2), sharex=True, constrained_layout=True)
+    def _derived_group_soc() -> Optional[dict]:
+        """Per-group SOC from the plant log with the validity gate's equal-sharing rule; None when the run has no plant
+        current, no pack section or no stage capacity (Tier A runs, engine errors, records older than the capacity field)."""
+        if not plant or "t" not in plant or "i_pack_a" not in plant or len(plant["t"]) < 2:
+            return None
+        try:
+            job = _load_json(run_dir / "job.json") if (run_dir / "job.json").exists() else {}
+            res = _load_json(run_dir / "result.json") if (run_dir / "result.json").exists() else {}
+        except (OSError, ValueError):
+            return None
+        pack = job.get("pack") or (record.get("scenario") or {}).get("pack") or {}
+        cap = res.get("cell_capacity_ah") or (record.get("engine") or {}).get("cell_capacity_ah")
+        try:
+            cap = float(cap)
+            np_cells = int(pack.get("np") or 1)
+        except (TypeError, ValueError):
+            return None
+        if not pack or not cap > 0 or np_cells < 1:
+            return None
+        try:        # the gate's own Coulomb counting, so the panel and the gate cannot drift apart
+            from bms_core.oracle.plant_validity import _charge_fraction, group_initial_socs, unequal_cells
+        except ImportError:
+            return None
+        dq = _charge_fraction(plant, cap, np_cells)
+        groups = group_initial_socs(pack)
+        lines = [(group, s0, [s0 + float(d) for d in dq]) for group, socs in groups for s0 in socs]
+        circulating, split = unequal_cells(pack)
+        return {"lines": lines, "capacity_ah": cap, "np": np_cells, "circulating": bool(circulating), "split": bool(split),
+                "several_per_group": any(len(socs) > 1 for _, socs in groups)}
+
+    soc = _derived_group_soc()
+    n_ax = 5 if soc else 4
+    fig, axes = plt.subplots(n_ax, 1, figsize=(9.5, 8.2 + (1.9 if soc else 0.0)), sharex=True, constrained_layout=True)
     t = sig["t"]
     ax = axes[0]
-    groups = sorted(k for k in plant if k.startswith("v_group_"))
+    groups = sorted((k for k in plant if k.startswith("v_group_")),
+                    key=lambda k: (0, int(k[8:])) if k[8:].isdigit() else (1, k))      # group 2 before group 10
     for g in groups:
         ax.plot(plant["t"], plant[g], lw=1.0, alpha=0.8, label=g.replace("v_group_", "group "))
     ax.step(t, sig["max_group_voltage_v"], where="post", lw=1.2, color="k", label="vmax seen by DUT")
@@ -148,7 +186,24 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax.set_ylabel("A")
     ax.legend(fontsize=7, ncol=3, loc="best")
     ax.grid(alpha=0.3)
-    ax = axes[2]
+    k_ax = 2
+    if soc:
+        ax = axes[k_ax]
+        k_ax += 1
+        for group, s0, values in soc["lines"]:
+            ax.plot(plant["t"], values, lw=1.0,
+                    label=f"group {group}" + (f" (cells from SOC {s0:g})" if soc["several_per_group"] else ""))
+        note = (f"group SOC: derived (equal current sharing), not logged by the plant; "
+                f"stage capacity {soc['capacity_ah']:.3f} Ah x Np {soc['np']}")
+        if soc["circulating"]:
+            note += "; cells of a group differ in initial SOC or OCV, so currents circulate and this is no bound"
+        elif soc["split"]:
+            note += "; approximate: the cells differ in capacity / resistance / time constant"
+        ax.set_title(note, fontsize=7, loc="left")
+        ax.set_ylabel("SOC")
+        ax.legend(fontsize=7, ncol=min(6, max(1, len(soc["lines"]))), loc="best")
+        ax.grid(alpha=0.3)
+    ax = axes[k_ax]
     chans = [c for c in ("cov", "cuv", "occ", "ocd", "ot", "ut") if f"trip_{c}" in sig]
     for j, c in enumerate(chans):
         ax.step(t, [v + 1.2 * j for v in sig[f"trip_{c}"]], where="post", lw=1.2, label=c.upper())
@@ -156,7 +211,7 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax.set_yticklabels([c.upper() for c in chans], fontsize=7)
     ax.set_ylabel("trip")
     ax.grid(alpha=0.3)
-    ax = axes[3]
+    ax = axes[k_ax + 1]
     ax.step(t, sig["charge_enable"], where="post", lw=1.2, label="charge_enable")
     ax.step(t, [v - 1.2 for v in sig["discharge_enable"]], where="post", lw=1.2, label="discharge_enable")
     ax.set_yticks([-0.7, 0.5])
@@ -496,6 +551,14 @@ def _run_envelope(rec: dict) -> Optional[dict]:
     return {"status": "n/a", "stage": "", "summary": "n/a (no envelope recorded)", "issues": [], "declared": None, "basis": ""}
 
 
+def _compiler_text(compiler) -> str:
+    """The compiler of a build record as one line: a string in records of the build script before 2026-11-06, a dict
+    {name, version, path, ...} in records of bms_core.dut_build (its name, e.g. 'MSVC cl 19.44.35215 (x64)')."""
+    if isinstance(compiler, dict):
+        return str(compiler.get("name") or compiler.get("version") or compiler.get("path") or "")
+    return str(compiler or "")
+
+
 def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
     rec_path = run_dir / "run_record.json"
     if not rec_path.exists():
@@ -527,7 +590,8 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
             "basis": ", ".join(rec.get("results", {}).get("basis", [])), "checks": checks, "created": rec.get("created_utc", ""),
             "dut": {"dll": Path(dut.get("dll", "")).name if dut.get("dll") else ", ".join(dut.get("sources", [])),
                     "sha": _short(dut.get("dll_sha256") or dut.get("sources_sha256")), "entry": dut.get("entry", ""),
-                    "compiler": build.get("compiler") or env.get("compiler", ""), "flags": build.get("flags", ""),
+                    "compiler": _compiler_text(build.get("compiler")) or _compiler_text(env.get("compiler")),
+                    "flags": build.get("flags", "") if isinstance(build.get("flags", ""), str) else " ".join(map(str, build["flags"])),
                     "git": (dut.get("git") or {}).get("commit") or ""},
             "engine": {"status": eng.get("engine_status", ""), "model": eng.get("model", ""), "model_sha": _short(eng.get("model_sha256")),
                        "matlab": env.get("matlab_version", ""), "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
@@ -610,13 +674,16 @@ def _kill_context(path: Optional[Path]) -> Optional[dict]:
     if not path or not Path(path).exists():
         return None
     d = _load_json(path)
-    rows = [{"name": k, **{f: v.get(f) for f in ("description", "killed", "n_killers")},
+    rows = [{"name": k, **{f: v.get(f) for f in ("description", "killed", "n_killers")}, "not_run": bool(v.get("not_run")),
              "families": ", ".join(f"{a} {b}" for a, b in sorted(v.get("families", {}).items())),
              "reason_codes": ", ".join(f"{a} {b}" for a, b in sorted(v.get("reason_codes", {}).items()))}
             for k, v in d.get("mutants", {}).items()]
     s = d.get("summary", {})
     b = d.get("baseline", {})
-    return {"created": d.get("created_utc", ""), "mutants": s.get("mutants"), "killed": s.get("killed"), "survived": s.get("survived", []),
+    # a mutant whose DLL could not be judged (not_run, kill matrices from 2026-11-09 on) is neither killed nor survived
+    not_run = [f"{k} ({(d.get('mutants', {}).get(k) or {}).get('reason_code')})" for k in s.get("not_run") or []]
+    return {"created": d.get("created_utc", ""), "mutants": s.get("judged", s.get("mutants")), "killed": s.get("killed"),
+            "survived": s.get("survived", []), "not_run": not_run,
             "kill_rate": s.get("kill_rate"), "baseline": {"dll": Path(b.get("dll", "")).name, "sha": _short(b.get("sha256")), "n": b.get("n_scenarios"),
                                                             "entry": b.get("entry", ""), "counts": b.get("counts", {})}, "rows": rows}
 
@@ -954,6 +1021,9 @@ def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None, pv=None
     out.append("The DUT is compiled for the host (MSVC x64, /fp:precise); target compiler, timing and HAL behaviour are out of scope.")
     if kill and kill.get("survived"):
         out.append(f"Mutation testing: {len(kill['survived'])} mutant(s) survived ({', '.join(kill['survived'])}); the suite has blind spots there.")
+    if kill and kill.get("not_run"):
+        out.append(f"Mutation testing: {len(kill['not_run'])} mutant(s) not run because the DUT check refused their DLL "
+                   f"({', '.join(kill['not_run'])}); they are left out of the kill rate.")
     return out
 
 

@@ -1,6 +1,8 @@
 ; Export list for DUTs that implement the v2 interface (dut/interface/bms_dut_v2.h),
-; built as a DLL for the Tier A harness. Used for the native v2 example and for the
-; v1 example wrapped by dut/adapters/v1_to_v2.c.
+; built as a DLL for the Tier A harness. Used by bms_core/dut_build.py for every v2
+; build: the native v2 example, the v1 example wrapped by dut/adapters/v1_to_v2.c and
+; team firmware. A build whose sources do not define bms_dut_step_v2 cannot be linked
+; against this list; bms_core/dut_build.py reports it as interface_failed.
 LIBRARY bms_dut_v2
 EXPORTS
     bms_dut_step_v2

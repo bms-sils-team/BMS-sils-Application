@@ -25,6 +25,34 @@ function result = run_job(job_file, out_dir)
 %   result.json warnings: a JSON array of sentences (present only when there is one), e.g.
 %   when pack.initial_hysteresis_state is given for a stage without a hysteresis model
 %   (then also pack_initial_hysteresis_state_ignored = true).
+%
+%   result.json harness and DUT identity (engine facts, never a verdict):
+%     harness {model, file, sidecar, dut_key, dut_key_sha256, status "built" | "cached" |
+%       "failed", built, file_sha256, build_s (when built), cache_dir, cache_limit, evicted,
+%       lock_file (the job's lock, deleted when run_job ends; "" when none)}:
+%       the cached harness the job used (keyed by Ns x Np and the DUT key, see
+%       bms_engine.build_harness), or with status "failed" the one it could not build;
+%       model, model_file, model_sha256 and harness_built repeat it for older readers.
+%       While the job runs, a lock file <model>.inuse-<pid>-<ms> next to the harness keeps the
+%       cache bound of every MATLAB session from removing it (build_harness Lock = true); it is
+%       deleted when run_job ends, also after an error, and the sidecar time is then refreshed.
+%     dut {entry, sources, sources_sha256 (combined, as before), include_dirs, dut_key,
+%       dut_key_sha256, source_files [{path, sha256}], headers [{path, sha256}] (every .h
+%       directly in the include folders)}, written as soon as the DUT files are known.
+%   On engine_status "error": error (the MATLAB message without hyperlink tags; it may be
+%   localised), error_identifier, error_report, and from the identifiers (never from the
+%   localised text) error_class with error_reason, one English line:
+%     dut_build_failed    the DUT custom code does not compile (Simulink:CustomCode:
+%                         CustomCodeLibBuildError); the reason names the first compiler
+%                         diagnostic, error_compiler_line holds it verbatim
+%     dut_interface       the entry is missing or is not the v2 one (Simulink:CustomCode:
+%                         CustomCodeUndefinedFcnFilteredOut / InvalidFunctionName,
+%                         bms_engine:buildHarness:portLayout / badEntry, other
+%                         Simulink:CustomCode errors)
+%     dut_missing_source  a DUT source file or include folder does not exist
+%                         (bms_engine:buildHarness:missingSource)
+%     engine_error        anything else (job content, simulation, MATLAB)
+%   error_class and error_reason are "" when engine_status is "ok".
 
 t_wall = tic;
 repo = bms_engine.repo_root();
@@ -32,7 +60,7 @@ job = jsondecode(fileread(job_file));
 if ~isfolder(out_dir)
     mkdir(out_dir);
 end
-result = struct("job_id", string(job.id), "engine_status", "error", "error", "");
+result = struct("job_id", string(job.id), "engine_status", "error", "error", "", "error_class", "", "error_reason", "");
 warnings = strings(0, 1);
 
 try
@@ -46,7 +74,16 @@ try
     dut.entry = string(job.dut.entry);
     dut.sources = abs_paths(repo, job.dut.sources);
     dut.include_dirs = abs_paths(repo, job.dut.include_dirs);
-    h = bms_engine.build_harness(ns, np, dut);
+    hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true);   % checks the DUT files, names the harness
+    result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
+        "include_dirs", {cellstr(hk.include_dirs)}, "dut_key", hk.dut_key, "dut_key_sha256", hk.dut_key_sha256, ...
+        "source_files", {hk.source_files}, "headers", {hk.headers});
+    result.harness = harness_info(hk, "failed");   % replaced once the harness is in place
+    % the lock file keeps the cache bound of every MATLAB session from removing this harness while the job runs; it
+    % is deleted when run_job ends (also after an error), and the sidecar is touched then as the harness's last use
+    h = bms_engine.build_harness(ns, np, dut, Lock = true);
+    lock_cleanup = onCleanup(@() release_harness(h.lock_file, h.sidecar)); %#ok<NASGU>
+    result.harness = harness_info(h, h.status);
 
     % ---- cell / pack variables
     stage = "S0";
@@ -242,9 +279,8 @@ try
     result.engine_status = "ok";
     result.model = string(h.model);
     result.model_file = string(h.file);
-    result.model_sha256 = bms_engine.sha256_files(h.file);
+    result.model_sha256 = h.file_sha256;   % hashed when the harness was taken, before the simulation
     result.harness_built = h.built;
-    result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", bms_engine.sha256_files(dut.sources));
     result.cell_stage = cell.stage;
     result.cell_source = string(cell.source);
     result.cell_capacity_ah = cell.capacity_ah;
@@ -274,9 +310,17 @@ try
     result.artifacts = struct("signals_csv", "signals.csv", "plant_csv", "plant.csv");
 catch err
     result.engine_status = "error";
-    result.error = string(err.message);
+    result.error = strip_links(string(err.message));
     result.error_identifier = string(err.identifier);
-    result.error_report = string(getReport(err, "extended", "hyperlinks", "off"));
+    result.error_report = strip_links(string(getReport(err, "extended", "hyperlinks", "off")));
+    entry = "";
+    if exist("dut", "var") && isfield(dut, "entry")
+        entry = dut.entry;
+    end
+    [result.error_class, result.error_reason, cline] = classify_error(err, entry);
+    if strlength(cline) > 0
+        result.error_compiler_line = cline;
+    end
     result.wall_s = toc(t_wall);
 end
 if ~isempty(warnings)
@@ -294,10 +338,26 @@ fid = fopen(fullfile(out_dir, "result.json"), "w", "n", "UTF-8");
 fwrite(fid, jsonencode(result, "PrettyPrint", true), "char");
 fclose(fid);
 if result.engine_status ~= "ok"
-    fprintf(2, "[bms_engine] run_job %s FAILED: %s\n%s\n", string(job.id), result.error, result.error_report);
+    fprintf(2, "[bms_engine] run_job %s FAILED (%s): %s\n%s\n", string(job.id), result.error_class, ...
+        result.error_reason, result.error_report);
 else
     fprintf("[bms_engine] run_job %s ok: %d ticks, sim %.1f s, total %.1f s -> %s\n", ...
         string(job.id), result.ticks, result.sim_wall_s, result.wall_s, out_dir);
+end
+end
+
+
+function release_harness(lock_file, sidecar)
+% End of a job: delete its lock file (bms_engine.build_harness Lock = true) and mark the harness
+% as just used (sidecar time, the cache bound's last use), so a long job counts as recent use.
+try
+    if strlength(string(lock_file)) > 0 && isfile(lock_file)
+        delete(lock_file);
+    end
+    if isfile(sidecar)
+        java.io.File(char(sidecar)).setLastModified(java.lang.System.currentTimeMillis());
+    end
+catch
 end
 end
 
@@ -403,4 +463,204 @@ elseif size(d, 2) ~= n && size(d, 1) == n
 end
 assert(size(d, 2) == n, "unexpected logged signal dimensions (expected %d channels)", n);
 d = double(d);
+end
+
+
+function s = harness_info(h, status)
+% The harness a job used (or could not build), for result.json.
+s = struct("model", string(h.model), "file", string(h.file), "sidecar", string(h.sidecar), ...
+    "dut_key", h.dut_key, "dut_key_sha256", h.dut_key_sha256, "status", string(status), "built", h.built, ...
+    "file_sha256", string(h.file_sha256), "cache_dir", string(h.cache.dir), "cache_limit", h.cache.limit, ...
+    "evicted", {h.cache.evicted}, "lock_file", string(h.lock_file));
+if ~isempty(h.build_s)
+    s.build_s = h.build_s;
+end
+end
+
+
+function [cls, reason, cline] = classify_error(err, entry)
+% error_class and an English one-line error_reason for result.json. The class comes from the
+% error identifiers only (the messages may be localised: the demo laptop runs MATLAB in
+% Korean); a compiler diagnostic is taken from the compiler's own "file(line): error C1234"
+% format. cline is that diagnostic verbatim on one line ("" when there is none).
+chain = error_chain(err);
+ids = [chain.identifier];
+msgs = [chain.message];
+dg = first_diagnostic(strjoin(msgs, newline));
+cline = "";
+if ~isempty(dg)
+    cline = dg.verbatim;
+end
+entry = string(entry);
+if isempty(entry) || strlength(entry(1)) == 0
+    entry = "bms_dut_step_v2";
+end
+entry = entry(1);
+interface_ids = ["bms_engine:buildHarness:portLayout", "bms_engine:buildHarness:badEntry"];
+build_ids = ["Simulink:CustomCode:CustomCodeLibBuildError", "Simulink:CustomCode:CustomCodeLibBuildErrorCause"];
+custom = find(startsWith(ids, "Simulink:CustomCode:"), 1);
+if any(ids == "bms_engine:buildHarness:missingSource")
+    cls = "dut_missing_source";
+    reason = "DUT file missing: " + msgs(find(ids == "bms_engine:buildHarness:missingSource", 1));
+elseif any(ismember(ids, build_ids))
+    cls = "dut_build_failed";
+    reason = "DUT build failed: Simulink could not compile the DUT custom code";
+    if ~isempty(dg)
+        reason = reason + ": " + english_diagnostic(dg);
+    else
+        reason = reason + " (Simulink:CustomCode:CustomCodeLibBuildError); the compiler output is in error_report";
+    end
+elseif any(ids == "Simulink:CustomCode:CustomCodeUndefinedFcnFilteredOut")
+    cls = "dut_interface";
+    reason = "DUT interface: the entry " + entry + " is declared but not defined in the DUT sources " + ...
+        "(Simulink:CustomCode:CustomCodeUndefinedFcnFilteredOut)";
+elseif any(ids == "Simulink:CustomCode:InvalidFunctionName")
+    cls = "dut_interface";
+    reason = "DUT interface: Simulink finds no declaration of the entry " + entry + ...
+        " in bms_dut_v2.h on the DUT include path (Simulink:CustomCode:InvalidFunctionName)";
+elseif any(ismember(ids, interface_ids))
+    cls = "dut_interface";
+    reason = "DUT interface: " + msgs(find(ismember(ids, interface_ids), 1));
+elseif ~isempty(custom)
+    if contains(ids(custom), ["Build", "Compil", "Pars"], "IgnoreCase", true)
+        cls = "dut_build_failed";
+        reason = "DUT build failed: Simulink could not build the DUT custom code (" + ids(custom) + ")";
+        if ~isempty(dg)
+            reason = reason + ": " + english_diagnostic(dg);
+        end
+    else
+        cls = "dut_interface";
+        reason = "DUT interface: Simulink rejected the DUT custom code (" + ids(custom) + ")";
+    end
+else
+    cls = "engine_error";
+    m = one_line(msgs(1));
+    if strlength(m) > 0 && all(char(m) >= 32 & char(m) <= 126)
+        reason = "engine error: " + m;
+        if strlength(ids(1)) > 0
+            reason = reason + " (" + ids(1) + ")";
+        end
+    elseif strlength(ids(1)) > 0
+        reason = "engine error " + ids(1) + " (the MATLAB message is localised: see error and error_report)";
+    else
+        reason = "engine error (the MATLAB message is localised: see error and error_report)";
+    end
+end
+reason = one_line(reason);
+end
+
+
+function c = error_chain(err)
+% The error and all its causes, depth first.
+c = struct("identifier", string(err.identifier), "message", string(err.message));
+for k = 1:numel(err.cause)
+    c = [c, error_chain(err.cause{k})]; %#ok<AGROW>
+end
+end
+
+
+function d = first_diagnostic(txt)
+% First compiler or linker error in Simulink's custom-code build output (an error wins over a
+% warning, then the earliest): MSVC "file.c(7): fatal error C1083: text", GCC/Clang
+% "file.c:7:10: error: text", linker "file.obj : error LNK2019: text". [] when there is none.
+txt = string(txt);
+pats = struct("kind", {"msvc", "gcc", "link"}, "re", { ...
+    "(?<file>[^\s""'<>|:\\/]+\.(?:c|h|cc|cpp|cxx|hpp))\((?<line>\d+)(?:,\d+)?\)\s*:\s*(?<sev>[^:\r\n]*?)\s*(?<code>[A-Z]{1,3}\d{4})\s*:\s*(?<text>[^\r\n]*)", ...
+    "(?<file>[^\s""'<>|:\\/]+\.(?:c|h|cc|cpp|cxx|hpp)):(?<line>\d+)(?::\d+)?:\s*(?<sev>fatal error|error|warning):\s*(?<code>)(?<text>[^\r\n]*)", ...
+    "(?<file>[^\s""'<>|:\\/]+)\s+:\s*(?<line>)(?<sev>fatal error|error|warning)\s+(?<code>LNK\d{4})\s*:\s*(?<text>[^\r\n]*)"});
+d = [];
+best_err = false;
+best_pos = inf;
+for p = pats
+    [m, s] = regexp(txt, p.re, "names", "start");
+    for k = 1:numel(m)
+        is_err = contains(lower(string(m(k).sev)), "error");
+        if isempty(d) || (is_err && ~best_err) || (is_err == best_err && s(k) < best_pos)
+            d = struct("kind", p.kind, "file", string(m(k).file), "line", string(m(k).line), ...
+                "sev", one_line(string(m(k).sev)), "code", string(m(k).code), "text", one_line(string(m(k).text)));
+            best_err = is_err;
+            best_pos = s(k);
+        end
+    end
+end
+if isempty(d)
+    return
+end
+switch d.kind
+    case "msvc"
+        d.verbatim = d.file + "(" + d.line + "): " + d.sev + " " + d.code + ": " + d.text;
+    case "gcc"
+        d.verbatim = d.file + ":" + d.line + ": " + d.sev + ": " + d.text;
+    otherwise
+        d.verbatim = d.file + " : " + d.sev + " " + d.code + ": " + d.text;
+end
+d.verbatim = one_line(d.verbatim);
+end
+
+
+function s = english_diagnostic(d)
+% The diagnostic in English: location, severity and code as the compiler wrote them, a short
+% English gist of the code when the compiler's own text is localised, and the ASCII part of
+% that text (file names and system messages stay).
+text = one_line(regexprep(d.text, "[^ -~]", " "));
+text = regexprep(text, "^[\s\.,;:]+|[\s\.,;:]+$", "");
+localised = any(char(d.text) > 126);
+switch d.kind
+    case "msvc"
+        s = d.file + "(" + d.line + "): " + d.sev + " " + d.code;
+    case "gcc"
+        s = d.file + ":" + d.line + ": " + d.sev;
+    otherwise
+        s = d.file + ": " + d.sev + " " + d.code;
+end
+gist = diagnostic_gist(d.code);
+if strlength(gist) > 0 && (localised || strlength(text) == 0)
+    s = s + " (" + gist + ")";
+end
+if strlength(text) > 0
+    s = s + ": " + text;
+end
+end
+
+
+function g = diagnostic_gist(code)
+switch upper(string(code))
+    case "C1083", g = "cannot open include file";
+    case "C1189", g = "#error directive";
+    case "C1004", g = "unexpected end of file";
+    case "C2065", g = "undeclared identifier";
+    case {"C2143", "C2059", "C2061", "C2146"}, g = "syntax error";
+    case "C2371", g = "redefinition with different types";
+    case "C2084", g = "function already has a body";
+    case "C2440", g = "cannot convert between types";
+    case {"C2660", "C2198"}, g = "wrong number of arguments in a call";
+    case "C2220", g = "warning treated as error";
+    case {"C2447", "C2449"}, g = "missing function header";
+    case "C4013", g = "function undefined, assumed to return int";
+    case "C4028", g = "parameter differs from the declaration";
+    case "C4029", g = "parameter list differs from the definition";
+    case "C4047", g = "different levels of indirection";
+    case {"LNK2019", "LNK2001", "LNK1120"}, g = "unresolved external symbol";
+    case "LNK2005", g = "symbol already defined";
+    case "LNK1104", g = "cannot open file";
+    otherwise, g = "";
+end
+g = string(g);
+end
+
+
+function s = one_line(s)
+% One line: hyperlink tags removed, whitespace runs collapsed, at most 400 characters.
+s = strip_links(string(s));
+s = strtrim(regexprep(s, "\s+", " "));
+if strlength(s) > 400
+    s = extractBefore(s, 398) + "...";
+end
+end
+
+
+function s = strip_links(s)
+% MATLAB hyperlinks in messages, <a href="matlab:...">text</a>, become their text.
+s = regexprep(string(s), "<a\s+href\s*=\s*(""[^""]*""|'[^']*')[^>]*>(.*?)</a>", "$2");
+s = regexprep(s, "</?a(\s[^>]*)?>", "");
 end

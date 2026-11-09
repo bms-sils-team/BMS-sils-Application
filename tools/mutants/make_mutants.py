@@ -22,7 +22,9 @@ SRC = ROOT / "dut" / "Core" / "Src" / "bms_protection.c"
 INC = ROOT / "dut" / "Core" / "Inc"
 OUT = ROOT / "build" / "mutants"
 DEF = ROOT / "tools" / "bms_protection.def"
-VCVARS = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
+# vcvars64.bat as bms_core.dut_build finds it (vswhere: Visual Studio 2022 or the Build Tools with the C++ x64 tools;
+# BMS_VCVARS64 overrides); this path only when that module cannot be imported or finds nothing
+VCVARS_FALLBACK = r"C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"
 
 # name -> (exact text to replace [must occur exactly once], replacement, seeded defect)
 MUTANTS: dict[str, tuple[str, str, str]] = {
@@ -96,9 +98,24 @@ def check_patterns(original: str) -> bool:
     return ok
 
 
+def vcvars() -> str:
+    """vcvars64.bat of the MSVC x64 toolchain (bms_core.dut_build.find_vcvars), else VCVARS_FALLBACK."""
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    try:
+        from bms_core.dut_build import find_vcvars
+    except ImportError:
+        return VCVARS_FALLBACK
+    path, how = find_vcvars()
+    if path is None:
+        print(f"MSVC x64 not found ({how}); trying {VCVARS_FALLBACK}")
+        return VCVARS_FALLBACK
+    return str(path)
+
+
 def build(src: Path, out_dir: Path, dll_name: str) -> bool:
     out_dir.mkdir(parents=True, exist_ok=True)
-    cmd = (f'"{VCVARS}" >nul 2>&1 && cd /d "{out_dir}" && '
+    cmd = (f'"{vcvars()}" >nul 2>&1 && cd /d "{out_dir}" && '
            f'cl /nologo /W4 /TC /O2 /fp:precise /I "{INC}" /LD "{src}" /Fe:{dll_name} /link /DEF:"{DEF}" /Brepro')
     r = subprocess.run(cmd, shell=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
     if r.returncode != 0:

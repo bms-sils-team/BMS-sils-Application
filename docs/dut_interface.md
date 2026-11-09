@@ -54,37 +54,186 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | v1 through the v2 adapter | `dut/Core` + `dut/adapters/v1_to_v2.c` | `build/dut_v1_as_v2/bms_dut_v2.dll` | OT/UT never trip -> OT/UT requirements FAIL (honest); temperature validity and fail-safe representation handled by the adapter |
 | v2 example (native) | `dut/examples/protection_v2` | `build/dut_v2/bms_dut_v2.dll` | 6 channels, used for the M50T demo |
 
-Build all three with `tools\build_dut_dll.ps1`; every target writes a
-`build_record.json` (compiler, flags, source and artifact SHA-256) that the run
-records embed.
+Build all three with `tools\build_dut_dll.ps1`. Since 2026-11-06 every target goes
+through `bms_core/dut_build.py`, the same builder team firmware uses (rules below), and
+writes a `build_record.json` that the Tier A loader checks against the DLL and the run
+records embed. The v1 and v2 DLLs are byte-identical to the ones built before
+(`0646d464...`, `af6ca54e...` with cl 19.44.35215); the v1-behind-the-adapter DLL changed
+from `378d4644...` to `f53a666c...` (the old one could not be reproduced even with the old
+command line) and gives identical logs on all 174 M50T scenarios.
 
-## Plugging in team firmware
+## Team firmware
 
-1. Put the sources in a folder; expose `bms_dut_step_v2` with the signature above
-   (a thin wrapper around your own functions is fine, see `dut/adapters/v1_to_v2.c`).
-2. The harness compiles the folder with MSVC (`cl /W4 /WX /TC`, host x64) and checks
-   that the entry symbol exists. A build or interface failure is reported as
-   **INCONCLUSIVE ("DUT build/interface failed")**, never as FAIL.
-3. DUT configuration (`dut_params*.json`: thresholds, delays) is DUT data. The
-   harness passes it to the code; the oracle never reads it. The UI's "apply
-   recommended values" writes this file from the requirement set; on the command line:
-   `python -m bms_core dut-config --reqset requirements/REQSET-M50T-3S4P-V0.yaml --temperature 25 --np 4 --out dut/dut_params_v2.json`.
-4. Anything that needs the MCU (HAL calls, interrupts, AFE registers) must be behind
-   the entry point or stubbed; the platform does not emulate hardware.
+### What the code must provide
 
-> **Status (capability check of 2026-11-03, details and evidence in `docs/capability_status.md`).**
-> Step 2 describes the target, not today's code. `tools\build_dut_dll.ps1` builds only its three
-> fixed targets, so a team folder is built by hand with the same `cl` flags and passed to Tier A
-> with `--dll`, or compiled by Simulink with its own defaults through `run-b --dut-desc` (Tier B).
-> In Tier A a missing DLL, an empty DLL or a DLL without the entry ends with a traceback or "DUT DLL
-> not found" and exit code 1, the code of a FAIL; an entry with the wrong signature runs and shows up
-> as logic FAILs; a failed rebuild leaves the old DLL in place. In Tier B a build or interface
-> failure is INCONCLUSIVE (SIMULATION_ERROR, no DUT-specific reason code), except a source file
-> missing on disk, which ends with a FileNotFoundError, no run record and exit code 1
-> (`B_missing_src`). Real host code also has
-> to keep all its state in the caller-owned arrays (a variant with static state gave 3 FAILs that
-> depend on the run order) and compare in float32 unless a tolerance is agreed (integer-mV
-> comparisons gave 10 FAILs). Gaps G1-G6, G11, G18.
+- One exported function `int bms_dut_step_v2(...)` with exactly the signature of
+  `dut/interface/bms_dut_v2.h` above (C linkage; a thin wrapper around your own functions is
+  fine, see `dut/adapters/v1_to_v2.c`; the wrapper holds no protection logic of its own).
+- One call = one 0.1 s tick; slot order COV CUV OCC OCD OT UT; thresholds and delays come in
+  through the arrays, never compiled in.
+- All state through the caller-owned `count_*` / `tripped_*` arrays: no static or global state
+  (v2 has no reset entry; a variant with static state gave 3 FAILs that depend on the run order
+  in the capability check, gap G18).
+- Comparisons in float32 on the float inputs: `threshold_abs_tierA = 0` in
+  `requirements/REQSET-M50T-3S4P-V0.yaml` makes integer-mV code FAIL 10 one-ulp boundary
+  scenarios unless the team agrees a tolerance (gap G11, a team decision).
+- Nothing that needs the MCU: HAL calls, interrupts, AFE registers, RTOS, NVM and CAN must be
+  behind the entry point or stubbed. The platform does not emulate hardware; an MCU header such
+  as `stm32f4xx_hal.h` does not exist on the host and stops the build.
+- Only `.c` and `.h` files are used. If you keep a copy of `bms_dut_v2.h`, it must be identical
+  in code to the platform's (comments and blank space may differ).
+
+DUT configuration (`dut_params*.json`: thresholds, delays) is DUT data. The harness passes it to
+the code; the oracle never reads it. The UI's "apply recommended values" writes it from the
+requirement set; on the command line:
+`python -m bms_core dut-config --reqset requirements/REQSET-M50T-3S4P-V0.yaml --temperature 25 --np 4 --out dut/dut_params_v2.json`.
+
+### How it is built (`bms_core/dut_build.py`)
+
+- MSVC x64 is found with vswhere (Visual Studio 2022, any edition or the Build Tools, with the
+  C++ x64 tools; else a newer one with those tools). The environment variable `BMS_VCVARS64`
+  (full path of `vcvars64.bat`) overrides the search. No compiler gives the status
+  `toolchain_missing` with a reason that says what to install.
+- Before building, `build_record.json`, `build.log` and the previous `<name>.dll/.lib/.exp` of
+  the output folder are deleted, and so is the DLL the previous record of that folder names when
+  it had another name (`--name`), so a failed build never leaves an old DLL behind.
+- Every source is compiled with the platform flags `cl /nologo /W4 /WX /TC /O2 /fp:precise`
+  and the contract header force-included (`/FI dut/interface/bms_dut_v2.h`), so a definition of
+  `bms_dut_step_v2` whose signature differs from the contract does not compile (for example
+  C4028 under `/WX`). The folder of the contract header is added to the include path. The v2
+  entry is always built against the contract header (`--interface-header none` is refused for it,
+  exit code 2).
+- A warning pragma in the team code cannot switch that check off (builder 1.1.0, 2026-11-09):
+  after the compile, every source is preprocessed with the contract header force-included, every
+  `#pragma warning(...)`, `__pragma(warning(...))` and `_Pragma("warning(...)")` is removed from
+  the preprocessed text, and the text is compiled once more with the declaration-conflict warnings
+  (C4028 C4029 C4030 C4031 C4211 C4273) as errors. A conflict on the entry, also when the
+  definition is written through a macro, is `interface_failed`; pragmas the team uses for its
+  own code (for example `#pragma warning(disable: 4100)`) change nothing. The record keeps the
+  result in `interface_probe`.
+- The objects must define the entry; the DLL is linked with `tools/bms_dut_v2.def` and
+  `/Brepro` (the same sources and flags give the same SHA-256) and must export it.
+- A header that carries the include guard of the contract header (`BMS_DUT_V2_H`) but differs
+  from it in code is an interface failure: the force-included platform header would otherwise
+  silently replace the team's edited copy.
+- `build_record.json` is always written: `status` (`ok`, `build_failed`, `interface_failed`,
+  `toolchain_missing`), the compiler (path, version, how it was found), flags, the SHA-256 of
+  every source, of every header in the include folders and of every header the compiler opened,
+  of the contract header, the .def and the DLL, the descriptor hash, a log tail and a one-line
+  English `reason` (MSVC on the demo laptop prints Korean messages; `build.log` keeps them).
+  Only an `ok` build leaves a DLL. A symbol the .def file lists that no source defines is
+  `interface_failed` too.
+- `python -m bms_core.dut_build verify <dll>` checks a DLL against that record: same file name,
+  status `ok`, the DLL's SHA-256, and the recorded sources and opened headers unchanged since the
+  build (a source edited after the build makes the DLL stale: rebuild). For a folder whose last
+  build failed it quotes that record's status and reason.
+
+| build status | example (fixtures in `tests/fixtures/team_fw`) | reason code of every run |
+|---|---|---|
+| `ok` | `ok` (byte-identical to the shipped example), `bad` (well-formed code, wrong logic) | none: the DUT is judged (PASS / FAIL / INCONCLUSIVE) |
+| `build_failed` | `broken_hal`: `team_bms_protect.c(7): fatal error C1083: cannot open include file 'stm32f4xx_hal.h'` | DUT_BUILD_FAILED (DUT_MISSING_SOURCE when a source or include folder does not exist) |
+| `interface_failed` | `broken_noentry` (entry name only in a comment), `sigmismatch` (inputs declared `double`: C4028), `sigmismatch_pragma` (the same with `#pragma warning(disable: 4028)`), a modified copy of `bms_dut_v2.h` | DUT_INTERFACE |
+| `toolchain_missing` | no MSVC x64 | DUT_BUILD_FAILED |
+
+### Attaching it
+
+- **UI, page ② Firmware (DUT)**: choose "team firmware", give a folder path or upload a zip.
+  Only `.c` and `.h` files are copied, into `runs/ui/fw/<first 12 hex of the content SHA-256>/src`
+  (a zip with absolute paths, `..`, drive letters, links or reserved names is refused as a whole;
+  size caps apply). The page lists the files with their hashes and the descriptor that
+  `describe_folder` proposes, and "Build for Tier A (MSVC)" runs the builder. The interface status
+  the page shows is that build result (compiled, entry defined and exported, signature checked),
+  never a text search. Tier A then runs the team DLL; a closed-loop run is started only for a
+  team DUT whose build passed and whose copy is unchanged since it was made. The build uses that
+  copy, not your folder: after editing your sources, copy them again, then build. The build goes to
+  `runs/ui/fw/<copy>/build/<first 12 hex of the descriptor SHA-256>/` (`bms_dut_v2.dll`,
+  `build_record.json`, `build.log` and a `descriptor.json` for `run-b`; the page shows the matching
+  command lines). Tier A suites started on page ⑤ are written to
+  `runs/ui/SUITE-ui-<stamp>/suite_result.json`, closed-loop runs to `runs/RUN-<date>-<n>/`.
+- **CLI**:
+  ```powershell
+  py -3.12 -m bms_core.dut_build describe <team folder>             # proposes sources, include dirs; says whether the entry is defined
+  py -3.12 -m bms_core.dut_build build --source <a.c> [--source <b.c>] [--include <dir>] --out <build folder>
+  py -3.12 -m bms_core suite scenarios\generated\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml `
+      --dut-params dut\dut_params_v2.json --dll <build folder>\bms_dut_v2.dll
+  py -3.12 -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml `
+      --dut-desc <descriptor>.json                                   # {"entry", "sources", "include_dirs"}, paths absolute or repo-relative
+  ```
+  `py -3.12 -m bms_core.dut_build verify <dll>` checks a DLL against the record next to it.
+
+### Failure semantics and exit codes
+
+A problem of the DUT build or of its interface is never a FAIL of the DUT's logic and never a
+PASS: every affected scenario is INCONCLUSIVE with one `CHK-DUT` check whose reason code says why,
+and the suite and run records are still written.
+
+- **Tier A** (`bms_core/evidence/suite.py` `open_dut`, `bms_core/harness_a/dll_runner.py`): the DLL
+  is checked before the first scenario. DUT_BUILD_FAILED: no DLL, an empty or non-x64 file, a DLL
+  that cannot be loaded, or a build record next to it whose status is `build_failed` /
+  `toolchain_missing` (the last build of that folder failed). DUT_INTERFACE: the record says
+  `interface_failed`, or the DLL does not export `bms_dut_step_v2` for a v2 configuration (there
+  is no fallback to the v1 entry), or a call into the DUT raises (an access violation inside the
+  DUT). DUT_RECORD_MISMATCH: the build record does not describe the loaded bytes (its DLL SHA-256
+  differs), cannot be read, names another DLL (the last build of that folder made another file, so
+  this one is left over), or its sources or opened headers changed after the build
+  (`build_record_status: stale`: rebuild); and a DLL that exports `bms_dut_step_v2` whose signature
+  check no build record proves: no record, a record built without the contract header or against
+  another version of it, or a record of the builder before 1.1.0 (whose check a warning pragma
+  could switch off). Such a DLL is judged only with `--allow-unverified-dll` (run, suite, mutants),
+  and the suite records `interface_check: unverified`. A v1 DLL without a record (the mutants) is
+  judged as before. The loader works on a copy named by the SHA-256 in the temp folder, so it never
+  locks the build folder and a rebuilt DLL at the same path is really loaded.
+- **Tier A runs the DUT in a worker process** (`bms_core/harness_a/worker.py`, since 2026-11-09):
+  `run`, `suite`, `mutants` and the UI load the DLL in a child Python process and send it one
+  scenario at a time. A DUT that calls `exit()` or `abort()`, crashes fatally, or does not return
+  within 5 s + 1 ms per tick (`BMS_DUT_TIME_LIMIT_S` changes the 5 s) ends or blocks only that worker:
+  the scenario is INCONCLUSIVE with DUT_RUNTIME (the reason names the exit code or the limit), the
+  next scenario runs in a new worker, and the suite result is always written. Before, `exit(0)`
+  ended the suite with exit code 0 and no result, `abort()` with 0xC0000409, and an endless loop
+  never returned. The suite result records the mode (`dut_check.isolation`) and the restarts.
+- **Tier B** (`bms_core/tier_b.py` `preflight_dut`, `engine/+bms_engine/run_job.m`): before MATLAB
+  starts, every descriptor file must exist (DUT_MISSING_SOURCE), the entry must be `bms_dut_step_v2`
+  (the harness's C Caller has the v2 signature; any other entry is DUT_INTERFACE without compiling),
+  the sources must pass the same host build as Tier A (DUT_BUILD_FAILED / DUT_INTERFACE), and the
+  host-built DLL must return from a smoke run of a few hundred ticks in a worker process (nominal,
+  every trip and recovery threshold of the job's DUT params, NaN): a DUT that ends the process or
+  loops is DUT_RUNTIME, one whose call raises DUT_INTERFACE. Without MSVC the signature cannot be
+  checked on the host, and Simulink's own build only warns on a mismatching signature: team firmware
+  (sources outside the repository's `dut/` folder) is then DUT_BUILD_FAILED ("interface not
+  verifiable"), while the shipped examples still run and the run record says
+  `interface_verified: false`. Errors of the Simulink custom-code build are classified by `run_job`
+  from MATLAB error identifiers into `result.json` `error_class` (`dut_build_failed`,
+  `dut_interface`, `dut_missing_source`, `engine_error`) with an English `error_reason`; the first
+  three give the same DUT_* codes, any other engine error stays CHK-ENGINE SIMULATION_ERROR. Each DUT
+  gets its own harness file `engine/harness/bms_harness_<Ns>s<Np>p_<DUT key>.slx` (key: entry,
+  source paths and file hashes, include folders), built in a private folder and moved into the
+  cache only after the whole build succeeded, so a failed team build leaves the cache unchanged and
+  never touches the example's harness (harness builder 0.4.0; at most 8 keyed harnesses,
+  `BMS_HARNESS_CACHE_LIMIT`). While a job runs it holds a lock file `<model>.inuse-<pid>-<ms>` next to
+  its harness, so the cache bound of no MATLAB session removes that harness during the job (locks
+  older than 6 hours are left by a job that ended without its cleanup and are deleted).
+
+Exit codes of the judging commands (`run`, `suite`, `run-b`, `suite-b`, `replay`): **0** finished
+without a FAIL (PASS and INCONCLUSIVE, including NOT_APPLICABLE and the plant validity gate);
+**1** at least one FAIL; **2** usage error (bad arguments or input files, MATLAB not found) or an
+unexpected error (printed with its traceback, never a verdict);
+**3** DUT problem: the DUT could not be built, loaded or called, ended its worker process or did not
+return in time (every affected scenario INCONCLUSIVE with a DUT_* reason). A FAIL wins over 3.
+`mutants` ends with 1 when a judged mutant survived, else 3 when a mutant's DLL could not be judged
+(it is listed as not run and left out of the kill rate), else 0. `python -m bms_core.dut_build`
+and `tools\build_dut_dll.ps1` use 0 built, 2 usage error (also an output path that is a file),
+3 build or interface problem, and 1 for a failed v1 unit test.
+
+Verified end to end on 2026-11-06 with the fixtures (`runs/_p0_e2e/`, summary in
+`docs/capability_status.md`): the correct copy gives the same verdicts and checks as the shipped
+example on all 174 Tier A scenarios and the same checks and byte-identical logs in the closed
+loop; the defective copy FAILs exactly the 23 scenarios of the capability check; the three broken
+copies give 174 INCONCLUSIVE with DUT_BUILD_FAILED / DUT_INTERFACE and exit code 3 in Tier A and
+INCONCLUSIVE before MATLAB starts in Tier B; a failed rebuild into the folder of a good build
+leaves no DLL and no stale PASS. The review of 2026-11-08 found ways around these rules (a warning
+pragma hiding C4028, a build with another name into the same folder, a record-less hand build,
+sources edited after the build, a DUT that exits or loops); the fixes of 2026-11-09 and their tests
+are in `tests/python/test_dut_build.py` and `tests/python/test_failure_semantics.py`.
 
 ## Tier A vs Tier B use of the entry point
 

@@ -5,18 +5,41 @@ scenarios -> run -> results -> report. All verification logic lives in bms_core;
 file only collects inputs, starts runs and shows evidence. MATLAB (Tier B) runs in a
 background worker through ``matlab -batch``; Tier A runs in-process.
 
-    py -3.12 -m streamlit run app/streamlit_app.py
+Team firmware (page 2): a folder path or a zip upload. Only .c and .h files are copied, into
+runs/ui/fw/<first 12 hex of the content SHA-256>/src, and bms_core.dut_build.build_dut builds them
+for Tier A (platform flags plus /FI dut/interface/bms_dut_v2.h /W4 /WX, export checked after
+linking). The interface status the page shows is that build result, never a text search. A DUT
+whose build or interface check failed is never judged PASS or FAIL: a Tier A suite of it is
+recorded with every scenario INCONCLUSIVE (DUT_* reason) and closed-loop runs of it are not started.
+
+Network: the app compiles the C sources it is given and loads the DLL into this process, and it reads folders of this PC
+by path, so it serves browsers on this PC only. app/run_app.ps1 and app/.streamlit/config.toml make the server listen on
+127.0.0.1, and the app itself refuses a browser that connects from another address (section "who may use this UI").
+LAN access is the explicit opt-in app/run_app.ps1 -Lan (BMS_SILS_ALLOW_LAN=1); even then only a browser on this PC can
+attach or build firmware or open a folder by path.
+
+    .\\app\\run_app.ps1                                  (http://localhost:8501, this PC only)
+    py -3.12 -m streamlit run app/streamlit_app.py      (the same: app/.streamlit/config.toml sets 127.0.0.1)
 """
 
 from __future__ import annotations
 
 import hashlib
+import io
+import ipaddress
 import json
+import os
+import re
+import shutil
+import stat
 import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
+import uuid
+import zipfile
+import zlib
+from datetime import datetime, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -27,10 +50,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from bms_core import run_ids, tier_b  # noqa: E402  (module attributes: the worker looks them up at call time)
 from bms_core.dut_config import derive_dut_config  # noqa: E402
 from bms_core.evidence import run_suite  # noqa: E402
 from bms_core.evidence.suite import latest_suite_file  # noqa: E402
-from bms_core.run_ids import new_run_dir  # noqa: E402
 from bms_core.generator import generate  # noqa: E402
 from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant, shipped_stage  # noqa: E402
 from bms_core.oracle.plant_validity import validity_text  # noqa: E402
@@ -40,17 +63,186 @@ from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
 from bms_core.scenarios import Fault, ScenarioSpec  # noqa: E402
-from bms_core.tier_b import run_tier_b  # noqa: E402
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
-UI_DIR = ROOT / "runs" / "ui"
+
+
+# ----------------------------------------------------------------------------- who may use this UI (network guard)
+# The app compiles the C sources it is given (page ②) and loads the DLL into this process, and it reads folders of this PC
+# by path. So it serves browsers on this PC only: app/run_app.ps1 and app/.streamlit/config.toml make the server listen on
+# 127.0.0.1, and, in case it was started some other way, the app itself refuses a browser that connects from another
+# address. LAN access is an explicit opt-in (app/run_app.ps1 -Lan sets BMS_SILS_ALLOW_LAN=1); even then a browser on
+# another computer cannot attach or build firmware or open a folder by path.
+LAN_ENV = "BMS_SILS_ALLOW_LAN"
+LOOPBACK_NAMES = {"localhost", "127.0.0.1", "::1"}
+_NO_IP_API = object()          # a Streamlit without st.context.ip_address (older than 1.45)
+
+
+def _is_loopback(addr) -> bool:
+    try:
+        ip = ipaddress.ip_address(str(addr).strip().strip("[]").split("%")[0])
+    except ValueError:
+        return False
+    if ip.version == 6 and ip.ipv4_mapped is not None:
+        ip = ip.ipv4_mapped
+    return ip.is_loopback
+
+
+def _host_name(host) -> str | None:
+    """The name in a Host header, lower case, without the port ('localhost:8501' -> 'localhost', '[::1]:8501' -> '::1')."""
+    h = str(host or "").strip().lower()
+    if not h:
+        return None
+    if h.startswith("["):
+        return h[1:h.index("]")] if "]" in h else h[1:]
+    if h.count(":") == 1:
+        h = h.split(":", 1)[0]
+    return h.rstrip(".") or None
+
+
+def _classify_client(ip, host) -> dict:
+    """Where one browser connection comes from: {"where": "local" | "remote" | "none", "ip", "host", "why"}.
+
+    ip is the peer address as st.context.ip_address gives it (None for a loopback peer; no address at all when the script
+    runs without a browser connection, as in AppTest), host the Host header of the connection. "local" needs a loopback
+    peer and a loopback host name, so a page of another site whose name was made to resolve to 127.0.0.1 (DNS rebinding)
+    is not local."""
+    ip = ip if isinstance(ip, str) and ip.strip() else None
+    name = _host_name(host)
+    if ip is None and name is None:
+        return {"where": "none", "ip": None, "host": None, "why": "no browser connection (the script runs inside this process)"}
+    if ip is not None and not _is_loopback(ip):
+        return {"where": "remote", "ip": ip, "host": name, "why": f"this browser connects from {ip}, not from this PC"}
+    if name is not None and name not in LOOPBACK_NAMES and not _is_loopback(name):
+        return {"where": "remote", "ip": ip or "loopback", "host": name,
+                "why": f"this page was opened as '{name}', not as localhost or 127.0.0.1"}
+    return {"where": "local", "ip": ip or "loopback", "host": name, "why": ""}
+
+
+def _client() -> dict:
+    """_classify_client for the browser of this session; "unknown" when this Streamlit cannot tell the peer address."""
+    try:
+        ip = st.context.ip_address
+    except Exception:  # noqa: BLE001 - no st.context or no ip_address in this Streamlit
+        ip = _NO_IP_API
+    try:
+        host = next((v for k, v in st.context.headers.items() if str(k).lower() == "host"), None)
+    except Exception:  # noqa: BLE001
+        host = None
+    if ip is _NO_IP_API:
+        c = _classify_client(None, host)
+        if c["where"] == "local":           # a Host header names the server; it proves nothing about the peer
+            c = {**c, "where": "unknown", "why": "this Streamlit does not tell where a browser connects from"}
+        return c
+    return _classify_client(ip, host)
+
+
+def _server_local_only() -> bool:
+    """True when the server listens on a loopback address (or a Unix socket) only."""
+    addr = str(st.get_option("server.address") or "").strip()
+    return addr.lower().startswith("unix://") or addr.lower() in LOOPBACK_NAMES or _is_loopback(addr)
+
+
+def _lan_allowed() -> bool:
+    return os.environ.get(LAN_ENV, "").strip() == "1"
+
+
+def _local_url() -> str:
+    return f"http://localhost:{st.get_option('server.port') or 8501}"
+
+
+def _host_actions() -> tuple[bool, str]:
+    """(allowed, why not) for what compiles code or reads files of this PC: attaching or building firmware, building the
+    built-in DLLs, opening a run folder by path. Only a browser on this PC may do it, whatever the LAN opt-in says."""
+    c = CLIENT
+    if c["where"] in ("local", "none") or (c["where"] == "unknown" and _server_local_only()):
+        return True, ""
+    return False, (f"attaching and building firmware and opening folders by path work only in a browser on the PC that runs "
+                   f"the app ({_local_url()}), because they compile code and read files of that PC; {c['why']}")
+
+
+CLIENT = _client()
+if (CLIENT["where"] == "remote" or (CLIENT["where"] == "unknown" and not _server_local_only())) and not _lan_allowed():
+    st.error(f"This UI serves only browsers on the PC it runs on: {CLIENT['why']}. It compiles C sources and reads folders "
+             f"of that PC, so it is not offered on the network. On that PC, open {_local_url()}. LAN access is an explicit "
+             "opt-in: start the UI with .\\app\\run_app.ps1 -Lan (read its warning first).")
+    st.stop()
+
+# BMS_SILS_UI_DIR moves the app's own outputs (UI suites, saved DUT configuration, team firmware copies); the tests point
+# it to a temporary folder. Default: runs/ui of the repository.
+UI_DIR = Path(os.environ.get("BMS_SILS_UI_DIR") or ROOT / "runs" / "ui")
 UI_DIR.mkdir(parents=True, exist_ok=True)
 PAGES = ["① Pack & cell", "② Firmware (DUT)", "③ Requirements & thresholds", "④ Scenarios", "⑤ Run", "⑥ Results", "⑦ Report"]
 DUT_CHOICES = {
     "native v2 example (dut/examples/protection_v2)": {"desc": ROOT / "dut" / "dut_v2_example.json", "dll": DEFAULT_DLL_V2},
     "v1 example behind the v2 adapter (dut/Core)": {"desc": ROOT / "dut" / "dut_v1_as_v2.json", "dll": DEFAULT_DLL_V1_AS_V2},
 }
+TEAM_DUT = "team firmware (your C sources and headers)"
+DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
 BADGE = {"PASS": "🟢 PASS", "FAIL": "🔴 FAIL", "INCONCLUSIVE": "🟡 INCONCLUSIVE"}
+ENTRY = "bms_dut_step_v2"
+INTERFACE_HEADER = "dut/interface/bms_dut_v2.h"
+INTERFACE_DIR = "dut/interface"
+
+# team firmware intake (page 2)
+FW_DIR = UI_DIR / "fw"
+FW_EXTENSIONS = (".c", ".h")
+FW_MAX_TOTAL_BYTES = 16 * 1024 * 1024        # .c and .h together, uncompressed
+FW_MAX_FILES = 2000
+FW_MAX_ZIP_BYTES = 64 * 1024 * 1024
+FW_MAX_ENTRIES = 20000                        # folder entries scanned / zip members listed
+# build status of bms_core.dut_build.build_dut -> reason code of the runs of such a DUT
+DUT_REASON = {"build_failed": "DUT_BUILD_FAILED", "toolchain_missing": "DUT_BUILD_FAILED", "interface_failed": "DUT_INTERFACE"}
+BUILD_STEPS = {   # status -> (build: compile + link, interface: signature + export)
+    "ok": ("passed", "passed"),
+    "build_failed": ("failed", "not reached"),
+    "interface_failed": ("stopped by the interface check", "failed"),
+    "toolchain_missing": ("not run: MSVC was not found", "not reached"),
+}
+# status of a failed build -> (title, the words the builder's reason starts with, what to do, why the closed loop waits)
+BUILD_FAILURE = {
+    "build_failed": ("Build failed", "build failed:",
+                     "fix the sources and copy them again, or change the selection of sources and include folders, then "
+                     "build again",
+                     "the closed loop compiles the same sources"),
+    "interface_failed": ("Interface check failed", "interface check failed:",
+                         f"make the entry match {INTERFACE_HEADER} (name, signature, export), copy the sources again and "
+                         "build again",
+                         "the closed loop calls the same entry"),
+    "toolchain_missing": ("No C compiler found", "",
+                          "install Visual Studio 2022 Build Tools with 'Desktop development with C++' (MSVC x64), or set "
+                          "BMS_VCVARS64 to the full path of vcvars64.bat, then build again; the sources were not compiled, "
+                          "so nothing is known about them yet",
+                          "only this host build checks the entry signature against the contract header, and Simulink "
+                          "compiles the sources with its own settings without that check, so a closed-loop run starts only "
+                          "after a passed build"),
+}
+
+
+def _build_failure(b: dict) -> tuple[str, str, str, str]:
+    """(title, reason without a repeat of the title, what to do, why closed-loop runs are not started) of a failed build."""
+    title, lead, advice, tier_b = BUILD_FAILURE.get(b["status"], (f"Build result {b['status']}", "", "build again",
+                                                                  "the closed loop would compile the same sources"))
+    reason = str(b.get("reason") or "").strip()
+    if lead and reason.lower().startswith(lead):
+        reason = reason[len(lead):].strip()
+    return title, reason or "no reason given", advice, tier_b
+
+# sensor faults of the closed loop (page 4); the harness injects at most one fault per signal
+FAULT_SIGNALS = {"max_group_voltage_v": "V", "min_group_voltage_v": "V", "pack_current_a": "A", "temperature_c": "°C"}
+FAULT_TYPES = {
+    "offset": "adds the value to what the DUT sees",
+    "frozen": "what the DUT sees stays at its value at 'from' until 'to'",
+    "dropout_nan": "the DUT sees NaN, an invalid input: it must go fail-safe",
+    "quantize": "what the DUT sees is rounded to multiples of the step",
+    "noise": "adds Gaussian noise of the given sigma; the seed makes it repeatable",
+}
+FAULT_VALUE = {   # type -> (input label, default per unit)
+    "offset": ("offset", {"V": 0.05, "A": 10.0, "°C": 10.0}),
+    "quantize": ("quantisation step (> 0)", {"V": 0.1, "A": 25.0, "°C": 5.0}),
+    "noise": ("noise sigma (> 0)", {"V": 0.02, "A": 3.0, "°C": 2.0}),
+}
+FAULT_LIMIT = {"V": 10.0, "A": 1000.0, "°C": 300.0}
 
 
 # ----------------------------------------------------------------------------- background Tier B worker
@@ -90,9 +282,9 @@ class JobRunner:
                 job["status"] = "RUNNING"
             try:
                 rs = load_requirement_set(job["reqset"])
-                out_dir = new_run_dir(job["out_root"])      # never reuses an id (bms_core/run_ids.py), as the CLI
+                out_dir = run_ids.new_run_dir(job["out_root"])      # never reuses an id (bms_core/run_ids.py), as the CLI
                 job["out_dir"] = out_dir
-                rec = run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"])
+                rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"])
                 job["record"] = rec
                 job["status"] = "CANCELLED" if rec["engine"].get("engine_status") == "cancelled" else "DONE"
             except Exception as e:  # noqa: BLE001 - surfaced in the UI
@@ -114,23 +306,41 @@ def _init_state() -> None:
         s["pack"] = {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": default_stage(),
                      "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"],
                      "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"]}
-    s.setdefault("dut_choice", list(DUT_CHOICES)[0])
+    s.setdefault("dut_choice", DUT_OPTIONS[0])
+    if s["dut_choice"] not in DUT_OPTIONS:
+        s["dut_choice"] = DUT_OPTIONS[0]
     s.setdefault("dut_params", None)
+    s.setdefault("dut_params_for", None)       # (reqset sha256, temperature, Np) the current dut_params (or its absence) is for
+    s.setdefault("dut_params_note", "")        # why the configuration was last re-derived or cleared
     s.setdefault("selected_specs", [])
     s.setdefault("suite_results", [])
+    s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
+    s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
+
+
+@st.cache_resource(show_spinner=False)
+def _load_reqset(path: str, mtime_ns: int, size: int):
+    """The requirement set, loaded once per file version (loading and validating takes about 0.2 s)."""
+    return load_requirement_set(Path(path))
 
 
 def _reqset():
-    return load_requirement_set(st.session_state.reqset_path)
+    p = Path(st.session_state.reqset_path)
+    info = p.stat()
+    return _load_reqset(str(p), info.st_mtime_ns, info.st_size)
 
 
-def _recommended_params(rs) -> dict | None:
-    p = st.session_state.pack
+def _rel(p) -> str:
+    """Repository-relative POSIX path when inside the repository, else the absolute path."""
+    q = Path(p)
     try:
-        return derive_dut_config(rs, temperature_c=p["temperature_c"], np_cells=p["np"])
-    except ValueError as e:
-        st.warning(f"No complete recommendation for these conditions: {e}")
-        return None
+        return q.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return str(q)
+
+
+def _sha256_file(p: Path) -> str:
+    return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
 def _deviation_matrices(pack: dict) -> dict:
@@ -168,7 +378,7 @@ def _hysteresis_input(p: dict, stage_plant) -> None:
     labels = list(HYST_CHOICES)
     cur = p.get("initial_hysteresis_state")
     idx = next((k for k, v in enumerate(HYST_CHOICES.values()) if v == cur), 0)
-    choice = st.selectbox("Initial hysteresis state of every cell", labels, index=idx,
+    choice = st.selectbox("Initial hysteresis state of every cell", labels, index=idx, key="pack_hysteresis",
                           help="h in [-1, 1]: the rested cell voltage is OCV + h x Mmax(SOC); h moves towards +1 while charging "
                                "and towards -1 while discharging, and holds at rest")
     p["initial_hysteresis_state"] = HYST_CHOICES[choice]
@@ -181,20 +391,633 @@ def _hysteresis_input(p: dict, stage_plant) -> None:
                  "current, but this page's pack section replaces their pack.")
 
 
+# ----------------------------------------------------------------------------- DUT configuration follows the pack
+def _conditions_of(params) -> tuple | None:
+    """(requirement set sha256, temperature, Np) a DUT configuration was derived for; None when it does not say."""
+    d = (params or {}).get("derived_from") or {}
+    try:
+        return str(d["reqset_sha256"]), float(d["temperature_c"]), int(d["np"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _cond_text(c: tuple) -> str:
+    return f"Np {c[2]} at {c[1]:g} °C"
+
+
+def _sync_dut_params(rs=None) -> None:
+    """Keep the DUT configuration on the conditions of the pack: when Np, the temperature or the requirement set changes,
+    re-derive it from the requirement set, or clear it and record why. Edited values belong to the conditions they were
+    edited for, so they are replaced too (the saved copy in runs/ui/dut_params_ui.json stays)."""
+    s = st.session_state
+    rs = rs or _reqset()
+    want = (rs.sha256, float(s.pack["temperature_c"]), int(s.pack["np"]))
+    params = s.dut_params
+    have = _conditions_of(params)
+    if params is not None and have == want:
+        s.dut_params_for = want
+        return
+    if params is None and s.dut_params_for == want:
+        return
+    edited = bool(params) and "edited_in_ui" in params
+    first = params is None and s.dut_params_for is None
+    try:
+        new, err = derive_dut_config(rs, temperature_c=want[1], np_cells=want[2]), ""
+    except ValueError as e:
+        new, err = None, str(e)
+    was = ""
+    if params is not None:
+        was = (f"the previous one{' (edited in the UI)' if edited else ''} was for "
+               + (_cond_text(have) + ("" if have[0] == want[0] else " of another requirement set") if have else "other conditions"))
+    if new is not None:
+        note = "" if first else (f"DUT configuration re-derived from {rs.id} for {_cond_text(want)}" + (f"; {was}" if was else "") + ".")
+    else:
+        note = (f"No DUT configuration: none can be derived from {rs.id} for {_cond_text(want)} ({err})"
+                + (f"; {was} and was cleared" if was else "") + ".")
+    s.dut_params, s.dut_params_for, s.dut_params_note = new, want, note
+    if note and not first:
+        st.toast(note)
+
+
 def _dut_params() -> dict | None:
-    if st.session_state.dut_params is None:
-        rec = _recommended_params(_reqset())
-        if rec is not None:
-            st.session_state.dut_params = rec
+    _sync_dut_params()
     return st.session_state.dut_params
 
 
-def _sha(p: Path) -> str:
-    return hashlib.sha256(p.read_bytes()).hexdigest()[:12] if p.exists() else "not built"
+def _app_text(r) -> str:
+    app = r.data.get("applicability") or {}
+    parts = []
+    if "np" in app:
+        parts.append(f"Np {app['np'].get('min')}..{app['np'].get('max')}")
+    if "temperature_c" in app:
+        parts.append(f"{float(app['temperature_c'].get('min')):g}..{float(app['temperature_c'].get('max')):g} °C")
+    return " at ".join(parts) or "any pack"
+
+
+def _requirement_gaps(rs, pack: dict) -> list[str]:
+    """Channels for which the requirement set has no single applicable trip requirement at the pack's Np and temperature;
+    the DUT takes exactly one threshold pair per channel, so no DUT configuration exists for such a pack."""
+    temp, n = float(pack["temperature_c"]), int(pack["np"])
+    applicable = rs.applicable_trips(temperature_c=temp, np_cells=n, tier="A")
+    gaps = []
+    for ch in CHANNELS_V2:
+        cands = [r for r in applicable if r.channel == ch and r.usable]
+        if len(cands) == 1:
+            continue
+        if cands:
+            gaps.append(f"{len(cands)} {ch} trip requirements apply ({', '.join(r.id for r in cands)}), but the DUT takes one "
+                        f"{ch} threshold")
+            continue
+        known = [f"{r.id} ({_app_text(r)})" for r in rs.trips() if r.channel == ch]
+        gaps.append(f"no {ch} trip requirement applies at Np {n}, {temp:g} °C"
+                    + (f" ({rs.id} has {', '.join(known)})" if known else f" ({rs.id} has none)"))
+    return gaps
+
+
+def _blocked_text(rs, gaps: list[str]) -> str:
+    why = "; ".join(gaps) if gaps else (st.session_state.dut_params_note or "no DUT configuration").rstrip(".")
+    return (f"Runs are blocked: there is no DUT configuration for this pack: {why}. The DUT needs exactly one threshold pair "
+            f"per channel from {rs.id}, so choose Np and a temperature the requirement set covers on page ①, or add "
+            "requirements for these conditions.")
+
+
+def _params_caption(params) -> str:
+    if params is None:
+        return "DUT config: none for this pack"
+    c = _conditions_of(params)
+    base = f"for {_cond_text(c)}" if c else "(conditions not recorded)"
+    if "edited_in_ui" in params:
+        return f"DUT config: edited in UI ({params['edited_in_ui']}), {base}"
+    return f"DUT config: recommended {base}"
+
+
+# ----------------------------------------------------------------------------- team firmware intake
+class FirmwareRejected(ValueError):
+    """A folder or zip refused as a whole: unsafe entry, over a cap, or nothing to build."""
+
+
+_WIN_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)), *(f"lpt{i}" for i in range(1, 10))}
+_BAD_CHARS = set('<>:"|?*') | {chr(c) for c in range(32)}
+
+
+def _safe_relpath(name: str) -> tuple[str | None, str]:
+    """(normalised relative POSIX path, "") for a safe zip member name, else (None, why)."""
+    raw = name.replace("\\", "/")
+    if raw.startswith("/"):
+        return None, "absolute path"
+    if re.match(r"^[A-Za-z]:", raw):
+        return None, "drive letter"
+    parts = [p for p in raw.split("/") if p not in ("", ".")]
+    if not parts:
+        return None, "empty name"
+    for p in parts:
+        if p == "..":
+            return None, "'..' in the path"
+        if any(ch in _BAD_CHARS for ch in p):
+            return None, "a character Windows does not allow in file names"
+        if p != p.rstrip(" ."):
+            return None, "a name ending with a dot or a space"
+        if p.split(".")[0].lower() in _WIN_RESERVED:
+            return None, "a reserved Windows device name"
+    return "/".join(parts), ""
+
+
+def _cap_text() -> str:
+    return f"at most {FW_MAX_FILES} .c/.h files and {FW_MAX_TOTAL_BYTES // 2 ** 20} MB"
+
+
+def _zip_files(data: bytes) -> tuple[dict[str, bytes], list[dict]]:
+    """.c/.h members of an uploaded zip {relative path: bytes} and the members left out [{path, why}]. The whole zip is
+    refused for an absolute path, '..', a drive letter, a symbolic link, an encrypted or unreadable member, names that clash
+    on Windows, or more than the caps."""
+    if len(data) > FW_MAX_ZIP_BYTES:
+        raise FirmwareRejected(f"the zip is larger than {FW_MAX_ZIP_BYTES // 2 ** 20} MB")
+    try:
+        zf = zipfile.ZipFile(io.BytesIO(data))
+    except (zipfile.BadZipFile, OSError, ValueError) as e:
+        raise FirmwareRejected(f"not a readable zip archive ({e})") from None
+    with zf:
+        infos = zf.infolist()
+        if len(infos) > FW_MAX_ENTRIES:
+            raise FirmwareRejected(f"the zip has more than {FW_MAX_ENTRIES} members")
+        unsafe: list[str] = []
+        skipped: list[dict] = []
+        accepted: list[tuple[str, zipfile.ZipInfo]] = []
+        names: dict[str, str] = {}
+        for info in infos:
+            rel, why = _safe_relpath(info.filename)
+            if rel is None:
+                unsafe.append(f"{info.filename!r} ({why})")
+                continue
+            if stat.S_ISLNK((info.external_attr >> 16) & 0xFFFF) or info.external_attr & 0x400:   # Unix link / Windows reparse point
+                unsafe.append(f"{info.filename!r} (symbolic link)")
+                continue
+            if info.is_dir():
+                continue
+            if Path(rel).suffix.lower() not in FW_EXTENSIONS:
+                skipped.append({"path": rel, "why": "not a .c or .h file"})
+                continue
+            if info.flag_bits & 0x1:
+                unsafe.append(f"{info.filename!r} (encrypted)")
+                continue
+            low = rel.lower()
+            if low in names:
+                unsafe.append(f"{info.filename!r} (same name as {names[low]!r} on Windows)")
+                continue
+            names[low] = rel
+            accepted.append((rel, info))
+        folders = {"/".join(r.lower().split("/")[:k]) for r, _ in accepted for k in range(1, r.count("/") + 1)}
+        unsafe += [f"{r!r} (also used as a folder name)" for r, _ in accepted if r.lower() in folders]
+        if unsafe:
+            more = f" and {len(unsafe) - 10} more" if len(unsafe) > 10 else ""
+            raise FirmwareRejected("the zip was refused as a whole because of " + "; ".join(unsafe[:10]) + more)
+        if len(accepted) > FW_MAX_FILES or sum(i.file_size for _, i in accepted) > FW_MAX_TOTAL_BYTES:
+            raise FirmwareRejected(f"the zip holds more C sources and headers than the cap ({_cap_text()})")
+        files: dict[str, bytes] = {}
+        budget = FW_MAX_TOTAL_BYTES
+        for rel, info in accepted:
+            try:
+                with zf.open(info) as fh:
+                    blob = fh.read(budget + 1)
+            except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as e:
+                raise FirmwareRejected(f"{rel} cannot be read from the zip ({e})") from None
+            if len(blob) > budget:
+                raise FirmwareRejected(f"the zip expands to more than the cap ({_cap_text()})")
+            budget -= len(blob)
+            files[rel] = blob
+    return files, skipped
+
+
+def _folder_files(text: str) -> tuple[dict[str, bytes], list[dict]]:
+    """.c/.h files under a folder {relative path: bytes} and the entries left out [{path, why}]; links and junctions are
+    not followed, hidden folders not searched."""
+    raw = text.strip().strip('"').strip("'").strip()
+    if not raw:
+        raise FirmwareRejected("enter the folder of the firmware sources")
+    folder = Path(os.path.expandvars(raw)).expanduser()
+    if not folder.is_absolute():
+        folder = ROOT / folder
+    if not folder.is_dir():
+        raise FirmwareRejected(f"not a folder: {folder}")
+    files: dict[str, bytes] = {}
+    skipped: list[dict] = []
+    budget, seen = FW_MAX_TOTAL_BYTES, 0
+    stack = [(folder, "")]
+    while stack:
+        here, prefix = stack.pop()
+        try:
+            with os.scandir(here) as it:
+                entries = sorted(it, key=lambda e: e.name)
+        except OSError as e:
+            skipped.append({"path": prefix or ".", "why": f"not readable ({e.strerror or e})"})
+            continue
+        for e in entries:
+            seen += 1
+            if seen > FW_MAX_ENTRIES:
+                raise FirmwareRejected(f"the folder holds more than {FW_MAX_ENTRIES} entries: give the folder of the protection "
+                                       "layer, not a whole project")
+            rel = prefix + e.name
+            if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
+                skipped.append({"path": rel, "why": "symbolic link or junction (not followed)"})
+                continue
+            if e.is_dir(follow_symlinks=False):
+                if e.name.startswith("."):
+                    skipped.append({"path": rel + "/", "why": "hidden folder (not searched)"})
+                else:
+                    stack.append((Path(e.path), rel + "/"))
+                continue
+            if Path(e.name).suffix.lower() not in FW_EXTENSIONS:
+                skipped.append({"path": rel, "why": "not a .c or .h file"})
+                continue
+            if not e.is_file(follow_symlinks=False):
+                skipped.append({"path": rel, "why": "not a regular file"})
+                continue
+            if len(files) >= FW_MAX_FILES:
+                raise FirmwareRejected(f"the folder holds more C sources and headers than the cap ({_cap_text()})")
+            with open(e.path, "rb") as fh:
+                blob = fh.read(budget + 1)
+            if len(blob) > budget:
+                raise FirmwareRejected(f"the C sources and headers of the folder exceed the cap ({_cap_text()})")
+            budget -= len(blob)
+            files[rel] = blob
+    return files, skipped
+
+
+def _copy_intact(folder: Path, content: str, listing: list[dict]) -> bool:
+    """True when folder holds exactly this content (manifest and every file, nothing added). Paths are compared as this
+    file system compares them (os.path.normcase: case-insensitive on Windows)."""
+    try:
+        man = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        if man.get("content_sha256") != content:
+            return False
+        src = folder / "src"
+        on_disk = sorted(os.path.normcase(p.relative_to(src).as_posix()) for p in src.rglob("*") if p.is_file())
+        if on_disk != sorted(os.path.normcase(f["path"]) for f in listing):
+            return False
+        return all(_sha256_file(src / f["path"]) == f["sha256"] for f in listing)
+    except (OSError, ValueError):
+        return False
+
+
+def _store_firmware(files: dict[str, bytes], skipped: list[dict], origin: dict) -> dict:
+    """Copy the accepted files to FW_DIR/<first 12 hex of the content SHA-256>/src (written once; the same content gives
+    the same folder) with a manifest; returns the session's firmware record.
+
+    Every file is created new ("xb"), so two names that this file system takes for one file (Windows ignores case and
+    also answers to the 8.3 short name of a long name, e.g. PROTEC~1.C for PROTECTION_MAIN.c) refuse the copy as a whole
+    instead of one file overwriting the other; and the incoming folder is checked against the listing before it gets its
+    name, so the manifest never lists a file the copy does not hold."""
+    if not any(p.lower().endswith(".c") for p in files):
+        raise FirmwareRejected("no .c source file found" + ("" if files else " (no .c or .h file at all)"))
+    listing = [{"path": p, "size": len(b), "sha256": hashlib.sha256(b).hexdigest()} for p, b in sorted(files.items())]
+    content = hashlib.sha256("".join(f"{f['path']}\t{f['sha256']}\n" for f in listing).encode("utf-8")).hexdigest()
+    folder = FW_DIR / content[:12]
+    if not _copy_intact(folder, content, listing):
+        tmp = FW_DIR / f".incoming-{content[:12]}-{uuid.uuid4().hex[:8]}"
+        try:
+            for f in listing:
+                target = tmp / "src" / f["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    with open(target, "xb") as fh:
+                        fh.write(files[f["path"]])
+                except FileExistsError:
+                    raise FirmwareRejected(
+                        f"the copy was refused as a whole because {f['path']!r} names the same file on this PC as another "
+                        "file of it (Windows ignores case and also answers to the 8.3 short name of a long name, such as "
+                        "PROTEC~1.C for PROTECTION_MAIN.c)") from None
+            manifest = {"content_sha256": content,
+                        "content_rule": "SHA-256 over the lines '<relative path><TAB><file SHA-256>', sorted by path",
+                        "created_utc": datetime.now(timezone.utc).isoformat(), "origin": origin, "files": listing,
+                        "not_copied": skipped[:500], "not_copied_count": len(skipped)}
+            (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            if not _copy_intact(tmp, content, listing):
+                raise FirmwareRejected("the copy was refused as a whole because the files written to disk do not match the "
+                                       "listing (two names of it may name one file on this PC)")
+            if folder.exists():     # a copy that was changed after it was made: kept under another name, never deleted
+                folder.rename(FW_DIR / f"{content[:12]}.changed-{datetime.now().strftime('%Y%m%d-%H%M%S')}")
+            tmp.rename(folder)
+        except FirmwareRejected:
+            raise
+        except OSError as e:
+            if not _copy_intact(folder, content, listing):
+                raise FirmwareRejected(f"the copy could not be stored in {_rel(folder)} ({e.strerror or e})") from None
+        finally:
+            shutil.rmtree(tmp, ignore_errors=True)      # our own incoming folder (gone after a successful rename)
+    return {"folder": str(folder), "src": str(folder / "src"), "content_sha256": content, "files": listing,
+            "skipped": skipped[:500], "n_skipped": len(skipped), "origin": origin, "proposal": None, "build": None,
+            "attached_local": datetime.now().isoformat(timespec="seconds")}
+
+
+def _proposal(src: Path) -> dict:
+    """Descriptor proposal of bms_core.dut_build.describe_folder, with its paths made relative to the copy's src folder."""
+    try:
+        from bms_core.dut_build import describe_folder
+    except ImportError as e:
+        return {"error": f"the DUT builder bms_core.dut_build is not available ({e})"}
+    try:
+        raw = describe_folder(Path(src))
+    except Exception as e:  # noqa: BLE001 - shown on the page
+        return {"error": f"describe_folder stopped with {type(e).__name__}: {e}"}
+    desc = raw.get("descriptor") if isinstance(raw.get("descriptor"), dict) else raw
+
+    def _src_rel(p) -> str | None:
+        q = Path(str(p))
+        for cand in ([q] if q.is_absolute() else [Path(src) / q, ROOT / q]):
+            try:
+                return cand.resolve().relative_to(Path(src).resolve()).as_posix() or "."
+            except (ValueError, OSError):
+                continue
+        return None
+
+    entry_defined = next((raw[k] for k in ("entry_defined", "entry_found", "has_entry") if k in raw), None)
+    if entry_defined is None and isinstance(raw.get("entry"), dict):
+        entry_defined = raw["entry"].get("defined")
+    return {"raw": raw, "entry_defined": entry_defined,
+            "sources": [r for r in (_src_rel(p) for p in desc.get("sources") or []) if r],
+            "include_dirs": [r for r in (_src_rel(p) for p in desc.get("include_dirs") or []) if r]}
+
+
+def _attach_firmware(read, origin: dict) -> None:
+    allowed, why = _host_actions()
+    if not allowed:                     # the page offers no intake to such a browser; this guards the action itself too
+        st.error(f"Not copied: {why}.")
+        return
+    try:
+        files, skipped = read()
+        info = _store_firmware(files, skipped, origin)
+    except FirmwareRejected as e:
+        st.error(f"Not copied: {e}.")
+        return
+    prev = st.session_state.team_fw
+    if prev is not None and prev.get("content_sha256") == info["content_sha256"]:
+        info["build"] = prev.get("build")           # same content, same copy folder: the last build still belongs to it
+    info["proposal"] = _proposal(Path(info["src"]))
+    st.session_state.team_fw = info
+    st.success(f"Copied {len(info['files'])} file(s) to {_rel(info['folder'])}/src"
+               + (f"; {info['n_skipped']} entr{'y' if info['n_skipped'] == 1 else 'ies'} not copied" if info["n_skipped"] else ""))
+
+
+def _team_descriptor(fw: dict, sources: list[str], include_dirs: list[str]) -> dict:
+    """Descriptor of the selected sources of a copy (repository-relative paths). The platform's interface folder comes
+    last, as the Tier A build appends it, so both tiers search the same include folders."""
+    src = Path(fw["src"])
+    origin = fw.get("origin") or {}
+    where = origin.get("name") or Path(str(origin.get("path", ""))).name
+    return {"name": f"team firmware {fw['content_sha256'][:12]}" + (f" ({where})" if where else ""), "entry": ENTRY,
+            "sources": [_rel(src / s) for s in sources],
+            "include_dirs": [_rel(src / i) for i in include_dirs] + [INTERFACE_DIR]}
+
+
+def _build_team(desc: dict, fw: dict) -> dict:
+    """bms_core.dut_build.build_dut on the copy; returns what the run page needs (never raises)."""
+    dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
+    out_dir = Path(fw["folder"]) / "build" / dsha[:12]
+    base = {"descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(out_dir), "dll": None, "record_path": None,
+            "record": {}, "log_tail": "", "reason_code": "DUT_BUILD_FAILED",
+            "built_local": datetime.now().isoformat(timespec="seconds")}
+    try:
+        from bms_core.dut_build import build_dut
+    except ImportError as e:
+        return {**base, "status": "build_failed", "reason": f"the DUT builder bms_core.dut_build is not available ({e})"}
+    try:
+        r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"])
+    except Exception as e:  # noqa: BLE001 - a builder that stops is a build problem of this DUT, shown as such
+        return {**base, "status": "build_failed", "reason": f"the builder stopped with {type(e).__name__}: {e}"}
+    status = str(r.status)
+    out = {**base, "status": status, "reason": str(r.reason or ""), "log_tail": str(r.log_tail or ""),
+           "reason_code": None if status == "ok" else (getattr(r, "reason_code", None) or DUT_REASON.get(status, "DUT_BUILD_FAILED")),
+           "dll": str(r.dll) if getattr(r, "dll", None) else None,
+           "record_path": str(r.record_path) if getattr(r, "record_path", None) else None, "record": dict(r.record or {})}
+    try:
+        out_dir.mkdir(parents=True, exist_ok=True)
+        (out_dir / "descriptor.json").write_text(json.dumps(
+            {"_comment": "Tier B descriptor of a team firmware copy, written by the UI (page 2) with this build; paths are "
+                         "relative to the repository root.", **desc}, indent=2), encoding="utf-8")
+    except OSError:
+        pass
+    return out
+
+
+def _tier_a_precheck(dll: Path) -> tuple[bool, str, str]:
+    """(judged, reason code, why): what the DUT check of run_suite (bms_core.evidence.suite.open_dut) will decide for
+    this DLL, read from the file and its build record without loading the DLL (cheap enough for every page rerun; the
+    loader itself works on a shadow copy named by the SHA-256, so loading would not lock the build folder either).
+    Display only: run_suite applies the check itself."""
+    dll = Path(dll)
+    try:
+        from bms_core.evidence.suite import check_build_record
+        status, _rec, problem = check_build_record(dll)
+    except Exception:  # noqa: BLE001 - older suite module: fall back to the build contract's own check
+        status, problem = None, None
+        try:
+            from bms_core.dut_build import verify_build_record
+            ok, why = verify_build_record(dll) if dll.is_file() else (False, f"no DLL at {_rel(dll)}")
+        except Exception as e:  # noqa: BLE001
+            ok, why = False, f"the build-record check is not available ({type(e).__name__}: {e})"
+        if not ok:
+            return False, "DUT_BUILD_FAILED" if not dll.is_file() else "DUT_RECORD_MISMATCH", why
+        return True, "", why
+    if problem is not None:
+        return False, str(problem.reason_code), str(problem.reason)
+    if not dll.is_file():
+        return False, "DUT_BUILD_FAILED", f"no DLL at {_rel(dll)} (no build product)"
+    if dll.stat().st_size == 0:
+        return False, "DUT_BUILD_FAILED", f"{_rel(dll)} is empty (0 bytes)"
+    return True, "", {"ok": "build record verified (status ok, DLL SHA-256 matches)",
+                      "legacy": "build record of the older build script (its artifact SHA-256 matches the DLL)",
+                      "absent": "no build record next to the DLL: judged, but its provenance is not recorded"}.get(status, str(status))
+
+
+def _copy_changes(fw: dict) -> tuple[list[str], list[str]]:
+    """(missing, changed) files of a team copy (sources and headers) against the hashes it was made with."""
+    src = Path(fw["src"])
+    missing, changed = [], []
+    for f in fw["files"]:
+        p = src / f["path"]
+        if not p.is_file():
+            missing.append(f["path"])
+        elif _sha256_file(p) != f["sha256"]:
+            changed.append(f["path"])
+    return missing, changed
+
+
+def _active_dut() -> dict:
+    """The chosen DUT and what each tier does with it. tier_a: "run" (the DLL will be judged), "inconclusive" (run_suite
+    records every scenario INCONCLUSIVE with the DUT_* reason ``code``, never PASS or FAIL) or "blocked" (no DLL to try:
+    nothing attached or built). tier_b: "run" or "blocked" (a closed-loop run is started only for a DUT whose build and
+    interface check passed and whose sources are unchanged)."""
+    s = st.session_state
+    if s.dut_choice in DUT_CHOICES:
+        d = DUT_CHOICES[s.dut_choice]
+        desc = json.loads(d["desc"].read_text(encoding="utf-8"))
+        dll = Path(d["dll"])
+        judged, code, why = _tier_a_precheck(dll)
+        info = {"label": s.dut_choice.split(" (")[0], "kind": "builtin", "dll": dll, "desc": desc, "build": None,
+                "tier_a": "run" if judged else "inconclusive", "code": code, "why": why, "tier_b": "run", "tier_b_why": ""}
+        missing = [x for x in desc["sources"] if not (ROOT / x).exists()]
+        if missing:
+            info.update(tier_b="blocked", tier_b_why=f"source(s) missing: {', '.join(missing)} (DUT_MISSING_SOURCE)")
+        return info
+    fw = s.team_fw
+    if fw is None:
+        why = "no team firmware is attached: attach and build it on page ②"
+        return {"label": "team firmware (none attached)", "kind": "team", "dll": None, "desc": None, "build": None,
+                "tier_a": "blocked", "tier_b": "blocked", "code": "", "why": why, "tier_b_why": why}
+    label = f"team firmware {fw['content_sha256'][:12]}"
+    b = fw.get("build")
+    if b is None:
+        why = "the team firmware is not built yet: build it on page ②"
+        return {"label": label, "kind": "team", "dll": None, "desc": None, "build": None, "tier_a": "blocked",
+                "tier_b": "blocked", "code": "", "why": why, "tier_b_why": why}
+    desc = b["descriptor"]
+    # the DLL the build writes (or would have written): run_suite reads the build record next to it
+    dll = Path(b["dll"]) if b.get("dll") else Path(b["build_dir"]) / "bms_dut_v2.dll"
+    info = {"label": label, "kind": "team", "dll": dll, "desc": desc, "build": b}
+    if b["status"] != "ok":
+        code = b.get("reason_code") or DUT_REASON.get(b["status"], "DUT_BUILD_FAILED")
+        title, reason, advice, tier_b_reason = _build_failure(b)
+        why = f"{title[:1].lower()}{title[1:]}: {reason}"
+        info.update(tier_a="inconclusive", tier_b="blocked", code=code, why=why, advice=advice,
+                    tier_b_why=f"{why} ({code}); {tier_b_reason}")
+        return info
+    missing, changed = _copy_changes(fw)
+    if missing or changed:
+        # the copy no longer holds the content it is named after: neither tier runs it under that name (checked before the
+        # build record, which would only say that the DLL is older than the sources)
+        what = (f"missing: {', '.join(missing)}" if missing else "") + ("; " if missing and changed else "") \
+            + (f"changed: {', '.join(changed)}" if changed else "")
+        code = "DUT_MISSING_SOURCE" if missing else "DUT_RECORD_MISMATCH"
+        why = f"files of the copy {_rel(fw['folder'])}/src are {what} since it was made ({code}); attach the firmware again"
+        info.update(tier_a="blocked", code=code, why=why, tier_b="blocked", tier_b_why=why)
+        return info
+    judged, code, why = _tier_a_precheck(dll)
+    info.update(tier_a="run" if judged else "inconclusive", code=code, why=why)
+    if not judged:
+        info.update(tier_b="blocked", tier_b_why=f"the Tier A build of these sources is not usable: {why} ({code}); build again")
+        return info
+    info.update(tier_b="run", tier_b_why="")
+    return info
+
+
+def _dut_short() -> str:
+    s = st.session_state
+    if s.dut_choice in DUT_CHOICES:
+        return s.dut_choice.split(" (")[0]
+    fw = s.team_fw
+    if fw is None:
+        return "team firmware (none attached)"
+    b = fw.get("build")
+    return f"team firmware {fw['content_sha256'][:12]} ({'not built' if b is None else 'build ' + b['status']})"
 
 
 def _run_dirs() -> list[Path]:
     return sorted((p for p in (ROOT / "runs").glob("RUN-*") if (p / "run_record.json").exists()), reverse=True)
+
+
+BASIS_CAPTION_CHARS = 160
+
+
+def _short_basis(text: str) -> str:
+    """A basis entry short enough for the caption under a run's title: the validity text of a stage can run to kilobytes
+    (every failing hold-out bin), so a long entry keeps its first sentence and page ⑥ shows the full text in an expander."""
+    if len(text) <= BASIS_CAPTION_CHARS:
+        return text
+    t = " ".join(text.split())
+    cut = t.find(". ", 0, BASIS_CAPTION_CHARS)
+    head = t[:cut + 1] if cut > 0 else t[:BASIS_CAPTION_CHARS - 3].rstrip() + "..."
+    return f"{head} (full text below)"
+
+
+# ----------------------------------------------------------------------------- closed-loop sensor faults
+def _fault_problems(ftype: str, t0: float, t1: float, value: float, ts: float) -> list[str]:
+    """Why a fault cannot be applied (empty when it can)."""
+    probs = []
+    k0, k1 = round(t0 / ts), round(t1 / ts)
+    if not t1 > t0:
+        probs.append(f"'to' ({t1:g} s) must be later than 'from' ({t0:g} s)")
+    elif k1 <= k0:
+        probs.append(f"the window {t0:g}..{t1:g} s is shorter than one tick of {ts:g} s (ticks {k0}..{k1})")
+    if ftype == "quantize" and not value > 0:
+        probs.append("the quantisation step must be greater than 0 (a step of 0 turns every sample into NaN, another fault)")
+    if ftype == "noise" and not value > 0:
+        probs.append("the noise sigma must be greater than 0")
+    if ftype == "offset" and value == 0:
+        probs.append("an offset of 0 changes nothing")
+    return probs
+
+
+def _fault_text(f: dict) -> str:
+    unit = FAULT_SIGNALS[f["signal"]]
+    val = {"offset": f" {f['value']:+g} {unit}", "quantize": f" step {f['value']:g} {unit}",
+           "noise": f" sigma {f['value']:g} {unit}, seed {f['seed']}"}.get(f["type"], "")
+    return (f"{f['type']}{val} on {f['signal']} from {f['t0_s']:g} s to {f['t1_s']:g} s "
+            f"(ticks {f['t0_tick']}..{f['t1_tick']})")
+
+
+def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
+    """A closed-loop scenario's faults with the applied UI faults: one per signal, a UI fault replaces the scenario's own
+    fault on that signal. Tier A scenarios keep their own faults."""
+    ui = st.session_state.ui_faults
+    if spec.tier != "B" or not ui:
+        return list(spec.faults)
+    own = [f for f in spec.faults if f.signal not in ui]
+    return own + [Fault(f["type"], f["signal"], int(f["t0_tick"]), int(f["t1_tick"]), value=float(f["value"]),
+                        seed=int(f["seed"])) for f in ui.values()]
+
+
+def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
+    out = ScenarioSpec.from_dict(spec.to_dict())
+    out.pack = _pack_section(st.session_state.pack)
+    out.faults = _effective_faults(out)
+    return out
+
+
+def _fault_tab(rs) -> None:
+    ts = rs.ts_s
+    faults: dict = st.session_state.ui_faults
+    st.caption("Sensor faults for the selected closed-loop (Tier B) scenarios. The harness injects at most one fault per "
+               "signal, so each signal holds one fault (applying another one replaces it) and several signals can be faulted at "
+               "once; a fault here replaces a scenario's own fault on that signal. Applied faults stay until you remove them and "
+               "go into every closed-loop run queued on page ⑤. Tier A sensor faults are generated by the SENS family.")
+    c1, c2, c3, c4 = st.columns(4)
+    ftype = c1.selectbox("Fault type", list(FAULT_TYPES), key="fault_type")
+    fsig = c2.selectbox("Signal", list(FAULT_SIGNALS), key="fault_signal")
+    t0 = c3.number_input("From [s]", 0.0, 600.0, 2.0, step=ts, format="%.2f", key="fault_from")
+    t1 = c4.number_input("To [s]", 0.0, 600.0, 10.0, step=ts, format="%.2f", key="fault_to")
+    unit = FAULT_SIGNALS[fsig]
+    value, seed = 0.0, 0
+    if ftype in FAULT_VALUE:
+        label, defaults = FAULT_VALUE[ftype]
+        lo = -FAULT_LIMIT[unit] if ftype == "offset" else 0.0
+        value = st.number_input(f"{label} [{unit}]", lo, FAULT_LIMIT[unit], defaults[unit], key=f"fault_value_{ftype}_{unit}")
+    if ftype == "noise":
+        seed = int(st.number_input("Noise seed", 0, 2 ** 32 - 1, 1, step=1, key="fault_seed"))
+    st.caption(f"{ftype}: {FAULT_TYPES[ftype]}. Seconds become ticks of {ts:g} s by rounding: "
+               f"{t0:g} s -> tick {round(t0 / ts)}, {t1:g} s -> tick {round(t1 / ts)}.")
+    if st.button("Apply fault"):
+        probs = _fault_problems(ftype, float(t0), float(t1), float(value), ts)
+        if probs:
+            st.error("Fault not applied: " + "; ".join(probs) + ".")
+        else:
+            entry = {"type": ftype, "signal": fsig, "t0_s": float(t0), "t1_s": float(t1), "t0_tick": int(round(t0 / ts)),
+                     "t1_tick": int(round(t1 / ts)), "value": float(value) if ftype in FAULT_VALUE else 0.0, "seed": seed}
+            old = faults.get(fsig)
+            faults[fsig] = entry
+            st.success(f"Applied: {_fault_text(entry)}" + (f" (replaces {old['type']} on {fsig})" if old else ""))
+    if not faults:
+        st.caption("No sensor fault applied.")
+        return
+    st.markdown(f"**Applied sensor faults ({len(faults)})**")
+    for sig in list(faults):
+        ca, cb = st.columns([6, 1])
+        ca.write(_fault_text(faults[sig]))
+        if cb.button("Remove", key=f"remove_fault_{sig}"):
+            del faults[sig]
+            st.rerun()
+    if st.button("Remove all faults"):
+        faults.clear()
+        st.rerun()
 
 
 # ----------------------------------------------------------------------------- pages
@@ -204,15 +1027,21 @@ def page_pack() -> None:
                "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial SOC; "
                "temperature is a fixed input (decision ②).")
     p = st.session_state.pack
+    # every input has a key: without one, the widget's identity changes with its default (the pack value), and the next
+    # change of the same input would be dropped. The pack dict stays the store (keyed widget state ends with the page).
     c1, c2, c3, c4 = st.columns(4)
-    p["ns"] = c1.number_input("Ns (series groups)", 1, 16, int(p["ns"]))
-    p["np"] = c2.number_input("Np (parallel cells)", 1, 8, int(p["np"]))
-    p["temperature_c"] = c3.number_input("Cell temperature [°C]", -40.0, 80.0, float(p["temperature_c"]), step=1.0)
+    p["ns"] = c1.number_input("Ns (series groups)", 1, 16, int(p["ns"]), key="pack_ns")
+    p["np"] = c2.number_input("Np (parallel cells)", 1, 8, int(p["np"]), key="pack_np")
+    p["temperature_c"] = c3.number_input("Cell temperature [°C]", -40.0, 80.0, float(p["temperature_c"]), step=1.0,
+                                         key="pack_temperature")
     stages = available_stages()
     current = p["cell_stage"] if p["cell_stage"] in stages else default_stage()
-    p["cell_stage"] = c4.selectbox("Cell parameter stage", stages, index=stages.index(current),
+    p["cell_stage"] = c4.selectbox("Cell parameter stage", stages, index=stages.index(current), key="pack_stage",
                                    help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default: the shipped "
                                         "stage of engine/plant/shipped_stage.json, fallback S3)")
+    st.caption("The DUT thresholds follow Np and the temperature: changing either re-derives them from the requirement set "
+               "(page ③), and runs are blocked when no trip requirement of a channel applies (the M50T over-current "
+               "requirements are written for one Np).")
     stage_plant = load_stage_plant(p["cell_stage"], temperature_c=float(p["temperature_c"]))
     shipped = shipped_stage()
     ship_txt = (f" Shipped stage: {shipped['stage']} ({shipped.get('rule', '')})." if shipped else "")
@@ -221,17 +1050,21 @@ def page_pack() -> None:
                "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
                "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
     _hysteresis_input(p, stage_plant)
-    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", ",".join(str(x) for x in p["initial_soc"]))
+    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", ",".join(str(x) for x in p["initial_soc"]),
+                             key="pack_soc")
     try:
         p["initial_soc"] = [float(x) for x in soc_text.split(",") if x.strip()]
     except ValueError:
         st.error("initial SOC must be numbers")
     c1, c2, c3, c4, c5 = st.columns(5)
-    p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]))
-    p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5)
-    p["r0_spread_pct"] = c3.number_input("R0 spread σ [%]", 0.0, 20.0, float(p["r0_spread_pct"]), step=0.5)
-    p["rc_spread_pct"] = c4.number_input("RC resistance spread σ [%]", 0.0, 20.0, float(p.get("rc_spread_pct", 0.0)), step=0.5)
-    p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5)
+    p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
+    p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
+                                               key="pack_capacity_spread")
+    p["r0_spread_pct"] = c3.number_input("R0 spread σ [%]", 0.0, 20.0, float(p["r0_spread_pct"]), step=0.5, key="pack_r0_spread")
+    p["rc_spread_pct"] = c4.number_input("RC resistance spread σ [%]", 0.0, 20.0, float(p.get("rc_spread_pct", 0.0)), step=0.5,
+                                         key="pack_rc_spread")
+    p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
+                                          key="pack_tau_spread")
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
@@ -239,29 +1072,214 @@ def page_pack() -> None:
     st.json({k: v for k, v in sec.items() if k != "deviation"}, expanded=False)
 
 
-def page_firmware() -> None:
-    st.header("② Firmware (DUT)")
-    st.caption("The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` (docs/dut_interface.md). "
-               "HAL / AFE drivers are out of scope.")
-    choice = st.radio("DUT under test", list(DUT_CHOICES), index=list(DUT_CHOICES).index(st.session_state.dut_choice))
-    st.session_state.dut_choice = choice
+def _builtin_firmware(choice: str) -> None:
     d = DUT_CHOICES[choice]
     desc = json.loads(d["desc"].read_text(encoding="utf-8"))
-    ok = all((ROOT / s).exists() for s in desc["sources"])
-    has_entry = any(desc["entry"] in (ROOT / s).read_text(encoding="utf-8", errors="replace") for s in desc["sources"] if (ROOT / s).exists())
+    missing = [s for s in desc["sources"] if not (ROOT / s).exists()]
+    dll = Path(d["dll"])
+    judged, code, why = _tier_a_precheck(dll)
+    record_file = dll.parent / "build_record.json"
+    rec = None                      # None: no build record next to the DLL
+    if record_file.is_file():
+        try:
+            rec = json.loads(record_file.read_text(encoding="utf-8-sig"))
+        except (OSError, ValueError):
+            rec = {}
     c1, c2, c3 = st.columns(3)
-    c1.metric("sources present", "yes" if ok else "no")
-    c2.metric(f"entry `{desc['entry']}` found", "yes" if has_entry else "no")
-    c3.metric("Tier A DLL sha256", _sha(d["dll"]))
+    c1.metric("sources present", "yes" if not missing else f"no ({len(missing)} missing)")
+    c2.metric("Tier A DLL", "judged" if judged else f"INCONCLUSIVE ({code})")
+    c3.metric("Tier A DLL sha256", _sha256_file(dll)[:12] if judged else "—")
+    if judged:
+        if rec is None:
+            iface = ("not checked: without a build record nothing shows that the entry signature was checked against the "
+                     "contract header or the export found; build again with the button below to get both")
+        elif rec.get("status") == "ok":
+            iface = "build record: status ok, entry signature checked against the contract header and export found"
+        else:
+            iface = ("build record of the older build script: no interface status recorded; build again with the button "
+                     "below to check the signature and the export")
+        st.caption(f"{_rel(dll)}: {why}. Interface: {iface}. The page searches no source text.")
+    else:
+        st.warning(f"A Tier A suite of this DUT is recorded with every scenario INCONCLUSIVE ({code}), never PASS or FAIL: "
+                   f"{why}. Build the built-in DLLs again with the button below.")
     st.code("\n".join(desc["sources"] + ["include: " + i for i in desc["include_dirs"]]), language="text")
-    if st.button("Build DUT DLLs (tools/build_dut_dll.ps1, MSVC)"):
+    allowed, not_here = _host_actions()
+    if st.button("Build the built-in DUT DLLs (tools/build_dut_dll.ps1, MSVC)", disabled=not allowed,
+                 help=None if allowed else not_here[:1].upper() + not_here[1:]):
+        if not allowed:
+            st.error(f"Not built: {not_here}.")
+            return
         with st.spinner("building..."):
             r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(ROOT / "tools" / "build_dut_dll.ps1")],
                                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT, timeout=600)
         st.code((r.stdout + r.stderr)[-3000:], language="text")
         st.success("built") if r.returncode == 0 else st.error(f"build failed (exit {r.returncode})")
-    st.info("Team firmware: put the sources in a folder exposing `bms_dut_step_v2`, add a descriptor JSON like "
-            "`dut/dut_v2_example.json`, and build it with the same script (a build/interface failure is reported as INCONCLUSIVE, never FAIL).")
+
+
+def _show_build(b: dict) -> None:
+    status = b["status"]
+    code = b.get("reason_code") or DUT_REASON.get(status, "DUT_BUILD_FAILED")
+    if status == "ok":
+        st.success(f"Build ok: compiled with the contract header forced in (/FI {INTERFACE_HEADER}, /W4 /WX) and `{ENTRY}` "
+                   f"exported. Tier A runs use {_rel(b['dll']) if b.get('dll') else '(no DLL path)'}; closed-loop runs use "
+                   "this descriptor (Simulink compiles the same sources with its own settings).")
+    else:
+        title, reason, advice, _tier_b = _build_failure(b)
+        st.error(f"{title}: {reason}. Runs of this firmware are INCONCLUSIVE ({code}), never PASS or FAIL, until it builds: "
+                 f"{advice}.")
+    build, iface = BUILD_STEPS.get(status, ("unknown", "unknown"))
+    st.table(pd.DataFrame([
+        {"check": "build: compile with /FI bms_dut_v2.h /W4 /WX, link with tools/bms_dut_v2.def", "result": build},
+        {"check": f"interface: `{ENTRY}` signature checked against {INTERFACE_HEADER} and exported after linking",
+         "result": iface}]).set_index("check"))
+    rec = b.get("record") or {}
+    facts = []
+    if isinstance(rec.get("compiler"), dict):
+        facts.append(f"cl {rec['compiler'].get('version') or rec['compiler'].get('path') or ''}".strip())
+    if rec.get("flags"):
+        facts.append(f"flags {' '.join(rec['flags']) if isinstance(rec['flags'], list) else rec['flags']}")
+    if isinstance(rec.get("dll"), dict) and rec["dll"].get("sha256"):
+        facts.append(f"DLL sha256 {str(rec['dll']['sha256'])[:12]}")
+    if b.get("record_path"):
+        facts.append(f"record {_rel(b['record_path'])}")
+    if facts:
+        st.caption(" · ".join(facts))
+    hashed = [{"kind": kind, "path": x.get("path"), "sha256": x.get("sha256")}
+              for kind in ("sources", "headers", "included_headers") for x in (rec.get(kind) or []) if isinstance(x, dict)]
+    if isinstance(rec.get("interface"), dict) and rec["interface"].get("header"):
+        hashed.append({"kind": "interface", "path": rec["interface"]["header"], "sha256": rec["interface"].get("sha256")})
+    if hashed:
+        with st.expander(f"Hashed inputs of the build record ({len(hashed)})"):
+            st.dataframe(pd.DataFrame(hashed), hide_index=True, use_container_width=True)
+    log_tail = b.get("log_tail") or ""
+    # the one-line reason above is English; the tool output is MSVC's own text, in the display language of Windows
+    # (Korean on the demo laptop), so it stays folded
+    own_language = any(ord(ch) > 127 for ch in log_tail)
+    with st.expander("Compiler and linker output (last lines" + ("; MSVC's own text, in the language of Windows)" if own_language
+                                                                   else ")"), expanded=False):
+        st.code(log_tail or "(no output)", language="text")
+    if status == "ok":
+        desc_file = Path(b["build_dir"]) / "descriptor.json"
+        st.caption("Same DUT from the command line: `py -3.12 -m bms_core suite <scenario folder> --reqset <set> --dut-params "
+                   f"<params> --dll {_rel(b['dll']) if b.get('dll') else '<dll>'}` (Tier A) and `py -3.12 -m bms_core run-b "
+                   f"<scenario> --reqset <set> --dut-desc {_rel(desc_file)}` (closed loop).")
+
+
+def _team_firmware() -> None:
+    st.subheader("Team firmware")
+    st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
+               "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
+               "refused as a whole), into runs/ui/fw/<first 12 hex of their SHA-256>/src. The build compiles them with the "
+               f"platform flags plus /FI {INTERFACE_HEADER} /W4 /WX, so an entry with another signature fails the build, and "
+               f"checks the export of `{ENTRY}` after linking. Keep all state in the caller-owned count/tripped arrays and stub "
+               "HAL / AFE calls behind the entry (docs/dut_interface.md).")
+    allowed, not_here = _host_actions()
+    if not allowed:
+        st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
+        return
+    kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
+    if kind == "folder on this PC":
+        path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
+        if st.button("Copy the .c and .h files of this folder", disabled=not path.strip()):
+            _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+    else:
+        up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
+        if st.button("Copy the .c and .h files of this zip", disabled=up is None) and up is not None:
+            data = up.getvalue()
+            _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name, "sha256": hashlib.sha256(data).hexdigest()})
+    fw = st.session_state.team_fw
+    if fw is None:
+        st.info("No team firmware attached yet.")
+        return
+    sha12 = fw["content_sha256"][:12]
+    origin = fw.get("origin") or {}
+    st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
+                f"`{origin.get('name') or origin.get('path') or ''}`")
+    st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, use_container_width=True)
+    if fw["n_skipped"]:
+        with st.expander(f"Not copied ({fw['n_skipped']})"):
+            st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, use_container_width=True)
+    prop = fw.get("proposal") or {}
+    if prop.get("error"):
+        st.warning(f"No descriptor proposal: {prop['error']}")
+    else:
+        raw = prop.get("raw") or {}
+        st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
+                    "folder; the name is the one the build and the runs use)")
+        st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
+                 "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
+        ed = prop.get("entry_defined")
+        if ed is not None:
+            st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
+                       "definition, not a declaration, a comment or a string). The interface status is the build result below.")
+        for note in raw.get("notes") or []:
+            st.caption(f"Note: {note}")
+    c_files = [f["path"] for f in fw["files"] if f["path"].lower().endswith(".c")]
+    h_dirs = sorted({(Path(f["path"]).parent.as_posix() or ".") for f in fw["files"] if f["path"].lower().endswith(".h")})
+    def_src = [p for p in prop.get("sources", []) if p in c_files] or c_files
+    def_inc = [p for p in prop.get("include_dirs", []) if p in h_dirs] or h_dirs
+    sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
+    include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
+                                  default=def_inc, key=f"fw_includes_{sha12}")
+    desc = _team_descriptor(fw, sources, include_dirs)
+    st.code(json.dumps(desc, indent=2), language="json")
+    st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
+               f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
+               "editing your sources, copy them again (above), then build.")
+    if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
+        with st.spinner("building with MSVC..."):
+            fw["build"] = _build_team(desc, fw)
+            fw["build"]["origin_note"] = _origin_changes(fw)
+    b = fw.get("build")
+    if b is None:
+        st.info("Not built yet: runs of this firmware cannot start before it is built.")
+        return
+    if b["descriptor"] != desc:
+        st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
+    if b.get("origin_note"):
+        st.warning(b["origin_note"])
+    _show_build(b)
+
+
+def _origin_changes(fw: dict) -> str:
+    """Why the folder a copy was made from no longer matches it (checked when building; "" when it matches or when the copy
+    came from a zip): the build always compiles the copy, so edits made in the folder afterwards are not in it."""
+    origin = fw.get("origin") or {}
+    if origin.get("kind") != "folder" or not origin.get("path"):
+        return ""
+    try:
+        files, _skipped = _folder_files(str(origin["path"]))
+    except (FirmwareRejected, OSError) as e:
+        return (f"Your folder {origin['path']} cannot be read now ({e}): this build used the copy made at "
+                f"{fw.get('attached_local') or 'attach time'}.")
+    now = {p: hashlib.sha256(blob).hexdigest() for p, blob in files.items()}
+    was = {f["path"]: f["sha256"] for f in fw["files"]}
+    parts = [f"{len(v)} {k}" for k, v in (("changed", [p for p in now.keys() & was.keys() if now[p] != was[p]]),
+                                            ("added", list(now.keys() - was.keys())),
+                                            ("removed", list(was.keys() - now.keys()))) if v]
+    if not parts:
+        return ""
+    return (f"Your folder {origin['path']} has changed since the copy was made at {fw.get('attached_local') or 'attach time'} "
+            f"(.c/.h files: {', '.join(parts)}): this build compiled the copy, not your edits. Copy the folder again, then "
+            "build again.")
+
+
+def page_firmware() -> None:
+    st.header("② Firmware (DUT)")
+    st.caption("The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` (docs/dut_interface.md). "
+               "HAL / AFE drivers are out of scope.")
+    cur = st.session_state.dut_choice
+    choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
+    st.session_state.dut_choice = choice
+    if choice == TEAM_DUT:
+        _team_firmware()
+    else:
+        _builtin_firmware(choice)
+    st.info("A DUT build or interface problem is never a PASS or a FAIL. A Tier A suite of a DUT whose DLL cannot be judged "
+            "(no DLL, a failed build or interface check, a DLL that differs from its build record) is recorded with every "
+            "scenario INCONCLUSIVE and a DUT_* reason (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH); a closed-loop run "
+            "checks the DUT sources before MATLAB starts and records a problem the same way. Closed-loop runs of team firmware "
+            "start only after its build on this page passed. The command line builds a team folder with bms_core.dut_build too.")
 
 
 def page_requirements() -> None:
@@ -269,10 +1287,10 @@ def page_requirements() -> None:
     files = sorted((ROOT / "requirements").glob("REQSET-*.yaml"))
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
-    sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0)
+    sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0,
+                       key="reqset_select")
     if files[names.index(sel)] != Path(st.session_state.reqset_path):
         st.session_state.reqset_path = files[names.index(sel)]
-        st.session_state.dut_params = None
     rs = _reqset()
     ctx = reqset_context(Path(st.session_state.reqset_path))
     summ = rs.summary()
@@ -280,20 +1298,31 @@ def page_requirements() -> None:
     st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], use_container_width=True, hide_index=True)
 
     st.subheader("DUT configuration (thresholds and delays handed to the firmware)")
-    st.caption("Empty / reset = recommended values derived from the requirement set at the pack temperature and Np. "
-               "This is DUT data: the oracle never reads it. If you change a value away from the requirement, "
-               "the oracle will (correctly) report the mismatch as FAIL.")
+    st.caption("Recommended values are derived from the requirement set at the pack temperature and Np, and derived again "
+               "whenever Np, the temperature or the requirement set changes (edited values too: they belong to the conditions "
+               "they were edited for). This is DUT data: the oracle never reads it. If you change a value away from the "
+               "requirement, the oracle will (correctly) report the mismatch as FAIL.")
     params = _dut_params()
+    note = st.session_state.dut_params_note
     if params is None:
+        st.warning(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
         return
+    if note:
+        st.info(note)
+    st.caption(_params_caption(params))
     rows = []
     for i, ch in enumerate(CHANNELS_V2):
         rows.append({"channel": ch, "trip": params["thresholds"][2 * i], "recovery": params["thresholds"][2 * i + 1],
                      "trip ticks": params["delays"][2 * i], "recovery ticks": params["delays"][2 * i + 1]})
-    edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True, num_rows="fixed", key="dut_editor")
+    ident = hashlib.sha256(json.dumps([params["thresholds"], params["delays"], params.get("derived_from"),
+                                       params.get("edited_in_ui")], default=str).encode()).hexdigest()[:10]
+    edited = st.data_editor(pd.DataFrame(rows), hide_index=True, use_container_width=True, num_rows="fixed",
+                            key=f"dut_editor_{ident}")
     c1, c2, c3 = st.columns(3)
     if c1.button("Reset to recommended"):
-        st.session_state.dut_params = _recommended_params(rs)
+        st.session_state.dut_params = None
+        st.session_state.dut_params_for = None
+        _sync_dut_params(rs)
         st.rerun()
     if c2.button("Save as DUT configuration"):
         thr, dly = [], []
@@ -303,7 +1332,7 @@ def page_requirements() -> None:
         params = {**params, "thresholds": thr, "delays": dly, "edited_in_ui": datetime.now().isoformat(timespec="seconds")}
         st.session_state.dut_params = params
         (UI_DIR / "dut_params_ui.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
-        st.success(f"saved runs/ui/dut_params_ui.json  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
+        st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
 
 
@@ -331,67 +1360,256 @@ def page_scenarios() -> None:
             st.session_state.selected_specs = others + gen
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
-        st.caption("Add one sensor fault to every selected closed-loop (Tier B) scenario; Tier A faults are generated by the SENS family.")
-        c1, c2, c3, c4, c5 = st.columns(5)
-        ftype = c1.selectbox("type", ["none", "offset", "frozen", "dropout_nan", "quantize", "noise"])
-        fsig = c2.selectbox("signal", ["max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"])
-        t0 = c3.number_input("from [s]", 0.0, 600.0, 2.0)
-        t1 = c4.number_input("to [s]", 0.0, 600.0, 10.0)
-        val = c5.number_input("value / step / sigma", -100.0, 100.0, 0.0)
-        if st.button("Apply to selected closed-loop scenarios") and ftype != "none":
-            ts = rs.ts_s
-            for s in st.session_state.selected_specs:
-                if s.tier == "B":
-                    s.faults = [f for f in s.faults if f.signal != fsig] + [Fault(ftype, fsig, int(t0 / ts), int(t1 / ts), value=val)]
-            st.success("fault added")
+        _fault_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
-        st.dataframe(pd.DataFrame([{"id": s.id, "tier": s.tier, "expect": s.expect, "verifies": ", ".join(s.verifies),
-                                    "faults": ", ".join(f"{f.type}@{f.signal}" for f in s.faults)} for s in sel]), hide_index=True, use_container_width=True)
+        rows = []
+        for s in sel:
+            faults = _effective_faults(s)
+            notes = []
+            stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
+            for f in faults:
+                if stop is not None and f.t0_tick * rs.ts_s >= float(stop):
+                    notes.append(f"{f.type} on {f.signal} starts at {f.t0_tick * rs.ts_s:g} s, after the run ends ({float(stop):g} s)")
+            rows.append({"id": s.id, "tier": s.tier, "expect": s.expect, "verifies": ", ".join(s.verifies),
+                         "faults": ", ".join(f"{f.type}@{f.signal} [{f.t0_tick}..{f.t1_tick}]" for f in faults),
+                         "fault notes": "; ".join(notes)})
+        st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
+
+
+def _dut_banner(dut: dict) -> None:
+    if dut["tier_a"] == "run" and dut["tier_b"] == "run":
+        st.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
+                   f"{', '.join(dut['desc']['sources'])}.")
+        return
+    if dut["kind"] == "team" and not dut.get("build"):
+        st.warning(f"No run is started: {dut['why']}.")
+        return
+    if dut["kind"] == "team" and dut["build"]["status"] != "ok":
+        _title, _reason, advice, tier_b_reason = _build_failure(dut["build"])
+        st.error(f"{dut['label']}: {dut['why']}. Every run of this firmware is INCONCLUSIVE ({dut['code']}), never PASS or "
+                 f"FAIL: a Tier A suite is recorded with every scenario INCONCLUSIVE ({dut['code']}), and closed-loop runs are "
+                 f"not started ({tier_b_reason}). On page ②: {advice}.")
+        return
+    if dut["tier_a"] == "blocked":
+        st.warning(f"No run is started for {dut['label']}: {dut['why']}.")
+        return
+    if dut["tier_a"] == "inconclusive":
+        st.warning(f"Tier A cannot judge {dut['label']}: {dut['why']}. A Tier A suite is recorded with every scenario "
+                   f"INCONCLUSIVE ({dut['code']}), never PASS or FAIL.")
+    if dut["tier_b"] != "run" and dut.get("tier_b_why"):
+        st.warning(f"Closed-loop runs are not started for {dut['label']}: {dut['tier_b_why']}.")
+
+
+def _matlab_status() -> tuple[list, str]:
+    """(shared MATLAB sessions, why no MATLAB can run a job: "" when one can). Without a shared session a job runs through
+    matlab -batch (bms_core.adapters.choose_adapter "auto"), which needs the executable."""
+    from bms_core.adapters import MatlabNotFound, shared_sessions
+    from bms_core.adapters.batch import matlab_exe
+    sessions = list(shared_sessions() or [])
+    if sessions:
+        return sessions, ""
+    try:
+        matlab_exe()
+    except MatlabNotFound as e:
+        return [], str(e)
+    return [], ""
+
+
+def _job_error(j: dict) -> str:
+    """The error of a closed-loop job for the jobs table: the worker's own error, else the engine's (e.g. MATLAB not
+    found), which the run record keeps."""
+    if j.get("error"):
+        return str(j["error"])
+    eng = (j.get("record") or {}).get("engine") or {}
+    if eng.get("engine_status") not in (None, "ok"):
+        return str(eng.get("error_reason") or eng.get("error") or f"engine status {eng.get('engine_status')}")[:400]
+    return ""
+
+
+def _pack_text(pack: dict, sec: dict) -> str:
+    soc = ", ".join(f"{float(x):g}" for x in pack.get("initial_soc") or [])
+    return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
+            f"{soc}, deviation seed {pack.get('seed')}")
+
+
+def _as_matrix(x, ns: int, np_: int):
+    """A pack value as ns x np floats: a number for every cell, one value per group (a list of ns), or a matrix; None
+    when it has none of these shapes."""
+    try:
+        if isinstance(x, bool) or isinstance(x, str) or x is None:
+            return None
+        if isinstance(x, (int, float)):
+            return [[float(x)] * np_ for _ in range(ns)]
+        rows = list(x)
+        if len(rows) == ns and all(isinstance(r, (int, float)) for r in rows):
+            return [[float(r)] * np_ for r in rows]
+        m = [[float(v) for v in r] for r in rows]
+        return m if len(m) == ns and all(len(r) == np_ for r in m) else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _same_values(a, b, ns: int, np_: int) -> bool:
+    ma, mb = _as_matrix(a, ns, np_), _as_matrix(b, ns, np_)
+    if ma is None or mb is None:
+        return a == b
+    return all(abs(x - y) <= 1e-9 for ra, rb in zip(ma, mb) for x, y in zip(ra, rb))
+
+
+def _pack_differences(own, ui: dict) -> list[str]:
+    """What a scenario's own pack section sets differently from the pack of page ① (which replaces it in a queued run)."""
+    if not isinstance(own, dict) or not own:
+        return []
+    out = []
+    for key, label in (("cell_stage", "cell stage"), ("ns", "Ns"), ("np", "Np"), ("temperature_c", "temperature")):
+        if key in own and not _same_values(own[key], ui.get(key), 1, 1):
+            out.append(f"{label} {own[key]} (page ①: {ui.get(key)})")
+    ns, np_ = int(ui["ns"]), int(ui["np"])
+    if not _same_values(own.get("ns", ns), ns, 1, 1) or not _same_values(own.get("np", np_), np_, 1, 1):
+        out.append("its own initial SOCs and deviations, for another size")
+        return out
+    if "initial_soc" in own and not _same_values(own["initial_soc"], ui["initial_soc"], ns, np_):
+        out.append(f"initial SOC {json.dumps(own['initial_soc'])}")
+    own_dev = own.get("deviation") if isinstance(own.get("deviation"), dict) else {}
+    ui_dev = ui.get("deviation") or {}
+    dev = [k for k in ("capacity_pct", "r0_pct", "ocv_pct", "rc_pct", "tau_pct")
+           if not _same_values(own_dev.get(k, 0), ui_dev.get(k, 0), ns, np_)]
+    if dev:
+        out.append(f"deviations {', '.join(dev)} (its own {'values' if own_dev else 'none'}; page ①: seed draws)")
+    if "initial_hysteresis_state" in own or "initial_hysteresis_state" in ui:
+        if own.get("initial_hysteresis_state") != ui.get("initial_hysteresis_state"):
+            out.append(f"initial hysteresis state {own.get('initial_hysteresis_state', 'of the plant file')} "
+                       f"(page ①: {ui.get('initial_hysteresis_state', 'of the plant file')})")
+    return out
+
+
+def _run_conditions() -> dict:
+    """The run conditions the pack page declares, for the applicability guard of run_suite."""
+    p = st.session_state.pack
+    return {"ns": int(p["ns"]), "np": int(p["np"]), "temperature_c": float(p["temperature_c"]), "source": "UI pack page"}
+
+
+VERDICTS = ("PASS", "FAIL", "INCONCLUSIVE")
+
+
+def _counts_text(counts: dict) -> str:
+    """{'PASS': 52, 'FAIL': 8} -> '52 PASS, 8 FAIL'."""
+    keys = [k for k in VERDICTS if counts.get(k)] + sorted(k for k in counts if k not in VERDICTS and counts[k])
+    return ", ".join(f"{counts[k]} {k}" for k in keys) or "no scenario"
+
+
+def _dut_identity(dut: dict) -> dict:
+    """What a UI suite records about its DUT next to the suite file (ui_suite.json): the label the pages show and the inputs
+    that identify it."""
+    out = {"dut_label": dut["label"], "dut_kind": dut["kind"], "dll": str(dut["dll"]) if dut.get("dll") else None,
+           "sources": list((dut.get("desc") or {}).get("sources") or [])}
+    fw = st.session_state.team_fw if dut["kind"] == "team" else None
+    if fw:
+        out.update(team_content_sha256=fw["content_sha256"], team_origin=fw.get("origin"),
+                   build_status=(fw.get("build") or {}).get("status"))
+    return out
+
+
+def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
+    cfg = DutConfig.from_flat(params["thresholds"], params["delays"])
+    out = UI_DIR / f"SUITE-ui-{datetime.now().strftime('%Y%m%d-%H%M%S')}" / "suite_result.json"
+    try:
+        with st.spinner("running..."):
+            sr = run_suite(specs, rs, cfg, dut["dll"], out=out, conditions=_run_conditions())
+    except Exception as e:  # noqa: BLE001 - shown, never turned into a verdict
+        st.error(f"Tier A stopped on {dut['label']} ({type(e).__name__}: {e}); no verdict was recorded.")
+        return
+    ident = {**_dut_identity(dut), "dll_sha256": sr.dut_dll_sha256 or None}
+    try:   # run information next to the suite file (the suite file itself names the DLL and its SHA-256 only)
+        (out.parent / "ui_suite.json").write_text(json.dumps(
+            {"_comment": "Written by the UI (page 5) next to suite_result.json: which DUT of the UI this Tier A suite judged.",
+             "suite": out.name, "created_local": datetime.now().isoformat(timespec="seconds"), **ident,
+             "conditions": _run_conditions(), "scenarios": len(specs)}, indent=2, default=str), encoding="utf-8")
+    except OSError:
+        pass
+    st.session_state.suite_results.append({"path": out, "counts": sr.counts, "by_family": sr.by_family(), "dut": dut["label"],
+                                           "dut_identity": ident,
+                                           "rows": [{"id": r.scenario_id, "family": r.family, "variant": r.variant,
+                                                     "verdict": r.verdict, "reasons": ", ".join(r.reason_codes)} for r in sr.results]})
+    problem = getattr(sr, "dut_problem", None)
+    codes = sorted({c for r in sr.results for c in r.reason_codes if str(c).startswith("DUT_")})
+    counts, n, where = sr.counts, len(sr.results), _rel(out)
+    if problem:
+        st.warning(f"{_counts_text(counts)}: the DUT could not be judged ({problem.get('reason_code')}: "
+                   f"{problem.get('reason')}), so every scenario is INCONCLUSIVE, never PASS or FAIL. Suite: {where}")
+    elif counts.get("FAIL"):
+        st.error(f"{counts['FAIL']} of {n} scenarios FAIL: {dut['label']} does not meet the requirements they verify (reason "
+                 f"codes in the table below). {_counts_text(counts)}"
+                 + (f"; DUT problems ({', '.join(codes)}) made other scenarios INCONCLUSIVE" if codes else "")
+                 + f". Suite: {where}")
+    elif codes:
+        st.warning(f"{_counts_text(counts)}: DUT problems ({', '.join(codes)}) made the affected scenarios INCONCLUSIVE. "
+                   f"Suite: {where}")
+    elif counts.get("INCONCLUSIVE") and counts.get("PASS"):
+        st.info(f"{_counts_text(counts)}: no FAIL; {counts['INCONCLUSIVE']} of {n} scenarios are INCONCLUSIVE (reasons in the "
+                f"table below). Suite: {where}")
+    elif counts.get("INCONCLUSIVE"):
+        st.warning(f"{_counts_text(counts)}: no scenario was judged PASS or FAIL (reasons in the table below). Suite: {where}")
+    elif n:
+        st.success(f"All {n} scenarios PASS. Suite: {where}")
+    else:
+        st.info(f"No scenario was run. Suite: {where}")
 
 
 def page_run() -> None:
     st.header("⑤ Run")
     rs = _reqset()
     params = _dut_params()
-    d = DUT_CHOICES[st.session_state.dut_choice]
+    dut = _active_dut()
     sel = st.session_state.selected_specs
     tier_a = [s for s in sel if s.tier == "A"]
     tier_b = [s for s in sel if s.tier == "B"]
-    st.caption(f"Requirement set {rs.id} · DUT {st.session_state.dut_choice} · "
-               f"DUT config {'recommended' if params and 'edited_in_ui' not in params else 'edited in UI'}")
+    st.caption(f"Requirement set {rs.id} · DUT {dut['label']} · {_params_caption(params)}")
+    if params is None:
+        st.error(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
+    _dut_banner(dut)
     c1, c2 = st.columns(2)
     with c1:
         st.subheader(f"Tier A ({len(tier_a)} scenarios, DUT DLL, instant)")
-        if st.button("Run Tier A selection", disabled=not tier_a or params is None):
-            if not d["dll"].exists():
-                st.error(f"DLL not built: {d['dll']}")
-            else:
-                cfg = DutConfig.from_flat(params["thresholds"], params["delays"])
-                out = UI_DIR / f"SUITE-ui-{datetime.now().strftime('%Y%m%d-%H%M%S')}" / "suite_result.json"
-                with st.spinner("running..."):
-                    sr = run_suite(tier_a, rs, cfg, d["dll"], out=out)
-                st.session_state.suite_results.append({"path": out, "counts": sr.counts, "by_family": sr.by_family(),
-                                                       "rows": [{"id": r.scenario_id, "family": r.family, "variant": r.variant,
-                                                                 "verdict": r.verdict, "reasons": ", ".join(r.reason_codes)} for r in sr.results]})
-                st.success(f"{sr.counts}  -> {out}")
+        if st.button("Run Tier A selection", disabled=not tier_a or params is None or dut["tier_a"] == "blocked"):
+            _run_tier_a(tier_a, rs, params, dut)
     with c2:
-        from bms_core.adapters import shared_sessions
-        sessions = shared_sessions()
-        mode = f"shared MATLAB session {sessions[0]} (fast)" if sessions else "matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)"
+        sessions, no_matlab = _matlab_status()
+        if sessions:
+            mode = f"shared MATLAB session {sessions[0]} (fast)"
+        elif no_matlab:
+            mode = f"none: {no_matlab}"
+        else:
+            mode = "matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)"
         st.subheader(f"Closed loop ({len(tier_b)} scenarios)")
         st.caption(f"engine: {mode}")
+        if no_matlab:
+            st.error(f"Closed-loop runs cannot start: {no_matlab}. Install MATLAB R2026a or set BMS_MATLAB_EXE to its "
+                     "matlab.exe, or start MATLAB R2026a and run matlab.engine.shareEngine('BMS_SILS'); then open this page "
+                     "again.")
+        pack = st.session_state.pack
+        ui_pack = _pack_section(pack)
+        st.caption(f"Closed-loop runs use the pack of page ①: {_pack_text(pack, ui_pack)}. It replaces each scenario's own "
+                   "pack section (stage, SOCs, deviations, hysteresis state).")
+        for s in tier_b:
+            diffs = _pack_differences(s.pack, ui_pack)
+            if diffs:
+                st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
+                           "scenario's notes and expected numbers describe its own pack.")
+        if st.session_state.ui_faults:
+            st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        if dut["kind"] == "team" and dut["tier_b"] == "run":
+            st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes).")
         runner = get_runner()
         if st.button("Stop private MATLAB engine (if one was started by this app)"):
             from bms_core.adapters import shutdown_engine
             st.info(shutdown_engine())
-        if st.button("Queue closed-loop selection", disabled=not tier_b or params is None):
-            desc = json.loads(d["desc"].read_text(encoding="utf-8"))
+        if st.button("Queue closed-loop selection",
+                     disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)):
             for s in tier_b:
-                spec = ScenarioSpec.from_dict(s.to_dict())
-                spec.pack = _pack_section(st.session_state.pack)
-                runner.submit(spec, st.session_state.reqset_path, desc, params, ROOT / "runs")
+                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs")
             st.success(f"{len(tier_b)} job(s) queued")
 
     @st.fragment(run_every=2)
@@ -402,9 +1620,12 @@ def page_run() -> None:
             return
         rows = []
         for j in runner.jobs:
-            v = j["record"]["results"]["verdict"] if j["record"] else ""
-            rows.append({"job": j["id"], "status": j["status"], "verdict": BADGE.get(v, v), "run": j["out_dir"].name if j["out_dir"] else "",
-                         "error": j["error"]})
+            res = (j["record"] or {}).get("results") or {}
+            v = res.get("verdict", "")
+            reasons = sorted({str(c.get("reason_code")) for c in res.get("checks") or []
+                              if c.get("verdict") != "PASS" and c.get("reason_code") not in (None, "OK")})
+            rows.append({"job": j["id"], "status": j["status"], "verdict": BADGE.get(v, v), "reasons": ", ".join(reasons),
+                         "run": j["out_dir"].name if j["out_dir"] else "", "error": _job_error(j)})
         st.dataframe(pd.DataFrame(rows), hide_index=True, use_container_width=True)
         active = [j for j in runner.jobs if j["status"] in ("QUEUED", "RUNNING")]
         if active and st.button("Cancel active jobs"):
@@ -414,28 +1635,60 @@ def page_run() -> None:
     _jobs()
     if st.session_state.suite_results:
         last = st.session_state.suite_results[-1]
-        st.subheader("Last Tier A suite")
+        st.subheader("Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else ""))
         st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, use_container_width=True)
 
 
 def page_results() -> None:
     st.header("⑥ Results")
+    _show_run()
+    if st.session_state.suite_results:
+        st.subheader("Tier A suites of this session")
+        for sr in st.session_state.suite_results:
+            st.write(f"`{sr['path']}` · {_counts_text(sr['counts'])}" + (f" · {sr['dut']}" if sr.get("dut") else ""))
+
+
+def _show_run() -> None:
+    """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance."""
     runs = _run_dirs()
-    if not runs:
+    allowed, not_here = _host_actions()
+    if allowed:
+        other = st.text_input("Or open a run folder by path (absolute or relative to the repository, e.g. a copy under "
+                              "evidence/)", key="results_path").strip().strip('"')
+    else:
+        other = ""
+        st.caption(f"Runs of runs/ only: {not_here}.")
+    if other:
+        run_dir = Path(other) if Path(other).is_absolute() else ROOT / other
+        if not (run_dir / "run_record.json").exists():
+            st.error(f"no run_record.json in {run_dir}")
+            return
+    elif not runs:
         st.info("no runs yet")
         return
-    names = [r.name for r in runs]
-    pick = st.selectbox("Run", names)
-    run_dir = runs[names.index(pick)]
+    else:
+        names = [r.name for r in runs]
+        pick = st.selectbox("Run", names)
+        run_dir = runs[names.index(pick)]
     rec = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8-sig"))
     v = rec["results"]["verdict"]
     st.subheader(f"{BADGE.get(v, v)}  {rec['scenario']['id']}  (tier {rec['tier']})")
+    basis = [str(b) for b in rec["results"].get("basis", [])]
+    short = [_short_basis(b) for b in basis]
     st.caption(f"verifies {', '.join(rec['scenario'].get('verifies', []))} · expect {rec['scenario'].get('expect')} · "
-               f"basis {', '.join(rec['results'].get('basis', []))} · {rec.get('created_utc', '')}")
+               f"basis {', '.join(short)} · {rec.get('created_utc', '')}")
+    if short != basis:
+        with st.expander("Basis of the verdict (full text)"):
+            for b in basis:
+                st.text(b)
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
     png = plot_run(run_dir, rec, rs_ctx)
     if png:
         st.image(f"data:image/png;base64,{png}", use_container_width=True)
+        if (run_dir / "plant.csv").exists():
+            st.caption("Group SOC (third panel, when the run records the stage capacity): derived from the logged pack current "
+                       "with equal current sharing among the Np cells, from the job's initial SOCs and the stage capacity, as "
+                       "the plant validity gate computes it. The plant does not log SOC.")
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
@@ -455,22 +1708,55 @@ def page_results() -> None:
         st.dataframe(pd.DataFrame(coverage_rows(cov)), hide_index=True, use_container_width=True)
     with st.expander("Provenance (run_record.json)"):
         st.json({k: rec[k] for k in ("dut", "reqset", "harness", "engine") if k in rec}, expanded=False)
-    if st.session_state.suite_results:
-        st.subheader("Tier A suites of this session")
-        for sr in st.session_state.suite_results:
-            st.write(f"`{sr['path']}` · {sr['counts']}")
+
+
+def _session_suite_label(entry: dict) -> str:
+    return f"{Path(entry['path']).parent.name} · {entry.get('dut') or 'DUT not recorded'} · {_counts_text(entry.get('counts') or {})}"
+
+
+def _cli_suite_info(f: Path) -> dict:
+    """{label, dut} of a suite file of the command line (Tier A suite: the DLL; closed-loop suite: the DUT sources)."""
+    try:
+        d = json.loads(Path(f).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        d = {}
+    kind = "closed loop" if Path(f).parent.name.startswith("SUITE-B-") else "Tier A"
+    where = str(d.get("dut_dll") or "")
+    where = _rel(where) if Path(where).is_absolute() else Path(where).as_posix()     # a closed-loop suite names repo-relative sources
+    dut = f"{where} (sha256 {str(d.get('dut_dll_sha256') or '')[:12]})" if where else "DUT not recorded"
+    return {"label": f"{Path(f).parent.name} ({kind}) · {dut} · {_counts_text(d.get('counts') or {})}", "dut": dut}
 
 
 def page_report() -> None:
     st.header("⑦ Report")
-    st.caption("Self-contained HTML: requirement table, traceability, suite tables, run plots, kill matrix, limitations, standards evidence map.")
+    st.caption("Self-contained HTML: requirement table, traceability, suite tables, run plots (with the derived group SOC of "
+               "closed-loop runs), kill matrix, limitations, standards evidence map. The report adds the counts and the "
+               "per-requirement traceability of every suite it includes, so include the suites of one DUT.")
     runs = _run_dirs()
     n_runs = st.slider("Most recent runs to include", 0, max(len(runs), 1), min(len(runs), 8))
-    suites = [Path(s["path"]) for s in st.session_state.suite_results]
+    st.caption("Runs: the most recent RUN-* folders of runs/ (closed-loop and single runs), whatever their DUT.")
+    session = st.session_state.suite_results
+    chosen: list[int] = []
+    if session:
+        latest_dut = session[-1].get("dut")
+        chosen = st.multiselect("Tier A suites of this session to include (default: the suites of the DUT of the latest one)",
+                                list(range(len(session))), default=[i for i, s in enumerate(session) if s.get("dut") == latest_dut],
+                                format_func=lambda i: _session_suite_label(session[i]))
+    suites = [Path(session[i]["path"]) for i in chosen]
+    duts = sorted({session[i].get("dut") or "DUT not recorded" for i in chosen})
     latest_suite = latest_suite_file(ROOT / "runs")       # by created_utc (as report --latest), not by folder name
-    use_latest = st.checkbox("Also include the latest command-line suite", value=not suites and bool(latest_suite))
+    cli = _cli_suite_info(latest_suite) if latest_suite else None
+    use_latest = st.checkbox("Also include the latest command-line suite" + (f": {cli['label']}" if cli else " (none in runs/)"),
+                             value=not chosen and bool(latest_suite), disabled=not latest_suite)
     if use_latest and latest_suite:
         suites.append(latest_suite)
+    if len(duts) > 1:
+        st.warning(f"The chosen session suites judge {len(duts)} different DUTs ({'; '.join(duts)}): the report adds their "
+                   "counts and their per-requirement traceability together, as if they were one DUT. Choose the suites of "
+                   "one DUT.")
+    if use_latest and cli and chosen:
+        st.info(f"The command-line suite judges {cli['dut']}; the report adds it to the same totals and traceability as the "
+                f"session suites of {'; '.join(duts)}.")
     kill = ROOT / "reports" / "kill_matrix.json"
     if st.button("Build report"):
         out = ROOT / "reports" / f"report_ui_{datetime.now().strftime('%Y%m%d-%H%M%S')}.html"
@@ -483,15 +1769,48 @@ def page_report() -> None:
         components.html(html, height=900, scrolling=True)
 
 
+def _sidebar_summary() -> None:
+    s = st.session_state
+    p = s.pack
+    st.write(f"**Requirement set:** {Path(s.reqset_path).stem}")
+    st.write(f"**DUT:** {_dut_short()}")
+    st.write(f"**Pack:** {p['ns']}S{p['np']}P @ {p['temperature_c']:g} °C")
+    st.write(f"**{_params_caption(s.dut_params)}**")
+    if s.dut_params is None and s.dut_params_note:
+        st.caption(s.dut_params_note)
+    st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
+    if s.ui_faults:
+        applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())
+        st.write(f"**Sensor faults:** {applied}")
+
+
+def _sidebar_network() -> None:
+    """Who can reach this UI, shown when it is not this PC only (nothing in AppTest, which has no browser connection)."""
+    if CLIENT["where"] == "none":
+        return
+    if _lan_allowed() and not _server_local_only():
+        st.sidebar.warning("LAN access is on (app/run_app.ps1 -Lan): other computers on this network can open this UI, see "
+                           "every result and start runs. Only a browser on this PC can attach or build firmware or open "
+                           "folders by path. Stop the UI (Ctrl+C) when you no longer need LAN access.")
+    elif not _server_local_only():
+        st.sidebar.warning(f"This server listens on the network (server.address {st.get_option('server.address') or 'all interfaces'}). "
+                           "Browsers on other computers are refused, but start the UI with .\\app\\run_app.ps1, which listens "
+                           "on 127.0.0.1 only.")
+    if CLIENT["where"] != "local":
+        st.sidebar.caption(f"This browser: {CLIENT['why']}.")
+
+
 # ----------------------------------------------------------------------------- main
 _init_state()
 st.sidebar.title("🔋 BMS SILS")
 st.sidebar.caption("requirement-based SIL verification of BMS protection software")
+_sidebar_network()
 page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
 st.sidebar.markdown("---")
-st.sidebar.write(f"**Requirement set:** {Path(st.session_state.reqset_path).stem}")
-st.sidebar.write(f"**DUT:** {st.session_state.dut_choice.split(' (')[0]}")
-st.sidebar.write(f"**Pack:** {st.session_state.pack['ns']}S{st.session_state.pack['np']}P @ {st.session_state.pack['temperature_c']:g} °C")
-st.sidebar.write(f"**Selected scenarios:** {len(st.session_state.selected_specs)}")
+summary = st.sidebar.container()        # filled after the page, so it shows what the page changed in this run
+_sync_dut_params()
 {PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
  PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+_sync_dut_params()                      # page ① may have changed Np or the temperature in this run
+with summary:
+    _sidebar_summary()
