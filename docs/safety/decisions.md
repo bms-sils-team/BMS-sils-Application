@@ -29,10 +29,11 @@ approval by any authority or an assessment.
 - 결정된 값은 `requirements_draft.yaml`에서 approved가 되고, 승인 기록마다 내용 해시
   (content_sha256)가 붙습니다 (D-12). 승인은 팀의 결정 기록일 뿐 값이 옳다는 확인이 아닙니다.
   아직 정해지지 않은 항목은 아래 "Still DRAFT or open" 목록에 있습니다.
-- 팀장이 확인할 것: YAML의 승인 기록은 Claude가 팀장의 답을 옮겨 적은 것입니다(2026-11-09).
-  설계서 8.5절은 사람이 쓴 승인 기록을 요구하므로, 팀장이 이 기록을 확인해야 팀장의 기록이
-  됩니다. 이 확인은 설계서 9.6절 Phase 1의 2번 작업 전에 필요합니다. D-20의 영어 문안도 Claude가
-  팀장의 메시지 1, 확인 질문 Q3, D-03 메모에서 옮겨 쓴 것이라 팀장의 문안 확인이 남아 있습니다.
+- 팀장 확인 (2026-11-09): YAML의 승인 기록 189건은 Claude가 팀장의 답을 옮겨 적은 것이고,
+  D-20의 영어 문안도 Claude가 팀장의 메시지 1, 확인 질문 Q3, D-03 메모에서 옮겨 쓴 것입니다.
+  팀장이 2026-11-09에 둘 다 확인하고 확정했습니다("모두 확인 및 확정."). 이제 승인 기록은 팀장의
+  기록이고, 설계서 9.6절 Phase 1의 2번 작업(요구사항 폴더로 옮기기)의 전제 조건이 채워졌습니다
+  (맨 끝 "Team lead confirmation of 2026-11-09").
 - 아직 아무것도 구현하지 않았습니다. 다음 구현은 설계서 9.6절 Phase 1이고, D-20 작업은 Phase 1의
   13번으로 들어갔습니다. 13번의 우선순위('필수')와 작업량(2.5 pd)은 결정에 들어 있지 않고 Claude가
   기록하면서 제안한 것이라, 팀장이 바꾸거나 일부를 Phase 2로 옮길 수 있습니다.
@@ -638,8 +639,8 @@ The sheet was not edited; message 2 applies.
 
 Decided by the team lead on 2026-11-08. Sources: message 1, clarification Q3, and the D-03 notes
 8-1 and 8-6 (2) (quoted under D-03 and in Sources). The recorded English text below was written by
-Claude from these sources (the team lead's own words are Korean); a confirmation of this wording
-by the team lead is not recorded yet (open point 11).
+Claude from these sources (the team lead's own words are Korean); the team lead confirmed this
+wording on 2026-11-09 (open point 11; "Team lead confirmation of 2026-11-09").
 
 Clarification Q3 (the answer is final): the meaning of "비정상" in message 1. Answer chosen by the
 team lead: "표시 + 실행 + FAIL". The setup screen and the report show "비정상 설정" (abnormal
@@ -759,7 +760,8 @@ Notes for the implementation (design 4.4.1):
       for the T4 current check. Options: round to 0.01 A towards the safe side; half-up as
       recorded; exact values; or bounds only for packs with recorded values until a rule exists.
   11. The English text of D-20 was written by Claude from message 1, Q3 and the D-03 notes; the
-      team lead's confirmation of the wording should be recorded here.
+      team lead's confirmation of the wording should be recorded here. Closed: confirmed by the
+      team lead on 2026-11-09 ("Team lead confirmation of 2026-11-09").
   12. Is item 13 a must before the demo (Claude's proposal: must, 2.5 pd, not on the cut list),
       and may parts of it move to Phase 2?
 
@@ -789,9 +791,12 @@ decision settled. Everything else that D-01..D-20 fixed is approved.
    (D-11).
 7. The open points listed per decision above, including the D-20 implementation questions.
 8. The team lead's review of the approval entries that Claude transcribed on 2026-11-09 (D-12);
-   it comes before design 9.6 Phase 1 item 2.
+   it comes before design 9.6 Phase 1 item 2. Closed on 2026-11-09: reviewed and confirmed by the
+   team lead ("Team lead confirmation of 2026-11-09").
 9. The team lead's confirmation of the English wording of D-20 and of the priority and estimate
-   of design 9.6 Phase 1 item 13 (D-20 open points 11 and 12).
+   of design 9.6 Phase 1 item 13 (D-20 open points 11 and 12). The wording was confirmed on
+   2026-11-09; the priority of item 13 was not asked separately and follows the instruction "the
+   rest as recommended" (Claude's proposal: must).
 
 ## Sources
 
@@ -873,3 +878,18 @@ sheets, the messages and the repository on 2026-11-09. The corrections changed n
   `threshold_setup` block; the content_sha256 of these three items was recomputed; the header, the
   Document 2 header and the change log say that Claude transcribed the approval entries.
 - New open points under D-12, D-15, D-18 and D-20, and items 8 and 9 of "Still DRAFT or open".
+
+## Team lead confirmation of 2026-11-09
+
+On 2026-11-09 the team lead was asked to confirm two open items of this record (together with a
+laptop firewall setting that is not part of the safety record) and answered: "모두 확인 및 확정."
+("all checked and confirmed").
+
+- D-12, "Still DRAFT or open" item 8: the 189 approval entries that Claude transcribed into
+  `requirements_draft.yaml` (172 in Document 1, 17 in Document 2) are reviewed and confirmed. They
+  are the team lead's entries from this date. The entries in the YAML keep the decision date
+  2026-11-08; the review date is this one. When the documents are copied to `requirements/`
+  (design 9.6 Phase 1 item 2), each machine-file entry records 2026-11-09 as its date and keeps
+  its `decision` ids, with content_sha256 computed on the machine-file item.
+- D-20 open point 11: the English text of D-20 is confirmed.
+- No decided value changed. The other open points stay as listed.

@@ -66,7 +66,8 @@
 #   form (central lists, one entry per item) and this per-item hash rule were chosen by Claude
 #   when recording (decisions.md, D-12). The entries count as the team lead's entries once the
 #   team lead has reviewed them; that review comes before the files are copied to requirements/
-#   (design 9.6 Phase 1 item 2).
+#   (design 9.6 Phase 1 item 2). The team lead reviewed and confirmed them on 2026-11-09
+#   (decisions.md, "Team lead confirmation of 2026-11-09").
 #   `basis` fields keep the provenance of a value (assumed = team value, datasheet = cell
 #   specification); approval is recorded by status and the approval entry.
 # ISO texts are not reproduced; clause numbers only (ISO 26262:2018).
