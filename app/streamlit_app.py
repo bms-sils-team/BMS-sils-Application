@@ -316,6 +316,7 @@ def _init_state() -> None:
     s.setdefault("suite_results", [])
     s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
+    s.setdefault("pack_soc_typed", None)       # the text of page ①'s initial SOC field and the values in use after it
 
 
 @st.cache_resource(show_spinner=False)
@@ -354,9 +355,57 @@ def _deviation_matrices(pack: dict) -> dict:
     return {"capacity_pct": cap, "r0_pct": r0, "ocv_pct": 0, "rc_pct": rc, "tau_pct": tau}
 
 
+def _group_socs(values, ns: int) -> list[float]:
+    """The initial SOC of each of the ns series groups from the per-group values of page ①: group k (from 0) gets value
+    k mod the number of values, so a shorter list repeats from its first value and the values after the first ns of a
+    longer list are not used. The only place of this rule: _pack_section builds the pack of every queued closed-loop run
+    with it, and _initial_soc_warning lists its result on pages ① and ⑤."""
+    vals = [float(x) for x in values]
+    return [vals[k % len(vals)] for k in range(int(ns))]
+
+
+def _soc_value_text(v) -> str:
+    """One SOC value as the initial SOC warning and error show it: as :g writes it (0.99, 1, 1e-05) when that text reads
+    back as the same number, else the shortest text that does (0.9999999, which :g would round to 1). So these lists are
+    exactly the values a job gets, and look like the rest of the page for all usual values."""
+    x = float(v)
+    s = f"{x:g}"
+    return s if float(s) == x else repr(x)
+
+
+def _socs_text(values) -> str:
+    """SOC values as the initial SOC warning and error show them: '0.99, 0.93, 0.9' (_soc_value_text)."""
+    return ", ".join(_soc_value_text(x) for x in values)
+
+
+def _n_values(n: int) -> str:
+    return f"{n} value" + ("" if n == 1 else "s")
+
+
+def _initial_soc_warning(pack: dict) -> str:
+    """The warning of pages ① and ⑤ when the number of initial SOC values differs from Ns ("" when it equals Ns): what
+    happens to the list and the initial SOC every series group of a closed-loop (Tier B) run gets (_group_socs, written
+    by _soc_value_text). Only the closed-loop runs use the pack of page ①; Tier A runs do not use the initial SOC. Both
+    pages show the same text, so it says where the values are entered."""
+    values = [float(x) for x in pack["initial_soc"]]
+    ns, n = int(pack["ns"]), len(values)
+    if not values or n == ns:
+        return ""
+    groups = ", ".join(f"G{k + 1} {_soc_value_text(v)}" for k, v in enumerate(_group_socs(values, ns)))
+    if n < ns:
+        what = "the values repeat from the first one" if n > 1 else "the value repeats for every group"
+    elif n - ns == 1:
+        what = f"the last value is not used ({_socs_text(values[ns:])})"
+    else:
+        what = f"the last {n - ns} values are not used ({_socs_text(values[ns:])})"
+    return (f"Initial SOC per group: {_n_values(n)} for Ns {ns}, so {what}. Closed-loop (Tier B) runs, which use the pack "
+            f"of page ①, start the series {'groups' if ns > 1 else 'group'} at {groups}. Tier A runs do not use the initial "
+            f"SOC. Enter {_n_values(ns)} on page ① to set {'each group' if ns > 1 else 'the group'}.")
+
+
 def _pack_section(pack: dict) -> dict:
     ns, np_ = int(pack["ns"]), int(pack["np"])
-    soc = [[float(pack["initial_soc"][k % len(pack["initial_soc"])])] * np_ for k in range(ns)]
+    soc = [[g] * np_ for g in _group_socs(pack["initial_soc"], ns)]
     sec = {"ns": ns, "np": np_, "cell_stage": pack["cell_stage"], "initial_soc": soc,
            "temperature_c": float(pack["temperature_c"]), "deviation": _deviation_matrices(pack)}
     # initial hysteresis state: only for a stage with the hysteresis model (elsewhere the engine would ignore it with a
@@ -1050,12 +1099,28 @@ def page_pack() -> None:
                "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
                "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
     _hysteresis_input(p, stage_plant)
-    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", ",".join(str(x) for x in p["initial_soc"]),
-                             key="pack_soc")
+    # The field keeps the text the user typed, also after another page was open (keyed widget state ends with the page):
+    # it comes back with that text while the values in use are still the ones it left. A change of Ns never changes it.
+    typed = st.session_state.pack_soc_typed
+    shown = (typed["text"] if typed and typed["values"] == p["initial_soc"]
+             else ",".join(str(x) for x in p["initial_soc"]))
+    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", shown, key="pack_soc")
     try:
-        p["initial_soc"] = [float(x) for x in soc_text.split(",") if x.strip()]
+        values = [float(x) for x in soc_text.split(",") if x.strip()]
     except ValueError:
         st.error("initial SOC must be numbers")
+    else:
+        if values:
+            p["initial_soc"] = values
+        else:   # empty, or only commas and spaces: the values in use stay, as after a non-number
+            ns = int(p["ns"])   # it asks for what the warning asks for: one value per series group
+            st.error("Initial SOC per group has no value, so the previous values stay in use: "
+                     f"{_socs_text(p['initial_soc'])}. Enter {_n_values(ns)} to set "
+                     f"{'each group' if ns > 1 else 'the group'}.")
+    st.session_state.pack_soc_typed = {"text": soc_text, "values": list(p["initial_soc"])}
+    soc_warning = _initial_soc_warning(p)
+    if soc_warning:
+        st.warning(soc_warning)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -1593,6 +1658,9 @@ def page_run() -> None:
         ui_pack = _pack_section(pack)
         st.caption(f"Closed-loop runs use the pack of page ①: {_pack_text(pack, ui_pack)}. It replaces each scenario's own "
                    "pack section (stage, SOCs, deviations, hysteresis state).")
+        soc_warning = _initial_soc_warning(pack)
+        if soc_warning:
+            st.warning(soc_warning)
         for s in tier_b:
             diffs = _pack_differences(s.pack, ui_pack)
             if diffs:

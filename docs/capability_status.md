@@ -76,6 +76,10 @@ NaN), so a DUT that hangs or ends MATLAB only under closed-loop conditions outsi
 found by the pre-flight. Its run is reported as CHK-ENGINE SIMULATION_TIMEOUT (after the job's timeout,
 1200 s by default) or SIMULATION_ERROR: INCONCLUSIVE with exit code 0, not DUT_RUNTIME.
 
+**Initial SOC per group (2026-11-10).** The list of page ① is still cycled over Ns, but when the number of
+values differs from Ns, pages ① and ⑤ now show a warning that lists the initial SOC each series group of a
+closed-loop run gets (`tests/python/test_app_initial_soc.py`).
+
 ## 요약 (한국어)
 
 - **2026-11-06 업데이트:** 아래 요약은 2026-11-03 점검 당시 상태입니다. 그 뒤 P0 항목 G1-G10이 구현되었습니다(G11은 팀 결정 대기). 팀 펌웨어를 UI(폴더 경로 또는 zip)나 CLI로 붙여 빌드·판정할 수 있고, 빌드나 인터페이스 문제는 PASS/FAIL이 아니라 DUT_* 사유의 INCONCLUSIVE와 exit code 3으로 기록됩니다. 근거와 남은 한계는 위의 "Update of 2026-11-06" 절에 있습니다.
