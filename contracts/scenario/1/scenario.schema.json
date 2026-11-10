@@ -1,0 +1,89 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/scenario/1",
+  "title": "Scenario record (ScenarioSpec YAML), contract C04",
+  "description": "A scenario file as bms_core/scenarios.py:ScenarioSpec reads and writes it at b6c25e8, applied to the parsed YAML. The evidence key is (requirement set id, scenario id, SHA-256 of json.dumps(to_dict(), sort_keys=True)); see README.md. Today ScenarioSpec.from_dict drops unknown top-level keys (DEBT-14); generator, pack and stimulus stay open here and their keys are checked by the test.",
+  "type": "object",
+  "required": ["id", "tier", "verifies", "expect"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {"type": "string", "pattern": "^SCN-[A-Z0-9][A-Z0-9-]*$", "description": "The scenario id."},
+    "tier": {"enum": ["A", "B"], "description": "A: DUT DLL stepped with the tick array of segments; B: closed loop in MATLAB with pack and stimulus."},
+    "verifies": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "string", "pattern": "^REQ-[A-Z0-9-]+$"},
+      "description": "The requirement rows the scenario verifies; the first one resolves the symbolic segment values."
+    },
+    "expect": {
+      "enum": ["trip", "no_trip", "trip_latched", "trip_if_observable", "cycles", "fail_safe", "no_fail_safe", "bound_holds", "out_of_validity"],
+      "description": "The designed outcome class (bms_core/evidence/suite.py: DESIGNED_INCONCLUSIVE, DESIGNED_INCONCLUSIVE_KEPT)."
+    },
+    "title": {"type": "string", "description": "Absent: empty."},
+    "notes": {"type": "string", "description": "Absent: empty."},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "The scenario's own version. Absent: 1.0.0."},
+    "segments": {"type": "array", "items": {"$ref": "#/$defs/segment"}, "description": "Tier A stimulus. Absent: empty."},
+    "faults": {"type": "array", "items": {"$ref": "#/$defs/fault"}, "description": "Sensor faults in the scenario form. Absent: empty."},
+    "generator": {"$ref": "#/$defs/generator"},
+    "pack": {"type": "object", "description": "Tier B: the pack section of the job, keys of job/1 C06 and C07. Empty or absent: left out of the evidence key."},
+    "stimulus": {"type": "object", "description": "Tier B: the stimulus of the job, keys of job/1 C08. Empty or absent: left out of the evidence key."}
+  },
+  "$defs": {
+    "signal": {"enum": ["max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"]},
+    "value": {
+      "description": "A number, or a symbol resolve_value turns into a float32-exact number against the first verified requirement.",
+      "oneOf": [
+        {"type": "number"},
+        {"type": "string", "pattern": "^(nominal|nan|inf|-inf|(thr|rec)([+-](1ulp|[0-9]+(\\.[0-9]+)?))?)$"}
+      ]
+    },
+    "segment": {
+      "type": "object",
+      "required": ["ticks", "values"],
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {"type": "integer", "minimum": 1},
+        "values": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/signal"},
+          "additionalProperties": {"$ref": "#/$defs/value"},
+          "description": "An input left out is nominal (scenarios.NOMINAL)."
+        }
+      }
+    },
+    "fault": {
+      "type": "object",
+      "required": ["type", "signal", "t0_tick", "t1_tick"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["offset", "noise", "frozen", "dropout_nan", "quantize", "intermittent"]},
+        "signal": {"$ref": "#/$defs/signal"},
+        "t0_tick": {"type": "integer", "description": "First faulted tick."},
+        "t1_tick": {"type": "integer", "description": "The tick after the last faulted one."},
+        "value": {"type": "number", "description": "Offset amount, noise sigma, quantisation step or intermittent offset. Absent: 0.0."},
+        "seed": {"type": "integer", "description": "Noise seed. Absent: 0."},
+        "period_ticks": {"type": "integer", "minimum": 0, "description": "Intermittent period. Absent: 0, read as 1."},
+        "duty": {"type": "number", "minimum": 0, "maximum": 1, "description": "Faulted share of an intermittent period. Absent: 0.5."}
+      }
+    },
+    "generator": {
+      "type": "object",
+      "description": "Provenance, part of the evidence key. Open today: the reader keeps every key.",
+      "properties": {
+        "family": {"type": "string"},
+        "variant": {"type": "string"},
+        "seed": {"type": "integer"},
+        "generator_version": {"type": "string"},
+        "plant": {
+          "type": "object",
+          "description": "Tier B generated scenarios: the plant file the design used.",
+          "properties": {
+            "stage": {"type": "string"},
+            "source": {"type": "string"},
+            "capacity_ah": {"type": "number"}
+          }
+        }
+      }
+    }
+  }
+}

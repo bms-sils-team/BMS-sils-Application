@@ -1,0 +1,42 @@
+# Names a pack plugin never sets, reads or creates: part of the plant-port contract bms-sils/plant-port/1.0 (C26).
+# Status: DRAFT, not enforced on plugins (no plugin exists before the seam of step S3). The names are today's:
+# tests/python/test_contracts.py checks that loop_variables equal the loop part of
+# engine/+bms_engine/build_harness.m:assign_defaults and that reference_plugin_variables equal its pack part, and the
+# pack-boundary test (design section 4.3, R7) reads the reserved names from here. Read from commit b6c25e8.
+schema: bms-sils/plant-port-reserved-names/1
+contract: bms-sils/plant-port/1.0
+status: draft
+reference_commit: b6c25e8
+
+# Model-workspace variables of the closed-loop kernel and its ports. build_harness.m:assign_defaults sets every one of
+# them as a default (l.742 and l.752-768) and run_job.m overrides them per job with SimulationInput.setVariable.
+loop_variables:
+  sense: [temp_ts, use_plant, syn_vmax_ts, syn_vmin_ts, syn_i_ts, syn_temp_ts]
+  injector: [inj_vmax_type, inj_vmax_t0, inj_vmax_t1, inj_vmax_value, inj_vmax_step, inj_vmax_noise_ts,
+             inj_vmin_type, inj_vmin_t0, inj_vmin_t1, inj_vmin_value, inj_vmin_step, inj_vmin_noise_ts,
+             inj_i_type, inj_i_t0, inj_i_t1, inj_i_value, inj_i_step, inj_i_noise_ts,
+             inj_temp_type, inj_temp_t0, inj_temp_t1, inj_temp_value, inj_temp_step, inj_temp_noise_ts]
+  dut_port: [dut_thresholds, dut_delays]
+  kernel: [ts_s, stop_time_s, i_request_ts]
+
+# Prefixes reserved for the loop beyond today's names: sensing sources, injector parameters, DUT-port variables and
+# logged signals. A plugin variable never starts with one of them.
+reserved_prefixes: [syn_, inj_, dut_, log_]
+
+# Signals the harness logs today (To Workspace names); a plugin creates no logged signal of these names.
+logged_signals: [log_vmax, log_vmin, log_i, log_temp, log_status, log_tripped, log_count, log_ce, log_de, log_mask,
+                 log_v_group, log_i_pack, log_i_cmd]
+
+# Model-level settings belong to the kernel (build_harness.m:build_model l.210-216 and run_job.m coverage settings);
+# a plugin may only declare needs in its manifest.
+model_settings: [SolverType, Solver, MaxStep, StopTime, SignalLogging, ZeroCrossControl, SimAnalyzeCustomCode,
+                 SimCustomHeaderCode, SimUserSources, CovEnable, CovMetricSettings, CovScope, CovSaveSingleToWorkspaceVar,
+                 CovSaveName]
+
+# The reference plugin m50t_rc2h 1.0.0 keeps today's pack variables as an explicit name list (instead of a prefix
+# namespace). <k> = 1..Ns. build_harness.m:assign_defaults l.727-741 and l.743-751; run_job.m l.104-154.
+reference_plugin_variables:
+  names: [cell_capacity_ah, cell_soc_bp, cell_temp_bp_k, cell_ocv_v, cell_r0_ohm, cell_r1_ohm, cell_tau1_s, cell_r2_ohm,
+          cell_tau2_s, cell_hyst_max_v, cell_hyst_inst_v, cell_hyst_rate, cell_v_range, sim_temperature_k]
+  per_group: ["pack_soc_<k>", "pack_hyst_<k>", "pack_dev_cap_<k>", "pack_dev_r0_<k>", "pack_dev_ocv_<k>",
+              "pack_dev_rc_<k>", "pack_dev_tau_<k>"]

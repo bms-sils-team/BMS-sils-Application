@@ -1,0 +1,364 @@
+{
+  "schema": "bms-sils/testvectors/initial-state-shapes/1",
+  "contract": "bms-sils/job/1, initial-state partition C07 (contracts/job/1/README.md)",
+  "reference_commit": "b6c25e8",
+  "status": "The 'today' expectations are in force: tests/python/test_contracts.py runs today's Python readers on every case and checks the MATLAB rule against the text of run_job.m. The 'init' decisions are the draft rule of module INIT (M07), which bms_core/initial_state.py implements from step S3d; nothing applies them yet.",
+  "layout": "rows[k][j]: k = series group (plant.csv v_group_<k+1>), j = parallel position; Ns rows of Np numbers",
+  "init_rule": "Accept a number for every cell, a list of exactly Ns numbers (one per series group; written as Ns rows of Np) or Ns rows of Np numbers; canonical input (a number or Ns rows of Np) passes unchanged. Refuse before MATLAB: a list of any other length or rows of the wrong size (wrong_length), a flat list of Ns x Np numbers when Np > 1 (flat_list), Np rows of Ns numbers when Ns != Np (transposed), an SOC outside [0, 1] or a hysteresis state outside [-1, 1] or a value that is not finite (out_of_range).",
+  "readers": {
+    "expand_pack": "engine/+bms_engine/run_job.m:expand_pack (PACK): a scalar (a one-element JSON list decodes to a scalar) for every cell, else reshape(v, ns, np) in MATLAB column order; a different element count is an error (MATLAB:getReshapeDims:notSameNumel). Applied to initial_soc, initial_hysteresis_state and every deviation key.",
+    "hysteresis_range": "engine/+bms_engine/run_job.m: assert(all(abs(hyst0(:)) <= 1)) on the expanded matrix (bms_engine:runJob:hysteresis): accepted, refused, or not_reached when expand_pack failed",
+    "cell_rows": "bms_core/oracle/plant_validity.py:_cell_rows (ORC), used by unequal_cells; None when unreadable",
+    "group_initial_socs": "bms_core/oracle/plant_validity.py:group_initial_socs (ORC): [group, distinct initial SOCs] per group, a list cycled over Ns",
+    "values": "bms_core/oracle/applicability.py:_values (ORC): sorted distinct finite numbers (the applicability SOC)",
+    "as_matrix": "app/streamlit_app.py:_as_matrix (INIT name in the app): a number, a list of exactly Ns numbers or Ns rows of Np; None otherwise",
+    "group_socs": "app/streamlit_app.py:_group_socs (the rule of the UI's per-group field): value k mod the number of values, for k < Ns",
+    "soc_matrix": "bms_core/generator_b.py:_soc_matrix (INIT name in GEN's file): per-group values cycled over Ns, written as Ns rows of Np"
+  },
+  "cases": [
+    {
+      "id": "SOC-SCALAR",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": 0.5,
+      "form": "scalar",
+      "note": "One number for every cell (DEFAULT_PACK, the generated scenarios at SOC 0.5).",
+      "init": {"accept": true, "canonical": true, "rows": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]},
+      "today": {
+        "expand_pack": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+        "cell_rows": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+        "group_initial_socs": [[1, [0.5]], [2, [0.5]], [3, [0.5]]],
+        "values": [0.5],
+        "as_matrix": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
+      }
+    },
+    {
+      "id": "SOC-ROWS",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+      "form": "rows",
+      "note": "Ns rows of Np numbers, as in scenarios/examples/SCN-COV-CL-303.yaml and every job the UI queues.",
+      "init": {"accept": true, "canonical": true, "rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]]},
+      "today": {
+        "expand_pack": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+        "cell_rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+        "group_initial_socs": [[1, [0.95]], [2, [0.93]], [3, [0.9]]],
+        "values": [0.9, 0.93, 0.95],
+        "as_matrix": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]]
+      }
+    },
+    {
+      "id": "SOC-ROWS-UNEQUAL",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [[0.6, 0.6, 0.5, 0.5], [0.55, 0.55, 0.55, 0.55], [0.5, 0.4, 0.5, 0.4]],
+      "form": "rows",
+      "note": "Cells of one group may differ (the oracle then reports the run as unequal_cells, circulating).",
+      "init": {"accept": true, "canonical": true, "rows": [[0.6, 0.6, 0.5, 0.5], [0.55, 0.55, 0.55, 0.55], [0.5, 0.4, 0.5, 0.4]]},
+      "today": {
+        "expand_pack": [[0.6, 0.6, 0.5, 0.5], [0.55, 0.55, 0.55, 0.55], [0.5, 0.4, 0.5, 0.4]],
+        "cell_rows": [[0.6, 0.6, 0.5, 0.5], [0.55, 0.55, 0.55, 0.55], [0.5, 0.4, 0.5, 0.4]],
+        "group_initial_socs": [[1, [0.5, 0.6]], [2, [0.55]], [3, [0.4, 0.5]]],
+        "values": [0.4, 0.5, 0.55, 0.6],
+        "as_matrix": [[0.6, 0.6, 0.5, 0.5], [0.55, 0.55, 0.55, 0.55], [0.5, 0.4, 0.5, 0.4]]
+      }
+    },
+    {
+      "id": "SOC-SQUARE-ROWS",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 3,
+      "value": [[0.9, 0.9, 0.8], [0.7, 0.7, 0.7], [0.6, 0.5, 0.6]],
+      "form": "rows",
+      "note": "With Ns = Np a transposed matrix cannot be told apart from rows: every reader takes rows.",
+      "init": {"accept": true, "canonical": true, "rows": [[0.9, 0.9, 0.8], [0.7, 0.7, 0.7], [0.6, 0.5, 0.6]]},
+      "today": {
+        "expand_pack": [[0.9, 0.9, 0.8], [0.7, 0.7, 0.7], [0.6, 0.5, 0.6]],
+        "cell_rows": [[0.9, 0.9, 0.8], [0.7, 0.7, 0.7], [0.6, 0.5, 0.6]],
+        "group_initial_socs": [[1, [0.8, 0.9]], [2, [0.7]], [3, [0.5, 0.6]]],
+        "values": [0.5, 0.6, 0.7, 0.8, 0.9],
+        "as_matrix": [[0.9, 0.9, 0.8], [0.7, 0.7, 0.7], [0.6, 0.5, 0.6]]
+      }
+    },
+    {
+      "id": "SOC-NS1-ROWS",
+      "key": "initial_soc",
+      "ns": 1,
+      "np": 4,
+      "value": [[0.5, 0.6, 0.7, 0.8]],
+      "form": "rows",
+      "note": "One series group: one row of Np numbers.",
+      "init": {"accept": true, "canonical": true, "rows": [[0.5, 0.6, 0.7, 0.8]]},
+      "today": {
+        "expand_pack": [[0.5, 0.6, 0.7, 0.8]],
+        "cell_rows": [[0.5, 0.6, 0.7, 0.8]],
+        "group_initial_socs": [[1, [0.5, 0.6, 0.7, 0.8]]],
+        "values": [0.5, 0.6, 0.7, 0.8],
+        "as_matrix": [[0.5, 0.6, 0.7, 0.8]]
+      }
+    },
+    {
+      "id": "SOC-PER-GROUP",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [0.95, 0.93, 0.9],
+      "form": "per_group",
+      "note": "One value per series group. run_job.m cannot read it when Np > 1, so the job builder writes Ns rows of Np (as the UI's _pack_section does today).",
+      "init": {"accept": true, "canonical": false, "rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]]},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "cell_rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+        "group_initial_socs": [[1, [0.95]], [2, [0.93]], [3, [0.9]]],
+        "values": [0.9, 0.93, 0.95],
+        "as_matrix": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+        "group_socs": [0.95, 0.93, 0.9],
+        "soc_matrix": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]]
+      }
+    },
+    {
+      "id": "SOC-PER-GROUP-K1-4S2P",
+      "key": "initial_soc",
+      "ns": 4,
+      "np": 2,
+      "value": [0.65, 0.6, 0.55, 0.5],
+      "form": "per_group",
+      "note": "The recorded run K1-T-4S2P-SOCLIST (evidence/2026-11-06/capability_check/_capcheck_k1): run_job.m failed with MATLAB:getReshapeDims:notSameNumel, recorded as CHK-ENGINE SIMULATION_ERROR (gap G15).",
+      "init": {"accept": true, "canonical": false, "rows": [[0.65, 0.65], [0.6, 0.6], [0.55, 0.55], [0.5, 0.5]]},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "cell_rows": [[0.65, 0.65], [0.6, 0.6], [0.55, 0.55], [0.5, 0.5]],
+        "group_initial_socs": [[1, [0.65]], [2, [0.6]], [3, [0.55]], [4, [0.5]]],
+        "values": [0.5, 0.55, 0.6, 0.65],
+        "as_matrix": [[0.65, 0.65], [0.6, 0.6], [0.55, 0.55], [0.5, 0.5]],
+        "group_socs": [0.65, 0.6, 0.55, 0.5],
+        "soc_matrix": [[0.65, 0.65], [0.6, 0.6], [0.55, 0.55], [0.5, 0.5]]
+      }
+    },
+    {
+      "id": "SOC-NP1-PER-GROUP",
+      "key": "initial_soc",
+      "ns": 4,
+      "np": 1,
+      "value": [0.9, 0.8, 0.7, 0.6],
+      "form": "per_group",
+      "note": "With Np = 1 a per-group list is also the flat list of Ns x Np numbers; every reader agrees.",
+      "init": {"accept": true, "canonical": false, "rows": [[0.9], [0.8], [0.7], [0.6]]},
+      "today": {
+        "expand_pack": [[0.9], [0.8], [0.7], [0.6]],
+        "cell_rows": [[0.9], [0.8], [0.7], [0.6]],
+        "group_initial_socs": [[1, [0.9]], [2, [0.8]], [3, [0.7]], [4, [0.6]]],
+        "values": [0.6, 0.7, 0.8, 0.9],
+        "as_matrix": [[0.9], [0.8], [0.7], [0.6]],
+        "group_socs": [0.9, 0.8, 0.7, 0.6],
+        "soc_matrix": [[0.9], [0.8], [0.7], [0.6]]
+      }
+    },
+    {
+      "id": "SOC-ONE-ELEMENT-LIST",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [0.5],
+      "form": "wrong_length",
+      "note": "A one-element list for Ns = 3: MATLAB decodes it as a scalar, the oracle cycles it, the app's _as_matrix refuses it; the INIT rule refuses it as a list of the wrong length.",
+      "init": {"accept": false, "refusal": "wrong_length"},
+      "today": {
+        "expand_pack": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+        "cell_rows": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]],
+        "group_initial_socs": [[1, [0.5]], [2, [0.5]], [3, [0.5]]],
+        "values": [0.5],
+        "as_matrix": null,
+        "group_socs": [0.5, 0.5, 0.5],
+        "soc_matrix": [[0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5], [0.5, 0.5, 0.5, 0.5]]
+      }
+    },
+    {
+      "id": "SOC-PER-GROUP-SHORT",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [0.95, 0.93],
+      "form": "wrong_length",
+      "note": "Fewer values than groups: the oracle and the UI rule repeat from the first value, run_job.m fails.",
+      "init": {"accept": false, "refusal": "wrong_length"},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "cell_rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.95, 0.95, 0.95, 0.95]],
+        "group_initial_socs": [[1, [0.95]], [2, [0.93]], [3, [0.95]]],
+        "values": [0.93, 0.95],
+        "as_matrix": null,
+        "group_socs": [0.95, 0.93, 0.95],
+        "soc_matrix": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.95, 0.95, 0.95, 0.95]]
+      }
+    },
+    {
+      "id": "SOC-PER-GROUP-LONG",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [0.95, 0.93, 0.9, 0.85],
+      "form": "wrong_length",
+      "note": "More values than groups: the oracle and the UI rule use the first Ns values, run_job.m fails.",
+      "init": {"accept": false, "refusal": "wrong_length"},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "cell_rows": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]],
+        "group_initial_socs": [[1, [0.95]], [2, [0.93]], [3, [0.9]]],
+        "values": [0.85, 0.9, 0.93, 0.95],
+        "as_matrix": null,
+        "group_socs": [0.95, 0.93, 0.9],
+        "soc_matrix": [[0.95, 0.95, 0.95, 0.95], [0.93, 0.93, 0.93, 0.93], [0.9, 0.9, 0.9, 0.9]]
+      }
+    },
+    {
+      "id": "SOC-ROWS-WRONG-WIDTH",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [[0.9, 0.9], [0.8, 0.8], [0.7, 0.7]],
+      "form": "wrong_length",
+      "note": "Ns rows of the wrong width.",
+      "init": {"accept": false, "refusal": "wrong_length"},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "cell_rows": null,
+        "group_initial_socs": [[1, [0.9]], [2, [0.8]], [3, [0.7]]],
+        "values": [0.7, 0.8, 0.9],
+        "as_matrix": null
+      }
+    },
+    {
+      "id": "SOC-FLAT",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [0.91, 0.92, 0.93, 0.81, 0.82, 0.83, 0.71, 0.72, 0.73, 0.61, 0.62, 0.63],
+      "form": "flat_list",
+      "note": "A flat list of Ns x Np numbers: run_job.m and _cell_rows read it in MATLAB column order (cell (k, j) = value[j * Ns + k]), group_initial_socs reads one value per group, the app refuses it. Ambiguous, so the INIT rule refuses it.",
+      "init": {"accept": false, "refusal": "flat_list"},
+      "today": {
+        "expand_pack": [[0.91, 0.81, 0.71, 0.61], [0.92, 0.82, 0.72, 0.62], [0.93, 0.83, 0.73, 0.63]],
+        "cell_rows": [[0.91, 0.81, 0.71, 0.61], [0.92, 0.82, 0.72, 0.62], [0.93, 0.83, 0.73, 0.63]],
+        "group_initial_socs": [[1, [0.91]], [2, [0.92]], [3, [0.93]]],
+        "values": [0.61, 0.62, 0.63, 0.71, 0.72, 0.73, 0.81, 0.82, 0.83, 0.91, 0.92, 0.93],
+        "as_matrix": null,
+        "group_socs": [0.91, 0.92, 0.93],
+        "soc_matrix": [[0.91, 0.91, 0.91, 0.91], [0.92, 0.92, 0.92, 0.92], [0.93, 0.93, 0.93, 0.93]]
+      }
+    },
+    {
+      "id": "SOC-NS1-FLAT",
+      "key": "initial_soc",
+      "ns": 1,
+      "np": 4,
+      "value": [0.5, 0.6, 0.7, 0.8],
+      "form": "flat_list",
+      "note": "One series group, a flat list of Np numbers: run_job.m reads one row, group_initial_socs only the first value.",
+      "init": {"accept": false, "refusal": "flat_list"},
+      "today": {
+        "expand_pack": [[0.5, 0.6, 0.7, 0.8]],
+        "cell_rows": [[0.5, 0.6, 0.7, 0.8]],
+        "group_initial_socs": [[1, [0.5]]],
+        "values": [0.5, 0.6, 0.7, 0.8],
+        "as_matrix": null,
+        "group_socs": [0.5],
+        "soc_matrix": [[0.5, 0.5, 0.5, 0.5]]
+      }
+    },
+    {
+      "id": "SOC-TRANSPOSED",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": [[0.9, 0.8, 0.7], [0.9, 0.8, 0.7], [0.9, 0.8, 0.7], [0.9, 0.8, 0.7]],
+      "form": "transposed",
+      "note": "Np rows of Ns numbers: run_job.m reshapes it in column order without an error, so values land on the wrong cells; the oracle's _cell_rows refuses it (None).",
+      "init": {"accept": false, "refusal": "transposed"},
+      "today": {
+        "expand_pack": [[0.9, 0.9, 0.8, 0.7], [0.9, 0.8, 0.8, 0.7], [0.9, 0.8, 0.7, 0.7]],
+        "cell_rows": null,
+        "group_initial_socs": [[1, [0.7, 0.8, 0.9]], [2, [0.7, 0.8, 0.9]], [3, [0.7, 0.8, 0.9]]],
+        "values": [0.7, 0.8, 0.9],
+        "as_matrix": null
+      }
+    },
+    {
+      "id": "SOC-OUT-OF-RANGE",
+      "key": "initial_soc",
+      "ns": 3,
+      "np": 4,
+      "value": 1.2,
+      "form": "scalar",
+      "note": "An SOC above 1: no reader refuses it today; the INIT rule does.",
+      "init": {"accept": false, "refusal": "out_of_range"},
+      "today": {
+        "expand_pack": [[1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2]],
+        "cell_rows": [[1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2]],
+        "group_initial_socs": [[1, [1.2]], [2, [1.2]], [3, [1.2]]],
+        "values": [1.2],
+        "as_matrix": [[1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2], [1.2, 1.2, 1.2, 1.2]]
+      }
+    },
+    {
+      "id": "HYST-SCALAR",
+      "key": "initial_hysteresis_state",
+      "ns": 3,
+      "np": 4,
+      "value": 1.0,
+      "form": "scalar",
+      "note": "Every cell on the charge branch (as the generated scenarios on stages with hysteresis write it).",
+      "init": {"accept": true, "canonical": true, "rows": [[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]]},
+      "today": {
+        "expand_pack": [[1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0], [1.0, 1.0, 1.0, 1.0]],
+        "hysteresis_range": "accepted"
+      }
+    },
+    {
+      "id": "HYST-ROWS",
+      "key": "initial_hysteresis_state",
+      "ns": 3,
+      "np": 4,
+      "value": [[1, 1, 1, 1], [0, 0, 0, 0], [-1, -1, -1, -1]],
+      "form": "rows",
+      "note": "Ns rows of Np states in [-1, 1].",
+      "init": {"accept": true, "canonical": true, "rows": [[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [-1.0, -1.0, -1.0, -1.0]]},
+      "today": {
+        "expand_pack": [[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [-1.0, -1.0, -1.0, -1.0]],
+        "hysteresis_range": "accepted"
+      }
+    },
+    {
+      "id": "HYST-PER-GROUP",
+      "key": "initial_hysteresis_state",
+      "ns": 3,
+      "np": 4,
+      "value": [1.0, 0.0, -1.0],
+      "form": "per_group",
+      "note": "One state per group: run_job.m cannot read it when Np > 1; the job builder writes rows.",
+      "init": {"accept": true, "canonical": false, "rows": [[1.0, 1.0, 1.0, 1.0], [0.0, 0.0, 0.0, 0.0], [-1.0, -1.0, -1.0, -1.0]]},
+      "today": {
+        "expand_pack": {"error": "MATLAB:getReshapeDims:notSameNumel"},
+        "hysteresis_range": "not_reached"
+      }
+    },
+    {
+      "id": "HYST-OUT-OF-RANGE",
+      "key": "initial_hysteresis_state",
+      "ns": 3,
+      "np": 4,
+      "value": 1.5,
+      "form": "scalar",
+      "note": "A state outside [-1, 1]: run_job.m refuses it (bms_engine:runJob:hysteresis) after reading it.",
+      "init": {"accept": false, "refusal": "out_of_range"},
+      "today": {
+        "expand_pack": [[1.5, 1.5, 1.5, 1.5], [1.5, 1.5, 1.5, 1.5], [1.5, 1.5, 1.5, 1.5]],
+        "hysteresis_range": "refused"
+      }
+    }
+  ]
+}

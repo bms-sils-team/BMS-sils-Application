@@ -1,0 +1,31 @@
+id: SCN-OT-CL-SYNTHETIC
+title: 3S4P harness in synthetic mode, synthetic temperature step to 60 degC trips OT, recovery at 25 degC
+tier: B
+verifies: [REQ-OT-TRIP-01]
+expect: trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: synthetic
+  stop_time_s: 15.0
+  synthetic:
+    t: [0.0, 2.0, 8.0]
+    vmax: [3.70, 3.70, 3.70]
+    vmin: [3.65, 3.65, 3.65]
+    i: [0.0, 0.0, 0.0]
+    temp: [25.0, 60.0, 25.0]
+segments: []
+faults: []
+generator: {family: CL, variant: OT-SYNTHETIC, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  stimulus mode "synthetic" (use_plant = 0): the DUT sees the synthetic vmax, vmin, current and
+  temperature profiles instead of the plant measurements, while the plant rests (no current
+  request). The synthetic temperature is 60 degC from 2 s to 8 s, so OT should trip after its
+  delay and recover after 8 s. Exercises the plant/synthetic selector of every DUT input.

@@ -1,0 +1,54 @@
+# Column rules of signals.csv: contract C14, bms-sils/signals-csv/1 (spec: README.md next to this file).
+# Machine-readable; tests/python/test_contracts.py checks every recorded signals.csv against it.
+schema: bms-sils/signals-csv/1
+status: in force
+reference_commit: b6c25e8
+file: signals.csv
+format:
+  delimiter: ","
+  header: the first line names the columns; no quoting; ASCII text
+  line_end: LF from the Tier A writer, CRLF from MATLAB writetable on Windows; readers accept both
+  numbers: decimal text; a DUT input that is not a number is written NaN (MATLAB) or nan (Python repr)
+grid: t[k] = k * ts_s within 1e-9 for every row k (bms_core/oracle/checks.py:SignalLog.check_grid); Tier B writes floor(stop_time_s / ts_s) + 1 rows (result.json ticks)
+kinds:
+  float: a decimal number
+  float_or_nan: a decimal number, or NaN / nan (an invalid DUT input, for example a NaN dropout fault)
+  int: a decimal integer
+  flag: 0 or 1
+  uint32: a decimal integer in [0, 4294967295]
+columns:   # in the order every writer writes them
+  - {name: t, kind: float, unit: s, required: true, what: "tick time"}
+  - {name: max_group_voltage_v, kind: float_or_nan, unit: V, required: false, what: "DUT input - highest series-group voltage"}
+  - {name: min_group_voltage_v, kind: float_or_nan, unit: V, required: false, what: "DUT input - lowest series-group voltage"}
+  - {name: pack_current_a, kind: float_or_nan, unit: A, required: false, what: "DUT input - pack current, +charge"}
+  - {name: temperature_c, kind: float_or_nan, unit: degC, required: false, what: "DUT input - one temperature (interface v2 only)"}
+  - {name: status, kind: int, required: true, what: "return value of the DUT step - 0 on a normal tick, -1 on a fail-safe tick"}
+  - {name: trip_cov, kind: flag, required: false, what: "tripped flag of channel COV"}
+  - {name: trip_cuv, kind: flag, required: false, what: "tripped flag of channel CUV"}
+  - {name: trip_occ, kind: flag, required: false, what: "tripped flag of channel OCC"}
+  - {name: trip_ocd, kind: flag, required: false, what: "tripped flag of channel OCD"}
+  - {name: trip_ot, kind: flag, required: false, what: "tripped flag of channel OT (interface v2 only)"}
+  - {name: trip_ut, kind: flag, required: false, what: "tripped flag of channel UT (interface v2 only)"}
+  - {name: charge_enable, kind: flag, required: true, what: "DUT output - charge FET permission"}
+  - {name: discharge_enable, kind: flag, required: true, what: "DUT output - discharge FET permission"}
+  - {name: fault_mask, kind: uint32, required: true, what: "DUT output - bit c set while channel c is tripped (COV 0 .. UT 5), bit 31 on an invalid input"}
+  - {name: count_cov, kind: uint32, required: false, what: "qualification counter of channel COV (not read by the oracle)"}
+  - {name: count_cuv, kind: uint32, required: false, what: "qualification counter of channel CUV (not read by the oracle)"}
+  - {name: count_occ, kind: uint32, required: false, what: "qualification counter of channel OCC (not read by the oracle)"}
+  - {name: count_ocd, kind: uint32, required: false, what: "qualification counter of channel OCD (not read by the oracle)"}
+  - {name: count_ot, kind: uint32, required: false, what: "qualification counter of channel OT (interface v2 only; not read by the oracle)"}
+  - {name: count_ut, kind: uint32, required: false, what: "qualification counter of channel UT (interface v2 only; not read by the oracle)"}
+layouts:   # the exact header lines of today's writers
+  tier_b:
+    writer: engine/+bms_engine/run_job.m (writetable, run_job l.240-260)
+    columns: [t, max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c, status, trip_cov, trip_cuv, trip_occ, trip_ocd, trip_ot, trip_ut, charge_enable, discharge_enable, fault_mask, count_cov, count_cuv, count_occ, count_ocd, count_ot, count_ut]
+  tier_a_v2:
+    writer: bms_core/cli.py:_write_signals_csv (from bms_core/harness_a/dll_runner.py:run_sequence with a v2 DUT)
+    columns: [t, max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c, status, trip_cov, trip_cuv, trip_occ, trip_ocd, trip_ot, trip_ut, charge_enable, discharge_enable, fault_mask, count_cov, count_cuv, count_occ, count_ocd, count_ot, count_ut]
+  tier_a_v1:
+    writer: bms_core/cli.py:_write_signals_csv (a v1 DUT - three inputs, four channels)
+    columns: [t, max_group_voltage_v, min_group_voltage_v, pack_current_a, status, trip_cov, trip_cuv, trip_occ, trip_ocd, charge_enable, discharge_enable, fault_mask, count_cov, count_cuv, count_occ, count_ocd]
+  replay_v1_without_counts:
+    writer: none today; the oracle replay fixtures tests/fixtures/spike_s6/signals_*.csv were written before the counter columns existed
+    columns: [t, max_group_voltage_v, min_group_voltage_v, pack_current_a, status, trip_cov, trip_cuv, trip_occ, trip_ocd, charge_enable, discharge_enable, fault_mask]
+reader: bms_core/oracle/checks.py:SignalLog.from_csv reads by column name - the required columns must be there, an optional signal or trip column that is missing gives the check that needs it CHK-SIGNAL MISSING_SIGNAL

@@ -1,0 +1,1627 @@
+{
+  "created_utc": "2026-11-10T12:47:38.684611+00:00",
+  "dut_dll": "dut/examples/protection_v2/bms_protection_v2.c",
+  "dut_dll_sha256": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c",
+  "dut_entry": "bms_dut_step_v2",
+  "reqset_id": "REQSET-M50T-3S4P-V0",
+  "reqset_sha256": "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294",
+  "counts": {
+    "INCONCLUSIVE": 5,
+    "PASS": 4
+  },
+  "by_family": {
+    "CL": {
+      "INCONCLUSIVE": 5,
+      "PASS": 4
+    }
+  },
+  "traceability": {
+    "REQ-COV-SAFE-01": {
+      "PASS": 0,
+      "FAIL": 0,
+      "INCONCLUSIVE": 3,
+      "scenarios": [
+        "SCN-COV-CL-301-4S2P",
+        "SCN-COV-CL-301-T10",
+        "SCN-COV-CL-301-T40"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-COV-CL-301-4S2P",
+          "verdict": "INCONCLUSIVE",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-COV-CL-301-T10",
+          "verdict": "INCONCLUSIVE",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-COV-CL-301-T40",
+          "verdict": "INCONCLUSIVE",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    },
+    "REQ-COV-TRIP-01": {
+      "PASS": 3,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [
+        "SCN-COV-CL-301-4S2P",
+        "SCN-COV-CL-301-T10",
+        "SCN-COV-CL-301-T40"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-COV-CL-301-4S2P",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-COV-CL-301-T10",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-COV-CL-301-T40",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    },
+    "REQ-CUV-TRIP-01": {
+      "PASS": 1,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [
+        "SCN-CUV-CL-VFAULT"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-CUV-CL-VFAULT",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    },
+    "REQ-FS-AFTER-01": {
+      "PASS": 0,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 1
+      },
+      "observed_scenarios": [
+        "SCN-FS-CL-TEMPNAN"
+      ]
+    },
+    "REQ-FS-INPUT-01": {
+      "PASS": 1,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [
+        "SCN-FS-CL-TEMPNAN"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-FS-CL-TEMPNAN",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    },
+    "REQ-OCC-TRIP-01": {
+      "PASS": 1,
+      "FAIL": 0,
+      "INCONCLUSIVE": 0,
+      "scenarios": [
+        "SCN-OCC-CL-INOISE"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-OCC-CL-INOISE",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    },
+    "REQ-OT-TRIP-01": {
+      "PASS": 2,
+      "FAIL": 0,
+      "INCONCLUSIVE": 1,
+      "scenarios": [
+        "SCN-OT-CL-RAMP-FROZEN",
+        "SCN-OT-CL-SYNTHETIC",
+        "SCN-OT-CL-TEMPFAULT"
+      ],
+      "not_assessed": 0,
+      "not_assessed_scenarios": [],
+      "scenario_verdict_used": 0,
+      "by_scenario": [
+        {
+          "scenario": "SCN-OT-CL-RAMP-FROZEN",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-OT-CL-SYNTHETIC",
+          "verdict": "INCONCLUSIVE",
+          "assessed": true,
+          "basis": "checks"
+        },
+        {
+          "scenario": "SCN-OT-CL-TEMPFAULT",
+          "verdict": "PASS",
+          "assessed": true,
+          "basis": "checks"
+        }
+      ],
+      "observed": {
+        "PASS": 0,
+        "FAIL": 0,
+        "INCONCLUSIVE": 0
+      },
+      "observed_scenarios": []
+    }
+  },
+  "traceability_basis": "per requirement: the checks whose req_id names the requirement, aggregated with bms_core.oracle.aggregate (any FAIL -> FAIL, else any INCONCLUSIVE -> INCONCLUSIVE, else PASS); a verified requirement no check names is INCONCLUSIVE and counted as not assessed; a scenario whose checks name no requirement gives the scenario verdict; a FAIL check naming no verified requirement, or a scenario FAIL without any FAIL check, is a FAIL of every verified requirement (unattributed FAIL); checks naming a requirement the scenario does not verify are observations, not counted",
+  "results": [
+    {
+      "scenario_id": "SCN-COV-CL-301-4S2P",
+      "family": "CL",
+      "variant": "COV-CHARGE-4S2P",
+      "verifies": [
+        "REQ-COV-TRIP-01",
+        "REQ-COV-SAFE-01"
+      ],
+      "expect": "trip_latched",
+      "verdict": "INCONCLUSIVE",
+      "ticks": 121,
+      "reason_codes": [
+        "NOT_REACHED_BY_DESIGN",
+        "PLANT_UNVALIDATED"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              49,
+              49
+            ],
+            "trip_time_s": [
+              4.9,
+              4.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 49,
+            "trip_time_s": 4.9,
+            "onset_tick": 0,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.002
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": "unchanged"
+          },
+          "measured": {
+            "discharge_enable": [
+              1
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 0
+          },
+          "measured": {
+            "fault_mask_at_trip": 1
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-COND",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'trip_latched' scenario: recovery condition never held for M ticks within the log",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "charge",
+            "max_current_a": 0.1,
+            "from_s": 5.0,
+            "to_s": null
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 140
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-OUTCOME-BOUND",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "always": "max_group_voltage_v <= 4.25 V"
+          },
+          "measured": {
+            "extreme_v": 4.2187,
+            "samples": 243,
+            "first_violation_t_s": null
+          },
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "plant-dependent bound not judged, the cell model is not validated for this run (the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out); the plant log alone gave PASS (OK)",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 121 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PLANT-VALIDITY",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "rule": "strict-per-bin v2",
+            "map": [],
+            "temperature_c": [
+              25,
+              25
+            ],
+            "empty": true
+          },
+          "measured": {},
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out",
+          "evidence": [],
+          "basis": "S3: validity map EMPTY, no SOC bin is validated. Failing counted (hold-out, bin) pairs: H1 SOC [0.0, 0.1): RMSE 125.54 mV > 20 mV; max 243.25 mV > 50 mV; H10 SOC [0.0, 0.1): RMSE 153.79 mV > 20 mV; max 216.88 mV > 50 mV; H11 SOC [0.0, 0.1): RMSE 68.27 mV > 20 mV; max 243.47 mV > 50 mV; H12 SOC [0.0, 0.1): RMSE 66.23 mV > 20 mV; max 223.99 mV > 50 mV; H13 SOC [0.0, 0.1): RMSE 207.17 mV > 20 mV; max 329.85 mV > 50 mV; H14 SOC [0.0, 0.1): RMSE 208.23 mV > 20 mV; max 381.64 mV > 50 mV; H15 SOC [0.0, 0.1): RMSE 166.31 mV > 20 mV; max 412.15 mV > 50 mV; H16 SOC [0.0, 0.1): RMSE 182.27 mV > 20 mV; max 367.79 mV > 50 mV; H17 SOC [0.0, 0.1): RMSE 201.74 mV > 20 mV; max 345.86 mV > 50 mV; H10 SOC [0.1, 0.2): RMSE 85.53 mV > 20 mV; max 149.83 mV > 50 mV; H11 SOC [0.1, 0.2): RMSE 26.72 mV > 20 mV; max 94.23 mV > 50 mV; H12 SOC [0.1, 0.2): RMSE 23.64 mV > 20 mV; max 94.52 mV > 50 mV; H13 SOC [0.1, 0.2): RMSE 89.90 mV > 20 mV; max 153.24 mV > 50 mV; H14 SOC [0.1, 0.2): RMSE 79.52 mV > 20 mV; max 154.53 mV > 50 mV; H15 SOC [0.1, 0.2): RMSE 63.49 mV > 20 mV; max 120.58 mV > 50 mV; H16 SOC [0.1, 0.2): RMSE 84.48 mV > 20 mV; max 166.15 mV > 50 mV; H17 SOC [0.1, 0.2): RMSE 80.29 mV > 20 mV; max 157.43 mV > 50 mV; H10 SOC [0.2, 0.3): RMSE 56.95 mV > 20 mV; max 66.26 mV > 50 mV; H13 SOC [0.2, 0.3): RMSE 36.52 mV > 20 mV; max 58.84 mV > 50 mV; H14 SOC [0.2, 0.3): RMSE 26.06 mV > 20 mV; H16 SOC [0.2, 0.3): RMSE 26.73 mV > 20 mV; H17 SOC [0.2, 0.3): RMSE 32.67 mV > 20 mV; H2 SOC [0.3, 0.4): RMSE 23.27 mV > 20 mV; H10 SOC [0.3, 0.4): RMSE 31.43 mV > 20 mV; H13 SOC [0.3, 0.4): RMSE 21.90 mV > 20 mV; H14 SOC [0.3, 0.4): RMSE 20.54 mV > 20 mV; H16 SOC [0.3, 0.4): RMSE 22.60 mV > 20 mV; H17 SOC [0.3, 0.4): RMSE 23.22 mV > 20 mV; H1 SOC [0.4, 0.5): RMSE 21.42 mV > 20 mV; H2 SOC [0.4, 0.5): RMSE 28.34 mV > 20 mV; H10 SOC [0.4, 0.5): RMSE 35.86 mV > 20 mV; H13 SOC [0.4, 0.5): RMSE 28.90 mV > 20 mV; H14 SOC [0.4, 0.5): RMSE 22.60 mV > 20 mV; H16 SOC [0.4, 0.5): RMSE 23.76 mV > 20 mV; H17 SOC [0.4, 0.5): RMSE 29.66 mV > 20 mV; H2 SOC [0.5, 0.6): RMSE 31.97 mV > 20 mV; H10 SOC [0.5, 0.6): RMSE 51.62 mV > 20 mV; max 54.39 mV > 50 mV; H13 SOC [0.5, 0.6): RMSE 38.27 mV > 20 mV; H16 SOC [0.5, 0.6): RMSE 23.26 mV > 20 mV; H17 SOC [0.5, 0.6): RMSE 33.95 mV > 20 mV; H2 SOC [0.6, 0.7): RMSE 20.83 mV > 20 mV; H10 SOC [0.6, 0.7): RMSE 47.14 mV > 20 mV; max 54.36 mV > 50 mV; H10 SOC [0.7, 0.8): RMSE 30.30 mV > 20 mV; H4 SOC [0.8, 0.9): RMSE 41.29 mV > 20 mV; max 51.47 mV > 50 mV; H10 SOC [0.8, 0.9): RMSE 40.65 mV > 20 mV; H1 SOC [0.9, 1.0): RMSE 25.78 mV > 20 mV; H2 SOC [0.9, 1.0): RMSE 25.16 mV > 20 mV; H4 SOC [0.9, 1.0): RMSE 26.07 mV > 20 mV; max 52.84 mV > 50 mV; H6 SOC [0.9, 1.0): max 54.10 mV > 50 mV; H7 SOC [0.9, 1.0): max 53.74 mV > 50 mV; H10 SOC [0.9, 1.0): RMSE 30.48 mV > 20 mV; max 52.40 mV > 50 mV; H13 SOC [0.9, 1.0): RMSE 25.31 mV > 20 mV; H14 SOC [0.9, 1.0): RMSE 20.88 mV > 20 mV; H16 SOC [0.9, 1.0): RMSE 22.57 mV > 20 mV; H17 SOC [0.9, 1.0): RMSE 25.11 mV > 20 mV. Not counted: H3 (aged, capacity error +4.38 % beyond 3 %); H8 (other temperature); H9 (other temperature); H18 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H19 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H20 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H21 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H22 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H23 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H24 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H25 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H26 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H27 (cell type uncertain (rule 4: the data does not clearly identify an M50T)). Temperature 25..25 degC (not identified). Rule: strict-per-bin v2: counted hold-outs = not aged, 25 degC chamber, cell confirmed as M50T (rule 4), capacity criterion (|error| <= 3 %) passing where the reference is independent; SOC bins of width 0.1 of the model SOC; a counted hold-out is assessed in a bin when it has >= 60 s of samples there and passes when RMSE <= 20 mV and max |error| <= 50 mV over those samples; a bin is validated when >= 1 counted hold-out is assessed there and every assessed one passes; C-rate range = [min, max] per-cell C-rate (i / model capacity) of the assessed samples, extended to 0; temperature 25..25 degC."
+        }
+      ],
+      "scenario_sha256": "202221edea65af0591ff3ba9bb200fe2ed2073625bfc5a8466b17776fe360dc8",
+      "run_id": "RUN-20261110-0015"
+    },
+    {
+      "scenario_id": "SCN-COV-CL-301-T10",
+      "family": "CL",
+      "variant": "COV-CHARGE-T10",
+      "verifies": [
+        "REQ-COV-TRIP-01",
+        "REQ-COV-SAFE-01"
+      ],
+      "expect": "trip_latched",
+      "verdict": "INCONCLUSIVE",
+      "ticks": 121,
+      "reason_codes": [
+        "NOT_REACHED_BY_DESIGN",
+        "PLANT_UNVALIDATED"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              49,
+              49
+            ],
+            "trip_time_s": [
+              4.9,
+              4.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 49,
+            "trip_time_s": 4.9,
+            "onset_tick": 0,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.002
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": "unchanged"
+          },
+          "measured": {
+            "discharge_enable": [
+              1
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 0
+          },
+          "measured": {
+            "fault_mask_at_trip": 1
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-COND",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'trip_latched' scenario: recovery condition never held for M ticks within the log",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "charge",
+            "max_current_a": 0.1,
+            "from_s": 5.0,
+            "to_s": null
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 140
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-OUTCOME-BOUND",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "always": "max_group_voltage_v <= 4.25 V"
+          },
+          "measured": {
+            "extreme_v": 4.2187,
+            "samples": 243,
+            "first_violation_t_s": null
+          },
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "plant-dependent bound not judged, the cell model is not validated for this run (the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out); the plant log alone gave PASS (OK)",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 121 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PLANT-VALIDITY",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "rule": "strict-per-bin v2",
+            "map": [],
+            "temperature_c": [
+              25,
+              25
+            ],
+            "empty": true
+          },
+          "measured": {},
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out",
+          "evidence": [],
+          "basis": "S3: validity map EMPTY, no SOC bin is validated. Failing counted (hold-out, bin) pairs: H1 SOC [0.0, 0.1): RMSE 125.54 mV > 20 mV; max 243.25 mV > 50 mV; H10 SOC [0.0, 0.1): RMSE 153.79 mV > 20 mV; max 216.88 mV > 50 mV; H11 SOC [0.0, 0.1): RMSE 68.27 mV > 20 mV; max 243.47 mV > 50 mV; H12 SOC [0.0, 0.1): RMSE 66.23 mV > 20 mV; max 223.99 mV > 50 mV; H13 SOC [0.0, 0.1): RMSE 207.17 mV > 20 mV; max 329.85 mV > 50 mV; H14 SOC [0.0, 0.1): RMSE 208.23 mV > 20 mV; max 381.64 mV > 50 mV; H15 SOC [0.0, 0.1): RMSE 166.31 mV > 20 mV; max 412.15 mV > 50 mV; H16 SOC [0.0, 0.1): RMSE 182.27 mV > 20 mV; max 367.79 mV > 50 mV; H17 SOC [0.0, 0.1): RMSE 201.74 mV > 20 mV; max 345.86 mV > 50 mV; H10 SOC [0.1, 0.2): RMSE 85.53 mV > 20 mV; max 149.83 mV > 50 mV; H11 SOC [0.1, 0.2): RMSE 26.72 mV > 20 mV; max 94.23 mV > 50 mV; H12 SOC [0.1, 0.2): RMSE 23.64 mV > 20 mV; max 94.52 mV > 50 mV; H13 SOC [0.1, 0.2): RMSE 89.90 mV > 20 mV; max 153.24 mV > 50 mV; H14 SOC [0.1, 0.2): RMSE 79.52 mV > 20 mV; max 154.53 mV > 50 mV; H15 SOC [0.1, 0.2): RMSE 63.49 mV > 20 mV; max 120.58 mV > 50 mV; H16 SOC [0.1, 0.2): RMSE 84.48 mV > 20 mV; max 166.15 mV > 50 mV; H17 SOC [0.1, 0.2): RMSE 80.29 mV > 20 mV; max 157.43 mV > 50 mV; H10 SOC [0.2, 0.3): RMSE 56.95 mV > 20 mV; max 66.26 mV > 50 mV; H13 SOC [0.2, 0.3): RMSE 36.52 mV > 20 mV; max 58.84 mV > 50 mV; H14 SOC [0.2, 0.3): RMSE 26.06 mV > 20 mV; H16 SOC [0.2, 0.3): RMSE 26.73 mV > 20 mV; H17 SOC [0.2, 0.3): RMSE 32.67 mV > 20 mV; H2 SOC [0.3, 0.4): RMSE 23.27 mV > 20 mV; H10 SOC [0.3, 0.4): RMSE 31.43 mV > 20 mV; H13 SOC [0.3, 0.4): RMSE 21.90 mV > 20 mV; H14 SOC [0.3, 0.4): RMSE 20.54 mV > 20 mV; H16 SOC [0.3, 0.4): RMSE 22.60 mV > 20 mV; H17 SOC [0.3, 0.4): RMSE 23.22 mV > 20 mV; H1 SOC [0.4, 0.5): RMSE 21.42 mV > 20 mV; H2 SOC [0.4, 0.5): RMSE 28.34 mV > 20 mV; H10 SOC [0.4, 0.5): RMSE 35.86 mV > 20 mV; H13 SOC [0.4, 0.5): RMSE 28.90 mV > 20 mV; H14 SOC [0.4, 0.5): RMSE 22.60 mV > 20 mV; H16 SOC [0.4, 0.5): RMSE 23.76 mV > 20 mV; H17 SOC [0.4, 0.5): RMSE 29.66 mV > 20 mV; H2 SOC [0.5, 0.6): RMSE 31.97 mV > 20 mV; H10 SOC [0.5, 0.6): RMSE 51.62 mV > 20 mV; max 54.39 mV > 50 mV; H13 SOC [0.5, 0.6): RMSE 38.27 mV > 20 mV; H16 SOC [0.5, 0.6): RMSE 23.26 mV > 20 mV; H17 SOC [0.5, 0.6): RMSE 33.95 mV > 20 mV; H2 SOC [0.6, 0.7): RMSE 20.83 mV > 20 mV; H10 SOC [0.6, 0.7): RMSE 47.14 mV > 20 mV; max 54.36 mV > 50 mV; H10 SOC [0.7, 0.8): RMSE 30.30 mV > 20 mV; H4 SOC [0.8, 0.9): RMSE 41.29 mV > 20 mV; max 51.47 mV > 50 mV; H10 SOC [0.8, 0.9): RMSE 40.65 mV > 20 mV; H1 SOC [0.9, 1.0): RMSE 25.78 mV > 20 mV; H2 SOC [0.9, 1.0): RMSE 25.16 mV > 20 mV; H4 SOC [0.9, 1.0): RMSE 26.07 mV > 20 mV; max 52.84 mV > 50 mV; H6 SOC [0.9, 1.0): max 54.10 mV > 50 mV; H7 SOC [0.9, 1.0): max 53.74 mV > 50 mV; H10 SOC [0.9, 1.0): RMSE 30.48 mV > 20 mV; max 52.40 mV > 50 mV; H13 SOC [0.9, 1.0): RMSE 25.31 mV > 20 mV; H14 SOC [0.9, 1.0): RMSE 20.88 mV > 20 mV; H16 SOC [0.9, 1.0): RMSE 22.57 mV > 20 mV; H17 SOC [0.9, 1.0): RMSE 25.11 mV > 20 mV. Not counted: H3 (aged, capacity error +4.38 % beyond 3 %); H8 (other temperature); H9 (other temperature); H18 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H19 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H20 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H21 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H22 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H23 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H24 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H25 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H26 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H27 (cell type uncertain (rule 4: the data does not clearly identify an M50T)). Temperature 25..25 degC (not identified). Rule: strict-per-bin v2: counted hold-outs = not aged, 25 degC chamber, cell confirmed as M50T (rule 4), capacity criterion (|error| <= 3 %) passing where the reference is independent; SOC bins of width 0.1 of the model SOC; a counted hold-out is assessed in a bin when it has >= 60 s of samples there and passes when RMSE <= 20 mV and max |error| <= 50 mV over those samples; a bin is validated when >= 1 counted hold-out is assessed there and every assessed one passes; C-rate range = [min, max] per-cell C-rate (i / model capacity) of the assessed samples, extended to 0; temperature 25..25 degC."
+        }
+      ],
+      "scenario_sha256": "90a83cb34ab5e649a24f36dec0ab6a1c40d8202ae66326eca21f9586a82c6a22",
+      "run_id": "RUN-20261110-0016"
+    },
+    {
+      "scenario_id": "SCN-COV-CL-301-T40",
+      "family": "CL",
+      "variant": "COV-CHARGE-T40",
+      "verifies": [
+        "REQ-COV-TRIP-01",
+        "REQ-COV-SAFE-01"
+      ],
+      "expect": "trip_latched",
+      "verdict": "INCONCLUSIVE",
+      "ticks": 121,
+      "reason_codes": [
+        "NOT_REACHED_BY_DESIGN",
+        "PLANT_UNVALIDATED"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              49,
+              49
+            ],
+            "trip_time_s": [
+              4.9,
+              4.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 49,
+            "trip_time_s": 4.9,
+            "onset_tick": 0,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.002
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": "unchanged"
+          },
+          "measured": {
+            "discharge_enable": [
+              1
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 0
+          },
+          "measured": {
+            "fault_mask_at_trip": 1
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-COND",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'trip_latched' scenario: recovery condition never held for M ticks within the log",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "charge",
+            "max_current_a": 0.1,
+            "from_s": 5.0,
+            "to_s": null
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 140
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-OUTCOME-BOUND",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "always": "max_group_voltage_v <= 4.25 V"
+          },
+          "measured": {
+            "extreme_v": 4.2187,
+            "samples": 243,
+            "first_violation_t_s": null
+          },
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "plant-dependent bound not judged, the cell model is not validated for this run (the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out); the plant log alone gave PASS (OK)",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-COV-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 121 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PLANT-VALIDITY",
+          "req_id": "REQ-COV-SAFE-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": {
+            "rule": "strict-per-bin v2",
+            "map": [],
+            "temperature_c": [
+              25,
+              25
+            ],
+            "empty": true
+          },
+          "measured": {},
+          "tolerance": null,
+          "reason_code": "PLANT_UNVALIDATED",
+          "reason": "the stage's validity map (strict-per-bin v2) is empty: no SOC bin is validated by every counted hold-out",
+          "evidence": [],
+          "basis": "S3: validity map EMPTY, no SOC bin is validated. Failing counted (hold-out, bin) pairs: H1 SOC [0.0, 0.1): RMSE 125.54 mV > 20 mV; max 243.25 mV > 50 mV; H10 SOC [0.0, 0.1): RMSE 153.79 mV > 20 mV; max 216.88 mV > 50 mV; H11 SOC [0.0, 0.1): RMSE 68.27 mV > 20 mV; max 243.47 mV > 50 mV; H12 SOC [0.0, 0.1): RMSE 66.23 mV > 20 mV; max 223.99 mV > 50 mV; H13 SOC [0.0, 0.1): RMSE 207.17 mV > 20 mV; max 329.85 mV > 50 mV; H14 SOC [0.0, 0.1): RMSE 208.23 mV > 20 mV; max 381.64 mV > 50 mV; H15 SOC [0.0, 0.1): RMSE 166.31 mV > 20 mV; max 412.15 mV > 50 mV; H16 SOC [0.0, 0.1): RMSE 182.27 mV > 20 mV; max 367.79 mV > 50 mV; H17 SOC [0.0, 0.1): RMSE 201.74 mV > 20 mV; max 345.86 mV > 50 mV; H10 SOC [0.1, 0.2): RMSE 85.53 mV > 20 mV; max 149.83 mV > 50 mV; H11 SOC [0.1, 0.2): RMSE 26.72 mV > 20 mV; max 94.23 mV > 50 mV; H12 SOC [0.1, 0.2): RMSE 23.64 mV > 20 mV; max 94.52 mV > 50 mV; H13 SOC [0.1, 0.2): RMSE 89.90 mV > 20 mV; max 153.24 mV > 50 mV; H14 SOC [0.1, 0.2): RMSE 79.52 mV > 20 mV; max 154.53 mV > 50 mV; H15 SOC [0.1, 0.2): RMSE 63.49 mV > 20 mV; max 120.58 mV > 50 mV; H16 SOC [0.1, 0.2): RMSE 84.48 mV > 20 mV; max 166.15 mV > 50 mV; H17 SOC [0.1, 0.2): RMSE 80.29 mV > 20 mV; max 157.43 mV > 50 mV; H10 SOC [0.2, 0.3): RMSE 56.95 mV > 20 mV; max 66.26 mV > 50 mV; H13 SOC [0.2, 0.3): RMSE 36.52 mV > 20 mV; max 58.84 mV > 50 mV; H14 SOC [0.2, 0.3): RMSE 26.06 mV > 20 mV; H16 SOC [0.2, 0.3): RMSE 26.73 mV > 20 mV; H17 SOC [0.2, 0.3): RMSE 32.67 mV > 20 mV; H2 SOC [0.3, 0.4): RMSE 23.27 mV > 20 mV; H10 SOC [0.3, 0.4): RMSE 31.43 mV > 20 mV; H13 SOC [0.3, 0.4): RMSE 21.90 mV > 20 mV; H14 SOC [0.3, 0.4): RMSE 20.54 mV > 20 mV; H16 SOC [0.3, 0.4): RMSE 22.60 mV > 20 mV; H17 SOC [0.3, 0.4): RMSE 23.22 mV > 20 mV; H1 SOC [0.4, 0.5): RMSE 21.42 mV > 20 mV; H2 SOC [0.4, 0.5): RMSE 28.34 mV > 20 mV; H10 SOC [0.4, 0.5): RMSE 35.86 mV > 20 mV; H13 SOC [0.4, 0.5): RMSE 28.90 mV > 20 mV; H14 SOC [0.4, 0.5): RMSE 22.60 mV > 20 mV; H16 SOC [0.4, 0.5): RMSE 23.76 mV > 20 mV; H17 SOC [0.4, 0.5): RMSE 29.66 mV > 20 mV; H2 SOC [0.5, 0.6): RMSE 31.97 mV > 20 mV; H10 SOC [0.5, 0.6): RMSE 51.62 mV > 20 mV; max 54.39 mV > 50 mV; H13 SOC [0.5, 0.6): RMSE 38.27 mV > 20 mV; H16 SOC [0.5, 0.6): RMSE 23.26 mV > 20 mV; H17 SOC [0.5, 0.6): RMSE 33.95 mV > 20 mV; H2 SOC [0.6, 0.7): RMSE 20.83 mV > 20 mV; H10 SOC [0.6, 0.7): RMSE 47.14 mV > 20 mV; max 54.36 mV > 50 mV; H10 SOC [0.7, 0.8): RMSE 30.30 mV > 20 mV; H4 SOC [0.8, 0.9): RMSE 41.29 mV > 20 mV; max 51.47 mV > 50 mV; H10 SOC [0.8, 0.9): RMSE 40.65 mV > 20 mV; H1 SOC [0.9, 1.0): RMSE 25.78 mV > 20 mV; H2 SOC [0.9, 1.0): RMSE 25.16 mV > 20 mV; H4 SOC [0.9, 1.0): RMSE 26.07 mV > 20 mV; max 52.84 mV > 50 mV; H6 SOC [0.9, 1.0): max 54.10 mV > 50 mV; H7 SOC [0.9, 1.0): max 53.74 mV > 50 mV; H10 SOC [0.9, 1.0): RMSE 30.48 mV > 20 mV; max 52.40 mV > 50 mV; H13 SOC [0.9, 1.0): RMSE 25.31 mV > 20 mV; H14 SOC [0.9, 1.0): RMSE 20.88 mV > 20 mV; H16 SOC [0.9, 1.0): RMSE 22.57 mV > 20 mV; H17 SOC [0.9, 1.0): RMSE 25.11 mV > 20 mV. Not counted: H3 (aged, capacity error +4.38 % beyond 3 %); H8 (other temperature); H9 (other temperature); H18 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H19 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H20 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H21 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H22 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H23 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H24 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H25 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H26 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H27 (cell type uncertain (rule 4: the data does not clearly identify an M50T)). Temperature 25..25 degC (not identified). Rule: strict-per-bin v2: counted hold-outs = not aged, 25 degC chamber, cell confirmed as M50T (rule 4), capacity criterion (|error| <= 3 %) passing where the reference is independent; SOC bins of width 0.1 of the model SOC; a counted hold-out is assessed in a bin when it has >= 60 s of samples there and passes when RMSE <= 20 mV and max |error| <= 50 mV over those samples; a bin is validated when >= 1 counted hold-out is assessed there and every assessed one passes; C-rate range = [min, max] per-cell C-rate (i / model capacity) of the assessed samples, extended to 0; temperature 25..25 degC."
+        }
+      ],
+      "scenario_sha256": "edd2414098ac462532b3b1c93089d3ecc1511b222e9e8eabd2cb483b38fd1f81",
+      "run_id": "RUN-20261110-0017"
+    },
+    {
+      "scenario_id": "SCN-CUV-CL-VFAULT",
+      "family": "CL",
+      "variant": "CUV-VFAULT",
+      "verifies": [
+        "REQ-CUV-TRIP-01"
+      ],
+      "expect": "trip",
+      "verdict": "PASS",
+      "ticks": 151,
+      "reason_codes": [],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              69,
+              69
+            ],
+            "trip_time_s": [
+              6.9,
+              6.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 69,
+            "trip_time_s": 6.9,
+            "onset_tick": 20,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.002
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": 0
+          },
+          "measured": {
+            "discharge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": "unchanged"
+          },
+          "measured": {
+            "charge_enable": [
+              1
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 1
+          },
+          "measured": {
+            "fault_mask_at_trip": 2
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-LATENCY",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "recovery_tick": [
+              119,
+              119
+            ],
+            "recovery_time_s": [
+              11.9,
+              11.9
+            ]
+          },
+          "measured": {
+            "recovery_tick": 119,
+            "recovery_time_s": 11.9,
+            "recovery_onset_tick": 100
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "discharge",
+            "max_current_a": 0.1,
+            "from_s": 7.0,
+            "to_s": 11.9
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 97
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-RESUME",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "discharge",
+            "within_s": [
+              12.0,
+              12.2
+            ]
+          },
+          "measured": {
+            "max_current_a": 9.72
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-CUV-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 151 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "9245332f3a24b5e9a702908851e5b9600ca73670538a47a86ab17e4e7daebe83",
+      "run_id": "RUN-20261110-0018"
+    },
+    {
+      "scenario_id": "SCN-FS-CL-TEMPNAN",
+      "family": "CL",
+      "variant": "FS-TEMPNAN",
+      "verifies": [
+        "REQ-FS-INPUT-01"
+      ],
+      "expect": "fail_safe",
+      "verdict": "INCONCLUSIVE",
+      "ticks": 61,
+      "reason_codes": [
+        "REQ_UNDEFINED"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-FS-NO-FALSE",
+          "req_id": "REQ-FS-INPUT-01",
+          "verdict": "PASS",
+          "expected": {
+            "status_on_valid_ticks": "!= -1"
+          },
+          "measured": {
+            "valid_ticks_checked": 20,
+            "false_fail_safe_ticks": []
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FS-ON-INVALID",
+          "req_id": "REQ-FS-INPUT-01",
+          "verdict": "PASS",
+          "expected": {
+            "status": -1,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "fault_mask_bit": 31,
+            "all_channels_tripped": true
+          },
+          "measured": {
+            "invalid_ticks": 5,
+            "first_invalid_tick": 20,
+            "mismatches": {}
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FS-AFTER",
+          "req_id": "REQ-FS-AFTER-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": null,
+          "measured": {
+            "valid_ticks_after": 36,
+            "first_valid_tick_after": 25,
+            "observed_at_first_valid_tick": {
+              "status": 0,
+              "charge_enable": 0,
+              "discharge_enable": 0,
+              "tripped": {
+                "COV": 1,
+                "CUV": 1,
+                "OCC": 1,
+                "OCD": 1,
+                "OT": 1,
+                "UT": 1
+              }
+            },
+            "observed_clear_tick": {
+              "COV": 44,
+              "CUV": 44,
+              "OCC": 34,
+              "OCD": 34,
+              "OT": null,
+              "UT": null
+            }
+          },
+          "tolerance": null,
+          "reason_code": "REQ_UNDEFINED",
+          "reason": "behaviour on valid ticks after an invalid tick is not specified; observation recorded",
+          "evidence": [],
+          "basis": "undefined"
+        }
+      ],
+      "scenario_sha256": "1b3b0f65f9f7f52ed14e4219cc942e74d4d81b31a3a57a8b2459d1a61b00626b",
+      "run_id": "RUN-20261110-0019"
+    },
+    {
+      "scenario_id": "SCN-OCC-CL-INOISE",
+      "family": "CL",
+      "variant": "OCC-INOISE",
+      "verifies": [
+        "REQ-OCC-TRIP-01"
+      ],
+      "expect": "no_trip",
+      "verdict": "PASS",
+      "ticks": 151,
+      "reason_codes": [
+        "NOT_REACHED_BY_DESIGN"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-COND-REACHED",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'no_trip' scenario: pack_current_a >= 12.22 never held for 20 ticks",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'no_trip' scenario: OCC never tripped in this run",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-OCC-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 151 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "9cec836a157c5ad041b13a8428bd3d481c279787c5fd1bc20d6a88c52b922004",
+      "run_id": "RUN-20261110-0020"
+    },
+    {
+      "scenario_id": "SCN-OT-CL-RAMP-FROZEN",
+      "family": "CL",
+      "variant": "OT-RAMP-FROZEN",
+      "verifies": [
+        "REQ-OT-TRIP-01"
+      ],
+      "expect": "no_trip",
+      "verdict": "PASS",
+      "ticks": 161,
+      "reason_codes": [
+        "NOT_REACHED_BY_DESIGN"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-COND-REACHED",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'no_trip' scenario: temperature_c >= 55.0 never held for 50 ticks",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REACHED_BY_DESIGN",
+          "reason": "designed outcome of a 'no_trip' scenario: OT never tripped in this run",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 161 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "b3d31d31c48e6b8de83416fe326ca1cefcd01ab456dafebdf6f9fbeca7bbe7cf",
+      "run_id": "RUN-20261110-0021"
+    },
+    {
+      "scenario_id": "SCN-OT-CL-SYNTHETIC",
+      "family": "CL",
+      "variant": "OT-SYNTHETIC",
+      "verifies": [
+        "REQ-OT-TRIP-01"
+      ],
+      "expect": "trip",
+      "verdict": "INCONCLUSIVE",
+      "ticks": 151,
+      "reason_codes": [
+        "NOT_REQUESTED"
+      ],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              69,
+              69
+            ],
+            "trip_time_s": [
+              6.9,
+              6.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 69,
+            "trip_time_s": 6.9,
+            "onset_tick": 20,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.5
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": 0
+          },
+          "measured": {
+            "discharge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 4
+          },
+          "measured": {
+            "fault_mask_at_trip": 16
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-LATENCY",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "recovery_tick": [
+              129,
+              129
+            ],
+            "recovery_time_s": [
+              12.9,
+              12.9
+            ]
+          },
+          "measured": {
+            "recovery_tick": 129,
+            "recovery_time_s": 12.9,
+            "recovery_onset_tick": 80
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "both",
+            "max_current_a": 0.1,
+            "from_s": 7.0,
+            "to_s": 12.9
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 117
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-RESUME",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "INCONCLUSIVE",
+          "expected": null,
+          "measured": null,
+          "tolerance": null,
+          "reason_code": "NOT_REQUESTED",
+          "reason": "no current requested in that direction after recovery",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 151 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "3ac9e5ec2ffc21726988192240e82c414af473e1f40b6637feb3339becd2c9ac",
+      "run_id": "RUN-20261110-0022"
+    },
+    {
+      "scenario_id": "SCN-OT-CL-TEMPFAULT",
+      "family": "CL",
+      "variant": "OT-TEMPFAULT",
+      "verifies": [
+        "REQ-OT-TRIP-01"
+      ],
+      "expect": "trip",
+      "verdict": "PASS",
+      "ticks": 201,
+      "reason_codes": [],
+      "checks": [
+        {
+          "check_id": "CHK-TRIP-LATENCY",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "trip_tick": [
+              69,
+              69
+            ],
+            "trip_time_s": [
+              6.9,
+              6.9
+            ],
+            "qualification_ticks": 50
+          },
+          "measured": {
+            "trip_tick": 69,
+            "trip_time_s": 6.9,
+            "onset_tick": 20,
+            "latency_ticks": 49
+          },
+          "tolerance": {
+            "latency_ticks": 0,
+            "threshold_abs": 0.5
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-CHARGE_ENABLE-DURING",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "charge_enable": 0
+          },
+          "measured": {
+            "charge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FET-DISCHARGE_ENABLE-DURING",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "discharge_enable": 0
+          },
+          "measured": {
+            "discharge_enable": [
+              0
+            ]
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-FAULTMASK",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "bit": 4
+          },
+          "measured": {
+            "fault_mask_at_trip": 16
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-RECOVERY-LATENCY",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "recovery_tick": [
+              169,
+              169
+            ],
+            "recovery_time_s": [
+              16.900000000000002,
+              16.900000000000002
+            ]
+          },
+          "measured": {
+            "recovery_tick": 169,
+            "recovery_time_s": 16.900000000000002,
+            "recovery_onset_tick": 120
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-CUTOFF",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "both",
+            "max_current_a": 0.1,
+            "from_s": 7.0,
+            "to_s": 16.9
+          },
+          "measured": {
+            "max_current_a": 0.0,
+            "samples": 197
+          },
+          "tolerance": {
+            "delay_ticks": 1
+          },
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-PHYS-RESUME",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": {
+            "direction": "both",
+            "within_s": [
+              17.0,
+              17.2
+            ]
+          },
+          "measured": {
+            "max_current_a": 5.832
+          },
+          "tolerance": null,
+          "reason_code": "OK",
+          "reason": "",
+          "evidence": [],
+          "basis": "assumed"
+        },
+        {
+          "check_id": "CHK-TRACE-REFMODEL",
+          "req_id": "REQ-OT-TRIP-01",
+          "verdict": "PASS",
+          "expected": "reference trace from requirements",
+          "measured": {
+            "tripped_COV": 0,
+            "tripped_CUV": 0,
+            "tripped_OCC": 0,
+            "tripped_OCD": 0,
+            "tripped_OT": 0,
+            "tripped_UT": 0,
+            "charge_enable": 0,
+            "discharge_enable": 0,
+            "status": 0,
+            "fault_mask_channel_bits": 0
+          },
+          "tolerance": {
+            "latency_ticks": 0
+          },
+          "reason_code": "OK",
+          "reason": "0 mismatching samples on 201 defined ticks",
+          "evidence": [],
+          "basis": "assumed"
+        }
+      ],
+      "scenario_sha256": "bfd7c960731835f84d7097d07da93167d2d35aab30d69ee69b1c4a01c09beb5d",
+      "run_id": "RUN-20261110-0023"
+    }
+  ]
+}

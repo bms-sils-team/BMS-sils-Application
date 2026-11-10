@@ -1,0 +1,100 @@
+{
+  "id": "JOB-SCN-COV-CL-303",
+  "pack": {
+    "ns": 3,
+    "np": 4,
+    "cell_stage": "S3",
+    "initial_soc": [
+      [
+        0.95,
+        0.95,
+        0.95,
+        0.95
+      ],
+      [
+        0.93,
+        0.93,
+        0.93,
+        0.93
+      ],
+      [
+        0.9,
+        0.9,
+        0.9,
+        0.9
+      ]
+    ],
+    "temperature_c": 25.0,
+    "deviation": {
+      "capacity_pct": 0,
+      "r0_pct": 0,
+      "ocv_pct": 0,
+      "rc_pct": 0,
+      "tau_pct": 0
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 29.9,
+    "request": {
+      "t": [
+        0.0
+      ],
+      "i_a": [
+        12.0
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [
+    {
+      "signal": "vmax",
+      "type": "frozen",
+      "t0_s": 2.0,
+      "t1_s": 30.0,
+      "value": 0.0
+    }
+  ],
+  "sim": {
+    "coverage": true
+  }
+}

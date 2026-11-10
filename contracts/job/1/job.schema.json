@@ -1,0 +1,172 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/job/1",
+  "title": "BMS SILS closed-loop job (job.json), version 1",
+  "description": "The Tier B job as bms_core/tier_b.py:scenario_to_job writes it and engine/+bms_engine/run_job.m reads it at commit b6c25e8 (contract C05, spec contracts/job/1/README.md). A job/1 file carries no schema key. Objects the writer builds itself (the top level, dut, dut.params, every fault entry, sim) are closed. Objects the writer copies from the scenario (pack, pack.deviation, stimulus and its profiles) are open, because today's code passes unknown keys through and run_job.m ignores them (DEBT-14); tests/python/test_contracts.py checks separately that every recorded job uses only the keys listed here. Shape rules that JSON Schema cannot state (an Ns x Np value, equal profile lengths) are in the README and in contracts/testvectors/initial_state_shapes.json.",
+  "type": "object",
+  "required": ["id", "pack", "dut", "stimulus"],
+  "additionalProperties": false,
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^JOB-",
+      "description": "Job id: 'JOB-' + the scenario id (the MATLAB tests use 'JOB-' + a test name). result.json repeats it as job_id."
+    },
+    "pack": {"$ref": "#/$defs/pack"},
+    "dut": {"$ref": "#/$defs/dut"},
+    "stimulus": {"$ref": "#/$defs/stimulus"},
+    "faults": {
+      "type": "array",
+      "description": "Sensor faults in the engine form. run_job.m applies one fault per signal; a later entry for the same signal wins. Absent or empty: no fault. Several entries, above all entries with different keys, are untested in MATLAB (README, faults).",
+      "items": {"$ref": "#/$defs/fault"}
+    },
+    "sim": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "coverage": {"type": "boolean", "description": "Structural coverage of the DUT source (Simulink Coverage). Absent: false."}
+      }
+    }
+  },
+  "$defs": {
+    "number_rows": {
+      "description": "A value per cell: one number for every cell, or Ns rows of Np numbers (row k = series group k = v_group_k, column j = parallel position). run_job.m:expand_pack also reshapes any list of Ns x Np numbers in MATLAB column order; the shape rule and today's readers are in contracts/testvectors/initial_state_shapes.json.",
+      "anyOf": [
+        {"type": "number"},
+        {"type": "array", "minItems": 1, "items": {"type": "number"}},
+        {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"type": "number"}}}
+      ]
+    },
+    "hysteresis_rows": {
+      "description": "As number_rows, every value in [-1, 1] (run_job.m refuses others).",
+      "anyOf": [
+        {"type": "number", "minimum": -1, "maximum": 1},
+        {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": -1, "maximum": 1}},
+        {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": -1, "maximum": 1}}}
+      ]
+    },
+    "rc_rows": {
+      "description": "As number_rows, every value > -100 percent (run_job.m refuses others: RC resistances and time constants stay positive).",
+      "anyOf": [
+        {"type": "number", "exclusiveMinimum": -100},
+        {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": -100}},
+        {"type": "array", "minItems": 1, "items": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": -100}}}
+      ]
+    },
+    "profile_values": {
+      "description": "Breakpoint values of a profile. Every recorded job holds a list; run_job.m (jsondecode) and the oracle (numpy) also read a single number as a one-element list.",
+      "anyOf": [
+        {"type": "number"},
+        {"type": "array", "minItems": 1, "items": {"type": "number"}}
+      ]
+    },
+    "pack": {
+      "type": "object",
+      "description": "The pack section. Configuration partition (C06, owner PHOST): ns, np, cell_stage, cell_file, deviation. Initial-state partition (C07, owner INIT): initial_soc, initial_hysteresis_state, temperature_c. The writer starts from bms_core/tier_b.py:DEFAULT_PACK and overlays the scenario's pack.",
+      "required": ["ns", "np", "initial_soc", "temperature_c"],
+      "additionalProperties": true,
+      "properties": {
+        "ns": {"type": "integer", "minimum": 1, "description": "Series groups (C06)."},
+        "np": {"type": "integer", "minimum": 1, "description": "Cells in parallel per group (C06)."},
+        "cell_stage": {"type": "string", "description": "Identification stage of the cell tables (C06). The writer resolves an absent or null stage to bms_core.generator_b.default_stage() (engine/plant/shipped_stage.json); run_job.m reads 'S0' (the built-in datasheet baseline) when the key is absent or empty."},
+        "cell_file": {"type": "string", "description": "Optional plant file loaded instead of engine/plant/m50t_<stage>.json (C06); relative to the repository root unless absolute."},
+        "deviation": {
+          "type": "object",
+          "description": "Per-cell parameter deviations in percent of the stage value (C06). The writer always writes the five keys (default 0); run_job.m reads an absent key as 0.",
+          "additionalProperties": true,
+          "properties": {
+            "capacity_pct": {"$ref": "#/$defs/number_rows"},
+            "r0_pct": {"$ref": "#/$defs/number_rows"},
+            "ocv_pct": {"$ref": "#/$defs/number_rows"},
+            "rc_pct": {"$ref": "#/$defs/rc_rows", "description": "Applies to every RC resistance (R1 and R2)."},
+            "tau_pct": {"$ref": "#/$defs/rc_rows", "description": "Applies to every RC time constant (Tau1 and Tau2)."}
+          }
+        },
+        "initial_soc": {"$ref": "#/$defs/number_rows", "description": "Initial cell SOC, 0..1 (C07). Writer default 0.5."},
+        "initial_hysteresis_state": {"$ref": "#/$defs/hysteresis_rows", "description": "Optional initial hysteresis state (C07). Absent: the plant file's hysteresis.initial_state. On a stage without a hysteresis model it has no electrical effect: result.json records pack_initial_hysteresis_state_ignored and a warning."},
+        "temperature_c": {"type": "number", "description": "Fixed cell temperature in degC (C07). Today it is also the default DUT temperature, the applicability temperature and, through the UI, the DUT calibration region. Writer default 25.0."}
+      }
+    },
+    "dut": {
+      "type": "object",
+      "description": "DUT descriptor and parameters. DUT data: passed to MATLAB, never judged (the oracle receives it only through DEBT-04).",
+      "required": ["entry", "sources", "include_dirs", "params"],
+      "additionalProperties": false,
+      "properties": {
+        "entry": {"type": "string", "minLength": 1, "description": "Entry function. The closed loop drives bms_dut_step_v2 only (the Tier B pre-flight refuses any other entry before MATLAB starts)."},
+        "sources": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}, "description": "C sources, relative to the repository root unless absolute."},
+        "include_dirs": {"type": "array", "items": {"type": "string", "minLength": 1}, "description": "Include folders, relative to the repository root unless absolute."},
+        "params": {
+          "type": "object",
+          "required": ["thresholds", "delays"],
+          "additionalProperties": false,
+          "properties": {
+            "thresholds": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "number"}, "description": "12 thresholds in DUT slot order (cast to float32 by run_job.m)."},
+            "delays": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "integer", "minimum": 0}, "description": "12 delays in ticks, DUT slot order (cast to uint32 by run_job.m)."}
+          }
+        }
+      }
+    },
+    "stimulus": {
+      "type": "object",
+      "description": "Stimulus (C08). The writer copies the scenario's stimulus and sets ts_s (the requirement set's tick) and mode 'plant' when they are absent.",
+      "required": ["ts_s", "stop_time_s", "mode"],
+      "additionalProperties": true,
+      "properties": {
+        "ts_s": {"type": "number", "exclusiveMinimum": 0, "description": "Tick period in s; the tick grid is 0 : ts_s : stop_time_s."},
+        "stop_time_s": {"type": "number", "minimum": 0, "description": "End of the run in s (the writer refuses a scenario without it)."},
+        "mode": {"enum": ["plant", "synthetic"], "description": "plant: the DUT inputs come from the pack and the request drives the pack. synthetic: the DUT inputs come from the synthetic profiles while the pack is simulated with a zero request. run_job.m treats every value other than 'plant' as synthetic."},
+        "request": {
+          "type": "object",
+          "description": "Requested pack current in A (+charge), zero-order hold from each breakpoint; the first value holds before the first breakpoint. Read in plant mode.",
+          "required": ["t", "i_a"],
+          "additionalProperties": true,
+          "properties": {"t": {"$ref": "#/$defs/profile_values"}, "i_a": {"$ref": "#/$defs/profile_values"}}
+        },
+        "synthetic": {
+          "type": "object",
+          "description": "Synthetic DUT inputs, zero-order hold. Read in synthetic mode.",
+          "required": ["t", "vmax", "vmin", "i", "temp"],
+          "additionalProperties": true,
+          "properties": {
+            "t": {"$ref": "#/$defs/profile_values"},
+            "vmax": {"$ref": "#/$defs/profile_values"},
+            "vmin": {"$ref": "#/$defs/profile_values"},
+            "i": {"$ref": "#/$defs/profile_values"},
+            "temp": {"$ref": "#/$defs/profile_values"}
+          }
+        },
+        "temperature": {
+          "type": "object",
+          "description": "Optional temperature profile that the DUT's temperature sensor reports (zero-order hold); the plant stays at pack.temperature_c. The writer refuses an object without both t and c.",
+          "required": ["t", "c"],
+          "additionalProperties": true,
+          "properties": {"t": {"$ref": "#/$defs/profile_values"}, "c": {"$ref": "#/$defs/profile_values"}}
+        }
+      },
+      "allOf": [
+        {"if": {"properties": {"mode": {"const": "plant"}}, "required": ["mode"]}, "then": {"required": ["request"]}},
+        {"if": {"properties": {"mode": {"const": "synthetic"}}, "required": ["mode"]}, "then": {"required": ["synthetic"]}}
+      ]
+    },
+    "fault": {
+      "type": "object",
+      "description": "One sensor fault in the engine form, active while t0_s <= t < t1_s. The writer translates a scenario Fault: signal names to vmax | vmin | i | temp, ticks to seconds, dropout_nan to nan_dropout; noise gets sigma and seed, quantize gets step, every other type gets value; intermittent is refused.",
+      "required": ["signal", "type", "t0_s", "t1_s"],
+      "additionalProperties": false,
+      "properties": {
+        "signal": {"enum": ["vmax", "vmin", "i", "temp"]},
+        "type": {"enum": ["offset", "frozen", "nan_dropout", "quantize", "noise"]},
+        "t0_s": {"type": "number"},
+        "t1_s": {"type": "number"},
+        "value": {"type": "number", "description": "Offset amount (offset); written but not used for frozen and nan_dropout."},
+        "step": {"type": "number", "description": "Quantisation step (quantize). Absent: 1."},
+        "sigma": {"type": "number", "minimum": 0, "description": "Noise standard deviation (noise)."},
+        "seed": {"type": "integer", "minimum": 0, "description": "Noise seed: rng(seed, 'twister') over the whole tick grid. Absent: 0."}
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "noise"}}, "required": ["type"]}, "then": {"required": ["sigma"]}}
+      ]
+    }
+  }
+}

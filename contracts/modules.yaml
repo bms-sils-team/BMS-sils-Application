@@ -1,0 +1,274 @@
+# Module map of the BMS SILS platform, contract bms-sils/modules/1 (C32; spec: contracts/modules/1/README.md).
+# Appendix A of docs/architecture_modules.md (revised 2026-11-10 after the review), approved by the team lead on
+# 2026-11-11 together with the design (ARCH-01..ARCH-13). Landed in S1 with four changes for the S1 state:
+# tools/regression/compare_closed_loop.py moved from planned_files to files (S1 creates it), bms_core/contracts/**
+# stays planned for a later step (S1 adds no product code), CON's `today` names contracts/** (S1 creates it), and
+# repos names the organization the platform repository moved to (origin checked on 2026-11-11).
+# Machine-readable input for tests/python/test_module_boundaries.py (S1). Paths are relative to the platform
+# repository unless repo is "pack". Every path, name and line reference was checked again against commit b6c25e8
+# (main, 2026-11-10) on 2026-11-11. "target" is where the code lives after the demo; no file moves before 2026-11-25.
+schema: bms-sils/modules/1
+reference_commit: b6c25e8
+layers:
+  0: [CON, VOCAB]
+  1: [REQ, CELL]
+  2: [ORC, INIT, FLT, DCFG, DUT, PHOST]
+  3: [SCN]
+  4: [GEN, LOOP, JDG]
+  5: [EVD]
+  6: [SAF]
+  7: [RPT]
+  8: [RUN]
+  9: [CLI, UI]
+outside_python: [PACK, LAYOUT, SENSE, ACT, LEGACY]   # MATLAB, pack-repository or frozen modules; checked by engine tests and the kit
+repos:
+  platform: {github: "bms-sils-team/BMS-sils-Application (organization repository, ARCH-01 option A; origin checked on 2026-11-11; before: hyunsue010381-rgb/BMS-sils-Application)", lead: admin, teammate: read}
+  pack: {github: "bms-sils-team/bms-sils-pack (new, private; created in S2)", lead: admin, teammate: write}
+
+resolution:   # how the boundary test maps code to modules (rules R-A1..R-A8 of section 4.2)
+  R-A1: "every .py file under bms_core/, app/ and tools/ has exactly one entry in `files` (its default owner); a file without one fails"
+  R-A2: "a top-level name (def, class, assignment) belongs to the module that lists it under `names` for its file, else to the file's default owner; a name listed twice, or a listed name that does not exist, fails"
+  R-A3: "an import is resolved per imported name to the owner of that name in the imported file, following re-exports; a module object (from bms_core import x, or import bms_core.x as y) resolves by the attributes the file reads from it"
+  R-A4: "the importing side is the file's set of owners; a file with several owners (a mixed file) may use the union of their allowed lists until it is split, and every mixed file is a listed debt"
+  R-A5: "an allowance MOD allows every public name of MOD; a mapping {MOD: [names]} allows only those names; imports inside one module are always allowed, private names included"
+  R-A6: "importing a name that starts with an underscore from another module is a departure (R2)"
+  R-A7: "bms_core.__version__ may be imported by every module"
+  R-A8: "every departure is a listed debt with a `match`, every mixed file has a mixed-file debt, and a debt whose departure or mixed file no longer exists fails (the list cannot go stale)"
+
+files:   # default owner of every Python file
+  bms_core/__init__.py: CON
+  bms_core/__main__.py: CLI
+  bms_core/adapters/**: LOOP
+  bms_core/cli.py: CLI
+  bms_core/dut_build.py: DUT
+  bms_core/dut_config.py: DCFG
+  bms_core/evidence/__init__.py: EVD
+  bms_core/evidence/kill_matrix.py: EVD
+  bms_core/evidence/suite.py: EVD
+  bms_core/evidence/trace.py: EVD
+  bms_core/generator.py: GEN
+  bms_core/generator_b.py: GEN
+  bms_core/harness_a/**: DUT
+  bms_core/oracle/**: ORC
+  bms_core/recommend.py: SAF
+  bms_core/report/**: RPT
+  bms_core/requirements.py: REQ
+  bms_core/run_ids.py: EVD
+  bms_core/safety.py: SAF
+  bms_core/safety_rollup.py: SAF
+  bms_core/safety_vocab.py: VOCAB
+  bms_core/scenarios.py: SCN
+  bms_core/settings.py: SAF
+  bms_core/tier_b.py: RUN
+  app/streamlit_app.py: UI
+  tools/convert_mpr.py: CELL
+  tools/fetch_data.py: CELL
+  tools/get_data.py: CELL
+  tools/verify_data.py: CELL
+  tools/mutants/make_mutants.py: DUT
+  tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
+  tools/regression/compare_suites.py: EVD
+  tools/safety/apply_approvals.py: SAF
+planned_files:   # files that later steps create, with their owner
+  tools/plugins/import_pack.py: RUN                 # S3d
+  tools/plugins/check_pack_plugin.py: RUN           # S2b / S3c (Python driver of the conformance kit)
+  bms_core/pack_host.py: PHOST                      # S3d
+  bms_core/initial_state.py: INIT                   # S3d
+  bms_core/contracts/**: CON                        # with the first code that reads a contract (S3d); until then the validators live in tests/python/test_contracts.py
+
+names:   # top-level names of mixed files that belong to another module than the file's default owner
+  bms_core/tier_b.py:          # default RUN
+    LOOP: [scenario_to_job]
+    PHOST: [DEFAULT_PACK]
+    FLT: [HARNESS_SIGNAL, HARNESS_FAULT]
+    JDG: [scenario_conditions, run_conditions_b, run_plant_envelope, _leading_part, judge_tier_b, judge_tier_b_full,
+          hazard_limit_checks, HAZARD_LIMIT_ROWS]
+    DUT: [ENGINE_ERROR_CLASS, ENGINE_ERROR_IDENTIFIER, classify_engine_error, _resolve, _file_sha256, _content_key,
+          _HOST_CHECKS, smoke_inputs, smoke_run, host_compile_check, platform_example, Preflight, preflight_dut]
+    EVD: [_sha_files, _json_sha]
+  bms_core/evidence/suite.py:  # default EVD
+    DUT: [DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RECORD_MISMATCH, DUT_RUNTIME, DUT_REASON_CODES,
+          BUILD_RECORD, ENTRY_V2, PLATFORM_INTERFACE_HEADER, SIGNATURE_PROBE_SINCE, DutProblem, DutCallError,
+          is_dut_problem, _file_sha256, _verify_contract_record, _record_names_dll, _exports_v2, _version_tuple,
+          interface_verification, _unverified_problem, check_build_record, _load_problem, DutHandle,
+          expected_interface, _load, open_dut, run_sequence]
+    JDG: [DUT_CHECK_ID, dut_problem_check, DESIGNED_INCONCLUSIVE, DESIGNED_INCONCLUSIVE_KEPT, reconcile,
+          designed_outcome_met, actuator_view, trace_checks]
+    RUN: [evaluate_scenario, run_suite]
+  bms_core/evidence/kill_matrix.py:   # default EVD
+    RUN: [run_kill_matrix]
+  bms_core/cli.py:             # default CLI
+    RUN: [cmd_run, cmd_suite, cmd_suite_b, cmd_run_b, cmd_mutants, _new_run_dir, _load_specs, _declared_conditions,
+          _tier_b_inputs, _check_params, _shutdown_private_engine]
+    EVD: [exit_code, _suite_exit_code, _git_commit]
+    DUT: [_dut, _write_signals_csv, dll_status]
+    LOOP: [harness_cache_status]
+  bms_core/scenarios.py:       # default SCN
+    FLT: [Fault, duty_ticks]
+  bms_core/generator_b.py:     # default GEN
+    CELL: [PLANT_DIR, FALLBACK_STAGE, SPREAD_FALLBACK, S0_OPERATING_WINDOW, StagePlant, _column_at, load_stage_plant,
+           available_stages, shipped_stage, default_stage, load_spread]
+    INIT: [_soc_matrix, soc_reaching]
+    PHOST: [DEVIATION_ZERO]
+  bms_core/settings.py:        # default SAF
+    RUN: [generated_specs, tier2_specs, tier2_pass, prepare]
+  app/streamlit_app.py:        # default UI
+    RUN: [JobRunner, get_runner, _closed_loop_spec, _requirement_gaps, _blocked_text, _matlab_status, _run_conditions,
+          _run_tier_a]
+    PHOST: [_deviation_matrices, _pack_section, _pack_text, _pack_differences, _same_values]
+    INIT: [_group_socs, _as_matrix]
+    FLT: [FAULT_SIGNALS, FAULT_TYPES, FAULT_VALUE, FAULT_LIMIT, _fault_problems, _fault_text, _effective_faults]
+    DCFG: [_conditions_of, _sync_dut_params, _dut_params]
+    DUT: [DUT_CHOICES, TEAM_DUT, DUT_OPTIONS, ENTRY, INTERFACE_HEADER, INTERFACE_DIR, FW_DIR, FW_EXTENSIONS,
+          FW_MAX_TOTAL_BYTES, FW_MAX_FILES, FW_MAX_ZIP_BYTES, FW_MAX_ENTRIES, DUT_REASON, BUILD_STEPS, BUILD_FAILURE,
+          _build_failure, FirmwareRejected, _WIN_RESERVED, _BAD_CHARS, _safe_relpath, _cap_text, _zip_files,
+          _folder_files, _copy_intact, _store_firmware, _proposal, _attach_firmware, _team_descriptor, _build_team,
+          _tier_a_precheck, _copy_changes, _active_dut, _origin_changes]
+
+split:   # names with one current owner (above) whose code goes to several modules; each is part of the named debt
+  - {name: "bms_core/tier_b.py:run_tier_b", owner: RUN, parts: {EVD: run_record.json writer, LOOP: job build and engine call, DUT: pre-flight call}, debt: DEBT-01}
+  - {name: "bms_core/tier_b.py:scenario_to_job", owner: LOOP, parts: {PHOST: pack configuration defaults, INIT: initial-state defaults, FLT: fault translation, CELL: default stage}, debt: DEBT-12}
+  - {name: "bms_core/tier_b.py:DEFAULT_PACK", owner: PHOST, parts: {INIT: initial_soc and temperature_c defaults}, debt: DEBT-12}
+  - {name: "bms_core/evidence/suite.py:evaluate_scenario", owner: RUN, parts: {JDG: judging half (judge_tier_a), DUT: run_sequence call, SCN: realise_tier_a call}, debt: DEBT-18}
+  - {name: "bms_core/scenarios.py:realise_tier_a", owner: SCN, parts: {FLT: the fault loop (apply_tier_a)}, debt: DEBT-19}
+  - {name: "bms_core/cli.py:cmd_run", owner: RUN, parts: {EVD: Tier A run-record writer, DUT: signals.csv writer}, debt: DEBT-08}
+  - {name: "bms_core/cli.py:cmd_suite_b", owner: RUN, parts: {EVD: Tier B suite builder and .jsonl writer}, debt: DEBT-08}
+  - {name: "bms_core/cli.py:cmd_coverage", owner: CLI, parts: {LOOP: the MATLAB process (use the adapters)}, debt: DEBT-08}
+  - {name: "app/streamlit_app.py:_pack_section", owner: PHOST, parts: {INIT: initial-state part}, debt: DEBT-07}
+  - {name: "app/streamlit_app.py:_closed_loop_spec", owner: RUN, parts: {FLT: fault merge (merge)}, debt: DEBT-07}
+
+modules:
+  CON:   {name: contracts, owner: lead, repo: platform, today: ["contracts/**"],
+          target: ["contracts/**", "bms_core/contracts/**"], allowed: []}
+  VOCAB: {name: safety wording (pure), owner: lead, repo: platform, part_of: SAF, today: [bms_core/safety_vocab.py], allowed: []}
+  REQ:   {name: requirements, owner: lead, repo: platform,
+          today: [bms_core/requirements.py, "requirements/REQSET-*.yaml", requirements/schema/requirement_set.schema.json],
+          allowed: [CON]}
+  CELL:  {name: cell model and identification (LG INR21700-M50T, fixed), owner: lead, repo: platform,
+          today: ["engine/+bms_engine/+ident/**", "engine/+bms_engine/+data/**", engine/+bms_engine/m50t_cell_params.m, "engine/plant/**",
+                  "engine/tests/test_ident_*.m", "engine/tests/test_data_*.m", tools/get_data.py, tools/fetch_data.py,
+                  tools/verify_data.py, tools/convert_mpr.py, "bms_core/generator_b.py: the CELL names above"],
+          target: [bms_core/cell_model.py (Python readers; generator_b re-exports them)], allowed: [CON]}
+  PACK:  {name: virtual battery pack plugin (plant port), owner: teammate, repo: pack,
+          today: [engine/+bms_engine/build_pack_library.m,
+                  "engine/+bms_engine/build_harness.m: build_model l.219-286 and l.419-422, assign_defaults l.727-741 and l.743-751",
+                  "engine/+bms_engine/run_job.m: run_job l.104-154 (pack variables, the ignored-hysteresis flag) and expand_pack"],
+          target: ["pack repo plugins/<id>/+bms_pack_<id>/**", "platform engine/plugins/pack/m50t_rc2h/** (frozen reference, pinned in plugins.lock.json) and engine/plugins/pack/<id>/** (vendored releases)"],
+          matlab_api: [manifest, build, defaults, variables, facts],
+          matlab_forbidden: ["any bms_engine.* call", "blocks outside the sys it is given", "reserved variable names", "model-level settings", "result.json keys outside the plant block"]}
+  LAYOUT: {name: layout editor (drag-and-drop housing and cell layout), owner: teammate, repo: pack,
+          today: [], target: ["pack repo tools/layout_editor/**", "pack repo layouts/*.layout.json"], platform_reads: "layout/1 header only"}
+  PHOST: {name: pack host (platform side of the pack, pure), owner: lead, repo: platform,
+          today: ["bms_core/tier_b.py: DEFAULT_PACK", "app/streamlit_app.py: the PHOST names above", "bms_core/generator_b.py: DEVIATION_ZERO"],
+          target: [bms_core/pack_host.py, engine/+bms_engine/pack_root.m, "engine/conformance/** (MATLAB levels of the kit)", plugins.lock.json],
+          allowed: [CON, CELL]}
+  INIT:  {name: initial pack state, owner: lead, repo: platform,
+          today: ["app/streamlit_app.py: _group_socs, _as_matrix", "bms_core/generator_b.py: _soc_matrix, soc_reaching"],
+          tested_against_vectors: ["engine/+bms_engine/run_job.m: expand_pack (PACK)", "bms_core/oracle/plant_validity.py: _cell_rows, group_initial_socs (ORC)", "bms_core/oracle/applicability.py: _values (ORC)"],
+          target: [bms_core/initial_state.py, contracts/testvectors/initial_state_shapes.json], allowed: [CON, CELL]}
+  FLT:   {name: fault injection, owner: lead, repo: platform,
+          today: ["bms_core/scenarios.py: Fault, duty_ticks", "bms_core/tier_b.py: HARNESS_SIGNAL, HARNESS_FAULT",
+                  "engine/+bms_engine/run_job.m: run_job l.186-223", engine/+bms_engine/injector_code.m,
+                  "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340", "app/streamlit_app.py: the FLT names above"],
+          target: ["bms_core/faults/**", contracts/testvectors/faults.json, "engine/+bms_engine/+loop/injector_v1.m"], allowed: [CON]}
+  DCFG:  {name: DUT configuration, owner: lead, repo: platform,
+          today: [bms_core/dut_config.py, "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params"],
+          target: [bms_core/dut/config.py], allowed: [CON, REQ]}
+  DUT:   {name: DUT port, firmware build and Tier A execution, owner: lead, repo: platform,
+          today: ["dut/**", bms_core/dut_build.py, "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
+                  "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
+                  "engine/+bms_engine/build_harness.m: build_model l.341-343, l.346-387, check_prototype, dut_identity",
+                  "engine/+bms_engine/run_job.m: run_job l.156-158"],
+          target: ["bms_core/dut/** (problems, load, preflight, intake)", "engine/+bms_engine/+loop/dut_c_caller_v2.m"],
+          allowed: [CON], note: "bms_core/dut_build.py keeps importing nothing from bms_core"}
+  SCN:   {name: scenarios and charge/discharge stimulus, owner: lead, repo: platform,
+          today: ["bms_core/scenarios.py (default owner)", "scenarios/examples/**", "scenarios/generated/**", "scenarios/generated_b/**"],
+          target: ["bms_core/scenarios/** (spec, tier_a, stimulus, profiles); import path bms_core.scenarios kept"],
+          allowed: [CON, REQ, INIT, FLT]}
+  GEN:   {name: scenario generation, owner: lead, repo: platform,
+          today: [bms_core/generator.py, "bms_core/generator_b.py (default owner)"],
+          target: ["bms_core/generators/** (family registry)"],
+          allowed: [CON, REQ, CELL, INIT, FLT, SCN, {ORC: [in_map, map_bins, map_is_empty, map_violation, validity_kind]}]}
+  LOOP:  {name: closed-loop kernel (Tier B), owner: lead, repo: platform,
+          today: ["engine/+bms_engine/build_harness.m (default owner; PACK, SENSE, FLT, DUT and ACT line ranges in Appendix C)",
+                  "engine/+bms_engine/run_job.m (default owner; line ranges in Appendix C), including the cell facts l.284-302",
+                  engine/+bms_engine/env_info.m, engine/+bms_engine/merge_coverage.m, engine/+bms_engine/repo_root.m, engine/+bms_engine/sha256_files.m,
+                  "engine/tests/smoke_tier_b.m, test_harness_cache_*.m, test_plant_rc_consistency.m, test_ecm_simscape_equivalence.m, test_parallel_group_equivalence.m, jobs/**",
+                  "bms_core/adapters/**", "bms_core/tier_b.py: scenario_to_job", "bms_core/cli.py: harness_cache_status"],
+          target: ["same MATLAB files calling the plant port and the +bms_engine/+loop/ builders", "bms_core/loop/job.py (build_job)", "bms_core/adapters/** (path kept: tests monkeypatch it)"],
+          allowed: [CON, PHOST, INIT, FLT, SCN]}
+  SENSE: {name: sensing / AFE port (afe_minmax_v1), owner: lead, repo: platform,
+          today: ["engine/+bms_engine/build_harness.m: build_model l.287-295, l.300, l.302-303, l.305-318, assign_defaults l.742", "engine/+bms_engine/run_job.m: run_job l.164-169 and the selection part of l.170-184"],
+          target: ["engine/+bms_engine/+loop/sensing_afe_minmax_v1.m"]}
+  ACT:   {name: actuator / FET port (ideal_fet_v1), owner: lead, repo: platform,
+          today: ["engine/+bms_engine/build_harness.m: build_model l.389-399 and l.402-418"], target: ["engine/+bms_engine/+loop/actuator_ideal_fet_v1.m"]}
+  ORC:   {name: oracle (pure judging), owner: lead, repo: platform, today: ["bms_core/oracle/** (every name, hold_schedule, _cell_rows, group_initial_socs and _values included)", "tests/fixtures/spike_s6/**"],
+          allowed: [{REQ: [in_range]}], note: "allow-list of tests/python/test_oracle_poc_replay.py, unchanged (decision ARCH-13)"}
+  JDG:   {name: judging composition, owner: lead, repo: platform,
+          today: ["bms_core/evidence/suite.py: the JDG names above", "bms_core/tier_b.py: the JDG names above"],
+          target: ["bms_core/judge/** (tier_a, tier_b, policy, files, kind registry); tier_b.judge_tier_b_full kept as an alias"],
+          allowed: [CON, REQ, SCN, ORC]}
+  EVD:   {name: evidence and result recording, owner: lead, repo: platform,
+          today: [bms_core/evidence/trace.py, bms_core/run_ids.py, "bms_core/evidence/suite.py (default owner)", "bms_core/evidence/kill_matrix.py (default owner)",
+                  bms_core/evidence/__init__.py, "bms_core/cli.py: exit_code, _suite_exit_code, _git_commit", "bms_core/tier_b.py: _sha_files, _json_sha",
+                  tools/regression/compare_suites.py, "evidence/**", "tests/fixtures/rejudge/**", reports/kill_matrix.json, reports/kill_matrix.md],
+          target: ["bms_core/evidence/** (records, suites, trace, store, policy; lazy __init__)", "tests/fixtures/closed_loop_baseline/**"],
+          allowed: [CON, VOCAB, REQ, {ORC: [CheckResult, PASS, FAIL, INCONCLUSIVE, aggregate]}]}
+  SAF:   {name: functional-safety rules, owner: lead, repo: platform,
+          today: [bms_core/safety.py, bms_core/safety_rollup.py, "bms_core/settings.py (default owner)", bms_core/recommend.py, "requirements/safety/**",
+                  requirements/schema/safety_concept.schema.json, "tools/safety/**", "docs/safety/**", docs/standards_evidence_map.yaml,
+                  references/SAFETY_STANDARDS_TAILORING_NOTES.txt, "tests/fixtures/safety/**"],
+          target: ["the same file paths (a package bms_core/safety/ cannot sit next to the module bms_core/safety.py, and tests read these files by path)"],
+          allowed: [CON, VOCAB, REQ, DCFG, SCN, EVD, {ORC: [CheckResult, PASS, FAIL, INCONCLUSIVE]}]}
+  RPT:   {name: report, owner: lead, repo: platform, today: ["bms_core/report/**"],
+          allowed: [CON, VOCAB, REQ, CELL, EVD, SAF,
+                    {ORC: [TOL_TEXT, envelope_summary, group_initial_socs, map_bins, map_coverage, map_is_empty, unequal_cells, validity_kind, validity_text]}]}
+  RUN:   {name: runners, orchestration and run preparation, owner: lead, repo: platform,
+          today: ["bms_core/tier_b.py (default owner)", "bms_core/evidence/suite.py: evaluate_scenario, run_suite", "bms_core/evidence/kill_matrix.py: run_kill_matrix",
+                  "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above"],
+          target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
+          allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}
+  CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py],
+          allowed: [RUN, CON, VOCAB, REQ, CELL, SCN, GEN, DCFG, DUT, LOOP, JDG, EVD, SAF, RPT, {ORC: [validity_text]}]}
+  UI:    {name: Streamlit app (thin client), owner: lead, repo: platform, today: ["app/** (default owner)"], target: ["app/streamlit_app.py stays the entry that AppTest loads; one file per page next to it"],
+          allowed: [RUN, CON, VOCAB, RPT, {REQ: [load_requirement_set, oracle_view]},
+                    {CELL: [available_stages, default_stage, load_spread, load_stage_plant, shipped_stage]}, {SCN: [ScenarioSpec]},
+                    {PHOST: [LIMITS, DEFAULT_CONFIG, config_problems, layout_problems]}, {INIT: [problems]}, {FLT: [FAULT_TYPES, problems]},
+                    {ORC: [validity_text]}],
+          note: "no composition in the UI: jobs, DUT configurations, settings, generation selections and blocked reasons come from RUN.prepare_run"}
+  LEGACY: {name: frozen 1S4P proof-of-concept loop, owner: lead, repo: platform,
+          today: ["battery_lib/**", "legacy/**", run_bms_scenario.m, bms_scenario_config.m, build_bms_1s4p_closed_loop.m, build_generic_1s4p.m, "scenarios/*.m"],
+          note: "kept because README documents run_bms_scenario and REQSET-POC-ILLUSTRATIVE cites build_generic_1s4p.m as its source; never extended; removal only by a lead decision after the demo"}
+
+other_paths:   # owners of the remaining tracked paths
+  lead (project files): [README.md, PROJECT_DIRECTION.md, requirements.txt, .gitattributes, .gitignore, CLAUDE.md, docs/capability_status.md, docs/demo_script.md, docs/references.md]
+  CON: ["docs/architecture.md (today's architecture page; from S1 it starts with a pointer to docs/architecture_modules.md)", docs/architecture_modules.md, "contracts/**"]
+  CELL: ["references/LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pdf", references/M50T_SPEC_REFERENCE.md, reports/zenodo_survey_2026-10-31.json,
+         docs/identification_m50t.md, docs/plant_model_accuracy.md, docs/cell_modeling_data_guide.md, docs/data_manifest.yaml, docs/data_sources.md, "docs/figures/**"]
+  DUT: [docs/dut_interface.md, "tests/fixtures/team_fw/**"]
+  tests: "tests/python/test_<x>.py belongs to the module whose section 2.3 entry names it; a test that no entry names is assigned when it is next changed"
+
+debt:   # today's departures; test_module_boundaries.py accepts exactly these until the named step removes them
+  # import-level debts (machine-checked by `match`)
+  - {id: DEBT-02, kind: eager-import, match: {file: bms_core/evidence/__init__.py, to: [RUN, JDG]}, edge: "bms_core/evidence/__init__.py re-exports run_suite, evaluate_scenario, run_kill_matrix (RUN) and reconcile, designed_outcome_met (JDG), so any evidence import loads harness_a, dut_build and ctypes", remove_in: S6}
+  - {id: DEBT-03, kind: private-name, match: {file: bms_core/report/render.py, to: [ORC], names: [_charge_fraction]}, edge: "report/render.py:plot_run -> oracle.plant_validity._charge_fraction (l.152)", remove_in: S6}
+  - {id: DEBT-05, kind: edge, match: {file: bms_core/dut_config.py, to: [DUT], names: [CHANNELS_V1, CHANNELS_V2]}, edge: "dut_config.py -> harness_a.dll_runner (l.23)", remove_in: S6}
+  - {id: DEBT-15, kind: edge, match: {file: bms_core/harness_a/dll_runner.py, to: [ORC], names: [SignalLog]}, edge: "dll_runner.py:to_signal_log -> oracle.checks.SignalLog (l.515): the Tier A runner builds the oracle's log type", remove_in: S6}
+  - {id: DEBT-16, kind: edge, match: {file: bms_core/report/render.py, to: [LOOP], names: [flag, engine_notes]}, edge: "report/render.py -> bms_core.adapters (l.430, l.576)", remove_in: S6}
+  # mixed files (R-A4): the file may use the union of its owners' allowed lists until the named step splits it
+  - {id: DEBT-01, kind: mixed-file, file: bms_core/tier_b.py, edge: "RUN by default; LOOP, PHOST, FLT, JDG, DUT and EVD names (see names and split)", remove_in: S6}
+  - {id: DEBT-06, kind: mixed-file, file: bms_core/settings.py, edge: "SAF by default; run preparation (prepare, generated_specs, tier2_specs, tier2_pass) is RUN and imports generator (l.1679)", remove_in: S6}
+  - {id: DEBT-07, kind: mixed-file, file: app/streamlit_app.py, edge: "UI by default; RUN, PHOST, INIT, FLT, DCFG and DUT names: the job queue, pack building, fault rules, DUT configuration sync, firmware intake and the DUT state machine", remove_in: S8}
+  - {id: DEBT-08, kind: mixed-file, file: bms_core/cli.py, edge: "CLI by default; RUN, EVD, DUT and LOOP names: the Tier A record and signals writer, the Tier B suite loop, the exit policy, its own MATLAB Popen loop and the harness-name regex", remove_in: S6}
+  - {id: DEBT-17, kind: mixed-file, file: bms_core/evidence/kill_matrix.py, edge: "EVD by default; run_kill_matrix (RUN) imports harness_a and evidence.suite", remove_in: S6}
+  - {id: DEBT-18, kind: mixed-file, file: bms_core/evidence/suite.py, edge: "EVD by default; the DUT problems and loading (DUT), the judging policy (JDG) and the Tier A runner (RUN)", remove_in: S6}
+  - {id: DEBT-19, kind: mixed-file, file: bms_core/scenarios.py, edge: "SCN by default; Fault and duty_ticks (FLT), and the fault loop of realise_tier_a", remove_in: S6}
+  - {id: DEBT-20, kind: mixed-file, file: bms_core/generator_b.py, edge: "GEN by default; the plant-file readers (CELL), _soc_matrix and soc_reaching (INIT), DEVIATION_ZERO (PHOST)", remove_in: S6}
+  # data-flow, duplicate code, MATLAB and contract debts (checked by their own tests or gates, not by the import scan)
+  - {id: DEBT-04, kind: data-flow, edge: "tier_b.py:run_plant_envelope passes the whole job.json, dut.params thresholds and delays included, to oracle.plant_validity.evaluate_plant_validity (l.160)", remove_in: S6, gate: G-RJ}
+  - {id: DEBT-09, kind: duplicate-code, edge: "safety_rollup.py keeps copies of evidence.trace functions (_named, _verdict, _aggregate)", remove_in: S6}
+  - {id: DEBT-10, kind: matlab, edge: "build_harness.m and run_job.m mix pack code with loop code", remove_in: "S3 (branch), merged in S5"}
+  - {id: DEBT-11, kind: matlab-cache-identity, edge: "harness signature (build_harness.m l.127-131) holds the pack library name and a hand-set builder_version only; build_pack_library.m reuses a library by name (l.45-48); injector_code.m is in no key", remove_in: "S3 (branch), merged in S5"}
+  - {id: DEBT-12, kind: split-name, edge: "tier_b.py:scenario_to_job holds the pack defaults (DEFAULT_PACK) and the fault translation and imports generator_b.default_stage (l.85)", remove_in: "S6 and S7"}
+  - {id: DEBT-13, kind: contract-shape-rule, edge: "five readers of pack.initial_soc with different shape rules (gap G15)", remove_in: S7}
+  - {id: DEBT-14, kind: contract-silent-drop, edge: "ScenarioSpec.from_dict drops unknown top-level keys; scenario_to_job passes unknown pack and stimulus keys and run_job.m ignores them", remove_in: "S3d (Python key check), S7"}

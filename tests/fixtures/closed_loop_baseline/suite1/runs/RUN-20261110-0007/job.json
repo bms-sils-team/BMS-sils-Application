@@ -1,0 +1,73 @@
+{
+  "id": "JOB-SCN-CL-OCC-VALIDITY-DEMO-01",
+  "pack": {
+    "ns": 3,
+    "np": 4,
+    "cell_stage": "S5",
+    "initial_soc": 0.5,
+    "temperature_c": 25.0,
+    "deviation": {
+      "capacity_pct": 0,
+      "r0_pct": 0,
+      "ocv_pct": 0,
+      "rc_pct": 0,
+      "tau_pct": 0
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 6.0,
+    "request": {
+      "t": [
+        0.0
+      ],
+      "i_a": [
+        19.44
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [],
+  "sim": {
+    "coverage": true
+  }
+}

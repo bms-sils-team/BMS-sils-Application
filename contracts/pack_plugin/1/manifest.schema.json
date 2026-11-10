@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/pack-plugin/1",
+  "title": "BMS SILS pack-plugin manifest (manifest.json), version 1 - DRAFT",
+  "description": "DRAFT, not enforced: no plugin and no reader exist before step S3 (contract C27, spec contracts/pack_plugin/1/README.md). The manifest of one pack plugin: identity, the plant-port version it implements, its namespace, capabilities, options, declared outputs, data files with provenance and licence, tested sizes, files and source.",
+  "type": "object",
+  "required": ["schema", "id", "version", "contract", "package", "library_prefix", "var_namespace", "cell", "electrical_change",
+               "capabilities", "options", "outputs", "parameter_files", "thermal_validity", "tested_sizes", "files", "source"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "bms-sils/pack-plugin/1"},
+    "id": {"type": "string", "pattern": "^[a-z][a-z0-9_]*$", "description": "Plugin id, for example m50t_rc2h (the reference plugin) or m50t_pack."},
+    "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$", "description": "Semantic version: patch = no output changes; minor = a new optional capability or option with today's behaviour when absent; major = a contract change or an electrical change."},
+    "contract": {"const": "bms-sils/plant-port/1.0", "description": "The plant-port version the plugin implements."},
+    "package": {"type": "string", "pattern": "^bms_pack_[a-z][a-z0-9_]*$", "description": "MATLAB package name without the +, bms_pack_<id>."},
+    "library_prefix": {"type": "string", "minLength": 1, "description": "Prefix of the generated Simscape library names (with the structural SHA-256 they are unique per structure)."},
+    "var_namespace": {
+      "description": "A prefix every model-workspace variable of the plugin starts with, or the explicit name list of the reference plugin (today's variable names).",
+      "anyOf": [
+        {"type": "string", "pattern": "^[a-z][a-z0-9_]*_$"},
+        {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}
+      ]
+    },
+    "cell": {"const": "LG INR21700-M50T", "description": "The cell type is fixed."},
+    "electrical_change": {"type": "boolean", "description": "True when the electrical behaviour changes against the previous release (a semver major; needs the lead's review, re-recorded evidence and a new baseline)."},
+    "capabilities": {
+      "type": "object",
+      "required": ["thermal", "layout", "ambient_input", "initial_temperature", "per_cell_outputs", "plant_faults"],
+      "additionalProperties": false,
+      "properties": {
+        "thermal": {"type": "boolean"},
+        "layout": {"type": "boolean"},
+        "ambient_input": {"type": "boolean"},
+        "initial_temperature": {"type": "boolean"},
+        "per_cell_outputs": {"type": "boolean"},
+        "plant_faults": {"type": "boolean"}
+      }
+    },
+    "options": {
+      "type": "object",
+      "description": "Plugin options, validated by PHOST against this list (job/1.1 pack.options). Structural options enter the structural SHA-256.",
+      "additionalProperties": {"$ref": "#/$defs/option"}
+    },
+    "outputs": {
+      "type": "array",
+      "uniqueItems": true,
+      "description": "Optional outputs the plugin declares besides v_group_v and i_pack_a.",
+      "items": {"enum": ["temp_cell_c", "soc_cell", "i_cell_a"]}
+    },
+    "sensing_node": {"type": "string", "description": "Where v_group_v is measured; required when the plugin adds resistance between the cells and the sense points (decision ARCH-20)."},
+    "parameter_files": {
+      "type": "array",
+      "description": "Every data file the plugin reads, with provenance and licence (the licence must allow use and redistribution in the private platform repository with attribution).",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256", "provenance"],
+        "additionalProperties": false,
+        "properties": {
+          "path": {"type": "string", "minLength": 1},
+          "sha256": {"$ref": "#/$defs/sha256"},
+          "provenance": {
+            "type": "object",
+            "required": ["source", "citation", "licence", "method"],
+            "additionalProperties": false,
+            "properties": {
+              "source": {"type": "string", "minLength": 1},
+              "citation": {"type": "string", "minLength": 1},
+              "licence": {"type": "string", "minLength": 1},
+              "method": {"type": "string", "minLength": 1}
+            }
+          }
+        }
+      }
+    },
+    "thermal_validity": {"type": ["object", "null"], "description": "Declared thermal validity of a thermal plugin (contract C33), or null."},
+    "tested_sizes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["ns", "np", "sim_s_per_s"],
+        "additionalProperties": false,
+        "properties": {
+          "ns": {"type": "integer", "minimum": 1},
+          "np": {"type": "integer", "minimum": 1},
+          "sim_s_per_s": {"type": "number", "exclusiveMinimum": 0, "description": "Wall-clock seconds per simulated second on the canonical laptop."}
+        }
+      }
+    },
+    "files": {
+      "type": "array",
+      "description": "Every file of the plugin with its SHA-256 (the import tool checks them and records them in plugins.lock.json).",
+      "items": {
+        "type": "object",
+        "required": ["path", "sha256"],
+        "additionalProperties": false,
+        "properties": {"path": {"type": "string", "minLength": 1}, "sha256": {"$ref": "#/$defs/sha256"}}
+      }
+    },
+    "source": {
+      "type": "object",
+      "required": ["repo", "tag", "commit"],
+      "additionalProperties": false,
+      "properties": {
+        "repo": {"type": "string", "minLength": 1, "description": "platform (the reference plugin) or the pack repository."},
+        "tag": {"type": ["string", "null"]},
+        "commit": {"type": ["string", "null"]}
+      }
+    }
+  },
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "option": {
+      "type": "object",
+      "required": ["type", "default", "structural", "label"],
+      "additionalProperties": false,
+      "properties": {
+        "type": {"enum": ["number", "integer", "enum", "bool", "file"]},
+        "unit": {"type": "string"},
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "values": {"type": "array", "minItems": 1},
+        "default": {},
+        "structural": {"type": "boolean", "description": "True when the option changes the generated model structure (it then enters the structural SHA-256, the library name and the harness key)."},
+        "label": {"type": "string", "minLength": 1},
+        "help": {"type": "string"}
+      }
+    }
+  }
+}

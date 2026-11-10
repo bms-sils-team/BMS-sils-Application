@@ -1,0 +1,79 @@
+# result_json/1: the engine facts of a closed-loop run (`result.json`)
+
+## 한국어 요약
+
+`result.json`은 MATLAB `run_job.m`이 실행마다 쓰는 엔진 사실 기록입니다(계약 C16, 오늘 형식 그대로). 판정은 절대 들어
+있지 않습니다. 키 목록과 형식은 [`result.schema.json`](result.schema.json)에 있습니다. 판정 게이트가 읽는 셀 사실
+(`cell_validity`, `cell_capacity_ah`, `cell_stage`)은 커널이 자기가 읽은 셀 구조체에서 쓰며, 나중에 팩 플러그인이
+생겨도 플러그인은 `plant` 블록만 채울 수 있습니다. 2026-11-09(커밋 `90ef9a5`) 이전에 쓰인 결과에는 `error_class`,
+`error_reason`, `harness`가 없고, MATLAB의 jsonencode는 원소가 하나인 배열을 값 하나로 쓰므로 스키마가 두 형태를 모두
+받습니다.
+
+## Status and identity
+
+| item | value |
+|---|---|
+| contract | C16 `bms-sils/result-json/1` (+1.1 blocks `plant` and `loop` from S3) |
+| status | in force (today's format, unchanged); no version marker in the file |
+| schema | [`result.schema.json`](result.schema.json) (`$id` `bms-sils/result-json/1`, JSON Schema 2020-12) |
+| producer | LOOP: `engine/+bms_engine/run_job.m` (l.63-339), every key; MATLAB never writes a verdict |
+| consumers | JDG (`tier_b.py:run_plant_envelope` reads the cell facts for the plant validity gate), EVD (the run record's `engine` block is this file as the adapter returns it), RPT, UI, `bms_core/adapters:normalise_engine_notes`, `tier_b.py:classify_engine_error` |
+| owner | the lead |
+
+## Keys
+
+Always: `job_id`, `engine_status` (`ok` or `error`; the adapters' `timeout`, `cancelled` and `not_run` exist only in the
+run record), `error` (`""` when ok), `wall_s`; from commit `90ef9a5` (2026-11-09) also `error_class` and `error_reason`
+(`""` when ok).
+
+DUT and harness identity, written as soon as they are known (so also on a later error): `dut` {`entry`, `sources`,
+`sources_sha256`, and from `90ef9a5` `include_dirs`, `dut_key`, `dut_key_sha256`, `source_files`, `headers`};
+`harness` {`model`, `file`, `sidecar`, `dut_key`, `dut_key_sha256`, `status` built | cached | failed, `built`,
+`file_sha256`, `build_s` (when built), `cache_dir`, `cache_limit`, `evicted`, `lock_file`} (from `90ef9a5`).
+
+When the run is ok: `model`, `model_file`, `model_sha256`, `harness_built`; the cell facts `cell_stage`, `cell_source`,
+`cell_capacity_ah`, `cell_has_rc`, `cell_n_rc`, `cell_hysteresis_model` and, when they apply, `cell_file`,
+`cell_file_sha256`, `cell_source_citation`, `cell_validity`; `pack_library`; `coverage` (when `job.sim.coverage`);
+`ticks` (the rows of signals.csv), `ts_s`, `stop_time_s`, `solver` {`name` ode23t, `max_step_s` 0.05}, `sim_wall_s`,
+`env`, `artifacts` {`signals_csv`, `plant_csv`}.
+
+On an error: `error_identifier`, `error_report` and, when the compiler printed a diagnostic, `error_compiler_line`;
+`error_class` is one of `dut_build_failed`, `dut_interface`, `dut_missing_source`, `engine_error` (from the error
+identifiers, never from the possibly localised message).
+
+Only when they apply: `warnings` (a JSON array of sentences, also for one) and `pack_initial_hysteresis_state_ignored`
+(true).
+
+Each of the 24 closed-loop baseline results of 2026-11-10 holds the 31 keys of a successful run with coverage on and a
+stage file loaded. The schema closes the top level: `run_job.m` writes no other key.
+
+## Cell facts belong to the kernel
+
+`cell_validity`, `cell_capacity_ah` and `cell_stage` are the only cell facts the judge reads (the plant validity gate,
+`tier_b.py:run_plant_envelope` l.147-163). The kernel writes them from the cell struct it loaded
+(`run_job.m` l.284-302). With pack plugins (C26, from S3) a plugin's `facts()` fills only the `plant` block, and the
+kernel refuses any other key from it, so no pack code can widen the validity map.
+
+## MATLAB encoding
+
+`jsonencode` writes a one-element array as a single value or object: `dut.sources` is a string when the DUT has one
+source, `coverage.files` an object for one file, `cell_validity.map` an object for one bin. Readers normalise both
+forms (for example `oracle/plant_validity.py:_dict_list`); the schema accepts both.
+
+Paths: the file holds absolute paths of the machine that ran it (`dut.sources`, `model_file`, `harness.file`,
+`cell_file`, ...). Fixtures committed from S1 on replace them with placeholders (`<repo>/...`, `<tmp>/...`,
+`<home>/...`; design rule R12); the existing fixtures and `evidence/2026-11-06` keep their bytes.
+
+## Planned minor version 1.1 (draft, not in force)
+
+From S3: `plant` {`plugin` {`id`, `version`, `contract`, `tree_sha256`, `source` released | override, `commit`,
+`dirty`}, `library`, `structural_sha256`, `applied` {thermal, layout, initial_temperature, ambient},
+`thermal_validity`, `layout_sha256`, `warnings`}, filled by the plugin's `facts()` and the kernel; `loop`
+{`builder_version`, `builder_sha256`, `sensing`, `injector`, `actuator`, `dut_port` versions, `job_contract`}. A result
+without them means today's reference pack and loop.
+
+## Tests
+
+`tests/python/test_contracts.py`: the schema is a valid JSON Schema and accepts every `result.json` of
+`tests/fixtures/rejudge`, of the closed-loop baseline and of `evidence/2026-11-06`; for every successful run next to a
+`signals.csv`, `ticks` equals its row count and `ts_s` and `stop_time_s` equal the job's.

@@ -1,0 +1,208 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/plant-file/1",
+  "title": "Plant file of the LG INR21700-M50T cell model (identification model v2 layout), contract C03",
+  "description": "A stage file engine/plant/m50t_<stage>.json as bms_engine.ident.run_m50t_study writes it and bms_engine.m50t_cell_params and bms_core/generator_b.py read it at b6c25e8. The files carry no format key. $defs/spread and $defs/shipped_stage describe the two companion files of the folder. See README.md.",
+  "type": "object",
+  "required": ["stage", "source", "capacity_ah", "soc_bp", "temp_bp_k", "ocv_v", "r0_ohm", "n_rc", "r_rc_ohm", "tau_rc_s",
+               "v_range_v", "has_rc", "notes", "validity", "identified_from"],
+  "additionalProperties": false,
+  "properties": {
+    "stage": {"type": "string", "pattern": "^S[1-9]$", "description": "The identification stage; S0 is built in m50t_cell_params and never shipped as a file."},
+    "source": {"type": "string"},
+    "capacity_ah": {"type": "number", "exclusiveMinimum": 0},
+    "soc_bp": {"type": "array", "minItems": 2, "items": {"type": "number", "minimum": 0, "maximum": 1}},
+    "temp_bp_k": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}},
+    "ocv_v": {"$ref": "#/$defs/rows", "description": "N rows (soc_bp) of M numbers (temp_bp_k)."},
+    "r0_ohm": {"$ref": "#/$defs/rows", "description": "N rows (soc_bp) of M numbers (temp_bp_k)."},
+    "n_rc": {"type": "integer", "minimum": 0, "maximum": 2},
+    "r_rc_ohm": {"$ref": "#/$defs/rows", "description": "n_rc rows of N numbers."},
+    "tau_rc_s": {"$ref": "#/$defs/rows", "description": "n_rc rows of N numbers."},
+    "r1_ohm": {"$ref": "#/$defs/numbers", "description": "The first RC pair once more (v1 layout field), when n_rc >= 1."},
+    "tau1_s": {"$ref": "#/$defs/numbers", "description": "The first RC pair once more (v1 layout field), when n_rc >= 1."},
+    "has_rc": {"type": "boolean"},
+    "v_range_v": {
+      "type": "array", "minItems": 2, "maxItems": 2,
+      "items": {"type": ["number", "null"]},
+      "description": "[min, max]; null stands for an open bound (read as Inf)."
+    },
+    "notes": {"type": "string"},
+    "hysteresis": {
+      "type": "object",
+      "required": ["model"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"enum": ["none", "oneStateModel"]},
+        "max_v": {"$ref": "#/$defs/number_or_numbers"},
+        "instantaneous_v": {"$ref": "#/$defs/number_or_numbers"},
+        "rate": {"$ref": "#/$defs/number_or_numbers"},
+        "initial_state": {"type": "number", "minimum": -1, "maximum": 1}
+      }
+    },
+    "validity": {"$ref": "#/$defs/validity"},
+    "identified_from": {
+      "type": "object",
+      "required": ["generator", "study_folder", "study_file", "options", "inputs"],
+      "additionalProperties": false,
+      "properties": {
+        "generator": {"type": "string"},
+        "study_folder": {"type": "string", "description": "Repository-relative."},
+        "study_file": {"type": "string"},
+        "options": {"type": "object"},
+        "dataset_doi": {"type": "string"},
+        "holdout_dataset_dois": {"type": "array", "items": {"type": "string"}},
+        "reference_dataset_dois": {"type": "array", "items": {"type": "string"}},
+        "rule4_decision": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "record": {"type": "string"},
+            "criterion_version": {"type": "string"},
+            "counted_cells": {"type": "array", "items": {"type": "string"}},
+            "cell_type_uncertain_cells": {"type": "array", "items": {"type": "string"}},
+            "derived_by": {"type": "string"}
+          }
+        },
+        "inputs": {
+          "type": "array",
+          "items": {
+            "type": "object", "required": ["role", "sha256"], "additionalProperties": false,
+            "properties": {"role": {"type": "string"}, "sha256": {"$ref": "#/$defs/sha256"}}
+          }
+        },
+        "first_stage_passing": {"type": "string"},
+        "shipped_stage": {"type": "string"},
+        "note": {"type": "string"}
+      }
+    }
+  },
+  "$defs": {
+    "numbers": {"type": "array", "items": {"type": "number"}},
+    "rows": {"type": "array", "items": {"$ref": "#/$defs/numbers"}},
+    "number_or_numbers": {"oneOf": [{"type": "number"}, {"$ref": "#/$defs/numbers"}]},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "range": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"type": "number"}},
+    "validity": {
+      "type": "object",
+      "required": ["rule", "map", "empty", "temperature_c"],
+      "additionalProperties": false,
+      "description": "The strict per-bin validity map (rule strict-per-bin v2). The kernel copies it into result.json cell_validity.",
+      "properties": {
+        "rule": {"type": "string"},
+        "rule_text": {"type": "string"},
+        "map": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["soc_lo", "soc_hi", "c_rate_lo", "c_rate_hi"],
+            "additionalProperties": false,
+            "properties": {
+              "soc_lo": {"type": "number"}, "soc_hi": {"type": "number"},
+              "c_rate_lo": {"type": "number"}, "c_rate_hi": {"type": "number"},
+              "n_counted": {"type": "integer"},
+              "holdouts": {"type": "array", "items": {"type": "string"}}
+            }
+          }
+        },
+        "empty": {"type": "boolean"},
+        "coverage": {"type": "number", "minimum": 0},
+        "temperature_c": {"$ref": "#/$defs/range"},
+        "basis": {"type": "string"},
+        "bins": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "soc_lo": {"type": "number"}, "soc_hi": {"type": "number"}, "validated": {"type": "boolean"},
+              "n_assessed": {"type": "integer"}, "reason": {"type": "string"}
+            }
+          }
+        },
+        "legacy_union_box": {
+          "type": "object",
+          "additionalProperties": false,
+          "description": "The lenient union box of the earlier rule, for reference only; the gate never uses it.",
+          "properties": {
+            "soc": {"$ref": "#/$defs/range"}, "current_c_rate": {"$ref": "#/$defs/range"},
+            "temperature_c": {"$ref": "#/$defs/range"}, "empty": {"type": "boolean"},
+            "core_included": {"type": "boolean"}, "rule": {"type": "string"}, "basis": {"type": "string"},
+            "derived_by": {"type": "string"}, "note": {"type": "string"}
+          }
+        },
+        "derived_by": {"type": "string"}
+      }
+    },
+    "spread_values": {
+      "type": "object",
+      "properties": {
+        "capacity_pct_std": {"type": "number", "minimum": 0}, "r0_pct_std": {"type": "number", "minimum": 0},
+        "r1_pct_std": {"type": "number", "minimum": 0}, "tau1_pct_std": {"type": "number", "minimum": 0},
+        "rc_pct_std": {"type": "number", "minimum": 0}, "tau_pct_std": {"type": "number", "minimum": 0}
+      }
+    },
+    "spread": {
+      "description": "engine/plant/m50t_spread.json (bms_engine.ident.run_m50t_spread; read by generator_b.load_spread).",
+      "allOf": [{"$ref": "#/$defs/spread_values"}],
+      "type": "object",
+      "required": ["n_cells", "capacity_pct_std", "r0_pct_std", "source"],
+      "additionalProperties": false,
+      "properties": {
+        "n_cells": {"type": "integer", "minimum": 1},
+        "capacity_pct_std": true, "r0_pct_std": true, "r1_pct_std": true, "tau1_pct_std": true, "rc_pct_std": true,
+        "tau_pct_std": true,
+        "two_rc": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "r1_pct_std": {"type": "number"}, "r2_pct_std": {"type": "number"}, "tau1_pct_std": {"type": "number"},
+            "tau2_pct_std": {"type": "number"}, "n": {"type": "integer"}
+          }
+        },
+        "rc_definition": {"type": "string"},
+        "source": {"type": "string"},
+        "citation": {"type": "string"},
+        "identified_from": {
+          "type": "object", "required": ["generator"],
+          "properties": {
+            "generator": {"type": "string"}, "study_folder": {"type": "string"}, "options": {"type": "object"},
+            "inputs": {"type": "array", "items": {"type": "object"}}, "note": {"type": "string"}
+          },
+          "additionalProperties": false
+        },
+        "groups": {
+          "type": "array",
+          "items": {
+            "allOf": [{"$ref": "#/$defs/spread_values"}],
+            "type": "object", "required": ["group", "n"],
+            "properties": {
+              "group": {"type": "string"}, "n": {"type": "integer"},
+              "capacity_pct_std": true, "r0_pct_std": true, "r1_pct_std": true, "tau1_pct_std": true,
+              "rc_pct_std": true, "tau_pct_std": true
+            },
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    "shipped_stage": {
+      "description": "engine/plant/shipped_stage.json (bms_engine.ident.select_shipped_stage; read by generator_b.shipped_stage).",
+      "type": "object",
+      "required": ["stage", "rule"],
+      "additionalProperties": false,
+      "properties": {
+        "stage": {"type": "string", "pattern": "^S[1-9]$"},
+        "validity_empty": {"type": "boolean"},
+        "coverage_by_stage": {"type": "object", "additionalProperties": {"type": "number"}},
+        "n_validated_bins_by_stage": {"type": "object", "additionalProperties": {"type": "integer"}},
+        "h1_pass_stages": {"type": "array", "items": {"type": "string"}},
+        "basis": {"type": "string"},
+        "rule": {"type": "string"},
+        "derived_by": {"type": "string"},
+        "rule4_sensitivity": {
+          "type": "object", "required": ["basis", "cases"],
+          "properties": {"basis": {"type": "string"}, "cases": {"type": "array", "items": {"type": "object"}}}
+        }
+      }
+    }
+  }
+}

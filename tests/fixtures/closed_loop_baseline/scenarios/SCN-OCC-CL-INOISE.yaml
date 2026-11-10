@@ -1,0 +1,27 @@
+id: SCN-OCC-CL-INOISE
+title: 3S4P closed loop, pack current sensor with additive noise (sigma 4 A, seed 7) while charging at 0.3C (no OCC trip)
+tier: B
+verifies: [REQ-OCC-TRIP-01]
+expect: no_trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 15.0
+  request: {t: [0.0], i_a: [5.832]}
+segments: []
+faults:
+  - {type: noise, signal: pack_current_a, t0_tick: 10, t1_tick: 150, value: 4.0, seed: 7}
+generator: {family: CL, variant: OCC-INOISE, seed: 7}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  seeded Gaussian noise (sigma 4 A, MATLAB rng seed 7, "twister") added to the pack current the
+  DUT sees from tick 10 to tick 149, around the 5.832 A charge current; 20 consecutive ticks at
+  or above the 12.22 A OCC threshold are not expected, so no OCC trip. Exercises the noise
+  injector on the current path (deterministic for a given seed).

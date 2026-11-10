@@ -1,0 +1,27 @@
+id: SCN-OT-CL-TEMPFAULT
+title: 3S4P closed loop, temperature sensor offset fault (+35 degC) trips OT, both FETs cut, recovery and resume
+tier: B
+verifies: [REQ-OT-TRIP-01]
+expect: trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 20.0
+  request: {t: [0.0], i_a: [5.832]}
+segments: []
+faults:
+  - {type: offset, signal: temperature_c, t0_tick: 20, t1_tick: 120, value: 35.0}
+generator: {family: CL, variant: OT-TEMPFAULT, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  the pack stays at 25 degC; the sensing path adds +35 degC to the temperature the DUT sees
+  from tick 20 to tick 119 (60 degC >= the 55 degC OT threshold), so OT should trip after its
+  delay and open both FETs; after the fault the DUT sees 25 degC again (<= 50 degC), OT should
+  recover and the 0.3C charge request flows again.

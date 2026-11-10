@@ -1,0 +1,237 @@
+{
+  "job_id": "JOB-SCN-CL-COV-NSNP-SPREAD-01",
+  "engine_status": "ok",
+  "error": "",
+  "error_class": "",
+  "error_reason": "",
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": "<repo>\\dut\\examples\\protection_v2\\bms_protection_v2.c",
+    "sources_sha256": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c",
+    "include_dirs": [
+      "<repo>\\dut\\interface"
+    ],
+    "dut_key": "6b80ea31",
+    "dut_key_sha256": "6b80ea31c506ef24025f56f48b4641da5c0861358c52106472fa3b4d9565361a",
+    "source_files": [
+      {
+        "path": "<repo>\\dut\\examples\\protection_v2\\bms_protection_v2.c",
+        "sha256": "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+      }
+    ],
+    "headers": [
+      {
+        "path": "<repo>\\dut\\interface\\bms_dut_v2.h",
+        "sha256": "4563425c4412f3b67bf460d9122438770152884a9591a9e568e3826cc2f93eec"
+      }
+    ]
+  },
+  "harness": {
+    "model": "bms_harness_3s4p_6b80ea31",
+    "file": "<repo>\\engine\\harness\\bms_harness_3s4p_6b80ea31.slx",
+    "sidecar": "<repo>\\engine\\harness\\bms_harness_3s4p_6b80ea31.json",
+    "dut_key": "6b80ea31",
+    "dut_key_sha256": "6b80ea31c506ef24025f56f48b4641da5c0861358c52106472fa3b4d9565361a",
+    "status": "cached",
+    "built": false,
+    "file_sha256": "4398d98bda54ad90270aadfd98e5b10a858979a50c9439bc733ee7fbcc8ffa8f",
+    "cache_dir": "<repo>\\engine\\harness",
+    "cache_limit": 8,
+    "evicted": [],
+    "lock_file": "<repo>\\engine\\harness\\bms_harness_3s4p_6b80ea31.inuse-20560-1794346243494"
+  },
+  "coverage": {
+    "status": "ok",
+    "files": {
+      "file": "bms_protection_v2.c",
+      "statement": {
+        "executed": 66,
+        "total": 89
+      },
+      "decision": {
+        "executed": 37,
+        "total": 56
+      },
+      "condition": {
+        "executed": 53,
+        "total": 98
+      },
+      "mcdc": {
+        "executed": 1,
+        "total": 43
+      }
+    },
+    "html": "coverage/coverage.html",
+    "cvt": "coverage/coverage.cvt",
+    "metrics": "dcme (decision, condition, MCDC, execution/statement)"
+  },
+  "model": "bms_harness_3s4p_6b80ea31",
+  "model_file": "<repo>\\engine\\harness\\bms_harness_3s4p_6b80ea31.slx",
+  "model_sha256": "4398d98bda54ad90270aadfd98e5b10a858979a50c9439bc733ee7fbcc8ffa8f",
+  "harness_built": false,
+  "cell_stage": "S5",
+  "cell_source": "file:<repo>\\engine\\plant\\m50t_s5.json",
+  "cell_capacity_ah": 4.8600276716430111,
+  "cell_has_rc": true,
+  "cell_n_rc": 2,
+  "cell_hysteresis_model": "none",
+  "pack_library": "bms_pack_4p_rc2h",
+  "cell_file": "<repo>\\engine\\plant\\m50t_s5.json",
+  "cell_source_citation": "identification study (M50T (Imperial 0-100 cell D, RPT0)), + GITT relaxation, whole rest (<= 3600 s), two exponentials. Data: Kirkaldy N., Samieian M.A., Offer G.J., Marinescu M., Patel Y. (2022). Data from: \"Lithium-ion battery degradation: measuring rapid loss of active silicon in silicon-graphite composite electrodes\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.7235858. Licence CC BY 4.0 (fitting data of S1-S6 and hold-outs H1-H4: Expt 5 cell D, RPT0, and RPT1 for H3; paper doi 10.1021/acsaem.2c02047). Kirkaldy N., Samieian M.A., Offer G., Marinescu M., Patel Y. (2024). Data from: \"Lithium-ion battery degradation: comprehensive cycle ageing data and analysis for commercial 21700 cells\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.10637534. Licence CC BY 4.0 (hold-outs H5-H12 (Expt 4 set 1), their RPT0 C/10 capacity references and the M50T references of the rule-4 decision; paper doi 10.1016/j.jpowsour.2024.234185). Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte [data set]. Zenodo. https://doi.org/10.5281/zenodo.23627601. Licence CC BY 4.0 (Oxford Brookes laboratory hold-outs H13-H27, 3 cells x 5 dynamic profiles at 25 degC; only the measured data of data/laboratory/lg_m50 is used). Chen C.-H., Brosa Planella F., O'Regan K., Gastol D., Widanage W.D., Kendrick E. (2020). Experimental data for \"Development of Experimental Techniques for Parameterization of Multi-scale Lithium-ion Battery Models\" [data set]. Zenodo. https://doi.org/10.5281/zenodo.4032561. Licence CC BY 4.0 (LG M50 reference of the rule-4 Oxford cell-type decision only, never fitted; paper doi 10.1149/1945-7111/ab9050).",
+  "cell_file_sha256": "2c56cb6aaec3a33f6ec02ca20f626eac469183e23be8c70e36cba98226480ae4",
+  "cell_validity": {
+    "rule": "strict-per-bin v2",
+    "rule_text": "strict-per-bin v2: counted hold-outs = not aged, 25 degC chamber, cell confirmed as M50T (rule 4), capacity criterion (|error| <= 3 %) passing where the reference is independent; SOC bins of width 0.1 of the model SOC; a counted hold-out is assessed in a bin when it has >= 60 s of samples there and passes when RMSE <= 20 mV and max |error| <= 50 mV over those samples; a bin is validated when >= 1 counted hold-out is assessed there and every assessed one passes; C-rate range = [min, max] per-cell C-rate (i / model capacity) of the assessed samples, extended to 0; temperature 25..25 degC",
+    "map": {
+      "soc_lo": 0.30000000000000004,
+      "soc_hi": 0.4,
+      "c_rate_lo": -1.497853611508144,
+      "c_rate_hi": 0.50884319330716177,
+      "n_counted": 10,
+      "holdouts": [
+        "H1",
+        "H2",
+        "H10",
+        "H11",
+        "H12",
+        "H13",
+        "H14",
+        "H15",
+        "H16",
+        "H17"
+      ]
+    },
+    "empty": false,
+    "coverage": 0.20066968048153058,
+    "temperature_c": [
+      25,
+      25
+    ],
+    "basis": "S5: validated SOC bins (coverage 0.2007): [0.3, 0.4) -1.498..+0.509 C (H1, H2, H10, H11, H12, H13, H14, H15, H16, H17). Failing counted (hold-out, bin) pairs: H1 SOC [0.0, 0.1): RMSE 126.80 mV > 20 mV; max 227.10 mV > 50 mV; H2 SOC [0.0, 0.1): RMSE 46.31 mV > 20 mV; max 63.16 mV > 50 mV; H10 SOC [0.0, 0.1): RMSE 91.17 mV > 20 mV; max 233.03 mV > 50 mV; H11 SOC [0.0, 0.1): RMSE 48.67 mV > 20 mV; max 200.69 mV > 50 mV; H12 SOC [0.0, 0.1): RMSE 45.59 mV > 20 mV; max 171.78 mV > 50 mV; H13 SOC [0.0, 0.1): RMSE 154.04 mV > 20 mV; max 266.64 mV > 50 mV; H14 SOC [0.0, 0.1): RMSE 176.04 mV > 20 mV; max 339.07 mV > 50 mV; H15 SOC [0.0, 0.1): RMSE 150.38 mV > 20 mV; max 383.85 mV > 50 mV; H16 SOC [0.0, 0.1): RMSE 149.80 mV > 20 mV; max 318.92 mV > 50 mV; H17 SOC [0.0, 0.1): RMSE 150.70 mV > 20 mV; max 282.84 mV > 50 mV; H10 SOC [0.1, 0.2): RMSE 29.47 mV > 20 mV; max 70.64 mV > 50 mV; H11 SOC [0.1, 0.2): RMSE 28.23 mV > 20 mV; max 82.13 mV > 50 mV; H12 SOC [0.1, 0.2): RMSE 24.94 mV > 20 mV; max 80.07 mV > 50 mV; H13 SOC [0.1, 0.2): RMSE 58.61 mV > 20 mV; max 107.10 mV > 50 mV; H14 SOC [0.1, 0.2): RMSE 68.40 mV > 20 mV; max 131.27 mV > 50 mV; H15 SOC [0.1, 0.2): RMSE 64.44 mV > 20 mV; max 112.89 mV > 50 mV; H16 SOC [0.1, 0.2): RMSE 69.50 mV > 20 mV; max 138.64 mV > 50 mV; H17 SOC [0.1, 0.2): RMSE 49.74 mV > 20 mV; max 115.31 mV > 50 mV; H11 SOC [0.2, 0.3): RMSE 21.41 mV > 20 mV; H12 SOC [0.2, 0.3): RMSE 20.30 mV > 20 mV; H15 SOC [0.2, 0.3): RMSE 24.94 mV > 20 mV; H1 SOC [0.4, 0.5): RMSE 23.16 mV > 20 mV; H1 SOC [0.5, 0.6): RMSE 21.63 mV > 20 mV; H2 SOC [0.5, 0.6): RMSE 24.00 mV > 20 mV; H10 SOC [0.5, 0.6): RMSE 20.33 mV > 20 mV; H13 SOC [0.5, 0.6): RMSE 42.79 mV > 20 mV; max 57.92 mV > 50 mV; H14 SOC [0.5, 0.6): RMSE 27.76 mV > 20 mV; H16 SOC [0.5, 0.6): RMSE 27.80 mV > 20 mV; H17 SOC [0.5, 0.6): RMSE 46.56 mV > 20 mV; max 65.41 mV > 50 mV; H1 SOC [0.6, 0.7): RMSE 33.21 mV > 20 mV; H2 SOC [0.6, 0.7): RMSE 33.75 mV > 20 mV; H13 SOC [0.6, 0.7): RMSE 53.47 mV > 20 mV; max 64.46 mV > 50 mV; H14 SOC [0.6, 0.7): RMSE 39.80 mV > 20 mV; max 51.61 mV > 50 mV; H16 SOC [0.6, 0.7): RMSE 38.19 mV > 20 mV; max 51.91 mV > 50 mV; H17 SOC [0.6, 0.7): RMSE 54.04 mV > 20 mV; max 69.03 mV > 50 mV; H5 SOC [0.7, 0.8): RMSE 31.31 mV > 20 mV; H6 SOC [0.7, 0.8): RMSE 23.64 mV > 20 mV; H7 SOC [0.7, 0.8): RMSE 23.20 mV > 20 mV; H1 SOC [0.8, 0.9): RMSE 23.28 mV > 20 mV; H2 SOC [0.8, 0.9): RMSE 22.96 mV > 20 mV; H4 SOC [0.8, 0.9): RMSE 20.61 mV > 20 mV; H5 SOC [0.8, 0.9): RMSE 24.96 mV > 20 mV; H1 SOC [0.9, 1.0): RMSE 35.54 mV > 20 mV; max 50.09 mV > 50 mV; H2 SOC [0.9, 1.0): RMSE 34.92 mV > 20 mV; H6 SOC [0.9, 1.0): RMSE 25.87 mV > 20 mV; max 62.25 mV > 50 mV; H7 SOC [0.9, 1.0): RMSE 25.67 mV > 20 mV; max 61.96 mV > 50 mV; H11 SOC [0.9, 1.0): RMSE 27.65 mV > 20 mV; H12 SOC [0.9, 1.0): RMSE 27.51 mV > 20 mV; H13 SOC [0.9, 1.0): RMSE 32.70 mV > 20 mV; max 53.37 mV > 50 mV; H14 SOC [0.9, 1.0): RMSE 31.59 mV > 20 mV; max 58.14 mV > 50 mV; H15 SOC [0.9, 1.0): RMSE 29.35 mV > 20 mV; max 53.88 mV > 50 mV; H16 SOC [0.9, 1.0): RMSE 32.12 mV > 20 mV; max 53.87 mV > 50 mV; H17 SOC [0.9, 1.0): RMSE 33.30 mV > 20 mV; max 57.66 mV > 50 mV. Not counted: H3 (aged, capacity error +4.38 % beyond 3 %); H8 (other temperature); H9 (other temperature); H18 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H19 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H20 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H21 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H22 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H23 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H24 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H25 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H26 (cell type uncertain (rule 4: the data does not clearly identify an M50T)); H27 (cell type uncertain (rule 4: the data does not clearly identify an M50T)). Temperature 25..25 degC (not identified). Rule: strict-per-bin v2: counted hold-outs = not aged, 25 degC chamber, cell confirmed as M50T (rule 4), capacity criterion (|error| <= 3 %) passing where the reference is independent; SOC bins of width 0.1 of the model SOC; a counted hold-out is assessed in a bin when it has >= 60 s of samples there and passes when RMSE <= 20 mV and max |error| <= 50 mV over those samples; a bin is validated when >= 1 counted hold-out is assessed there and every assessed one passes; C-rate range = [min, max] per-cell C-rate (i / model capacity) of the assessed samples, extended to 0; temperature 25..25 degC.",
+    "bins": [
+      {
+        "soc_lo": 0,
+        "soc_hi": 0.1,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H1 (RMSE 126.80 mV > 20 mV; max 227.10 mV > 50 mV); H2 (RMSE 46.31 mV > 20 mV; max 63.16 mV > 50 mV); H10 (RMSE 91.17 mV > 20 mV; max 233.03 mV > 50 mV); H11 (RMSE 48.67 mV > 20 mV; max 200.69 mV > 50 mV); H12 (RMSE 45.59 mV > 20 mV; max 171.78 mV > 50 mV); H13 (RMSE 154.04 mV > 20 mV; max 266.64 mV > 50 mV); H14 (RMSE 176.04 mV > 20 mV; max 339.07 mV > 50 mV); H15 (RMSE 150.38 mV > 20 mV; max 383.85 mV > 50 mV); H16 (RMSE 149.80 mV > 20 mV; max 318.92 mV > 50 mV); H17 (RMSE 150.70 mV > 20 mV; max 282.84 mV > 50 mV)"
+      },
+      {
+        "soc_lo": 0.1,
+        "soc_hi": 0.2,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H10 (RMSE 29.47 mV > 20 mV; max 70.64 mV > 50 mV); H11 (RMSE 28.23 mV > 20 mV; max 82.13 mV > 50 mV); H12 (RMSE 24.94 mV > 20 mV; max 80.07 mV > 50 mV); H13 (RMSE 58.61 mV > 20 mV; max 107.10 mV > 50 mV); H14 (RMSE 68.40 mV > 20 mV; max 131.27 mV > 50 mV); H15 (RMSE 64.44 mV > 20 mV; max 112.89 mV > 50 mV); H16 (RMSE 69.50 mV > 20 mV; max 138.64 mV > 50 mV); H17 (RMSE 49.74 mV > 20 mV; max 115.31 mV > 50 mV)"
+      },
+      {
+        "soc_lo": 0.2,
+        "soc_hi": 0.30000000000000004,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H11 (RMSE 21.41 mV > 20 mV); H12 (RMSE 20.30 mV > 20 mV); H15 (RMSE 24.94 mV > 20 mV)"
+      },
+      {
+        "soc_lo": 0.30000000000000004,
+        "soc_hi": 0.4,
+        "validated": true,
+        "n_assessed": 10,
+        "reason": "every assessed counted hold-out passes"
+      },
+      {
+        "soc_lo": 0.4,
+        "soc_hi": 0.5,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H1 (RMSE 23.16 mV > 20 mV)"
+      },
+      {
+        "soc_lo": 0.5,
+        "soc_hi": 0.60000000000000009,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H1 (RMSE 21.63 mV > 20 mV); H2 (RMSE 24.00 mV > 20 mV); H10 (RMSE 20.33 mV > 20 mV); H13 (RMSE 42.79 mV > 20 mV; max 57.92 mV > 50 mV); H14 (RMSE 27.76 mV > 20 mV); H16 (RMSE 27.80 mV > 20 mV); H17 (RMSE 46.56 mV > 20 mV; max 65.41 mV > 50 mV)"
+      },
+      {
+        "soc_lo": 0.60000000000000009,
+        "soc_hi": 0.70000000000000007,
+        "validated": false,
+        "n_assessed": 10,
+        "reason": "failing: H1 (RMSE 33.21 mV > 20 mV); H2 (RMSE 33.75 mV > 20 mV); H13 (RMSE 53.47 mV > 20 mV; max 64.46 mV > 50 mV); H14 (RMSE 39.80 mV > 20 mV; max 51.61 mV > 50 mV); H16 (RMSE 38.19 mV > 20 mV; max 51.91 mV > 50 mV); H17 (RMSE 54.04 mV > 20 mV; max 69.03 mV > 50 mV)"
+      },
+      {
+        "soc_lo": 0.70000000000000007,
+        "soc_hi": 0.8,
+        "validated": false,
+        "n_assessed": 13,
+        "reason": "failing: H5 (RMSE 31.31 mV > 20 mV); H6 (RMSE 23.64 mV > 20 mV); H7 (RMSE 23.20 mV > 20 mV)"
+      },
+      {
+        "soc_lo": 0.8,
+        "soc_hi": 0.9,
+        "validated": false,
+        "n_assessed": 14,
+        "reason": "failing: H1 (RMSE 23.28 mV > 20 mV); H2 (RMSE 22.96 mV > 20 mV); H4 (RMSE 20.61 mV > 20 mV); H5 (RMSE 24.96 mV > 20 mV)"
+      },
+      {
+        "soc_lo": 0.9,
+        "soc_hi": 1,
+        "validated": false,
+        "n_assessed": 14,
+        "reason": "failing: H1 (RMSE 35.54 mV > 20 mV; max 50.09 mV > 50 mV); H2 (RMSE 34.92 mV > 20 mV); H6 (RMSE 25.87 mV > 20 mV; max 62.25 mV > 50 mV); H7 (RMSE 25.67 mV > 20 mV; max 61.96 mV > 50 mV); H11 (RMSE 27.65 mV > 20 mV); H12 (RMSE 27.51 mV > 20 mV); H13 (RMSE 32.70 mV > 20 mV; max 53.37 mV > 50 mV); H14 (RMSE 31.59 mV > 20 mV; max 58.14 mV > 50 mV); H15 (RMSE 29.35 mV > 20 mV; max 53.88 mV > 50 mV); H16 (RMSE 32.12 mV > 20 mV; max 53.87 mV > 50 mV); H17 (RMSE 33.30 mV > 20 mV; max 57.66 mV > 50 mV)"
+      }
+    ],
+    "legacy_union_box": {
+      "soc": [
+        0.1,
+        1
+      ],
+      "current_c_rate": [
+        -1.319263023420695,
+        0.4824473559442376
+      ],
+      "temperature_c": [
+        25,
+        25
+      ],
+      "empty": false,
+      "core_included": true,
+      "rule": "pair passes: >= 60 s of samples in the region, RMSE <= 20 mV, max |error| <= 50 mV, capacity criterion (|error| <= 3 %) where applicable; only non-aged 25 degC hold-outs; SOC = union of passing regions; current = min/max per-cell C-rate of the passing samples, extended to 0",
+      "basis": "S5 envelope derived from hold-out region metrics (pair passes: >= 60 s of samples in the region, RMSE <= 20 mV, max |error| <= 50 mV, capacity criterion (|error| <= 3 %) where applicable; only non-aged 25 degC hold-outs; SOC = union of passing regions; current = min/max per-cell C-rate of the passing samples, extended to 0). Passing pairs: H1 core (GITT 5-pulse (BoL, cell D): RMSE 19.18 mV, max 47.11 mV, 20242 s, -0.515..+0.000 C); H2 core (0.5C discharge (BoL, cell D): RMSE 19.62 mV, max 41.85 mV, 5601 s, -0.515..-0.514 C); H4 top (charge 0.3C partial (BoL, Expt 5 cell D): RMSE 19.69 mV, max 31.01 mV, 10853 s, +0.000..+0.300 C); H5 top (charge 0.3C CC to 4.2 V, no CV (Expt 4 cell D, set 1): RMSE 8.33 mV, max 14.41 mV, 608 s, +0.308..+0.309 C); H6 core (drive cycle WLTP (Expt 4 cell D, set 1, 25 degC): RMSE 19.68 mV, max 37.34 mV, 2081 s, -1.319..+0.482 C); H7 core (drive cycle WLTP (Expt 4 cell E, set 1, 25 degC): RMSE 19.31 mV, max 37.10 mV, 2080 s, -1.319..+0.482 C); H10 top (charge 0.3C CC-CV full (Expt 4 cell D, set 1): RMSE 14.20 mV, max 29.23 mV, 3416 s, +0.010..+0.311 C). Envelope: SOC 0.10..1.00, current -1.319..+0.482 C (per cell, relative to the stage capacity), 25..25 degC. The envelope is a box: its C-rate bounds come from the passing pairs together, not from every SOC region; temperature is not identified (25 degC data only). Not validated: H1 bottom (RMSE 126.80 mV > 20 mV; max 227.10 mV > 50 mV); H1 top (RMSE 35.54 mV > 20 mV; max 50.09 mV > 50 mV); H2 bottom (RMSE 46.31 mV > 20 mV; max 63.16 mV > 50 mV); H2 top (RMSE 34.92 mV > 20 mV); H4 bottom (no samples in the region); H4 core (RMSE 20.61 mV > 20 mV); H5 bottom (no samples in the region); H5 core (RMSE 26.44 mV > 20 mV); H6 bottom (no samples in the region); H6 top (RMSE 25.87 mV > 20 mV; max 62.25 mV > 50 mV); H7 bottom (no samples in the region); H7 top (RMSE 25.67 mV > 20 mV; max 61.96 mV > 50 mV); H10 bottom (RMSE 91.17 mV > 20 mV; max 233.03 mV > 50 mV); H10 core (max 70.64 mV > 50 mV); H11 bottom (RMSE 48.67 mV > 20 mV; max 200.69 mV > 50 mV); H11 core (max 82.13 mV > 50 mV); H11 top (RMSE 27.65 mV > 20 mV); H12 bottom (RMSE 45.59 mV > 20 mV; max 171.78 mV > 50 mV); H12 core (max 80.07 mV > 50 mV); H12 top (RMSE 27.51 mV > 20 mV); H13 bottom (RMSE 154.04 mV > 20 mV; max 266.64 mV > 50 mV); H13 core (RMSE 34.61 mV > 20 mV; max 107.10 mV > 50 mV); H13 top (RMSE 32.70 mV > 20 mV; max 53.37 mV > 50 mV); H14 bottom (RMSE 176.04 mV > 20 mV; max 339.07 mV > 50 mV); H14 core (RMSE 33.39 mV > 20 mV; max 131.27 mV > 50 mV); H14 top (RMSE 31.59 mV > 20 mV; max 58.14 mV > 50 mV); H15 bottom (RMSE 150.38 mV > 20 mV; max 383.85 mV > 50 mV); H15 core (RMSE 26.79 mV > 20 mV; max 112.89 mV > 50 mV); H15 top (RMSE 29.35 mV > 20 mV; max 53.88 mV > 50 mV); H16 bottom (RMSE 149.80 mV > 20 mV; max 318.92 mV > 50 mV); H16 core (RMSE 31.53 mV > 20 mV; max 138.64 mV > 50 mV); H16 top (RMSE 32.12 mV > 20 mV; max 53.87 mV > 50 mV); H17 bottom (RMSE 150.70 mV > 20 mV; max 282.84 mV > 50 mV); H17 core (RMSE 32.13 mV > 20 mV; max 115.31 mV > 50 mV); H17 top (RMSE 33.30 mV > 20 mV; max 57.66 mV > 50 mV); H18 bottom (RMSE 128.94 mV > 20 mV; max 223.20 mV > 50 mV); H18 core (RMSE 36.05 mV > 20 mV; max 71.08 mV > 50 mV); H18 top (RMSE 28.70 mV > 20 mV); H19 bottom (RMSE 153.97 mV > 20 mV; max 331.11 mV > 50 mV); H19 core (RMSE 25.98 mV > 20 mV; max 64.02 mV > 50 mV); H19 top (RMSE 29.81 mV > 20 mV); H20 bottom (RMSE 181.77 mV > 20 mV; max 387.87 mV > 50 mV); H20 core (max 76.30 mV > 50 mV); H20 top (RMSE 28.26 mV > 20 mV); H21 bottom (RMSE 107.73 mV > 20 mV; max 241.43 mV > 50 mV); H21 core (RMSE 25.23 mV > 20 mV; max 58.00 mV > 50 mV); H21 top (RMSE 29.68 mV > 20 mV); H22 bottom (RMSE 120.25 mV > 20 mV; max 222.18 mV > 50 mV); H22 core (RMSE 35.70 mV > 20 mV; max 79.13 mV > 50 mV); H22 top (RMSE 29.79 mV > 20 mV; max 51.03 mV > 50 mV); H23 bottom (RMSE 126.83 mV > 20 mV; max 217.14 mV > 50 mV); H23 core (RMSE 37.30 mV > 20 mV; max 71.79 mV > 50 mV); H23 top (RMSE 28.05 mV > 20 mV); H24 bottom (RMSE 132.15 mV > 20 mV; max 290.09 mV > 50 mV); H24 core (RMSE 25.20 mV > 20 mV; max 58.65 mV > 50 mV); H24 top (RMSE 29.33 mV > 20 mV); H25 bottom (RMSE 135.56 mV > 20 mV; max 332.10 mV > 50 mV); H25 core (max 55.55 mV > 50 mV); H25 top (RMSE 27.82 mV > 20 mV); H26 bottom (RMSE 98.83 mV > 20 mV; max 218.37 mV > 50 mV); H26 core (RMSE 24.82 mV > 20 mV; max 56.79 mV > 50 mV); H26 top (RMSE 29.09 mV > 20 mV); H27 bottom (RMSE 120.74 mV > 20 mV; max 220.32 mV > 50 mV); H27 core (RMSE 36.40 mV > 20 mV; max 78.81 mV > 50 mV); H27 top (RMSE 29.03 mV > 20 mV). Not counted (outside the BoL 25 degC envelope by design): H3 (aged); H8 (other temperature); H9 (other temperature).",
+      "derived_by": "bms_engine.ident.derive_envelope",
+      "note": "legacy LENIENT union box (v1 rule), for reference only; the gate uses map"
+    },
+    "derived_by": "bms_engine.ident.derive_validity_map"
+  },
+  "ticks": 121,
+  "ts_s": 0.1,
+  "stop_time_s": 12,
+  "solver": {
+    "name": "ode23t",
+    "max_step_s": 0.05
+  },
+  "sim_wall_s": 53.669346,
+  "wall_s": 80.38505,
+  "env": {
+    "matlab_release": "2026a",
+    "matlab_version": "26.1.0.3346908 (R2026a) Update 5",
+    "toolboxes": {
+      "MATLAB": "26.1",
+      "Simulink": "26.1",
+      "Simscape": "26.1",
+      "SimscapeBattery": "26.1",
+      "SimscapeElectrical": "26.1",
+      "SimulinkCoverage": "26.1",
+      "SimulinkTest": "26.1",
+      "EmbeddedCoder": "26.1",
+      "MATLABCoder": "26.1"
+    },
+    "host": "<host>",
+    "os": "win64",
+    "compiler": "Microsoft Visual C++ 2022 (C)",
+    "captured_utc": "2026-11-10T12:31:45Z"
+  },
+  "artifacts": {
+    "signals_csv": "signals.csv",
+    "plant_csv": "plant.csv"
+  }
+}
