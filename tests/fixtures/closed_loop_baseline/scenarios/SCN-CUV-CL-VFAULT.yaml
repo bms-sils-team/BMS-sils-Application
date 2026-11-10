@@ -1,0 +1,27 @@
+id: SCN-CUV-CL-VFAULT
+title: 3S4P closed loop, min group voltage sensor offset fault (-1.2 V) trips CUV while discharging, recovery and resume
+tier: B
+verifies: [REQ-CUV-TRIP-01]
+expect: trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 15.0
+  request: {t: [0.0], i_a: [-9.72]}
+segments: []
+faults:
+  - {type: offset, signal: min_group_voltage_v, t0_tick: 20, t1_tick: 100, value: -1.2}
+generator: {family: CL, variant: CUV-VFAULT, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  0.5C discharge at SOC 0.5 (about 3.6 V per group); the sensing path subtracts 1.2 V from the
+  min group voltage the DUT sees from tick 20 to tick 99 (below the 2.5 V CUV threshold), so
+  CUV should trip after its delay and open the discharge FET; after the fault the DUT sees the
+  real voltage again (above 2.7 V), CUV should recover and the discharge request flows again.

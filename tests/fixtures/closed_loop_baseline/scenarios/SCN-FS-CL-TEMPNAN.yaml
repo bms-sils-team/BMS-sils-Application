@@ -1,0 +1,27 @@
+id: SCN-FS-CL-TEMPNAN
+title: 3S4P closed loop, temperature sensor NaN dropout for 5 ticks while charging (fail-safe path)
+tier: B
+verifies: [REQ-FS-INPUT-01]
+expect: fail_safe
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 6.0
+  request: {t: [0.0], i_a: [5.832]}
+segments: []
+faults:
+  - {type: dropout_nan, signal: temperature_c, t0_tick: 20, t1_tick: 25}
+generator: {family: CL, variant: FS-TEMPNAN, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  the temperature the DUT sees is NaN on ticks 20 to 24 (sensing-path fault; the fault window
+  2.0 s .. 2.5 s is exact in binary floating point), so the DUT must report invalid input and
+  open both FETs on those ticks (REQ-FS-INPUT-01); what it does after the invalid ticks is not
+  specified (REQ-FS-AFTER-01 is undefined) and only logged.

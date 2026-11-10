@@ -1,0 +1,304 @@
+# Check-id and reason-code registry of the BMS SILS platform: contract C17, bms-sils/check-registry/1.
+#
+# One entry per check id that the platform writes into a CheckResult (bms_core/oracle/checks.py:CheckResult) at
+# commit b6c25e8: the oracle (ORC), the judging composition (JDG), the runners (RUN) and the safety layer (the
+# reaction-budget check of the oracle and the setting rows of bms_core/settings.py). The ids, the order of the checks
+# and the reason texts are frozen by the re-judge anchors (gate G-RJ); this file names them and the reason codes and
+# verdicts each id can carry. It changes nothing in the code.
+#
+# Rules (tests/python/test_contracts.py checks every one):
+# - every check id that the code under bms_core/, app/ and tools/ can emit, and every check id recorded in
+#   evidence/2026-11-06, in tests/fixtures/rejudge and in the closed-loop baseline, is listed here with status
+#   "in force"; a listed "in force" id that no code emits any more fails the test, so the list cannot go stale;
+# - every (check id, reason code, verdict) found in those records and every CheckResult call of the code with a
+#   literal reason code is allowed by the entry of its id;
+# - a "reserved" id is not emitted by any code yet; it becomes "in force" in the change that first emits it.
+# A new check id, reason code or verdict of an id needs an entry here in the same change (rule 9.2-2: contracts/**).
+schema: bms-sils/check-registry/1
+reference_commit: b6c25e8
+verdicts: [PASS, FAIL, INCONCLUSIVE]
+check_result_fields: [check_id, req_id, verdict, expected, measured, tolerance, reason_code, reason, evidence, basis]
+producers:   # module ids of contracts/modules.yaml
+  ORC: pure judging of logs against requirement rows (bms_core/oracle)
+  JDG: judging composition per tier (bms_core/evidence/suite.py and bms_core/tier_b.py names of JDG)
+  RUN: runners (bms_core/tier_b.py:run_tier_b, bms_core/evidence/suite.py:run_suite)
+  SAF: functional-safety rules (bms_core/settings.py)
+
+checks:
+  # ------------------------------------------------------------------ trip requirements (kind trip), both tiers
+  CHK-TICKGRID:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement", "bms_core/oracle/checks.py:evaluate_fail_safe_requirement"]
+    what: the signal log is not on the tick grid t = k * ts_s, so the requirement is not judged
+    reason_codes: {TICK_GRID: [INCONCLUSIVE]}
+  CHK-SIGNAL:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement", "bms_core/oracle/checks.py:evaluate_fail_safe_requirement"]
+    what: a signal or trip flag the requirement needs is not in signals.csv
+    reason_codes: {MISSING_SIGNAL: [INCONCLUSIVE]}
+  CHK-COND-REACHED:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement", "bms_core/evidence/suite.py:reconcile"]
+    what: the trip condition never qualified (or a fail-safe came first); a designed outcome of the scenario becomes PASS NOT_REACHED_BY_DESIGN
+    reason_codes: {CONDITION_NEVER_MET: [INCONCLUSIVE], FAILSAFE_BEFORE_CONDITION: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-FALSE-TRIP:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    what: the channel tripped although its condition never qualified
+    reason_codes: {FALSE_TRIP: [FAIL]}
+  CHK-ONSET:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    what: qualifying samples lie only inside the threshold tolerance band, so the onset is not judged
+    reason_codes: {ONSET_AMBIGUOUS: [INCONCLUSIVE]}
+  CHK-TRIP-LATENCY:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    what: the trip tick against the expected window (qualification ticks, latency and threshold tolerance)
+    reason_codes: {OK: [PASS], MISSED_TRIP: [FAIL], EARLY_TRIP: [FAIL], LATE_TRIP: [FAIL]}
+  CHK-FET-CHARGE_ENABLE-DURING:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    built_as: 'f"CHK-FET-{name.upper()}-DURING" with name charge_enable (expected_outputs.while_tripped)'
+    what: the charge enable while the channel is tripped, against expected_outputs.while_tripped
+    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL]}
+  CHK-FET-DISCHARGE_ENABLE-DURING:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    built_as: 'f"CHK-FET-{name.upper()}-DURING" with name discharge_enable (expected_outputs.while_tripped)'
+    what: the discharge enable while the channel is tripped, against expected_outputs.while_tripped
+    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL]}
+  CHK-FAULTMASK:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    what: the fault-mask bit of the channel at the trip tick
+    reason_codes: {OK: [PASS], FAULTMASK_BIT_MISSING: [FAIL]}
+  CHK-RECOVERY-COND:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement", "bms_core/evidence/suite.py:reconcile"]
+    what: the recovery condition is missing from the log or never held long enough (a latched trip by design becomes PASS NOT_REACHED_BY_DESIGN)
+    reason_codes: {MISSING_SIGNAL: [INCONCLUSIVE], CONDITION_NEVER_MET: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-RECOVERY-LATENCY:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
+    what: the recovery tick against the expected window
+    reason_codes: {OK: [PASS], EARLY_RECOVERY: [FAIL], LATE_RECOVERY: [FAIL], MISSED_RECOVERY: [FAIL]}
+  # ------------------------------------------------------------------ fail-safe requirements (kind fail_safe)
+  CHK-FS-SPEC:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_fail_safe_requirement"]
+    what: the fail-safe requirement has no expected_outputs.on_invalid_tick
+    reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
+  CHK-FS-NO-FALSE:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_fail_safe_requirement"]
+    what: no fail-safe status on the valid ticks before the first invalid input
+    reason_codes: {OK: [PASS], FALSE_FAILSAFE: [FAIL]}
+  CHK-FS-ON-INVALID:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_fail_safe_requirement", "bms_core/evidence/suite.py:reconcile"]
+    what: the fail-safe outputs on every invalid input tick (no invalid tick in a no_fail_safe scenario becomes PASS NOT_REACHED_BY_DESIGN)
+    reason_codes: {OK: [PASS], FAILSAFE_MISMATCH: [FAIL], CONDITION_NEVER_MET: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-FS-AFTER:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/checks.py:evaluate_fail_safe_requirement"]
+    what: valid ticks after an invalid one (REQ-FS-AFTER-01 is undefined); the observation is recorded
+    reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ reference trace over the trip requirements
+  CHK-TRACE-REFMODEL:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/reference_model.py:compare_trace", "bms_core/evidence/suite.py:trace_checks", "bms_core/tier_b.py:judge_tier_b_full"]
+    what: the logged trip flags, enables, status and channel mask bits against the reference trace of the requirements
+    reason_codes: {OK: [PASS], TRACE_MISMATCH: [FAIL], REQ_AMBIGUOUS: [INCONCLUSIVE]}
+  CHK-TRACE-AFTER-INVALID:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/reference_model.py:compare_trace"]
+    what: ticks after an invalid input are undefined for the trace (REQ-FS-AFTER-01); the observation is recorded
+    reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ plant-side checks (Tier B, plant.csv)
+  CHK-PHYS-CUTOFF:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [B]
+    sources: ["bms_core/oracle/physical.py:evaluate_physical_cutoff", "bms_core/evidence/suite.py:reconcile"]
+    what: after a trip and the actuator delay the pack current in the inhibited direction stays at the residual level
+    reason_codes: {OK: [PASS], CURRENT_NOT_CUT: [FAIL], MISSING_SIGNAL: [INCONCLUSIVE], CONDITION_NEVER_MET: [INCONCLUSIVE], WINDOW_EMPTY: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-PHYS-RESUME:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [B]
+    sources: ["bms_core/oracle/physical.py:evaluate_physical_cutoff", "bms_core/evidence/suite.py:reconcile"]
+    what: after the recovery the current flows again in that direction when it is requested
+    reason_codes: {OK: [PASS], CURRENT_NOT_RESUMED: [FAIL], NOT_REQUESTED: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-OUTCOME-BOUND:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [B]
+    sources: ["bms_core/oracle/physical.py:evaluate_outcome_bound", "bms_core/oracle/plant_validity.py:gate_plant_dependent", "bms_core/tier_b.py:judge_tier_b_full", "bms_core/tier_b.py:hazard_limit_checks"]
+    what: a bound on the true group voltages over the whole run (kind outcome); outside the validated cell map the plant validity gate makes it INCONCLUSIVE
+    reason_codes: {OK: [PASS], BOUND_VIOLATED: [FAIL], REQ_UNDEFINED: [INCONCLUSIVE], MISSING_SIGNAL: [INCONCLUSIVE], PLANT_OUT_OF_VALIDITY: [INCONCLUSIVE], PLANT_UNVALIDATED: [INCONCLUSIVE]}
+  CHK-PLANT-VALIDITY:
+    status: in force
+    producers: [ORC]
+    tiers: [B]
+    sources: ["bms_core/oracle/plant_validity.py:gate_plant_dependent"]
+    what: one run-level check next to the outcome bounds - the run against the validity map of the cell stage
+    reason_codes: {OK: [PASS], PLANT_OUT_OF_VALIDITY: [INCONCLUSIVE], PLANT_UNVALIDATED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ requirement usability and applicability
+  CHK-APPLICABILITY:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/applicability.py:not_applicable_check"]
+    what: the requirement does not apply to the run's declared conditions; none of its checks is evaluated
+    reason_codes: {NOT_APPLICABLE: [INCONCLUSIVE]}
+  CHK-REQ-USABLE:
+    status: in force
+    producers: [JDG, RUN]
+    tiers: [A, B]
+    sources: ["bms_core/evidence/suite.py:evaluate_scenario", "bms_core/evidence/suite.py:run_suite", "bms_core/tier_b.py:judge_tier_b_full", "bms_core/tier_b.py:hazard_limit_checks", "bms_core/tier_b.py:run_tier_b"]
+    what: a verified requirement is not usable (schema or semantic problems) or the set does not hold it
+    reason_codes: {REQ_INVALID: [INCONCLUSIVE], REQ_UNKNOWN: [INCONCLUSIVE]}
+  CHK-KIND:
+    status: in force
+    producers: [JDG]
+    tiers: [A, B]
+    sources: ["bms_core/evidence/suite.py:evaluate_scenario", "bms_core/tier_b.py:judge_tier_b_full"]
+    what: the requirement kind has no check in this tier yet
+    reason_codes: {KIND_NOT_EVALUATED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ runs that cannot be judged
+  CHK-DUT:
+    status: in force
+    producers: [JDG]
+    tiers: [A, B]
+    sources: ["bms_core/evidence/suite.py:dut_problem_check"]
+    what: the DUT cannot be judged (missing source, build, interface, build record, runtime); never PASS or FAIL
+    reason_codes: {DUT_BUILD_FAILED: [INCONCLUSIVE], DUT_INTERFACE: [INCONCLUSIVE], DUT_MISSING_SOURCE: [INCONCLUSIVE], DUT_RECORD_MISMATCH: [INCONCLUSIVE], DUT_RUNTIME: [INCONCLUSIVE]}
+  CHK-ENGINE:
+    status: in force
+    producers: [RUN]
+    tiers: [B]
+    sources: ["bms_core/tier_b.py:run_tier_b"]
+    what: the engine run failed for a reason that is not a DUT problem (simulation error, timeout, cancel)
+    reason_codes: {SIMULATION_ERROR: [INCONCLUSIVE], SIMULATION_TIMEOUT: [INCONCLUSIVE], CANCELLED: [INCONCLUSIVE]}
+  CHK-SCENARIO:
+    status: in force
+    producers: [RUN]
+    tiers: [B]
+    sources: ["bms_core/tier_b.py:run_tier_b"]
+    what: the closed-loop job cannot be built from the scenario (bms_core/tier_b.py:scenario_to_job refused it)
+    reason_codes: {SCENARIO_INVALID: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ safety layer
+  CHK-REACTION-BUDGET:
+    status: in force
+    producers: [ORC, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/safety_checks.py:evaluate_reaction_budget", "bms_core/evidence/suite.py:reconcile"]
+    what: the measured software reaction of a trip row that carries reaction_budget (schema 1.1 rows only) against its budget
+    reason_codes: {OK: [PASS], REACTION_BUDGET_EXCEEDED: [FAIL], CONDITION_NEVER_MET: [INCONCLUSIVE], ONSET_AMBIGUOUS: [INCONCLUSIVE], FAILSAFE_BEFORE_CONDITION: [INCONCLUSIVE], NO_ACTUATOR_MODEL: [INCONCLUSIVE], MISSING_SIGNAL: [INCONCLUSIVE], WINDOW_EMPTY: [INCONCLUSIVE], TICK_GRID: [INCONCLUSIVE], REQ_UNDEFINED: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+  CHK-SETTING-ENVELOPE:
+    status: in force
+    producers: [SAF]
+    tiers: [A, B]
+    sources: ["bms_core/settings.py:_envelope_check"]
+    what: one row per abnormal setting of a D-20 settings table (a setting on the unsafe side of its envelope bound); never part of the DUT verdict
+    reason_codes: {SETTING_OUTSIDE_ENVELOPE: [FAIL]}
+  # ------------------------------------------------------------------ reserved (no code emits it yet)
+  CHK-PACK:
+    status: reserved
+    from_step: S3d
+    producers: [RUN]
+    tiers: [B]
+    sources: []
+    what: a contract or plug-in mismatch - an unknown or misspelt job/1 key or an unknown contract major version found before MATLAB starts, or a plant-port error raised in MATLAB (identifiers bms_engine:plantPort:*, result.json error_class pack_contract) that RUN maps to this check; run-b and suite-b then exit with 2
+    reason_codes: {PACK_CONTRACT: [INCONCLUSIVE], CONTRACT_VERSION: [INCONCLUSIVE]}
+
+reason_codes:   # every reason code of the checks above, with its meaning
+  OK: the check holds (PASS) or, on CHK-PLANT-VALIDITY, the run lies inside the validity map
+  TICK_GRID: the log is not on the tick grid
+  MISSING_SIGNAL: a needed column, flag or log file is missing
+  CONDITION_NEVER_MET: the condition the check needs never held in the log
+  FAILSAFE_BEFORE_CONDITION: a fail-safe tick came before the condition qualified
+  NOT_REACHED_BY_DESIGN: an INCONCLUSIVE that is the designed outcome of the scenario's expect class, reported as PASS (bms_core/evidence/suite.py:DESIGNED_INCONCLUSIVE)
+  FALSE_TRIP: a trip without a qualifying condition
+  ONSET_AMBIGUOUS: qualifying samples lie only inside the tolerance band
+  MISSED_TRIP: no trip although the condition qualified
+  EARLY_TRIP: the trip came before the expected window
+  LATE_TRIP: the trip came after the expected window
+  FET_MISMATCH: an enable output differs from the expected value while tripped
+  FAULTMASK_BIT_MISSING: the channel's fault-mask bit is not set at the trip tick
+  EARLY_RECOVERY: the recovery came before the expected window (or without a qualifying recovery condition)
+  LATE_RECOVERY: the recovery came after the expected window
+  MISSED_RECOVERY: no recovery although the recovery condition qualified
+  REQ_UNDEFINED: the requirement leaves the behaviour undefined or lacks a field the check needs
+  FALSE_FAILSAFE: a fail-safe status on a valid tick
+  FAILSAFE_MISMATCH: a fail-safe output differs on an invalid tick
+  TRACE_MISMATCH: samples differ from the reference trace outside the latency tolerance
+  REQ_AMBIGUOUS: the requirements give no unambiguous reference trace
+  CURRENT_NOT_CUT: the current in the inhibited direction is above the residual level after the delay
+  WINDOW_EMPTY: no plant sample lies in the window the check needs
+  CURRENT_NOT_RESUMED: the current did not flow again after the recovery although it was requested
+  NOT_REQUESTED: no current was requested in that direction after the recovery
+  BOUND_VIOLATED: the true group voltage crossed the outcome bound
+  PLANT_OUT_OF_VALIDITY: the run leaves the validated map of the cell stage
+  PLANT_UNVALIDATED: the cell stage declares no usable validity, or the run cannot be shown inside it
+  NOT_APPLICABLE: the requirement's applicability excludes the run's declared conditions
+  REQ_INVALID: the requirement row is not usable
+  REQ_UNKNOWN: the requirement set holds no row with this id
+  KIND_NOT_EVALUATED: the requirement kind has no check in this tier
+  DUT_BUILD_FAILED: the DUT does not compile, or its interface cannot be verified without a host compiler
+  DUT_INTERFACE: the DUT entry is missing, not the v2 entry, or its signature differs from the v2 contract
+  DUT_MISSING_SOURCE: a DUT source file or include folder does not exist
+  DUT_RECORD_MISMATCH: the DLL does not match its build record, or the record cannot be read
+  DUT_RUNTIME: the DUT ended its worker process or did not return in time
+  SIMULATION_ERROR: the engine run failed for a reason that is not a DUT problem
+  SIMULATION_TIMEOUT: the engine run exceeded its time limit
+  CANCELLED: the run was cancelled by the user
+  SCENARIO_INVALID: the closed-loop job cannot be built from the scenario
+  REACTION_BUDGET_EXCEEDED: the measured reaction is longer than the reaction budget
+  NO_ACTUATOR_MODEL: the requirement set has no usable actuator row for the reaction budget
+  SETTING_OUTSIDE_ENVELOPE: a setting of the D-20 table lies on the unsafe side of its envelope bound
+  PACK_CONTRACT: (reserved, S3d) a job/1 section holds an unknown key, or the pack plug-in breaks the plant-port contract
+  CONTRACT_VERSION: (reserved, S3d) a contract major version the platform does not know
+
+# Findings of the safety layer are not checks: they never change a verdict or an exit code and never appear in
+# results.checks. Their rule ids are listed so that no rule id is mistaken for a check id.
+static_rules:
+  ids: [BIND, SR-01, SR-02, SR-03, SR-04, SR-05, SR-06, SR-07, SR-08, SR-09, SR-10, SR-11, SR-12, SR-13, SR-14, SR-15]
+  sources:
+    "BIND, SR-01..SR-13, SR-15": "bms_core/safety.py:static_rules (ALL_RULES)"
+    SR-14: "bms_core/safety_rollup.py (evidence keys)"

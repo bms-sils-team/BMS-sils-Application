@@ -1,0 +1,3 @@
+# Git keeps this whole folder: the root .gitignore ignores every folder named runs/ (run outputs), but suite1/runs/
+# and suite2/runs/ here hold 23 of the 24 baseline run folders (gate G-CL). Written by compare_closed_loop.py --freeze.
+!runs/

@@ -1,0 +1,146 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/result-json/1",
+  "title": "BMS SILS engine result (result.json), version 1",
+  "description": "The engine facts that engine/+bms_engine/run_job.m writes at commit b6c25e8 (contract C16, spec contracts/result_json/1/README.md). MATLAB never writes a verdict. The top level is closed: run_job.m writes exactly these keys. Results written by the engine before commit 90ef9a5 (2026-11-09), such as those of tests/fixtures/rejudge and evidence/2026-11-06, lack error_class, error_reason and harness, and their dut block holds only entry, sources and sources_sha256. MATLAB jsonencode writes a one-element array as a single value or object (dut.sources, coverage.files, cell_validity.map), so those fields accept both forms.",
+  "type": "object",
+  "required": ["job_id", "engine_status", "error", "wall_s"],
+  "additionalProperties": false,
+  "properties": {
+    "job_id": {"type": "string", "description": "job.json id."},
+    "engine_status": {"enum": ["ok", "error"], "description": "run_job.m writes ok or error only; the adapters' timeout, cancelled and not_run exist only in the run record's engine block."},
+    "error": {"type": "string", "description": "The MATLAB message without hyperlink tags; '' when ok. It may be in the Korean locale."},
+    "error_class": {"enum": ["", "dut_build_failed", "dut_interface", "dut_missing_source", "engine_error"], "description": "From the error identifiers only; '' when ok."},
+    "error_reason": {"type": "string", "description": "One English line; '' when ok."},
+    "error_identifier": {"type": "string", "description": "On error: the MATLAB error identifier."},
+    "error_report": {"type": "string", "description": "On error: the extended MATLAB report without hyperlinks."},
+    "error_compiler_line": {"type": "string", "description": "On error, when the compiler printed a diagnostic: that line verbatim."},
+    "dut": {"$ref": "#/$defs/dut"},
+    "harness": {"$ref": "#/$defs/harness"},
+    "harness_built": {"type": "boolean", "description": "Repeats harness.built for older readers."},
+    "model": {"type": "string", "description": "Harness model name bms_harness_<ns>s<np>p_<8 hex>."},
+    "model_file": {"type": "string"},
+    "model_sha256": {"$ref": "#/$defs/sha256"},
+    "cell_stage": {"type": "string", "description": "Cell fact written by the kernel from the cell struct it loaded."},
+    "cell_source": {"type": "string", "description": "Cell fact: 'file:<plant file>' or the built-in S0 source."},
+    "cell_source_citation": {"type": "string", "description": "Cell fact, when the plant file names its source."},
+    "cell_capacity_ah": {"type": "number", "description": "Cell fact read by the plant validity gate."},
+    "cell_has_rc": {"type": "boolean"},
+    "cell_n_rc": {"type": "integer", "minimum": 0, "maximum": 2},
+    "cell_hysteresis_model": {"type": "string", "description": "none or oneStateModel."},
+    "cell_file": {"type": "string", "description": "Cell fact, for an identified stage: the plant file simulated."},
+    "cell_file_sha256": {"$ref": "#/$defs/sha256"},
+    "cell_validity": {"type": "object", "description": "Cell fact read by the plant validity gate: the validity block of the plant file (contract C03); {} for the built-in S0."},
+    "pack_library": {"type": "string", "description": "The generated Simscape pack library, bms_pack_<np>p_rc2h."},
+    "coverage": {"$ref": "#/$defs/coverage"},
+    "ticks": {"type": "integer", "minimum": 1, "description": "Rows of signals.csv."},
+    "ts_s": {"type": "number", "exclusiveMinimum": 0},
+    "stop_time_s": {"type": "number", "minimum": 0},
+    "solver": {
+      "type": "object",
+      "required": ["name", "max_step_s"],
+      "additionalProperties": false,
+      "properties": {"name": {"const": "ode23t"}, "max_step_s": {"type": "number", "exclusiveMinimum": 0}}
+    },
+    "sim_wall_s": {"type": "number", "minimum": 0},
+    "wall_s": {"type": "number", "minimum": 0},
+    "env": {
+      "type": "object",
+      "description": "bms_engine.env_info(): MATLAB release and version, toolboxes, host, os, compiler, capture time.",
+      "additionalProperties": true,
+      "properties": {
+        "matlab_release": {"type": "string"},
+        "matlab_version": {"type": "string"},
+        "toolboxes": {"type": "object", "additionalProperties": {"type": "string"}},
+        "host": {"type": "string"},
+        "os": {"type": "string"},
+        "compiler": {"type": "string"},
+        "captured_utc": {"type": "string"}
+      }
+    },
+    "artifacts": {
+      "type": "object",
+      "required": ["signals_csv", "plant_csv"],
+      "additionalProperties": false,
+      "properties": {"signals_csv": {"const": "signals.csv"}, "plant_csv": {"const": "plant.csv"}}
+    },
+    "warnings": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Only when there is one: sentences of run information (a JSON array also for one sentence)."},
+    "pack_initial_hysteresis_state_ignored": {"const": true, "description": "Only when pack.initial_hysteresis_state was given for a stage without a hysteresis model."}
+  },
+  "allOf": [
+    {
+      "if": {"properties": {"engine_status": {"const": "ok"}}, "required": ["engine_status"]},
+      "then": {
+        "required": ["dut", "harness_built", "model", "model_file", "model_sha256", "cell_stage", "cell_source", "cell_capacity_ah",
+                     "cell_has_rc", "cell_n_rc", "cell_hysteresis_model", "pack_library", "ticks", "ts_s", "stop_time_s", "solver",
+                     "sim_wall_s", "env", "artifacts"],
+        "properties": {"error": {"const": ""}, "error_class": {"const": ""}, "error_reason": {"const": ""}}
+      }
+    },
+    {
+      "if": {"properties": {"engine_status": {"const": "error"}}, "required": ["engine_status"]},
+      "then": {"required": ["error_identifier", "error_report"]}
+    }
+  ],
+  "$defs": {
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "one_or_many_strings": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+    "file_hash": {
+      "type": "object",
+      "required": ["path", "sha256"],
+      "additionalProperties": false,
+      "properties": {"path": {"type": "string"}, "sha256": {"$ref": "#/$defs/sha256"}}
+    },
+    "dut": {
+      "type": "object",
+      "description": "DUT identity, written as soon as the DUT files are known (also on a later error).",
+      "required": ["entry", "sources", "sources_sha256"],
+      "additionalProperties": false,
+      "properties": {
+        "entry": {"type": "string"},
+        "sources": {"$ref": "#/$defs/one_or_many_strings", "description": "Absolute source paths."},
+        "sources_sha256": {"$ref": "#/$defs/sha256", "description": "One SHA-256 over the sources (combined)."},
+        "include_dirs": {"type": "array", "items": {"type": "string"}},
+        "dut_key": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+        "dut_key_sha256": {"$ref": "#/$defs/sha256"},
+        "source_files": {"anyOf": [{"$ref": "#/$defs/file_hash"}, {"type": "array", "items": {"$ref": "#/$defs/file_hash"}}]},
+        "headers": {"anyOf": [{"$ref": "#/$defs/file_hash"}, {"type": "array", "items": {"$ref": "#/$defs/file_hash"}}]}
+      }
+    },
+    "harness": {
+      "type": "object",
+      "description": "The cached harness the job used, or with status failed the one it could not build (bms_engine.build_harness).",
+      "required": ["model", "file", "sidecar", "dut_key", "dut_key_sha256", "status", "built", "file_sha256", "cache_dir", "cache_limit", "evicted", "lock_file"],
+      "additionalProperties": false,
+      "properties": {
+        "model": {"type": "string"},
+        "file": {"type": "string"},
+        "sidecar": {"type": "string"},
+        "dut_key": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
+        "dut_key_sha256": {"$ref": "#/$defs/sha256"},
+        "status": {"enum": ["built", "cached", "failed"]},
+        "built": {"type": "boolean"},
+        "file_sha256": {"type": "string"},
+        "build_s": {"type": "number", "minimum": 0},
+        "cache_dir": {"type": "string"},
+        "cache_limit": {"type": "integer", "minimum": 1},
+        "evicted": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
+        "lock_file": {"type": "string"}
+      }
+    },
+    "coverage": {
+      "type": "object",
+      "description": "Structural coverage of the DUT sources, only when job.sim.coverage is true.",
+      "required": ["status"],
+      "additionalProperties": true,
+      "properties": {
+        "status": {"enum": ["ok", "error"]},
+        "files": {"anyOf": [{"type": "object"}, {"type": "array", "items": {"type": "object"}}]},
+        "html": {"type": "string"},
+        "cvt": {"type": "string"},
+        "metrics": {"type": "string"},
+        "error": {"type": "string"}
+      }
+    }
+  }
+}

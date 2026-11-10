@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/layout/1",
+  "title": "BMS SILS layout file header (layouts/*.layout.json), version 1 - DRAFT",
+  "description": "DRAFT, not enforced: no layout file and no reader exist before the teammate's layout editor and PHOST's layout pre-flight (contract C28, spec contracts/layout/1/README.md). The platform reads only this header; the body under 'plugin' belongs to the pack plugin. Rules JSON Schema cannot state (every cell (k, j) exactly once, k <= ns, j <= np, sensor ids unique) are in the README.",
+  "type": "object",
+  "required": ["schema", "ns", "np", "units", "cells", "sensors", "plugin"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "bms-sils/layout/1"},
+    "ns": {"type": "integer", "minimum": 1},
+    "np": {"type": "integer", "minimum": 1},
+    "units": {"const": "mm"},
+    "cells": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["k", "j", "id", "x_mm", "y_mm"],
+        "additionalProperties": false,
+        "properties": {
+          "k": {"type": "integer", "minimum": 1, "description": "Series group, 1..ns (plant.csv v_group_<k>)."},
+          "j": {"type": "integer", "minimum": 1, "description": "Parallel position, 1..np (the column of the initial_soc and deviation rows)."},
+          "id": {"type": "string", "minLength": 1},
+          "x_mm": {"type": "number"},
+          "y_mm": {"type": "number"},
+          "rotation_deg": {"type": "number"}
+        }
+      }
+    },
+    "sensors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "at"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "minLength": 1},
+          "kind": {"enum": ["temperature", "voltage"]},
+          "at": {
+            "description": "Where the sensor sits: the id of a cell, or a position.",
+            "anyOf": [
+              {"type": "string", "minLength": 1},
+              {"type": "object", "required": ["x_mm", "y_mm"], "additionalProperties": false,
+               "properties": {"x_mm": {"type": "number"}, "y_mm": {"type": "number"}}}
+            ]
+          }
+        }
+      }
+    },
+    "plugin": {"type": "object", "description": "The body: private to the pack plugin; the platform never reads it."}
+  }
+}

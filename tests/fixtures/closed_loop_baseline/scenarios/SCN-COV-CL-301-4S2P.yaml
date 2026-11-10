@@ -1,0 +1,26 @@
+id: SCN-COV-CL-301-4S2P
+title: 4S2P closed loop, SCN-COV-CL-301 on four series groups of two cells (baseline of the plant modularisation)
+tier: B
+verifies: [REQ-COV-TRIP-01, REQ-COV-SAFE-01]
+expect: trip_latched
+version: 1.0.0
+pack:
+  ns: 4
+  np: 2
+  cell_stage: S3
+  initial_soc: [[0.98, 0.98], [0.93, 0.93], [0.90, 0.90], [0.90, 0.90]]
+  temperature_c: 25.0
+  deviation: {capacity_pct: [[0, 1], [0, 0], [0, 0], [0, 0]], r0_pct: 0, ocv_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 12.0
+  request: {t: [0.0], i_a: [4.0]}
+segments: []
+faults: []
+generator: {family: CL, variant: COV-CHARGE-4S2P, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  SCN-COV-CL-301 v1.0.1 on a 4S2P pack (harness bms_harness_4s2p_<key>, pack library
+  bms_pack_2p_rc2h). The request is 4 A, so every cell carries 2 A as in 301 (8 A on 4P);
+  groups 1..3 start at the SOCs of 301, group 4 at 0.90. REQ-COV-TRIP-01 applies to
+  Ns 1..16 and Np 1..8.

@@ -1,5 +1,13 @@
 # Architecture
 
+> **Module architecture.** [`architecture_modules.md`](architecture_modules.md), approved by the team lead on
+> 2026-11-11, divides the platform into 23 functional modules and gives their contracts, dependency rules, gates,
+> migration plan and the rules for Claude; the machine-readable module map is
+> [`contracts/modules.yaml`](../contracts/modules.yaml). This page describes how the platform works today.
+>
+> 2026-11-11 팀장이 승인한 모듈 구조(23개 기능 모듈, 계약, 의존 규칙, 게이트, 이전 계획, Claude 규칙)는
+> `docs/architecture_modules.md`에, 모듈 지도는 `contracts/modules.yaml`에 있습니다.
+
 ```
 [Streamlit UI / CLI] ──job.json──▶ [MATLAB bms_engine.run_job]  (Tier B, closed loop)
         │   (DUT pre-flight first)         │  harness per DUT: bms_harness_<ns>s<np>p_<DUT key>.slx
@@ -15,6 +23,22 @@
 **Rule: MATLAB never judges.** The engine simulates, logs what the DUT saw and did, and
 records provenance. Verdicts come from `bms_core.oracle`, which reads the requirement set
 and the logs only (an import-ban test and DUT-vs-requirement mismatch tests enforce it).
+
+## 한국어 요약
+
+이 문서는 플랫폼이 오늘 동작하는 방식을 설명합니다. 2026-11-11 팀장이 승인한 모듈 구조는
+`docs/architecture_modules.md`에, 기계 판독용 모듈 지도는 `contracts/modules.yaml`에 있습니다.
+
+- 흐름: UI와 CLI가 job.json을 MATLAB `bms_engine.run_job`에 넘기면(Tier B 폐루프) 엔진이 signals.csv, plant.csv,
+  result.json을 기록하고, `bms_core`가 요구사항 세트와 로그만 읽고 판정합니다. Tier A는 DUT DLL을 ctypes로 틱 단위로
+  직접 구동합니다.
+- 규칙: MATLAB은 판정하지 않습니다. 판정은 `bms_core.oracle`이 요구사항 세트와 로그만으로 합니다.
+- 판정: 검사마다 PASS / FAIL / INCONCLUSIVE이고 FAIL > INCONCLUSIVE > PASS 순서로 모읍니다. DUT 빌드·인터페이스
+  문제는 DUT_* 사유의 INCONCLUSIVE이고, 실행 조건이 범위 밖인 요구사항은 NOT_APPLICABLE이 되어 판정하지 않습니다.
+  추적성은 요구사항별로 계산합니다.
+- 플랜트 유효범위 게이트: 셀 모델 정확도에 기대는 결과 상한 검사(CHK-OUTCOME-BOUND)만, 실행이 식별된 셀 모델의 검증
+  범위(SOC 구간과 C-rate) 밖으로 나가면 INCONCLUSIVE로 바꿉니다. DUT 동작 검사는 게이트하지 않습니다.
+- 재현성: 실행 기록에 DUT 소스와 DLL, 요구사항 세트, 시나리오, 하네스, 플랜트 파일의 해시가 남습니다.
 
 ## Pieces
 

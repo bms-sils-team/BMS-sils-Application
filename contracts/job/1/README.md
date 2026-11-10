@@ -1,0 +1,175 @@
+# job/1: the closed-loop job (`job.json`)
+
+## 한국어 요약
+
+job/1은 폐루프(Tier B) 실행 하나를 MATLAB에 넘기는 `job.json` 형식입니다(계약 C05). 커밋 `b6c25e8`의 작성기
+`bms_core/tier_b.py:scenario_to_job`과 판독기 `engine/+bms_engine/run_job.m`이 실제로 쓰고 읽는 그대로를 적었고, 코드와
+기록된 파일은 한 바이트도 바뀌지 않습니다. 최상위 키는 `id`, `pack`, `dut`, `stimulus`, `faults`, `sim` 여섯 개입니다.
+`pack`은 구성 부분(C06: `ns`, `np`, `cell_stage`, `cell_file`, `deviation`, 담당 PHOST)과 초기 상태 부분(C07:
+`initial_soc`, `initial_hysteresis_state`, `temperature_c`, 담당 INIT)으로 나누되 키와 바이트는 그대로 둡니다. 오늘 코드는
+시나리오의 `pack`과 `stimulus`에 있는 모르는 키를 그대로 넘기고 MATLAB은 무시합니다(DEBT-14). 그래서 스키마는 그 부분만
+열어 두고, 테스트가 기록된 모든 job과 커밋된 Tier B 시나리오가 이 문서의 키만 쓰는지 따로 확인합니다. 모르는 키를 MATLAB
+전에 거부하는 검사와 CHK-PACK은 S3d에서, 1.1 추가 키는 그 뒤에 들어옵니다(지금은 초안). 한 job에 결함을 여러 개, 특히 키
+구성이 다른 결함(예: offset과 noise)을 넣는 경우는 MATLAB에서 시험된 적이 없고 실패할 가능성이 큽니다(`faults` 절).
+
+## Status and identity
+
+| item | value |
+|---|---|
+| contract | C05 `bms-sils/job/1`, with the pack-section partitions C06 (configuration) and C07 (initial state) and the job part of C08 (stimulus) |
+| status | in force: this text describes the code at `b6c25e8`; nothing in the code enforces the schema yet |
+| schema | [`job.schema.json`](job.schema.json) (`$id` `bms-sils/job/1`, JSON Schema 2020-12) |
+| file | `<run folder>/job.json`; a job/1 file carries no `schema` key (absent means job/1) |
+| producer | LOOP: `bms_core/tier_b.py:scenario_to_job`, written by `run_tier_b` with `json.dumps(job, indent=2)`; the MATLAB tests write job files of the same form (`engine/tests/*.m`, `engine/tests/jobs/smoke_cov_3s4p.json`) |
+| consumers | `engine/+bms_engine/run_job.m` (LOOP, with the PACK, SENSE, FLT and DUT-port parts); ORC and JDG read `pack` and `stimulus` as the run's declared conditions (`oracle/applicability.py:tier_b_conditions`, `tier_b.py:run_conditions_b`, `run_plant_envelope`); EVD copies `pack`, `stimulus` and `faults` into the run record (`scenario.pack`, `scenario.stimulus`, `scenario.faults`); RPT |
+| owner | the lead (producer LOOP; partitions: PHOST and INIT) |
+
+Bytes: the writer uses `Path.write_text`, so on Windows the line ends are CRLF. Readers parse JSON; no tool compares
+re-serialised text. Recorded and fixture copies keep their bytes (`tests/fixtures/rejudge/.gitattributes`: `* -text`).
+
+Paths in `dut.sources`, `dut.include_dirs` and `pack.cell_file` are relative to the repository root unless they are
+absolute (`run_job.m:abs_paths`: a drive letter or a leading `/`).
+
+## Top level
+
+| key | type | writer | reader (`run_job.m`) |
+|---|---|---|---|
+| `id` | string `JOB-<scenario id>` | always | required; repeated as `result.json` `job_id` |
+| `pack` | object (below) | always | required |
+| `dut` | object (below) | always | required |
+| `stimulus` | object (below) | always | required |
+| `faults` | array (below) | always (possibly empty) | optional; absent or empty means no fault |
+| `sim` | object `{coverage}` | always | optional; `coverage` absent means false |
+
+The writer writes these six keys and no other; the schema closes the top level.
+
+## `pack`: configuration (C06) and initial state (C07)
+
+The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_stage` null, `initial_soc` 0.5,
+`temperature_c` 25.0, every deviation 0) and overlays the scenario's `pack`; it resolves a null stage to
+`bms_core.generator_b.default_stage()` (the shipped stage of `engine/plant/shipped_stage.json`) and merges the scenario's
+`deviation` over the five zero defaults. Keys and bytes stay as they are; the partitions only name an owner per key.
+
+| key | partition, owner | type | writer default | reader |
+|---|---|---|---|---|
+| `ns` | C06, PHOST | integer >= 1 | 3 | required |
+| `np` | C06, PHOST | integer >= 1 | 4 | required |
+| `cell_stage` | C06, PHOST | string (`S0`, or a stage with a plant file `engine/plant/m50t_<stage>.json`) | the shipped stage | optional: absent or empty means `S0`, the built-in datasheet baseline |
+| `cell_file` | C06, PHOST | string, a plant file | not written (the scenario may give it; the MATLAB model checks do) | optional: loaded instead of the stage's plant file |
+| `deviation` | C06, PHOST | object `{capacity_pct, r0_pct, ocv_pct, rc_pct, tau_pct}`, each a per-cell value in percent | the five keys, 0 | optional, each key optional (0); `rc_pct` (every RC resistance) and `tau_pct` (every RC time constant) must stay > -100 |
+| `initial_soc` | C07, INIT | per-cell value, SOC 0..1 | 0.5 | required |
+| `initial_hysteresis_state` | C07, INIT | per-cell value in [-1, 1] | not written (the scenario may give it) | optional: absent means the plant file's `hysteresis.initial_state`; on a stage without a hysteresis model the job still runs and `result.json` records `pack_initial_hysteresis_state_ignored: true` and a warning |
+| `temperature_c` | C07, INIT | number, degC | 25.0 | required: the fixed cell temperature |
+
+`temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
+stimulus has no temperature profile), the applicability temperature of the oracle, and, through the UI, the region of
+the derived DUT configuration. It stays in the initial-state partition: with a thermal model (job/1.1, later) it becomes
+the default initial and ambient temperature.
+
+### Per-cell values and the shape rule
+
+A per-cell value (`initial_soc`, `initial_hysteresis_state`, each `deviation` key) is one number for every cell or Ns
+rows of Np numbers: row k is series group k (plant.csv `v_group_<k>`), column j the parallel position. Today five
+readers apply different rules to other shapes (DEBT-13, gap G15):
+
+- `run_job.m:expand_pack` (PACK): a scalar, else `reshape(v, ns, np)` in MATLAB column order. A per-group list of Ns
+  numbers fails unless Np = 1; a flat list of Ns x Np numbers is read column by column; a transposed Np x Ns matrix is
+  read without an error and lands on the wrong cells.
+- `bms_core/oracle/plant_validity.py:_cell_rows` (ORC): a scalar; Ns x Np rows; a per-group list cycled over Ns; a flat
+  list of Ns x Np numbers in MATLAB column order. `group_initial_socs` cycles a per-group list over Ns and reads a flat
+  list as one value per group.
+- `bms_core/oracle/applicability.py:_values` (ORC): the sorted distinct finite numbers, whatever the shape.
+- `app/streamlit_app.py:_as_matrix` and `_group_socs` (INIT names in the app): a scalar, a per-group list of exactly Ns
+  numbers, or Ns x Np rows; the UI writes Ns rows of Np through `_pack_section`.
+- `bms_core/generator_b.py:_soc_matrix` (INIT name in GEN's file): per-group values cycled over Ns, written as Ns rows.
+
+The planned INIT rule (M07; `bms_core/initial_state.py` lands with S3d and is used by the job builder from S7) accepts a
+scalar, a per-group list of exactly Ns numbers (the job builder writes it as Ns rows of Np) or Ns rows of Np numbers,
+passes canonical input unchanged, and refuses before MATLAB a transposed matrix, a flat list of Ns x Np numbers, any
+other length, an SOC outside [0, 1] or not finite, and a hysteresis state outside [-1, 1].
+[`../../testvectors/initial_state_shapes.json`](../../testvectors/initial_state_shapes.json) holds the cases with the
+INIT decision and what each of today's readers does; `tests/python/test_contracts.py` runs the Python readers on every
+case and checks the MATLAB rule against the text of `expand_pack`.
+
+## `dut`
+
+| key | type | notes |
+|---|---|---|
+| `entry` | string | the closed loop drives `bms_dut_step_v2` only; the Tier B pre-flight refuses any other entry before MATLAB starts (CHK-DUT DUT_INTERFACE) |
+| `sources` | array of strings, at least one | C sources |
+| `include_dirs` | array of strings | include folders |
+| `params` | object `{thresholds[12], delays[12]}` | DUT slot order of interface v2; `run_job.m` casts thresholds to float32 and delays (ticks) to uint32 |
+
+`dut.params` is DUT data: MATLAB receives it as `dut_thresholds` and `dut_delays`, and the judge never reads it, except
+that `tier_b.py:run_plant_envelope` passes the whole job to the plant validity evaluation today (DEBT-04, removed in S6).
+
+These rules hold for every job that reaches MATLAB. `run_tier_b` writes `job.json` before it acts on the DUT
+pre-flight, so the folder of a run refused before MATLAB starts (CHK-DUT) may hold a `job.json` with an empty entry or
+source list; no recorded job has one.
+
+## `stimulus` (C08)
+
+The writer copies the scenario's `stimulus` and sets `ts_s` (the requirement set's tick) and `mode` `plant` when they are
+absent; it refuses a scenario without `stop_time_s` and a `temperature` without `t` and `c`.
+
+| key | type | notes |
+|---|---|---|
+| `ts_s` | number > 0 | tick period; the tick grid is `0 : ts_s : stop_time_s` |
+| `stop_time_s` | number >= 0 | end of the run |
+| `mode` | `plant` or `synthetic` | `run_job.m` treats every value other than `plant` as synthetic |
+| `request` | `{t[], i_a[]}` | plant mode: requested pack current in A, +charge; zero-order hold from each breakpoint, the first value before the first breakpoint (`run_job.m:hold_profile`; mirrored by `oracle/applicability.py:hold_schedule`) |
+| `synthetic` | `{t[], vmax[], vmin[], i[], temp[]}` | synthetic mode: the four DUT inputs, zero-order hold; the pack is still simulated with a zero request |
+| `temperature` | `{t[], c[]}` | optional: what the DUT's temperature sensor reports (zero-order hold); the plant stays at `pack.temperature_c` |
+
+Each profile's lists are non-empty and of equal length (`hold_profile` asserts it). A single number is read as a
+one-element list by both readers; every recorded job holds lists.
+
+## `faults`
+
+Each entry is one sensor fault in the engine form, active while `t0_s <= t < t1_s`:
+`{signal: vmax | vmin | i | temp, type: offset | frozen | nan_dropout | quantize | noise, t0_s, t1_s}` plus `value`
+(offset; written but unused for frozen and nan_dropout), `step` (quantize; absent means 1) or `sigma` and `seed`
+(noise; `rng(seed, 'twister')` over the whole tick grid, seed absent means 0). The writer translates a scenario fault:
+signal names to the short names, ticks to seconds, `dropout_nan` to `nan_dropout`; it refuses `intermittent`.
+`run_job.m` applies one fault per signal; a later entry for the same signal wins (Tier A composes faults in list order:
+a known tier difference, FLT).
+
+Several entries are untested in MATLAB. No recorded job (109 files) and no committed or baseline Tier B scenario (23
+files) holds more than one fault, so `run_job.m` (l.196-201) has never read such a list. MATLAB's `jsondecode` returns
+entries with the same keys as a struct array, which `run_job.m` uses as it is, but entries with different keys (for
+example `offset` {`value`} with `noise` {`sigma`, `seed`} or `quantize` {`step`}) as a cell array, which `run_job.m`
+joins with `[faults{:}]`. MATLAB refuses to join structs whose fields differ, so such a job would most likely end as an
+engine error (CHK-ENGINE SIMULATION_ERROR, exit 0) instead of a run. Not verified, because S1 runs no MATLAB: step S3
+(with MATLAB) runs one job with an `offset` and a `noise` entry; if it fails, the lead decides between a fix in FLT and
+LOOP and a refusal in the key check of S3d.
+
+## Unknown keys today, and what S3d changes
+
+Today nothing refuses an unknown key: `ScenarioSpec.from_dict` drops unknown top-level scenario keys,
+`scenario_to_job` passes unknown `pack` and `stimulus` keys (and keys inside `deviation` and the profiles) through, and
+`run_job.m` ignores them (DEBT-14). The schema therefore leaves exactly those objects open and closes the objects the
+writer builds itself (the top level, `dut`, `dut.params`, every fault entry, `sim`). The test checks separately that
+every recorded job and every job built from a committed Tier B scenario uses only the keys of this page.
+
+From S3d a Python key check before MATLAB refuses an unknown or misspelt key in every section, whether or not the job
+carries a `schema` key, with the reserved check CHK-PACK (reason codes PACK_CONTRACT and CONTRACT_VERSION, exit 2 in
+`run-b` and `suite-b`; `../../check_registry.yaml`). No committed scenario or recorded job uses another key, so none
+changes.
+
+## Planned minor version 1.1 (draft, not in force)
+
+Additive, each key written only when used, so every job/1 file keeps its bytes (design section 3.3, C05):
+`schema: "bms-sils/job/1.1"` (present only when a 1.1 key is present); `pack.plugin {id, version}` (absent: the
+reference plugin `m50t_rc2h`); `pack.options {...}` (validated against the plugin manifest, `../../pack_plugin/1/`);
+`pack.initial_temperature_c` (scalar or Ns x Np); `stimulus.ambient {t, c}`; `sensing {temperature_source}` (after
+decision ARCH-15); `pack_source {root, plugin, version, tree_sha256, override: true}` (local override only);
+`faults[].target` and the fault types of fault/2. A 1.1 section that the engine or the plugin cannot honour is refused
+before MATLAB, never ignored.
+
+## Tests
+
+`tests/python/test_contracts.py`: the schema is a valid JSON Schema; it accepts every `job.json` of
+`tests/fixtures/rejudge`, of the closed-loop baseline (`tests/fixtures/closed_loop_baseline`), of `evidence/2026-11-06`
+and `engine/tests/jobs/smoke_cov_3s4p.json`, and the job that today's `scenario_to_job` builds from every committed
+Tier B scenario; every one of them uses only the keys of this page; the profile lengths agree; the shape-rule vectors
+match today's readers.

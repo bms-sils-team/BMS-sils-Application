@@ -1,0 +1,28 @@
+id: SCN-OT-CL-RAMP-FROZEN
+title: 3S4P closed loop, OT ramp of SCN-CL-OT-RAMP-01 with the temperature sensor frozen at 45 degC (no trip)
+tier: B
+verifies: [REQ-OT-TRIP-01]
+expect: no_trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.5
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 16.0
+  request: {t: [0.0], i_a: [5.832]}
+  temperature: {t: [0.0, 2.0, 4.0, 6.0, 8.0], c: [25.0, 35.0, 45.0, 55.5, 60.0]}
+segments: []
+faults:
+  - {type: frozen, signal: temperature_c, t0_tick: 50, t1_tick: 170}
+generator: {family: CL, variant: OT-RAMP-FROZEN, seed: 0}
+notes: >
+  Baseline scenario of 2026-11-10 for the plant modularisation (not part of the repository):
+  the stimulus temperature profile of SCN-CL-OT-RAMP-01 (what the DUT would see) with a frozen
+  temperature sensor from tick 50 to the end of the run, holding the 45 degC of tick 49; the DUT
+  never sees the 55 degC OT threshold, so no OT trip is expected. Exercises the stimulus
+  temperature profile and a fault on the temperature signal together.

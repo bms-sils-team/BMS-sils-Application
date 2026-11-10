@@ -1,0 +1,23 @@
+# Column rules of plant.csv: contract C15, bms-sils/plant-csv/1 (spec: README.md next to this file).
+# Machine-readable; tests/python/test_contracts.py checks every recorded plant.csv against it.
+schema: bms-sils/plant-csv/1
+status: in force
+reference_commit: b6c25e8
+file: plant.csv
+writer: engine/+bms_engine/run_job.m (writetable, run_job l.262-273); the kernel (LOOP) is the only writer
+format:
+  delimiter: ","
+  header: the first line names the columns; no quoting; ASCII text
+  line_end: CRLF from MATLAB writetable on Windows (LF elsewhere); readers accept both
+  numbers: decimal text, every value finite in every recorded run
+time_base: "t holds the solver output times of the continuous plant (variable step, ode23t with MaxStep 0.05 s): strictly increasing, first 0, last stop_time_s; not the tick grid"
+columns:   # in this order; Ns is job.pack.ns
+  - {name: t, kind: float, unit: s, what: "solver output time"}
+  - {pattern: "v_group_<k>", k: "1..Ns", kind: float, unit: V, what: "voltage across series group k, measured at the group's own terminals (group 1 at the pack's + terminal)"}
+  - {name: i_pack_a, kind: float, unit: A, what: "true pack current, +charge, interpolated linearly onto the v_group times"}
+  - {name: i_cmd_a, kind: float, unit: A, what: "the FET-gated current command (actuator output), previous-value interpolation onto the v_group times"}
+readers: "bms_core/oracle/physical.py:load_plant_csv reads every column by name; evaluate_outcome_bound and bms_core/report/render.py:plot_run select the group voltages by the prefix v_group_"
+reserved:   # job/1.1 (later): columns of declared pack outputs, on the same time base, numeric only
+  prefixes: [temp_cell_, soc_cell_, i_cell_]
+  names_1_1: ["temp_cell_<k>_<j>_c", "soc_cell_<k>_<j>", "i_cell_<k>_<j>_a", temp_amb_c]
+  kernel_only_prefix: v_group_   # no other column may start with it
