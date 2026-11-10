@@ -1,0 +1,57 @@
+id: SCN-OT-INT-DUTY-01
+tier: A
+verifies:
+- REQ-OTS-TRIP-01
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    temperature_c: nominal
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 2
+  values:
+    temperature_c: thr+1ulp
+- ticks: 1
+  values:
+    temperature_c: thr-1ulp
+- ticks: 10
+  values:
+    temperature_c: nominal
+faults: []
+generator:
+  family: INT
+  variant: DUTY
+  seed: 0
+  generator_version: 0.1.0
+title: OT INT DUTY
+notes: 'square wave on=2 off=1: counter resets every period, never trips'
+version: 1.0.0

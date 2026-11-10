@@ -1,0 +1,148 @@
+[
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-SAFETY-V0:REQ-UT-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-UT-TRIP-01 of REQSET-M50T-3S4P-SAFETY-V0: 51 > 4 (N 50 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-COV-TRIP-01 of REQSET-M50T-3S4P-V0: 51 > 4 (N 50 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-CUV-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-CUV-TRIP-01 of REQSET-M50T-3S4P-V0: 51 > 4 (N 50 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OCC-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OCC-TRIP-01 of REQSET-M50T-3S4P-V0: 21 > 4 (N 20 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OCC-TRIP-02"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OCC-TRIP-02 of REQSET-M50T-3S4P-V0: 21 > 4 (N 20 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OCD-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OCD-TRIP-01 of REQSET-M50T-3S4P-V0: 21 > 4 (N 20 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OCD-TRIP-02"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OCD-TRIP-02 of REQSET-M50T-3S4P-V0: 21 > 4 (N 20 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OCD-TRIP-03"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OCD-TRIP-03 of REQSET-M50T-3S4P-V0: 21 > 4 (N 20 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OT-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-OT-TRIP-01 of REQSET-M50T-3S4P-V0: 51 > 4 (N 50 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-UT-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "not creditable: REQ-UT-TRIP-01 of REQSET-M50T-3S4P-V0: 51 > 4 (N 50 + d 1 ticks; B_sw 4 ticks)",
+  "rule": "SR-03"
+ },
+ {
+  "deviation": "DEV-01",
+  "ids": [
+   "SG-OVCH",
+   "REQ-COVS-TRIP-01"
+  ],
+  "kind": "known_deviation",
+  "message": "safe state of SG-OVCH not implied by REQ-COVS-TRIP-01 of REQSET-M50T-3S4P-SAFETY-V0: the goal is latched (service_reset), REQ-COVS-TRIP-01 recovers automatically (20 ticks) (known deviation DEV-01)",
+  "rule": "SR-06"
+ },
+ {
+  "deviation": "DEV-02",
+  "ids": [
+   "SG-OVDCH",
+   "REQ-CUVS-TRIP-01"
+  ],
+  "kind": "known_deviation",
+  "message": "safe state of SG-OVDCH not implied by REQ-CUVS-TRIP-01 of REQSET-M50T-3S4P-SAFETY-V0: the goal is latched (service_reset), REQ-CUVS-TRIP-01 recovers automatically (20 ticks); the safe state sets charge_enable = 0, REQ-CUVS-TRIP-01 leaves it unchanged (known deviation DEV-02)",
+  "rule": "SR-06"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-FS-AFTER-01"
+  ],
+  "kind": "information",
+  "message": "REQ-FS-AFTER-01 of REQSET-M50T-3S4P-V0: the oracle view names 'dut' in rationale; text of REQSET-M50T-3S4P-V0, which stays byte-identical until after the demo (D-15), so this text is reported, not changed",
+  "rule": "SR-13"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-FS-INPUT-01"
+  ],
+  "kind": "information",
+  "message": "REQ-FS-INPUT-01 of REQSET-M50T-3S4P-V0: the oracle view names 'dut' in rationale; text of REQSET-M50T-3S4P-V0, which stays byte-identical until after the demo (D-15), so this text is reported, not changed",
+  "rule": "SR-13"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-OT-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "REQ-OT-TRIP-01 of REQSET-M50T-3S4P-V0: the oracle view names 'dut' in rationale; text of REQSET-M50T-3S4P-V0, which stays byte-identical until after the demo (D-15), so this text is reported, not changed",
+  "rule": "SR-13"
+ },
+ {
+  "deviation": null,
+  "ids": [
+   "REQSET-M50T-3S4P-V0:REQ-UT-TRIP-01"
+  ],
+  "kind": "information",
+  "message": "REQ-UT-TRIP-01 of REQSET-M50T-3S4P-V0: the oracle view names 'dut' in rationale; text of REQSET-M50T-3S4P-V0, which stays byte-identical until after the demo (D-15), so this text is reported, not changed",
+  "rule": "SR-13"
+ }
+]

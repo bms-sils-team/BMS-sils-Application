@@ -1,0 +1,11 @@
+# Test fixture for bms_core.requirements.load_concept_document (schema: concept_fixture.schema.json).
+# Not the platform's safety concept; values are illustrative. Dates are quoted strings.
+safety_concept:
+  id: SC-TEST-FIXTURE
+  version: 0.0.1
+  date: "2026-11-09"
+  status: assumed
+  disclaimer: "Test fixture only."
+safety_goals:
+  - {id: SG-TEST, title: "Fixture goal", status: assumed}
+approvals: []

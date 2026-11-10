@@ -1,0 +1,30 @@
+id: SCN-CUV-SENS-FROZEN-01
+tier: A
+verifies:
+- REQ-CUVS-TRIP-01
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    min_group_voltage_v: nominal
+- ticks: 13
+  values:
+    min_group_voltage_v: thr+1ulp
+faults:
+- type: frozen
+  signal: min_group_voltage_v
+  t0_tick: 10
+  t1_tick: 26
+  value: 0.0
+  seed: 0
+  period_ticks: 0
+  duty: 0.5
+generator:
+  family: SENS
+  variant: FROZEN
+  seed: 0
+  generator_version: 0.1.0
+title: CUV SENS FROZEN
+notes: 'sensor frozen at the nominal value while the true signal crosses: DUT correctly
+  does not trip (observability gap)'
+version: 1.0.0

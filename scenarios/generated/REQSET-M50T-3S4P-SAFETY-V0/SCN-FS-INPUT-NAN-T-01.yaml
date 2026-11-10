@@ -1,0 +1,21 @@
+id: SCN-FS-INPUT-NAN-T-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 3
+  values:
+    temperature_c: nan
+faults: []
+generator:
+  family: FS
+  variant: NAN-T
+  seed: 0
+  generator_version: 0.1.0
+title: fail-safe on NaN temperature
+notes: 'NaN temperature: each of the 3 invalid ticks must show status -1, both FETs
+  off, INVALID bit, all channels tripped'
+version: 1.0.0

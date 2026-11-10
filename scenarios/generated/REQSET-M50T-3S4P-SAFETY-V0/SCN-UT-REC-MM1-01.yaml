@@ -1,0 +1,30 @@
+id: SCN-UT-REC-MM1-01
+tier: A
+verifies:
+- REQ-UT-TRIP-01
+expect: trip
+segments:
+- ticks: 10
+  values:
+    temperature_c: nominal
+- ticks: 50
+  values:
+    temperature_c: thr+1ulp
+- ticks: 49
+  values:
+    temperature_c: rec+1ulp
+- ticks: 60
+  values:
+    temperature_c: thr
+- ticks: 60
+  values:
+    temperature_c: rec+1ulp
+faults: []
+generator:
+  family: REC
+  variant: M-1
+  seed: 0
+  generator_version: 0.1.0
+title: UT REC M-1
+notes: 'M-1 recovery ticks then back inside the band: must stay latched'
+version: 1.0.0

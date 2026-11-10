@@ -1,11 +1,11 @@
 # EV BMS functional-safety rules and evidence design (revision 3)
 
-Status: revision 3 of 2026-11-08, with the record corrections of 2026-11-09 (Appendix C, R3-15)
-(revision 2: 2026-11-06; revision 1: 2026-11-03). On 2026-11-08
+Status: revision 3 of 2026-11-08, with the record corrections of 2026-11-09 and 2026-11-10
+(Appendix C, R3-15 and R3-16) (revision 2: 2026-11-06; revision 1: 2026-11-03). On 2026-11-08
 the team lead decided D-02..D-19 and added D-20 (record: decisions.md). The values these decisions
 fix are approved team values; the items that decisions.md lists as still DRAFT or open keep the
-[DRAFT] tag. An approval records a team decision; it does not verify a value. Nothing here is
-implemented in the repository.
+[DRAFT] tag. An approval records a team decision; it does not verify a value. The core of 9.6
+Phase 1 was implemented in the repository on 2026-11-10; its report, CLI and UI parts are not yet.
 Inputs: research_iso26262.md, research_regulations.md, research_repo.md, the review findings of
 2026-11-06, the feasibility run in `_s3_feasibility/` and the regulation texts in `_critic_dl/`.
 These working inputs are kept outside the repository and outside OneDrive, in
@@ -90,7 +90,7 @@ section 5 were generated from that file, so both use the same ids and texts.
 2. Design **how the platform checks the BMS against these rules and against the regulations**
    (UN R100, KMVSS, GB 38031, ISO 6469-1): which requirements are machine-checkable today, which
    need new oracle checks, which need a DUT interface v3, and which are out of SIL scope.
-3. Plan the implementation in `C:\Work\BMS_SILS\bms_sils` (nothing is implemented yet) with a
+3. Plan the implementation in `C:\Work\BMS_SILS\bms_sils` with a
    pre-demo scope for 2026-11-25 and a cut list.
 
 ### 1.2 What the platform does and does not do with these rules
@@ -659,7 +659,7 @@ with the v2 safety calibration profile; concurrent operation with tier 1 not ver
 
 The team lead added D-20 on 2026-11-08 (message 1, clarification Q3, D-03 notes 8-1 and 8-6 (2);
 full text in decisions.md, where the English wording was written by Claude from these sources and
-its confirmation by the team lead is open). It governs the thresholds handed to the DUT before a
+confirmed by the team lead on 2026-11-09, decisions.md, "Team lead confirmation of 2026-11-09"). It governs the thresholds handed to the DUT before a
 run.
 
 - **Precedence.** For every protection threshold, tier 1 (COV, CUV, OCC, OCD, OT, UT: the operating
@@ -1575,16 +1575,17 @@ which decides how much evidence is needed for *evidence generated*.
   header. This storage form and the per-item hash were chosen by Claude when the approvals were
   recorded (D-12 leaves the hash scope open); the team lead may change them (decisions.md, D-12).
   The loader accepts an approval only while the hash matches; an edited requirement falls
-  back to "assumed (approval stale)". Today's loader checks only a glob plus a date [P: repo]; the
-  hash check is Phase 2 work.
+  back to "assumed (approval stale)". Since the Phase 1 implementation of 2026-11-10 the loader
+  and SR-08 check content_sha256 and the version (an entry with neither is accepted as legacy, and
+  SR-08 reports it).
 - **Who approves**: named team roles, **"safety-concept owner (team role)"** (the team lead) and
   **"requirements owner (team role)"**, as a dated YAML entry written by a human. The names are
   team roles, not the roles of ISO 26262-2. There is no approve button in the UI. Decision D-12
   (2026-11-08): until a requirements owner is named, the team lead holds both team roles, and the
   report shows that one person holds both; a later requirements owner adds new approval entries.
   The entries dated 2026-11-08 were transcribed by Claude on 2026-11-09 from the team lead's
-  answers; they count as written by the team lead once the team lead has reviewed them
-  (decisions.md, D-12), and that review comes before 9.6 Phase 1 item 2.
+  answers; the team lead reviewed and confirmed them on 2026-11-09 (decisions.md, "Team lead
+  confirmation of 2026-11-09").
 - **Change log** (`changes: [{date, by, ids, reason, impact}]`) and `superseded_by` links give
   partial evidence for ISO 26262-8:2018 cl. 8 (change management).
 
@@ -1605,7 +1606,8 @@ which decides how much evidence is needed for *evidence generated*.
 
 ## 9. Implementation plan in this codebase
 
-Nothing below is implemented. Paths are relative to `C:\Work\BMS_SILS\bms_sils`. Line numbers
+Apart from the Phase 1 core implemented on 2026-11-10, nothing below is implemented. Paths are
+relative to `C:\Work\BMS_SILS\bms_sils`. Line numbers
 come from the repository research of 2026-11-03 and the read-only checks of 2026-11-06 and may
 have moved (other workflows are editing the repository). Efforts are in person-days (pd) and are
 estimates [A].
@@ -1735,9 +1737,9 @@ research notes and working files were copied from the Windows temp folder to
 `C:\Work\BMS_SILS\safety_research_internal\` (outside the repository and outside OneDrive) with a
 Korean README that records the handling rule; Claude redacts §4.3–4.5 and §5.4 of
 `research_iso26262.md` at the team lead's request just before anyone is given the folder.
-Still open from Phase 0: the team lead's review of the approval entries that Claude transcribed
-(8.5, D-12; before item 2), and the confirmation of the D-20 wording and of the priority of item
-13 (decisions.md, D-20).
+From Phase 0, the team lead reviewed and confirmed the approval entries that Claude transcribed
+and the D-20 wording on 2026-11-09 (decisions.md, "Team lead confirmation of 2026-11-09"); the
+priority of item 13 is still open (decisions.md, D-20).
 
 **Phase 1 — before the demo:**
 
@@ -1836,7 +1838,7 @@ lead's words, the clarifications, deviations and open points).
 | **D-17** | Korean status words and the forbidden-word lists | as section 0 and 9.5 test 8 / other wording | adopt 증거 생성됨 / 증거 일부 / 증거 없음 / SIL 적용 불가 and the lists as written | 2026-11-10 | UI, slides, test 8, test 10 | as recommended (bulk acceptance); the YAML lists are the reference (sheet suggestion); verdicts stay in English (default) |
 | **D-18** | Handling of the research notes that restate ISO tables | keep internal / redact now | keep `research_iso26262.md` out of the repository and out of all deliverables; redact §4.3–4.5 and §5.4 before anyone shares the folder | 2026-11-13 | copyright | as recommended; the revision-1 backup and the downloaded third-party documents are never shared (sheet suggestion); Claude redacts on request and the notes stay in a local folder outside the repository and OneDrive (default); copy made 2026-11-08 |
 | **D-19** | Legitimate pulse currents and the current-limit form | ask LG / use literature / keep pulses out of the envelope; fixed 1.2 × with 0.3 s / I²t limit (v3) | keep pulses out of the MISSION envelope until a pulse rating is known (DEV-09); consider an I²t limit in v3 | after the demo | SG-PROP, OCDS | as recommended |
-| **D-20** | Threshold precedence and abnormal settings (added 2026-11-08) | – | – (no recommendation; from the team lead's message 1, clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude, its confirmation is open) | 2026-11-08 | 4.4.1, 8.3, 9.6 Phase 1 item 13, setup page ③, report | decided: the user's values first, recommended values for blank fields, the recommended tier 2 also when only tier 1 is entered; one table per channel; a setting outside the safety envelope is marked as abnormal, runs with the user's value and gets its own FAIL row; full text in decisions.md |
+| **D-20** | Threshold precedence and abnormal settings (added 2026-11-08) | – | – (no recommendation; from the team lead's message 1, clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude and confirmed by the team lead on 2026-11-09) | 2026-11-08 | 4.4.1, 8.3, 9.6 Phase 1 item 13, setup page ③, report | decided: the user's values first, recommended values for blank fields, the recommended tier 2 also when only tier 1 is entered; one table per channel; a setting outside the safety envelope is marked as abnormal, runs with the user's value and gets its own FAIL row; full text in decisions.md |
 
 ## Appendix A. Sources
 
@@ -2008,3 +2010,4 @@ CUVS; everything else was accepted as written.
 | R3-13 | D-18 | Working inputs kept in `C:\Work\BMS_SILS\safety_research_internal\`; redaction and sharing rule; Phase 0 notes the action as done | header, 1.6, 9.6 |
 | R3-14 | all | Section 10 gets the column "Decided 2026-11-08"; Appendix B gets the column "Decision of 2026-11-08"; the YAML companion gets the approval records with content hashes | 10, App B, YAML |
 | R3-15 | record corrections of 2026-11-09 (decisions.md) | After three reviews: Claude's choices and proposals marked as such (priority and estimate of item 13, the v2 realisation of D-20 and what the abnormal-setting rows judge, the approval storage form); provenance of the D-20 English text; 4.4.1 current hazard cells, rounding fact and open points; 5.7 repeat split between items 3 and 7; 7.2 cl. 10 status left to D-10; 8.5 status wording and the transcription of the approval entries; 9.6 item 2 precondition; D-15 scope 8 rows / 11 citations; section 0 "except the items marked [DRAFT]". No decided value changed | header, 0, 4.4.1, 5.7, 7.2, 8.5, 9.6, 10, App B, App C |
+| R3-16 | team lead decisions and record corrections of 2026-11-10 (decisions.md) | Team lead decisions of 2026-11-10 (the recovery of a typed tier-2 trip moves with the trip; the evidence-scope change for trip-side checks of REC scenarios is planned; ISO 26262-8 cl. 6 is partial). Stale statements corrected after the Phase 1 core was implemented: the confirmation of the approval entries and of the D-20 wording on 2026-11-09, the hash and version check of the loader and SR-08, and what is implemented. No decided value changed | header, 1.1, 4.4.1, 8.5, 9, 9.6, 10, App C |

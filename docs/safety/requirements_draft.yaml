@@ -55,8 +55,8 @@
 #        ensure_ascii=False).encode("utf-8")), as lower-case hex.
 #   The hara block is hashed as a whole (rules, situations, behaviours, events with their own
 #   statuses, not_rated). Any edit of an item changes its hash, so its approval no longer matches
-#   ("assumed (approval stale)" once the Phase 2 loader checks hashes; until then an entry is
-#   shown as approved, D-12). A planned_row (v3 specification) keeps status: assumed inside an
+#   ("assumed (approval stale)": since the Phase 1 implementation of 2026-11-10 the loader and
+#   SR-08 check content_sha256 and the version, D-12). A planned_row (v3 specification) keeps status: assumed inside an
 #   approved SWSR until interface v3 is designed (D-07): the SWSR approval covers the
 #   requirement, its classification and links; the planned row's TBD values stay open. In the
 #   same way the latent-fault FDTI of SG-OVCH (latent_sensing_faults.fdti) keeps status: assumed
@@ -360,7 +360,8 @@ safety_goals:
 
 # ------------------------------------------------------------------ threshold setup before a run (decision D-20, 2026-11-08; design 4.4.1)
 # Text of record: decisions.md (D-20; the English wording was written by Claude from the team lead's
-# message 1, clarification Q3 and the D-03 notes, and its confirmation is open). The platform never
+# message 1, clarification Q3 and the D-03 notes, and the team lead confirmed it on 2026-11-09:
+# decisions.md, "Team lead confirmation of 2026-11-09"). The platform never
 # changes a value the user entered and never decides a value: the bounds come from the approved
 # detection thresholds of D-03 and the cell specification (the under-voltage bound 2.44 V is the
 # team lead's D-03 value; the current bounds are the recorded values, rounded half-up to 0.01 A).
@@ -1511,10 +1512,10 @@ approvals:
 # object; confirmed by the feasibility run of 2026-11-06): keep them out until 1.1 is merged.
 # The rows were approved on 2026-11-08 by the team lead as requirements owner (team role), D-12.
 # The approval entries with content hashes in reqset.approvals were transcribed by Claude on
-# 2026-11-09 from the team lead's answers (decisions.md); they count as the team lead's entries
-# once the team lead has reviewed them. Today's loader accepts any dated entry that covers an id,
-# so that review comes before this document is copied to requirements/ (design 9.6 Phase 1
-# item 2). Datasheet page citations follow the corrected pages (currents p.7, operating
+# 2026-11-09 from the team lead's answers (decisions.md); the team lead reviewed and confirmed
+# them on 2026-11-09 (decisions.md, "Team lead confirmation of 2026-11-09"), and the
+# implementation's loader checks each entry's content_sha256 and version. Datasheet page
+# citations follow the corrected pages (currents p.7, operating
 # temperatures p.9) found by the repository research.
 
 reqset:

@@ -1,0 +1,1341 @@
+# =====================================================================================
+# Safety concept SC-M50T-3S4P-V0 of the BMS SILS platform (team document, machine form)
+#
+# Machine source of the team's safety concept: Document 1 of docs/safety/requirements_draft.yaml,
+# revision 3 (2026-11-08, commit 1b89c1e), transcribed on 2026-11-09. Decision record:
+# docs/safety/decisions.md (D-01..D-20). The oracle (bms_core/oracle) NEVER reads this file; it
+# reads requirement sets and logs only, and classification metadata never changes a verdict.
+# Schema: requirements/schema/safety_concept.schema.json (every object closed).
+# Bound requirement sets: requirements/REQSET-M50T-3S4P-V0.yaml (tier 1, unchanged) and
+# requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml (tier-2 safety calibration profile).
+#
+# Status of the items. The team lead decided D-02..D-20 on 2026-11-08. The approval entries of
+# revision 3 were transcribed by Claude and count as the team lead's entries only after the team
+# lead has reviewed them (decisions.md, D-12 and "Still DRAFT or open" item 8). Until then every
+# item that revision 3 marks approved, and every value status inside it, is `assumed` here, and
+# safety_concept.approvals is empty. The entries {by, role, date, scope, concept_version,
+# content_sha256, decision} are added in the same change that sets these statuses to approved, and
+# their hashes are taken after that change, because nested statuses are content (for example
+# asil.status of a goal or the statuses of the hazardous events inside `hara`). The decided values
+# themselves are the values of revision 3.
+#
+# content_sha256 of an item (D-12): sha256 over UTF-8 of json.dumps(item without its own top-level
+# `status` and `approvals`, sort_keys=True, separators=(",", ":"), ensure_ascii=False), taken on the
+# item as yaml.safe_load returns it. Scope of an entry: the item id, or the path of a block without
+# an id (safety_concept.timing, safety_concept.status_words, safety_concept.role_holders, hara,
+# threshold_setup).
+#
+# Differences to revision 3 (no decided value changed):
+#   - every date is a quoted string; statuses as above; approvals in the header, empty for now;
+#   - structured fields where revision 3 has prose: timing.margin_min_ms and timing.hold_exception
+#     (D-04), SG-OVDCH timing_budget.design_rule_ms (the 1.0 s design rule, D-04), a unit on every
+#     goal margin, the SG-OCUR margin (sensor error max(1 % of reading, 0.1 A) as {relative,
+#     absolute_min}; no rise allowance, 0), and temperature regions as {min, max, max_exclusive}
+#     (half-open [min, max) when max_exclusive is true) with the region rule's factors and the
+#     cell's continuous current per region;
+#   - real ids in id fields: DEV-08 requirement MB-08; DEV-11 goals and requirements (the tier-2
+#     rows of D-09 8-1); the free texts moved to `note`;
+#   - filled in: the sha256 of both requirement sets (LF bytes) and the derived DUT configuration
+#     hashes of config_binding (bms_core.dut_config.canonical_config_sha256), with the pack's Ns;
+#   - added: surrogate_note on every regulation row (D-06), the KMVSS enforcement-rule edition on the
+#     rows that had none (D-06), scenarios: [] on the rows without REG scenarios, setting_envelope
+#     (machine form of threshold_setup.envelope, D-20), regulation_deviations (design 6.5),
+#     unit_profile U1..U7 (design 7.7a, D-14) and one change-log entry;
+#   - removed: iso26262_items (D-10: docs/standards_evidence_map.yaml is the only list) and the
+#     top-level approvals list.
+#
+# Link types (design 5.1):
+#   parents          credited derivation link (ASIL inheritance, goal roll-up). A row is
+#                    credited if and only if its parents chain reaches a safety goal.
+#   related_goals    context link only (tier-1 rows, regulation-driven rows): no ASIL
+#                    inheritance, never part of a goal roll-up.
+#   regulation_refs  link to regulation_map ids (matrix D).
+#   supersedes       a REQ row of another set that a row of the safety set replaces.
+# Realisation classes (exactly one per LEAF row; non-leaf rows derive theirs from children):
+#   today       existing REQ row, judged by existing oracle checks
+#   new_check   possible with DUT v2, needs a new oracle check / generator family / harness feature
+#   v2_profile  tier-2 row, checkable with DUT v2 via the safety calibration profile
+#   v3          needs DUT interface v3 (kept as planned_row here)
+#   out_of_sil  hardware / vehicle / target topic (not applicable in SIL)
+# `basis` fields keep the provenance of a value (assumed = team value, datasheet = cell
+# specification); approval is recorded by status and the approval entry.
+# Statements about standards and regulations use only: evidence generated / partial / missing /
+# not applicable in SIL (Korean: 증거 생성됨 / 증거 일부 / 증거 없음 / SIL 적용 불가).
+# ISO texts are not reproduced; clause numbers only (ISO 26262:2018).
+# =====================================================================================
+
+safety_concept:
+  schema: "bms-sils/safety_concept/0.3"          # requirements/schema/safety_concept.schema.json
+  id: SC-M50T-3S4P-V0
+  version: 0.3.0
+  date: "2026-11-08"
+  status: assumed                                 # the header stays assumed (decisions.md, "Still DRAFT or open" item 3); items carry their own statuses
+  standard_edition: "ISO 26262:2018 (2nd edition); do not cite DIS drafts"
+  item: >
+    Traction-battery protection function of the REESS of a battery-electric passenger car
+    (category M1). The DUT is only the protection policy layer (DUT interface v2,
+    dut/interface/bms_dut_v2.h); sensing, switching elements, charger, VCU, brake system,
+    thermal system and HMI are outside the DUT and are covered by assumptions of use. The
+    DUT is treated like a software element developed against assumed requirements (SEooC
+    style, ISO 26262-10:2018 cl. 9); the assumptions must be checked when the DUT is
+    integrated. The 3S4P LG INR21700-M50T pack (max 12.6 V) is the verification surrogate;
+    it is not a high-voltage REESS.
+  disclaimer: >
+    Team-authored safety concept for evidence mapping (decided values approved by the team lead
+    on 2026-11-08, the rest DRAFT). Safety goals, ASIL values, fault tolerant time
+    intervals, hazard limits, detection thresholds and time budgets are team assumptions; the
+    platform does not determine or judge them, and classification metadata never changes a
+    verdict. No certification, homologation, compliance, ASIL or TCL claim is made.
+  reqsets:                                        # the requirement sets this concept was reviewed against
+    - {id: REQSET-M50T-3S4P-V0, version: 0.1.0, sha256: "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294", role: tier1_operating_limits}
+    - {id: REQSET-M50T-3S4P-SAFETY-V0, version: 0.3.0, sha256: "d72699ed41b6c6f45e4c29efd9f23f5d234de88959e624ee1578a24bf2275e1f", role: tier2_safety_calibration_profile}
+  config_binding:                                 # static rule SR-11 (design 8.4): wrong-but-plausible calibration;
+                                                  # sha256 of the canonical DUT configuration {interface, thresholds, delays, ts_s}
+                                                  # derived from the set at (temperature_c, np) (bms_core.dut_config.canonical_config_sha256)
+    - {reqset: REQSET-M50T-3S4P-SAFETY-V0, temperature_c: 25.0, np: 4, ns: 3, derived_dut_config_sha256: "71270fb058db3ad8b2dbaef726071ee3328c6ebedb02a543d4e9c7cbdb3aca66"}
+    - {reqset: REQSET-M50T-3S4P-V0, temperature_c: 25.0, np: 4, ns: 3, derived_dut_config_sha256: "c9b70bbcef7d53ab016361d3d73ff0f7f19ade9bd0df2e8e1428ffa4b3270275"}   # = dut/dut_params_v2.json
+  timing:                                         # design 4.3; all rules evaluated in integers
+    status: assumed                               # D-04, D-13 (2026-11-08)
+    ts_ms: 100
+    defaults: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, actuator_delay_ticks: 1}
+    margin_min_ms: 150                            # D-04: margin >= 150 ms (A-33)
+    hold_exception: {k_ticks: 1, status: assumed, decision: D-04}   # the D-04 exception K = 1 (rules.hold_exception)
+    rules:
+      sw_reaction_static: "n_sw = N + d ticks (1 sampling-phase tick + (N-1) qualification ticks + d actuator ticks); require n_sw <= sw_budget_ticks"
+      sw_reaction_measured_tier_a: "n = (k_trip - k_first) + 1 + d <= sw_budget_ticks; k_first = first qualifying sample, k_trip = sample at which the permission output is 0"
+      sw_reaction_measured_tier_b: "n = (k_cut - k_first) + 1 <= sw_budget_ticks; k_cut = first sample at which the path current is at the residual level"
+      ftti_sum_ms: "sensing_ms + sw_budget_ticks * ts_ms + switch_ms + margin_ms <= ftti_ms"
+      margin_rule: "|hazard_limit - detection_threshold| >= sensor_error + rise_allowance (rise over the FTTI at the worst legitimate or fault rate)"
+      hold_exception: "degraded mode (hold last valid value for K ticks while driving): n_sw + K <= sw_budget_ticks + K_approved; K_approved = 1 (approved 2026-11-08, D-04)"
+  approvals: []                                   # D-12 entries; empty until the team lead's review (file header)
+  roles: ["safety-concept owner (team role)", "requirements owner (team role)"]
+  role_holders:                                   # decision D-12 (2026-11-08)
+    status: assumed
+    holders:
+      - {role: "safety-concept owner (team role)", holder: "team lead"}
+      - {role: "requirements owner (team role)", holder: "team lead", note: "until a requirements owner is named; that person then adds new approval entries (deviation from the two-person reading of the recommendation)"}
+    report: "the report shows that one person holds both roles"
+  status_words:                                   # decision D-17 (2026-11-08): these lists are the reference for test 8 and SR-15
+    status: assumed
+    en: [evidence generated, partial, missing, not applicable in SIL]
+    ko: [증거 생성됨, 증거 일부, 증거 없음, SIL 적용 불가]
+    forbidden_anywhere_en: [compliant, compliance, complies, comply, conforms, conformity, certified, certification, homologated, homologation, type-approved, type approval, "ASIL ... achieved"]
+    forbidden_near_reference_en: [meets, fulfils, fulfills, satisfies, passes]    # flagged within 8 words of a regulation, standard or clause reference
+    forbidden_anywhere_ko: [적합, 인증, 준수, 충족, 합격, 만족, 부합]
+    exemptions: "the disclaimer sentence; text inside a marked regulation quote (e.g. KMVSS 제112조의14 '... 적합해야 한다'); regulation, clause and procedure names (e.g. '안전성 인증' as the name of the Korean procedure)"
+    verdict_words: {en: [PASS, FAIL, INCONCLUSIVE], korean_screens: "shown in English, without a Korean translation (D-17)"}
+    test: "design 9.5 test 8 (quote-aware); the Korean status words above are fixed and tested (test 10)"
+
+assumptions_of_use:
+  - {id: AoU-01, text: "The sensing chain delivers the true max and min series-group voltage every 0.1 s tick; total error (offset + noise) <= +/-10 mV; latency <= 100 ms.", allocation: sensing, sil_check: "none (Tier B sensor-fault families show residual risk)", status: assumed}
+  - {id: AoU-02, text: "Current measurement: total error <= max(1 % of reading, 0.1 A); latency <= 100 ms; sign convention +charge / -discharge.", allocation: sensing, sil_check: none, status: assumed}
+  - {id: AoU-03a, text: "Temperature input for OT/OTS = the maximum cell temperature of the pack (several NTCs, worst-case placement), total error <= +/-2 K.", allocation: sensing / architecture, sil_check: none, status: assumed}
+  - {id: AoU-03b, text: "Temperature input for UT/UTC and for current-region selection = the minimum cell temperature of the pack, total error <= +/-2 K. Not representable together with AoU-03a in DUT v2 (one temperature input); v3 needs two inputs (DEV-06).", allocation: sensing / architecture, sil_check: none, status: assumed}
+  - {id: AoU-04, text: "A permission change reaches the switching element within 1 tick; the path is open within a further 50 ms.", allocation: actuator, sil_check: "1 tick modelled by REQ-ACT-DELAY-01; 50 ms not modelled", status: assumed}
+  - {id: AoU-05, text: "Independent hardware protection exists: external short-circuit interruption <= 100 ms and a second-level over-voltage comparator with its own sensing and switch path (M50T datasheet 5.3.5 items 5 and 7).", allocation: hardware, sil_check: "not applicable in SIL", status: assumed}
+  - {id: AoU-06, text: "The charger stops or limits current on request, but the protection does not rely on it (charger faults are considered).", allocation: charger, sil_check: none, status: assumed}
+  - {id: AoU-07, text: "The calibration block is integrity-protected (e.g. CRC) and its version is checked at start-up, outside the DUT.", allocation: platform_sw, sil_check: "none (per-tick plausibility of single values is a separate DUT requirement, FSR-SENS-02a)", status: assumed}
+  - {id: AoU-08, text: "The VCU applies a requested discharge or charge power limit and shows warnings (needs v3 outputs).", allocation: vcu, sil_check: none, status: assumed}
+  - {id: AoU-09, text: "On the target the protection runs every 0.1 s without overrun and its state is protected from QM software (freedom from interference).", allocation: target, sil_check: "not applicable in SIL", status: assumed}
+  - {id: AoU-10, text: "Cell hazard limits (proxies): 4.25 V and 2.00 V (M50T datasheet items 2.6 and 2.8: not to be crossed 'to prevent any safety events'); 60 C (literature: hazardous secondary reactions begin above 60 C); charge window 0-45 C (datasheet p.9).", allocation: cell, sil_check: none, status: assumed}
+  - {id: AoU-11, text: "The item is used only with LG INR21700-M50T cells in an Ns x Np pack.", allocation: product, sil_check: none, status: assumed}
+  - {id: AoU-12, text: "Declared maximum charge current of the hypothetical pack manufacturer: 9.70 A for 3S4P (0.5C per cell), below the tier-1 charge-current limit including sensor error and charger overshoot.", allocation: product, sil_check: "used by REG-OVC-A, REG-OCC and the MISSION envelope", status: assumed}
+  - {id: AoU-13, text: "The VCU and the brake system compensate a loss or reduction of regenerative braking (brake blending) within 200 ms of a charge-power limit of 0 or an open charge path.", allocation: vcu / brake, sil_check: none, status: assumed}
+  - {id: AoU-14, text: "Run-time calibration scheduling (selecting the current thresholds of the most restrictive temperature region over [T_min, T_max] on every tick) is done by platform software outside the DUT. Not built today; the SIL derives one calibration per run (DEV-07).", allocation: platform_sw, sil_check: "missing (TSR-OCUR-06)", status: assumed}
+
+operating_modes:
+  - {id: OM-PARK, text: "vehicle off or parked, not charging"}
+  - {id: OM-DRIVE, text: "driving (urban, highway)"}
+  - {id: OM-REGEN, text: "regenerative braking while driving"}
+  - {id: OM-ACCH, text: "AC charging, often unattended"}
+  - {id: OM-DCFC, text: "DC fast charging at a public station"}
+  - {id: OM-SERVICE, text: "workshop, storage, transport"}
+  - {id: OM-STARTUP, text: "power-up until the first valid evaluation of every input and the restore of stored latches"}
+  - {id: OM-SHUTDOWN, text: "power-down, incl. storing latches"}
+
+# ------------------------------------------------------------------ HARA (ISO 26262-3:2018 cl. 6) - decided 2026-11-08 (D-02)
+hara:
+  status: assumed                                 # D-02; the block is hashed as a whole (file header)
+  rules:
+    - "Charging time is operating time, including unattended charging (NHTSA DOT HS 812 556 practice)."
+    - "Non-occupants count (house with attached garage, responders, technicians)."
+    - "Rate without credit for the E/E safety mechanisms being designed, and independently of the current implementation (no 'v2 has no warning' arguments)."
+    - "The operational situation includes the battery state that makes the event possible (e.g. cells above the temperature limit). The probability of a cause never lowers E or S."
+    - "S is rated from the harm; the ability to stop or exit is a C argument."
+    - "A safety goal takes the highest ASIL of its hazardous events; ASIL per ISO 26262-3:2018 Table 4."
+  operational_situations:
+    - {id: OS-01, mode: OM-ACCH, text: "Unattended AC charging overnight in a garage attached to a house, occupants asleep", e: E4, e_rationale: "about 8 h per day > 10 % of operating time when charging counts"}
+    - {id: OS-02, mode: OM-DCFC, text: "DC fast charging at a public station, driver in or next to the vehicle", e: E3, e_rationale: "about 1-10 % of operating time"}
+    - {id: OS-03, mode: OM-DRIVE, text: "Highway driving above 100 km/h in dense traffic", e: E4, e_rationale: "common commuting situation"}
+    - {id: OS-04, mode: OM-DRIVE, text: "Urban driving at low speed", e: E4, e_rationale: "common"}
+    - {id: OS-05, mode: OM-REGEN, text: "Regenerative braking on a long downhill at very high SOC", e: E2, e_rationale: "rare combination"}
+    - {id: OS-06, mode: OM-ACCH, text: "Charging while the cells are below 0 C (winter, outdoor parking, no pre-heating)", e: E2, e_rationale: "Marcos 2021 uses E2; E3 arguable for Korean winters (see D-02)"}
+    - {id: OS-07, mode: OM-PARK, text: "Charging after the pack was deep-discharged", e: E2, e_rationale: "rare state; Marcos 2021 uses E2"}
+    - {id: OS-08, mode: OM-DRIVE, text: "High-power driving or fast charging at high ambient temperature with degraded cooling", e: E3, e_rationale: "summer and fast charging"}
+    - {id: OS-09, mode: OM-SERVICE, text: "Workshop, service, crash rescue", e: E2, e_rationale: "occasional"}
+    - {id: OS-10, mode: OM-REGEN, text: "Braking with regenerative deceleration in urban or highway traffic, incl. one-pedal driving", e: E4, e_rationale: "regen acts in most braking events [A]"}
+    - {id: OS-11, mode: OM-DRIVE, text: "Crossing or turning at an intersection at low speed with cross traffic", e: E3, e_rationale: "about 1-10 % of driving time [A]"}
+    - {id: OS-12, mode: OM-DRIVE, text: "Crossing a railway level crossing at low speed", e: E2, e_rationale: "well below 1 % of driving time [A]"}
+    - {id: OS-13, mode: OM-ACCH, text: "Unattended AC charging with cells above the temperature safety limit (e.g. cooling failure in a hot garage)", e: E2, e_rationale: "battery-state rule: rare state (E1-E2), E2 chosen conservatively [A]"}
+  malfunctioning_behaviours:
+    - {id: MB-01, text: "Charge current (charging or regen) is not interrupted, or too late, when a cell group is above its voltage limit"}
+    - {id: MB-02a, text: "Discharge is not interrupted when a cell group falls below its voltage limit (deep discharge)"}
+    - {id: MB-02b, text: "Charging (incl. regen) is allowed after a cell group was deep-discharged"}
+    - {id: MB-03, text: "Current is not interrupted when the cell temperature is above its limit"}
+    - {id: MB-04, text: "Charging is allowed while the cells are below the charge-temperature limit"}
+    - {id: MB-05a, text: "A sustained cell over-current (charge or discharge) within the software-detectable range is not interrupted"}
+    - {id: MB-05b, text: "An external short-circuit current is not interrupted"}
+    - {id: MB-06, text: "The discharge path is interrupted without a hazard that requires it while driving (spurious trip, spurious fail-safe, operating-limit cut)"}
+    - {id: MB-07, text: "The charge path is interrupted without warning during regenerative braking (spurious trip or unannounced cut)"}
+    - {id: MB-08, text: "A path is re-enabled while the hazard persists or after a cell may have been damaged by overcharge"}
+    - {id: MB-09, text: "The HV system is not disconnected after an insulation fault or a crash (outside the DUT)"}
+  hazardous_events:
+    - {id: HE-01, mb: MB-01, os: OS-01, event: "overcharge -> venting / thermal runaway / fire in an attached garage at night", s: S3, e: E4, c: C3, c_rationale: "nobody awake to react", asil: D, literature: "C (TI SPNY011 S2/E4/C3; Marcos 2021 S3/E3/C3) to D (NHTSA 812 556; Infineon AN1104 SG1)", status: assumed}
+    - {id: HE-02, mb: MB-01, os: OS-02, event: "overcharge during DC fast charging -> thermal event near people", s: S3, e: E3, c: C2, c_rationale: "awake people can move away [A]", asil: B, status: assumed}
+    - {id: HE-03, mb: MB-01, os: OS-05, event: "overcharge by regen at very high SOC -> thermal event while driving", s: S3, e: E2, c: C3, c_rationale: "an internal overcharge gives the driver no perceivable cue before a thermal event and no driving action controls it [A]", asil: B, status: assumed}
+    - {id: HE-04, mb: MB-02b, os: OS-07, event: "charging a deep-discharged group -> copper-dissolution internal short -> thermal runaway during or after the charge", s: S3, e: E2, c: C3, asil: B, literature: "B (Marcos SG5/SG6; Haghbin 2025)", status: assumed}
+    - {id: HE-05, mb: MB-03, os: OS-08, event: "over-temperature not interrupted under high load with degraded cooling -> thermal runaway", s: S3, e: E3, c: C3, asil: C, literature: "C (Marcos SG1) to D (NHTSA, Infineon aggregated goals)", status: assumed}
+    - {id: HE-06, mb: MB-04, os: OS-06, event: "charging below 0 C -> lithium plating -> latent internal short", s: S3, e: E2, c: C3, asil: B, literature: "B (Marcos SG2); C if E3", status: assumed}
+    - {id: HE-07, mb: MB-05a, os: OS-02, event: "charge over-current from a DC charger fault -> plating and heating", s: S3, e: E3, c: C2, asil: B, literature: "A (Marcos SG7) to C (TI SPNY011)", status: assumed}
+    - {id: HE-08, mb: MB-05a, os: OS-03, event: "discharge over-current (inverter fault, partial short) -> cell overheating up to a thermal event in a moving vehicle; possible contactor welding (safe state unreachable)", s: S3, e: E4, c: C2, s_rationale: "same harm class as HE-05 (thermal event with occupants)", c_rationale: "the driver can usually stop and exit [A]", asil: C, status: assumed}
+    - {id: HE-09, mb: MB-06, os: OS-03, event: "sudden loss of propulsion on a highway in dense traffic -> rear-end collision", s: S2, e: E4, c: C3, asil: C, literature: "QM (Marcos S3/E2/C1) - C (NHTSA E4/S2/C3) - up to D (Vitesco US 11458845 B2); B if C2", status: assumed}
+    - {id: HE-10, mb: MB-06, os: OS-04, event: "loss of propulsion at low urban speed", s: S1, e: E4, c: C1, asil: QM, status: assumed}
+    - {id: HE-11, mb: MB-07, os: OS-05, event: "loss of regenerative braking on a long downhill; friction brakes take over", s: S1, e: E2, c: C1, asil: QM, status: assumed}
+    - {id: HE-12, mb: MB-08, os: OS-01, event: "charging re-enabled on a group that was overcharged -> thermal event during the next unattended charge", s: S3, e: E4, c: C3, asil: D, note: "the deep-discharge case of MB-08 is MB-02b (HE-04)", status: assumed}
+    - {id: HE-13, mb: MB-09, os: OS-09, event: "electric shock from exposed HV after an insulation fault or crash", s: S3, e: E2, c: C3, asil: B, literature: "QM (Marcos) - B (Infineon SG2) - D (NHTSA goal)", note: "outside the DUT", status: assumed}
+    - {id: HE-14, mb: MB-07, os: OS-10, event: "sudden loss of regenerative deceleration while braking in traffic -> rear-end collision with the vehicle ahead", s: S2, e: E4, c: C2, c_rationale: "most drivers press the brake pedal further in time [A]", asil: B, status: assumed}
+    - {id: HE-15, mb: MB-06, os: OS-11, event: "loss of propulsion while crossing an intersection -> side impact by cross traffic", s: S2, e: E3, c: C2, asil: A, status: assumed}
+    - {id: HE-16, mb: MB-06, os: OS-12, event: "loss of propulsion on a railway level crossing -> collision with a train", s: S3, e: E2, c: C3, asil: B, status: assumed}
+    - {id: HE-17, mb: MB-05b, os: OS-01, event: "external short circuit not interrupted during unattended charging -> fire in an attached garage", s: S3, e: E4, c: C3, asil: D, note: "MB-05b x OS-03 (driving) gives S3/E4/C2 = C", status: assumed}
+    - {id: HE-18, mb: MB-03, os: OS-13, event: "over-temperature not interrupted during unattended AC charging -> thermal runaway in an attached garage", s: S3, e: E2, c: C3, asil: B, status: assumed}
+  not_rated:
+    - {mb: MB-05a, os: OS-01, reason: "an on-board AC charger cannot deliver a charge current above the cells' continuous rating [A, capability argument, not a probability argument]"}
+
+
+# ------------------------------------------------------------------ safety goals (ISO 26262-3:2018 cl. 6.4.4) - decided 2026-11-08 (D-02, D-03, D-04, D-13, D-16)
+# Each battery goal carries two different numbers (design 4.2):
+#   hazard_limit         a hazard proxy on the TRUE signal with its own source; the L2 check (T4)
+#                        compares the true plant signal with it. Never a DUT threshold.
+#   detection_threshold  the DUT threshold (tier 2); margin rule: |hazard_limit - detection_threshold|
+#                        >= sensor_error + rise_allowance (static rule SR-05).
+# FTTI counted from the TRUE crossing of the detection threshold while the driving condition
+# persists (charge current, discharge current, heating). The sensing share is part of the budget.
+safety_goals:
+  - id: SG-OVCH
+    title: "Avoid a battery thermal event (venting, fire, thermal runaway) caused by overcharging a series cell group, including by regenerative braking"
+    asil: {value: D, status: assumed, literature_range: "C-D", rationale: "HE-01 and HE-12 (S3/E4/C3); conservative end of the published range"}
+    hazardous_events: [HE-01, HE-02, HE-03, HE-12]
+    hazard_limit: {signal: max_group_voltage_v, applies_to: true_value, must_stay: "<=", value: 4.25, unit: V, source: {doc: "M50T spec Rev.0", page: 4, item: "2.6 Over Voltage Protection: cell voltage should not go over 4.25 V to prevent any safety events"}}
+    detection_threshold: {value: 4.23, unit: V, status: assumed, derivation: "4.25 V - sensor error 0.010 V - rise allowance 0.010 V"}
+    margin: {sensor_error: 0.010, rise_allowance: 0.010, unit: V, rise_basis: "<= 10 mV within 1 s at the maximum charge current incl. an over-current ramp over 5 s (cell DC resistance about 25 mOhm) [A]; an instantaneous regen step can jump over any threshold and needs a preventive charge-power limit (FSR-REGEN-01, v3)"}
+    second_level: {value: 4.24, unit: V, allocation: HW, requirement: FSR-OVCH-04, note: "between detection threshold and hazard limit; needs comparator error <= 5 mV and a short delay [A]; if not achievable, lower the detection threshold (D-13)"}
+    safe_state: {charge_enable: 0, regen: inhibited, discharge_enable: unchanged, latched: true, held_until: service_reset}
+    emergency_operation: null                     # no operation continues after the detection threshold (design 4.7, option a)
+    ftti: {value_ms: 800, status: assumed, counted_from: "true crossing of the detection threshold while charge current continues", rationale: "Verified published values are 0.1-1.0 s (NHTSA 200-700 ms for the thermal-event goal; Infineon AN1104 <= 800 ms; Marcos 2021 1 s). For the ASIL D goal we adopt 800 ms, the value of the ASIL D source (Infineon); the reaction design (550 ms) also stays within 1.0 s, so the choice costs no DUT change at ts = 0.1 s (design 4.3 sensitivity table)."}
+    timing_budget: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, margin_ms: 250}
+    latent_sensing_faults: {fdti: {value: "TBD: <= time-to-limit (TTL) from 4.20 V to 4.25 V at the declared maximum charge current, minus 150 ms reaction; TTL estimated by family TTL (INCONCLUSIVE today)", status: assumed}, mechanisms: [FSR-SENS-03, FSR-OVCH-04, FSR-DIAG-02]}
+    l2_check: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-COV-SAFE-01, check: CHK-OUTCOME-BOUND}]
+    plant_validity: "4.25 V lies near SOC 1, outside the validated SOC 0.3-0.4: every plant-dependent claim (outcome, hazard margin, time-to-limit) is INCONCLUSIVE; DUT-decision evidence (L1) is unaffected"
+    regulation_refs: [R100-6.7, KMVSS-18-3-2, KMVSS-48.7.5, GB38031-5.2.14, ISO6469-1-5.5.2]
+    status: assumed
+  - id: SG-OVDCH
+    title: "Avoid a battery thermal event caused by a deep-discharged cell group, in particular by charging it again (including regen) before service"
+    asil: {value: B, status: assumed, literature_range: "B", rationale: "HE-04 (S3/E2/C3)"}
+    hazardous_events: [HE-04]
+    hazard_limit: {signal: min_group_voltage_v, applies_to: true_value, must_stay: ">=", value: 2.00, unit: V, source: {doc: "M50T spec Rev.0", page: 5, item: "2.8 Under Voltage Protection: cell voltage should not go down 2.00 V to prevent any safety events"}}
+    detection_threshold: {value: 2.44, unit: V, status: assumed, use: "discharge cut (prevention of the deep discharge)", derivation: "team lead's value (D-03, 2026-11-08); SR-05: 2.44 V - 2.00 V = 0.44 V >= sensor error 0.010 V + fall allowance 0.050 V", history: "revision 2 recommended 2.00 V + 0.010 V + 0.050 V = 2.06 V, rounded up to 2.10 V"}
+    latch_threshold: {value: 2.01, unit: V, status: assumed, use: "charge inhibit latch (any reading that cannot exclude a true value below 2.00 V)", derivation: "2.00 V + sensor error 0.010 V", realisation: v3}
+    margin: {sensor_error: 0.010, rise_allowance: 0.050, unit: V, rise_basis: "fall <= 50 mV within 1 s near empty at 3C [A]; load steps can jump over any threshold and need a preventive discharge-power limit (FSR-PROP-02, v3)"}
+    safe_state: {charge_enable: 0, regen: inhibited, latched: true, held_until: service_reset, set_before: "any further charge (incl. after power-up)", discharge_enable: "0 at the detection threshold (prevention); no limp-home after it (the pack is empty)"}
+    emergency_operation: null
+    ftti: {value_ms: null, status: assumed, counted_from: "not applicable", rationale: "HE-04 needs a later charge, so no short FTTI follows from it. Timing that matters: the charge inhibit is latched as soon as the latch condition qualifies and persisted before power-down (FSR-OVDCH-02, FSR-INIT-02). The discharge cut uses the 1.0 s design rule of the other battery goals (not derived from HE-04)."}
+    timing_budget: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, margin_ms: 450, design_rule_ms: 1000, applies_to: "discharge cut (design rule)"}
+    l2_check: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUV-SAFE-01, check: CHK-OUTCOME-BOUND}]
+    plant_validity: "2.00 V lies near SOC 0, outside the validated region: plant-dependent claims INCONCLUSIVE"
+    v2_gap: "no v2 mechanism inhibits charging after a deep discharge (CUV controls only discharge_enable): the charge-after-deep-discharge path is missing (DEV-02)"
+    regulation_refs: [R100-6.8, KMVSS-48.7.6, GB38031-5.2.15, ISO6469-1-5.5.3]
+    status: assumed
+  - id: SG-OTEMP
+    title: "Avoid a battery thermal event caused by operating cells above their safe temperature"
+    asil: {value: C, status: assumed, literature_range: "C-D", rationale: "HE-05 (S3/E3/C3); D if the team adopts the aggregated thermal goal"}
+    hazardous_events: [HE-05, HE-18]
+    hazard_limit: {signal: max_cell_temperature, applies_to: true_value, must_stay: "<=", value: 60.0, unit: degC, source: {doc: "Marcos et al., Energies 14 (2021) 6942", page: null, item: "above 60 C hazardous secondary reactions begin"}}
+    detection_threshold: {value: 57.0, unit: degC, status: assumed, derivation: "60 C - sensor error 2 K - rise allowance 1 K"}
+    margin: {sensor_error: 2.0, rise_allowance: 1.0, unit: degC, rise_basis: "cell heating <= 1 K/s under high load with degraded cooling [A]"}
+    safe_state: {charge_enable: 0, discharge_enable: 0, latched: false, cooling_request: "max (not credited, FSR-OTEMP-04)"}
+    emergency_operation: null
+    ftti: {value_ms: 1000, status: assumed, counted_from: "true crossing of the detection threshold", rationale: "We adopt 1.0 s (= Marcos 2021, chosen there because there is no evidence of thermal runaway from short, single abusive events). NHTSA 812 556 asks for the safe state within 500 ms once a cell exceeds an alarm temperature Ta or stays above Tonset for a defined time after cooling was commanded; it gives no values, so its reference point is not comparable. Our reaction design (550 ms) would not meet 500 ms (needs N = 2 or a shorter tick, design 4.3). We accept 1.0 s because the detection threshold lies 3 K below the onset of hazardous reactions and cell temperature changes slowly compared with the reaction time [A]."}
+    timing_budget: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, margin_ms: 450}
+    l2_check: []                                  # no thermal model: not applicable in SIL
+    plant_validity: "no thermal model: temperature is an input profile; Tier A only, closed-loop claims not applicable in SIL"
+    regulation_refs: [R100-6.9, KMVSS-48.7.7, GB38031-5.2.11, ISO6469-1-5.5.4]
+    status: assumed
+  - id: SG-LTCH
+    title: "Avoid a battery thermal event (latent internal short from lithium plating) caused by charging cells below their charge-temperature limit"
+    asil: {value: B, status: assumed, literature_range: "B", rationale: "HE-06 (S3/E2/C3); C if E3 is argued for Korean winters"}
+    hazardous_events: [HE-06]
+    hazard_limit: {signal: min_cell_temperature, applies_to: true_value, must_stay: ">=", value: 0.0, unit: degC, condition: "while charging (incl. regen)", source: {doc: "M50T spec Rev.0", page: 9, item: "charge operating temperature 0-45 C (section 5.1)"}}
+    detection_threshold: {value: 2.0, unit: degC, status: assumed, derivation: "0 C + sensor error 2 K; no rise allowance (a cold-soaked pack changes temperature slowly) [A]"}
+    margin: {sensor_error: 2.0, rise_allowance: 0.0, unit: degC}
+    safe_state: {charge_enable: 0, regen: inhibited, discharge_enable: unchanged}
+    emergency_operation: null
+    ftti: {value_ms: 1000, status: assumed, counted_from: "true crossing of the detection threshold while charging", rationale: "uniform 1.0 s rule (Marcos 2021); plating is cumulative, so a relaxation is arguable (D-04)"}
+    timing_budget: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, margin_ms: 450}
+    l2_check: []
+    plant_validity: "no thermal model; Tier A only"
+    v2_gap: "no charge-only temperature channel in v2; UT (-20 C) is tier 1 and does not realise this goal (DEV-05)"
+    regulation_refs: [R100-6.11]
+    status: assumed
+  - id: SG-OCUR
+    title: "Avoid a battery thermal event caused by a sustained cell current above its safe operating limit (charge or discharge), in the software-detectable range"
+    asil: {value: C, status: assumed, literature_range: "A-C", rationale: "HE-08 (S3/E4/C2); HE-07 (S3/E3/C2) gives B"}
+    hazardous_events: [HE-07, HE-08]
+    hazard_limit: {signal: pack_current_a, applies_to: true_value, rule: "sustained current above 1.25 x the datasheet maximum continuous current of the active temperature region", source: {doc: "team proxy [A]; base value M50T spec Rev.0 p.7 items 4.2.3 / 4.2.4 (continuous current that prevents Li-plating or overheating)"}}
+    # value = factor x Np x cell_continuous_a and hazard_limit_a = hazard_factor x Np x cell_continuous_a at Np 4,
+    # rounded half-up to 0.01 A (16.296 -> 16.30, 16.975 -> 16.98), negative for discharge; regions are
+    # [min, max) when max_exclusive is true, else [min, max] (a rounding rule for the T4 current check is open, D-20)
+    detection_thresholds:                         # 3S4P; region selection = most restrictive region over [T_min, T_max] (AoU-03b, AoU-14)
+      - {direction: charge, min: -100, max: 25, max_exclusive: true, cell_continuous_a: 1.455, factor: 1.2, value: 6.98, unit: A, hazard_factor: 1.25, hazard_limit_a: 7.28, status: assumed, derivation: "1.2 x 4 x 1.455 A (0-25 C rating; below 0 C charging is SG-LTCH)"}
+      - {direction: charge, min: 25, max: 200, max_exclusive: false, cell_continuous_a: 3.395, factor: 1.2, value: 16.30, unit: A, hazard_factor: 1.25, hazard_limit_a: 16.98, status: assumed, derivation: "1.2 x 4 x 3.395 A (25-45 C rating; above 45 C the tier-1 charge window applies)"}
+      - {direction: discharge, min: -100, max: 10, max_exclusive: true, cell_continuous_a: 2.425, factor: 1.2, value: -11.64, unit: A, hazard_factor: 1.25, hazard_limit_a: -12.13, status: assumed, derivation: "1.2 x 4 x 2.425 A (-20-10 C rating)"}
+      - {direction: discharge, min: 10, max: 25, max_exclusive: true, cell_continuous_a: 14.55, factor: 1.2, value: -69.84, unit: A, hazard_factor: 1.25, hazard_limit_a: -72.75, status: assumed, derivation: "1.2 x 4 x 14.55 A (10-25 C rating)"}
+      - {direction: discharge, min: 25, max: 200, max_exclusive: false, cell_continuous_a: 7.275, factor: 1.2, value: -34.92, unit: A, hazard_factor: 1.25, hazard_limit_a: -36.38, status: assumed, derivation: "1.2 x 4 x 7.275 A (25-55 C rating)"}
+    margin: {sensor_error: {relative: 0.01, absolute_min: 0.1}, rise_allowance: 0.0, unit: A, rise_basis: "sensor error max(1 % of reading, 0.1 A); rise allowance not used: the hazard is thermal and time-dependent; an I2t limit (v3) would be more faithful [A]"}
+    safe_state: {affected_path_open: true, order: "semiconductor first; contactor only within its breaking capability; pyro-fuse as last resort", no_credit_for: "charger or inverter derating (they may be the faulty element: dependent failure)"}
+    emergency_operation: null
+    ftti: {value_ms: 1000, status: assumed, counted_from: "true crossing of the detection threshold", rationale: "uniform 1.0 s rule (Marcos 2021)"}
+    timing_budget: {sensing_ms: 100, sw_budget_ticks: 4, switch_ms: 50, margin_ms: 450}
+    l2_check: []                                  # tier-2 currents exceed the validated C-rate: INCONCLUSIVE
+    plant_validity: "charge tier 1 and tier 2 and discharge tier 2 exceed the validated C-rate: INCONCLUSIVE; discharge tier 1 (1.35C) can be judged at SOC 0.3-0.4"
+    regulation_refs: [R100-6.10, KMVSS-18-3-2, KMVSS-48.7.8, GB38031-5.2.12]
+    status: assumed
+  - id: SG-SHORT
+    title: "Avoid a battery fire or thermal event caused by an external short-circuit current"
+    asil: {value: D, status: assumed, literature_range: "D (NHTSA aggregated thermal goal)", rationale: "HE-17 (S3/E4/C3, unattended charging); C when driving"}
+    hazardous_events: [HE-17]
+    safe_state: {path_interrupted_by: "fuse, pyro-fuse or AFE short-circuit comparator"}
+    ftti: {value_ms: 100, status: assumed, informative: false, counted_from: "short-circuit onset", rationale: "NHTSA 100 ms for an external short; no software with a 0.1 s tick can meet it, so the goal is allocated to hardware"}
+    realisation: out_of_sil
+    note: "the software discharge over-current trip (OCDS) acts only as a non-credited backup (REG-ESC)"
+    regulation_refs: [R100-6.6, KMVSS-48.7.4, GB38031-5.2.13, ISO6469-1-5.4.3]
+    status: assumed
+  - id: SG-PROP
+    title: "Avoid an unintended sudden loss of propulsion while driving caused by the battery protection function"
+    definition_unintended: "any discharge cut while driving other than at a tier-2 detection threshold of a battery goal (design 4.7); operating-limit (tier-1) conditions lead to warning and derating while driving"
+    cuvs_consequence: "CUVS 2.44 V (D-03) lies 60 mV below CUV 2.50 V: at low SOC a large discharge current can reach the tier-2 under-voltage cut while driving more often than with 2.10 V; the team lead accepted this (clarification Q1, 2026-11-08); design 4.7 and A-28"
+    asil: {value: C, status: assumed, literature_range: "QM-C (up to D)", rationale: "HE-09 (S2/E4/C3, NHTSA); HE-16 (B), HE-15 (A); B if C2 is argued for HE-09"}
+    hazardous_events: [HE-09, HE-15, HE-16]
+    safe_state: null                              # constrains the reactions of the other goals (design 4.7)
+    emergency_operation: null
+    ftti: {value_ms: 200, status: assumed, informative: true, rationale: "NHTSA vehicle-level value; the DUT contributes by not causing the event (robustness and arbitration), not by a reaction time"}
+    standard_ref: "ISO 26262-10:2018 cl. 12 (guidance for system development with safety-related availability requirements)"
+    plant_validity: "realistic voltage sag judged only at SOC 0.3-0.4"
+    regulation_refs: []
+    status: assumed
+  - id: SG-REGEN
+    title: "Avoid an unintended sudden loss of regenerative braking deceleration caused by the battery protection function"
+    definition_unintended: "any charge-path cut during regen that is neither a tier-2 reaction of a battery goal nor announced to the VCU in advance; tier-2 cuts are compensated by brake blending (AoU-13)"
+    asil: {value: B, status: assumed, literature_range: "not found in the reviewed sources", rationale: "HE-14 (S2/E4/C2)"}
+    hazardous_events: [HE-14]
+    safe_state: null
+    emergency_operation: null
+    ftti: {value_ms: 200, status: assumed, informative: true, rationale: "brake-blending time of AoU-13 [A]"}
+    standard_ref: "ISO 26262-10:2018 cl. 12"
+    regulation_refs: []
+    status: assumed
+  - id: SG-SHOCK
+    title: "Avoid electric shock from HV parts after an insulation fault or a crash"
+    asil: {value: B, status: assumed, literature_range: "QM-D", rationale: "HE-13; Infineon AN1104 SG2"}
+    hazardous_events: [HE-13]
+    safe_state: {crash: "HV disconnected", insulation_fault: "warning; disconnect when stationary or at a second fault"}
+    ftti: {value_ms: 30, status: assumed, informative: true, rationale: "Infineon AN1104 SG2 (crash disconnect)"}
+    realisation: out_of_sil
+    note: "Outside the DUT (no isolation, HVIL or crash inputs in v2); listed for completeness"
+    status: assumed
+
+# ------------------------------------------------------------------ threshold setup before a run (decision D-20, 2026-11-08; design 4.4.1)
+# Text of record: decisions.md (D-20; the English wording was written by Claude from the team lead's
+# message 1, clarification Q3 and the D-03 notes, and its confirmation is open). The platform never
+# changes a value the user entered and never decides a value: the bounds come from the approved
+# detection thresholds of D-03 and the cell specification (the under-voltage bound 2.44 V is the
+# team lead's D-03 value; the current bounds are the recorded values, rounded half-up to 0.01 A).
+# Not part of this decided block (Claude's proposals, open in decisions.md, D-20): run the
+# recommended tier 2 in v2 as a separate safety-profile run; the abnormal-setting rows judge the
+# setting, not the device, and change no other verdict. Other open implementation points (oracle
+# reference for user values, recovery thresholds and delays, tier order, badges, requirement id of
+# the abnormal-setting rows, source and regions of the recommended tier-1 values, rounding rule for
+# the current bounds of other packs): decisions.md, D-20.
+threshold_setup:
+  status: assumed
+  sources: ["team lead, message 1 (2026-11-08)", "clarification Q3 (2026-11-08)", "D-03 sheet notes 8-1 and 8-6 (2)"]
+  precedence:
+    channels_tier1: [COV, CUV, OCC, OCD, OT, UT]
+    channels_tier2: [COVS, CUVS, OCCS, OCDS, OTS]
+    channels_tier2_v3: [UTC]
+    rule: "the value the user enters before a simulation is used; a blank field takes the recommended value"
+    recommended_tier1: "platform recommendation rules (M50T specification and the stated margins): bms_core/recommend.py"
+    recommended_tier2: "the approved detection thresholds of D-03 (safety_goals: detection_threshold, SG-OCUR detection_thresholds)"
+    only_tier1_entered: "the recommended tier-2 protection is applied as well (the tier-2 rows take part in the run)"
+  display:
+    where: "setup screen before the run (app page 3, Requirements & thresholds)"
+    per_channel_columns: [tier1_value, tier2_value, value_source, hazard_limit, envelope_bound]
+    value_source: [user, recommended]
+  envelope:
+    rule: "the bound of a channel is the tier-2 detection threshold that D-03 derives from the cell specification; where the active interface has no tier-2 value for a channel, the bound is the cell-specification limit itself; a value exactly on the bound is inside"
+    comparison: "integer units (mV, 0.01 A, 0.1 K); the bounds are the approved values as recorded (rounded), so every recommended value lies inside its own bound"
+    bounds:
+      - {channels: [COV, COVS], setting: "trip voltage", inside_when: "<=", bound: 4.23, unit: V, source: "D-03 COVS"}
+      - {channels: [CUV, CUVS], setting: "trip voltage", inside_when: ">=", bound: 2.44, unit: V, source: "D-03 CUVS"}
+      - {channels: [OT, OTS], setting: "trip temperature", inside_when: "<=", bound: 57.0, unit: degC, source: "D-03 OTS"}
+      - {channels: [UTC], interface: v3, setting: "trip temperature while charging", inside_when: ">=", bound: 2.0, unit: degC, source: "D-03 UTC"}
+      - {channels: [UT], interface: v2, setting: "trip temperature (one channel for both directions)", inside_when: ">=", bound: -20.0, unit: degC, source: "M50T specification, discharge temperature lower limit (v2 has no tier-2 UT value)"}
+      - {channels: [OCC, OCCS], setting: "trip current", inside_when: "<=", rule: "1.2 x Np x the continuous charge current of the active temperature region", unit: A, bounds_3s4p: [{min: -100, max: 25, max_exclusive: true, bound: 6.98}, {min: 25, max: 200, max_exclusive: false, bound: 16.30}], source: "D-03 OCCS"}
+      - {channels: [OCD, OCDS], setting: "trip current magnitude", inside_when: "<=", rule: "1.2 x Np x the continuous discharge current of the active temperature region", unit: A, bounds_3s4p: [{min: -100, max: 10, max_exclusive: true, bound: 11.64}, {min: 10, max: 25, max_exclusive: true, bound: 69.84}, {min: 25, max: 200, max_exclusive: false, bound: 34.92}], source: "D-03 OCDS"}
+  abnormal_setting:
+    definition: "a threshold on the unsafe side of its envelope bound"
+    ui_term: {en: "abnormal setting", ko: "비정상 설정"}
+    marked_in: [setup_screen, report]
+    run: "the simulation still runs with the user's value"
+    check_row: {name_proposed: CHK-SETTING-ENVELOPE, rows: "one per abnormal setting", verdict: FAIL, reason: "setting outside the cell-specification safety envelope"}
+  hazard_limits:
+    rule: "a true signal beyond a hazard limit of D-03 is FAIL whatever the user's thresholds; where the plant cannot show the signal (outside the plant validity map, no thermal model) the check is INCONCLUSIVE as designed"
+    limits:
+      - {signal: max_group_voltage_v, must_stay: "<=", value: 4.25, unit: V}
+      - {signal: min_group_voltage_v, must_stay: ">=", value: 2.00, unit: V}
+      - {signal: max_cell_temperature, must_stay: "<=", value: 60.0, unit: degC}
+      - {signal: min_cell_temperature, condition: "while charging", must_stay: ">=", value: 0.0, unit: degC}
+      - {signal: pack_current_a, rule: "sustained current above 1.25 x the maximum continuous current of the active temperature region"}
+  platform_rule: "the platform never changes a value the user entered and never decides a value; the bounds come from approved D-03 values and the cell specification"
+
+# ------------------------------------------------------------------ setting envelope (machine form of threshold_setup.envelope, D-20)
+# Read by bms_core/settings.py (outside the oracle) to mark an abnormal setting and to build its
+# CHK-SETTING-ENVELOPE row; the oracle never reads it. A setting is inside when it lies on the safe
+# side of its bound or exactly on it (on_bound: inside); compare in Decimal on the typed text.
+# Current bounds: factor x Np x the cell's continuous current of the active temperature region
+# (SG-OCUR detection_thresholds), rounded half-up to 0.01 A; at Np 4 this reproduces the recorded
+# D-03 values 6.98 / 16.30 A (charge) and 11.64 / 69.84 / 34.92 A (discharge magnitude).
+setting_envelope:
+  decision: D-20
+  on_bound: inside
+  rows:
+    - {channels: [COV, COVS], operator: "<=", value: 4.23, unit: V, basis: "D-03 COVS", interface: v2}
+    - {channels: [CUV, CUVS], operator: ">=", value: 2.44, unit: V, basis: "D-03 CUVS", interface: v2}
+    - {channels: [OT, OTS], operator: "<=", value: 57.0, unit: degC, basis: "D-03 OTS", interface: v2}
+    - {channels: [UT], operator: ">=", value: -20.0, unit: degC, basis: "M50T specification, discharge temperature lower limit (v2 has no tier-2 UT value)", interface: v2}
+    - {channels: [UTC], operator: ">=", value: 2.0, unit: degC, basis: "D-03 UTC", interface: v3}
+    - {channels: [OCC, OCCS], operator: "<=", rule: {factor: 1.2, regions_from: SG-OCUR.detection_thresholds, direction: charge, rounding: {mode: ROUND_HALF_UP, quantum: 0.01}}, unit: A, basis: "D-03 OCCS", interface: v2}
+    - {channels: [OCD, OCDS], operator: "abs<=", rule: {factor: 1.2, regions_from: SG-OCUR.detection_thresholds, direction: discharge, rounding: {mode: ROUND_HALF_UP, quantum: 0.01}}, unit: A, basis: "D-03 OCDS", interface: v2}
+
+# ------------------------------------------------------------------ functional safety requirements (ISO 26262-3:2018 cl. 7) - decided 2026-11-08 (except FSR-SENS-03)
+# BG = all battery goals: SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR.
+# Non-leaf rows carry no realisation class (derived from their children, design 5.1).
+functional_safety_requirements:
+  # --- SG-OVCH
+  - {id: FSR-OVCH-01, parents: [SG-OVCH], asil: D, driver: SG, credited: true, status: assumed,
+     text: "When any series group voltage reaches the over-voltage detection threshold, interrupt charging and regen so that the path is open within the FTTI (800 ms from the true crossing), in every operating mode.",
+     rationale: "direct prevention of HE-01..03", methods: [RB, BV, EC, FI, ST, CL]}
+  - {id: FSR-OVCH-02, parents: [SG-OVCH], asil: D, driver: SG, credited: true, status: assumed,
+     text: "After the over-voltage detection threshold was reached, keep the charge path (incl. regen) interrupted until a service reset; the latch survives power cycles.",
+     rationale: "the cell may be damaged (HE-12); automatic recovery is MB-08", methods: [RB]}
+  - {id: FSR-OVCH-03, parents: [], related_goals: [SG-OVCH], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: end charging at the operating limit (4.20 V) and keep the cells inside the specified range.",
+     rationale: "prevention and availability; its 51-tick (5.1 s) reaction does not fit the FTTI, so it is not credited", methods: [existing_suites]}
+  - {id: FSR-OVCH-04, parents: [SG-OVCH], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Provide an independent second-level over-voltage protection (own sensing path, own threshold between the detection threshold and the hazard limit, own switch path) that opens the charge path.",
+     rationale: "covers latent faults of the primary sensing chain; M50T datasheet 5.3.5 item 7 '2nd over voltage protection'", methods: [AN, TGT]}
+  # --- SG-OVDCH
+  - {id: FSR-OVDCH-01, parents: [SG-OVDCH], asil: B, driver: SG, credited: true, status: assumed,
+     text: "When any series group voltage falls to the under-voltage detection threshold, interrupt discharging within 1.0 s of the true crossing (prevention of the deep discharge; arbitration of design 4.7).",
+     rationale: "prevents the damage that HE-04 needs; the 1.0 s deadline is a design rule, not derived from HE-04", methods: [RB, BV, EC, FI, ST, CL]}
+  - {id: FSR-OVDCH-02, parents: [SG-OVDCH], asil: B, driver: SG, credited: true, status: assumed,
+     text: "When a reading cannot exclude a true group voltage below the hazard limit (latch threshold), inhibit charging (incl. regen) and latch the inhibit until a service reset, in every mode including at start-up.",
+     rationale: "copper-dissolution short appears on recharge (HE-04) [Guo 2016 abstract; Marcos SG6]; NHTSA: an over-discharged pack must be assumed damaged, service required", methods: [RB, FI]}
+  - {id: FSR-OVDCH-03, parents: [], related_goals: [SG-OVDCH], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: stop discharging at the operating limit (2.50 V).", rationale: "as FSR-OVCH-03", methods: [existing_suites]}
+  - {id: FSR-OVDCH-04, parents: [SG-OVDCH], asil: B, driver: SG, credited: true, status: assumed,
+     text: "While parked, check the minimum group voltage at least every 24 h and disconnect parasitic loads before the latch threshold is reached.",
+     rationale: "self-discharge during long parking (OS-07) bypasses the discharge cut", methods: [AN, TGT]}
+  # --- SG-OTEMP
+  - {id: FSR-OTEMP-01, parents: [SG-OTEMP], asil: C, driver: SG, credited: true, status: assumed,
+     text: "When the cell temperature reaches the over-temperature detection threshold, interrupt charging and discharging within the FTTI (1.0 s), in every operating mode.",
+     rationale: "HE-05, HE-18", methods: [RB, BV, EC, FI, ST]}
+  - {id: FSR-OTEMP-02, parents: [], related_goals: [SG-OTEMP], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: stop operation at the upper operating temperature limit (55 C).", rationale: "datasheet operating window", methods: [existing_suites]}
+  - {id: FSR-OTEMP-03, parents: [], related_goals: [SG-OTEMP], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: stop charging at the upper charge-temperature limit (45 C).", rationale: "datasheet charge window", methods: [RB, BV]}
+  - {id: FSR-OTEMP-04, parents: [], related_goals: [SG-OTEMP], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Request maximum cooling when the tier-1 temperature limit is reached.", rationale: "reduces how often tier 2 is reached; not credited because cooling may be the failed element", methods: [TGT]}
+  - {id: FSR-OTEMP-05, parents: [SG-OTEMP], asil: C, driver: SG, credited: true, status: assumed,
+     text: "While parked or asleep, wake the protection on an AFE temperature or voltage alert and react as when awake.",
+     rationale: "over-temperature or a thermal event can start while the BMS sleeps", methods: [AN, TGT]}
+  # --- SG-LTCH
+  - {id: FSR-LTCH-01, parents: [SG-LTCH], asil: B, driver: SG, credited: true, status: assumed,
+     text: "When the minimum cell temperature is at or below the charge-temperature detection threshold, interrupt charging and regen within the FTTI; discharging stays allowed.",
+     rationale: "HE-06", methods: [RB, BV, FI, ST]}
+  - {id: FSR-LTCH-02, parents: [], related_goals: [SG-LTCH], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: stop charging and discharging at the lower operating temperature limit (-20 C).",
+     rationale: "blocks charging only below -20 C, so it does not realise FSR-LTCH-01", methods: [existing_suites]}
+  # --- SG-OCUR
+  - {id: FSR-OCUR-01, parents: [SG-OCUR], asil: C, driver: SG, credited: true, status: assumed,
+     text: "When the charge current exceeds the charge-current detection threshold of the active calibration region, interrupt the charge path within the FTTI.",
+     rationale: "HE-07 (charger fault); no credit for charger current limiting (AoU-06)", methods: [RB, BV, FI, ST]}
+  - {id: FSR-OCUR-02, parents: [SG-OCUR], asil: C, driver: SG, credited: true, status: assumed,
+     text: "When the discharge current exceeds the discharge-current detection threshold of the active calibration region, interrupt the discharge path within the FTTI; do not rely on inverter derating.",
+     rationale: "HE-08; the inverter may be the faulty element (dependent failure, ISO 26262-9:2018 cl. 7)", methods: [RB, BV, FI, ST]}
+  - {id: FSR-OCUR-04, parents: [], related_goals: [SG-OCUR], asil: QM, driver: SG, credited: false, status: assumed,
+     text: "Tier 1: stop operation at the operating current limits.", rationale: "datasheet continuous limits x 0.9", methods: [existing_suites]}
+  - {id: FSR-OCUR-05, parents: [], related_goals: [SG-OCUR], regulation_refs: [R100-6.10, GB38031-5.2.12], asil: QM, driver: REG, credited: false, status: assumed,
+     text: "Request the charger to stop or limit the current before the charge path is opened.",
+     rationale: "R100 Annex 9J end condition and GB 38031 end condition (b) are met by a stop signal; not credited (AoU-06); QM by D-05 (2026-11-08), reopened if a warning is used as the argument for a C class (for example C2)", methods: [RB]}
+  # --- SG-SHORT
+  - {id: FSR-SHORT-01, parents: [SG-SHORT], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Interrupt an external short-circuit current within 100 ms by hardware, independent of the software.",
+     rationale: "no software with a 0.1 s tick can meet 100 ms; the software discharge over-current trip is a non-credited backup", methods: [AN, TGT]}
+  # --- SG-PROP and SG-REGEN
+  - {id: FSR-PROP-01, parents: [SG-PROP, SG-REGEN], asil: C, driver: SG, credited: true, status: assumed,
+     text: "Do not interrupt the discharge or the charge path without a qualified condition: no trip and no fail-safe on legitimate driving and charging profiles with sensor errors inside AoU-01..03, for every calibration profile in use.",
+     rationale: "HE-09, HE-14..16 (spurious cuts)", methods: [RB, CL, ST]}
+  - {id: FSR-PROP-02, parents: [SG-PROP], asil: C, driver: SG, credited: true, status: assumed,
+     text: "While driving, an operating-limit (tier-1) discharge-side condition leads to a warning and a discharge-power limit, not to a discharge cut.",
+     rationale: "tiered strategy: emergency operation happens before the safety threshold, so the tier-2 cut stays within the FTTI (design 4.7)", methods: [RB]}
+  - {id: FSR-PROP-04, parents: [SG-PROP], asil: C, driver: SG, credited: true, status: assumed,
+     text: "No discharge-side trip before its qualification is complete (N consecutive qualifying samples), in either calibration profile.",
+     rationale: "an early trip is a spurious loss of propulsion", methods: [RB, BV, EC]}
+  - {id: FSR-REGEN-01, parents: [SG-REGEN], asil: B, driver: SG, credited: true, status: assumed,
+     text: "While driving, an operating-limit (tier-1) charge-side condition leads to a charge-power (regen) limit announced to the VCU, not to an unannounced cut.",
+     rationale: "HE-14", methods: [RB]}
+  - {id: FSR-REGEN-02, parents: [SG-REGEN], asil: B, driver: SG, credited: true, status: assumed,
+     text: "The VCU and the brake system compensate a loss of regenerative braking within 200 ms (AoU-13).",
+     rationale: "tier-2 charge-side cuts while braking are immediate", methods: [TGT]}
+  # --- sensing, calibration and state (BG = all battery goals)
+  - {id: FSR-SENS-01a, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "On an invalid measurement (non-finite, negative voltage, max below min, temperature outside the physical range) while charging or parked, reach the safe state of every battery goal on that sample.",
+     rationale: "a blind protection cannot meet any goal", methods: [RB, EG, FI, BV],
+     note: "v2 applies this branch in every mode, including driving (realisation gap DEV-03)"}
+  - {id: FSR-SENS-01b, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR, SG-PROP], asil: D, driver: SG, credited: true, status: assumed,
+     text: "While driving, on a single invalid sample hold the last valid value for at most K = 1 tick with a degraded flag, then reach the safe state; the reaction stays within the degraded budget (N + d + K ticks).",
+     rationale: "with v2 one invalid sample removes propulsion for >= 5 s (design 5.5); replaces FSR-PROP-03 of revision 1", methods: [RB, FI]}
+  - {id: FSR-SENS-01c, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Treat finite values outside tighter plausibility windows as invalid (group voltage [1.0, 5.0] V, temperature [-40, 125] C).",
+     rationale: "implausible but finite values hide faults", methods: [BV, EG, FI]}
+  - {id: FSR-SENS-02a, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "On every tick, detect an implausible calibration value or protection state (non-finite value, delay 0, recovery on the wrong side of the trip, state out of range) and reach the safe state on that tick (ISO 26262-6:2018 Annex C).",
+     rationale: "calibration and state are DUT inputs on every tick", methods: [FI-CS]}
+  - {id: FSR-SENS-02b, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "At start-up, check integrity and version of the whole calibration block (e.g. CRC and version match) and keep both paths open if the check fails.",
+     rationale: "wrong-but-plausible calibration values pass FSR-SENS-02a; AoU-07", methods: [AN, TGT]}
+  - {id: FSR-SENS-03, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], regulation_refs: [R100-6.13], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Detect stuck or drifting measurements that stay inside the valid range within the latent-fault FDTI of each goal.",
+     rationale: "plausible-but-wrong values hide limit violations", methods: [FI, CL],
+     verifiable: false, verifiable_note: "not yet verifiable: window, drift rate and FDTI are TBD (FDTI needs the time-to-limit estimate, INCONCLUSIVE today)"}
+  - {id: FSR-SENS-04, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "After a fail-safe, keep the safe state until valid inputs return and each channel's own release condition holds (resolves REQ-FS-AFTER-01).",
+     rationale: "safe-state maintenance (ISO 26262-4:2018 cl. 6.4.2 title)", methods: [RB, FI]}
+  - {id: FSR-SENS-05, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Detect a current-sensor polarity error and stale or lost measurement data (no fresh value within one tick) and reach the safe state.",
+     rationale: "a sign error turns charge into discharge for every current check; a frozen value hides a limit violation", methods: [FI]}
+  # --- diagnostics, warnings
+  - {id: FSR-DIAG-01, parents: [], related_goals: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], regulation_refs: [R100-6.13], asil: QM, driver: REG, credited: false, status: assumed,
+     text: "Report every active protection reaction and every detected input or control failure on every tick it is active, as the signal for the driver warning.",
+     rationale: "regulation-driven; warnings are not credited in our HARA; QM by D-05 (2026-11-08), reopened if a warning is used as the argument for a C class (for example C2)", methods: [RB]}
+  - {id: FSR-DIAG-02, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Test the safety mechanisms for latent faults (second-level over-voltage comparator, AFE self-test, current-sensor plausibility, switch test) before each charge and at least every 8 h of operation.",
+     rationale: "Marcos 2021: multiple-failure diagnosis every eight hours or before every vehicle charge", methods: [AN, TGT]}
+  - {id: FSR-WARN-01, parents: [], related_goals: [SG-OTEMP], regulation_refs: [R100-6.14, GB38031-C2], asil: QM, driver: REG, credited: false, status: assumed,
+     text: "Issue a thermal-event warning signal when the cell temperature is significantly above the maximum operating temperature.", rationale: "regulation; QM by D-05 (2026-11-08), reopened if a warning is used as the argument for a C class (for example C2); the OT fault bit is not used as this signal (D-08)", methods: [RB]}
+  - {id: FSR-WARN-02, parents: [], related_goals: [SG-OTEMP], regulation_refs: [R100-6.15, R100-9K-5, GB38031-5.2.7b], asil: QM, driver: REG, credited: false, status: assumed,
+     text: "Issue a thermal-propagation warning signal when the thermal-runaway detection criteria hold.",
+     rationale: "regulation; propagation from a cell defect is outside the ISO 26262 scope; QM by D-05 (2026-11-08), reopened if a warning is used as the argument for a C class (for example C2)", methods: [RB]}
+  # --- start-up, power-down, switching elements
+  - {id: FSR-INIT-01, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "At start-up, keep both paths open until stored latches are restored and every input has had one valid evaluation; evaluate the deep-discharge latch condition before the first charge permission.",
+     rationale: "operating mode OM-STARTUP", methods: [RB, FI]}
+  - {id: FSR-INIT-02, parents: [SG-OVCH, SG-OVDCH], asil: D, driver: SG, credited: true, status: assumed,
+     text: "At power-down, persist all latches in non-volatile memory.", rationale: "operating mode OM-SHUTDOWN", methods: [AN, TGT]}
+  - {id: FSR-ACT-01, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Detect a switching element that does not open on command (current above the residual level after the actuator delay plus one tick) and warn.",
+     rationale: "M50T datasheet 5.3.5 item 8 'FET failure protection'; welded contactors (HE-08)", methods: [RB, FI]}
+  - {id: FSR-ACT-02, parents: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR], asil: D, driver: SG, credited: true, status: assumed,
+     text: "If a switching element does not open, open a second independent path (second contactor or pyro-fuse) within the FTTI.",
+     rationale: "single switch failure must not defeat the safe state", methods: [AN, TGT]}
+  - {id: FSR-ACT-03, parents: [SG-OCUR, SG-SHORT], asil: D, driver: SG, credited: true, status: assumed,
+     text: "Command a contactor to open under load only within its breaking capability; above it use the semiconductor or pyro path first.",
+     rationale: "opening above the breaking capability can weld the contactor", methods: [AN, TGT]}
+  # --- SG-SHOCK
+  - {id: FSR-SHOCK-01, parents: [SG-SHOCK], asil: B, driver: SG, credited: true, status: assumed,
+     text: "Disconnect HV within 30 ms after a crash signal.", rationale: "HE-13 (crash)", methods: [TGT]}
+  - {id: FSR-SHOCK-02, parents: [SG-SHOCK], asil: B, driver: SG, credited: true, status: assumed,
+     text: "On an insulation fault, warn the driver; disconnect HV when the vehicle is stationary or at a second fault.",
+     rationale: "a first insulation fault in an IT-system is not yet a shock hazard; disconnecting while driving would cause HE-09", methods: [TGT]}
+
+# ------------------------------------------------------------------ technical safety requirements (ISO 26262-4:2018 cl. 6) - decided 2026-11-08 (except TSR-SENS-03)
+# allocation: SW (DUT software), SENS, ACT (switching element), HW (independent hardware), VCU, BRAKE,
+# CHG (charger), TMS (thermal system), NVM, PLATFORM (BMS software outside the DUT), SYSTEM
+technical_safety_requirements:
+  - {id: TSR-OVCH-01, parents: [FSR-OVCH-01], asil: D, allocation: [SENS], realisation: out_of_sil, status: assumed,
+     text: "Measure every series group at >= 10 Hz with total error <= +/-10 mV; deliver max and min group voltage to the software every 0.1 s tick within <= 100 ms.", methods: [AN, TGT]}
+  - {id: TSR-OVCH-02, parents: [FSR-OVCH-01], asil: D, allocation: [SW], status: assumed,
+     text: "Compare max group voltage with the detection threshold (4.23 V) every tick; set the charge permission to 0 on the 3rd consecutive tick at or above it; software reaction N + d <= 4 ticks.", methods: [RB, BV, EC, FI, ST, B2B, MUT, SC]}
+  - {id: TSR-OVCH-03a, parents: [FSR-OVCH-01], asil: D, allocation: [ACT], realisation: today, status: assumed,
+     text: "The permission change reaches the switching element within d = 1 tick.", methods: [CL],
+     modelled_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-ACT-DELAY-01}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-ACT-DELAY-01}],
+     note: "harness model of AoU-04, not a DUT requirement"}
+  - {id: TSR-OVCH-03b, parents: [FSR-OVCH-01], asil: D, allocation: [ACT], realisation: out_of_sil, status: assumed,
+     text: "The switching element is open within 50 ms of the command.", methods: [TGT]}
+  - {id: TSR-OVCH-04, parents: [FSR-OVCH-04], asil: D, allocation: [HW], realisation: out_of_sil, status: assumed,
+     text: "An independent hardware over-voltage comparator with its own sensing path, threshold 4.24 V (error <= 5 mV) and its own switch path opens the charge path.", methods: [AN, TGT]}
+  - {id: TSR-OVCH-05, parents: [FSR-OVCH-02], asil: D, allocation: [SW], status: assumed,
+     text: "After the over-voltage trip, the charge permission stays 0 until a reset input is asserted; no automatic recovery.", methods: [RB, FI]}
+  - {id: TSR-NVM-01, parents: [FSR-OVCH-02, FSR-OVDCH-02, FSR-INIT-02], asil: D, allocation: [NVM], realisation: out_of_sil, status: assumed,
+     text: "Latches are stored in non-volatile memory before power-down and restored at start-up; only a service tool resets them.", methods: [AN, TGT]}
+  - {id: TSR-OVDCH-01, parents: [FSR-OVDCH-01], asil: B, allocation: [SW], status: assumed,
+     text: "Set the discharge permission to 0 on the 3rd consecutive tick at or below the detection threshold (2.44 V); software reaction N + d <= 4 ticks.", methods: [RB, BV, EC, FI, ST]}
+  - {id: TSR-OVDCH-02, parents: [FSR-OVDCH-02], asil: B, allocation: [SW], status: assumed,
+     text: "On the 3rd consecutive tick with min group voltage <= 2.01 V (latch threshold), set the charge permission (incl. regen) to 0 and latch it until reset.", methods: [RB, BV, FI]}
+  - {id: TSR-OVDCH-03, parents: [FSR-OVDCH-04], asil: B, allocation: [SYSTEM], realisation: out_of_sil, status: assumed,
+     text: "During long parking, wake at least every 24 h, check the minimum group voltage, and disconnect parasitic loads before the latch threshold.", methods: [AN, TGT]}
+  - {id: TSR-OTEMP-01, parents: [FSR-OTEMP-01], asil: C, allocation: [SENS], realisation: out_of_sil, status: assumed,
+     text: "The over-temperature input is the maximum cell temperature (placement analysis, several NTCs) with total error <= +/-2 K (AoU-03a).", methods: [AN]}
+  - {id: TSR-OTEMP-02, parents: [FSR-OTEMP-01], asil: C, allocation: [SW], status: assumed,
+     text: "Set both permissions to 0 on the 3rd consecutive tick at or above the detection threshold (57 C); software reaction N + d <= 4 ticks.", methods: [RB, BV, EC, FI, ST]}
+  - {id: TSR-OTEMP-03, parents: [FSR-OTEMP-04], asil: QM, allocation: [TMS], realisation: out_of_sil, status: assumed,
+     text: "The thermal system provides maximum cooling on request.", methods: [TGT]}
+  - {id: TSR-OTEMP-04, parents: [FSR-OTEMP-05], asil: C, allocation: [SENS, SYSTEM], realisation: out_of_sil, status: assumed,
+     text: "While asleep, the AFE raises a wake-up on a temperature or voltage alert threshold; the protection evaluates within 1 s of the wake-up.", methods: [AN, TGT]}
+  - {id: TSR-LTCH-01, parents: [FSR-LTCH-01], asil: B, allocation: [SW], status: assumed,
+     text: "Set the charge permission to 0 on the 3rd consecutive tick with the minimum cell temperature at or below 2 C; discharge unaffected down to -20 C.", methods: [RB, BV, FI, ST]}
+  - {id: TSR-LTCH-02, parents: [FSR-LTCH-01], asil: B, allocation: [SENS], realisation: out_of_sil, status: assumed,
+     text: "The under-temperature input is the minimum cell temperature with total error <= +/-2 K (AoU-03b).", methods: [AN]}
+  - {id: TSR-OCUR-01, parents: [FSR-OCUR-01, FSR-OCUR-02], asil: C, allocation: [SENS], realisation: out_of_sil, status: assumed,
+     text: "Current measurement total error <= max(1 % of reading, 0.1 A); latency <= 100 ms (AoU-02).", methods: [AN]}
+  - {id: TSR-OCUR-02, parents: [FSR-OCUR-01], asil: C, allocation: [SW], status: assumed,
+     text: "Set the charge permission to 0 on the 3rd consecutive tick at or above the charge-current detection threshold of the active calibration region (3S4P: 16.30 A for [25, 200] C, 6.98 A for [-100, 25) C).", methods: [RB, BV, FI, ST]}
+  - {id: TSR-OCUR-03, parents: [FSR-OCUR-02], asil: C, allocation: [SW], status: assumed,
+     text: "Set the discharge permission to 0 on the 3rd consecutive tick at or below the discharge-current detection threshold of the active calibration region (3S4P: -34.92 A for [25, 200] C, -69.84 A for [10, 25) C, -11.64 A for [-100, 10) C).", methods: [RB, BV, FI, ST]}
+  - {id: TSR-OCUR-05, parents: [FSR-OCUR-05], asil: QM, allocation: [SW, CHG], status: assumed,
+     text: "Assert a charge-stop request before the charge path opens.", methods: [RB]}
+  - {id: TSR-OCUR-06, parents: [FSR-OCUR-01, FSR-OCUR-02], asil: C, allocation: [PLATFORM], realisation: new_check, status: assumed,
+     text: "On every tick, the platform software outside the DUT selects the current thresholds of the most restrictive temperature region over [T_min, T_max] (AoU-14).", methods: [RB, BV],
+     note: "missing today: the SIL derives one calibration per run from the scenario start temperature (DEV-07); needs a reference scheduler in the Tier A runner and a check; D-09 (2026-11-08): outside the DUT, checked in SIL by the Phase 2 reference scheduler"}
+  - {id: TSR-SHORT-01, parents: [FSR-SHORT-01], asil: D, allocation: [HW], realisation: out_of_sil, status: assumed,
+     text: "Hardware short-circuit interruption <= 100 ms (fuse, pyro-fuse or AFE short-circuit comparator).", methods: [AN, TGT]}
+  - {id: TSR-PROP-01, parents: [FSR-PROP-01], asil: C, allocation: [SW], status: assumed,
+     text: "No channel trips and no fail-safe occurs on the mission envelope (incl. legitimate transients) with sensor errors inside AoU-01..03, for every calibration profile in use; the envelope plus sensor error stays below every threshold (static margin rule SR-12).", methods: [RB, CL, ST]}
+  - {id: TSR-PROP-02, parents: [FSR-PROP-02], asil: C, allocation: [SW, VCU], status: assumed,
+     text: "At a tier-1 discharge-side condition while driving, output a warning and a discharge-power limit; the VCU applies the limit and shows the warning (AoU-08).", methods: [RB]}
+  - {id: TSR-PROP-04, parents: [FSR-PROP-04], asil: C, allocation: [SW], status: assumed,
+     text: "Every discharge-side trip happens only on the N-th consecutive qualifying sample, never earlier; no fail-safe on valid inputs.", methods: [RB, BV, EC]}
+  - {id: TSR-REGEN-01, parents: [FSR-REGEN-01], asil: B, allocation: [SW, VCU], status: assumed,
+     text: "At a tier-1 charge-side condition while driving, output a charge-power (regen) limit that ramps to 0 before any tier-1 charge cut.", methods: [RB]}
+  - {id: TSR-REGEN-02, parents: [FSR-REGEN-02], asil: B, allocation: [VCU, BRAKE], realisation: out_of_sil, status: assumed,
+     text: "Brake blending compensates a regen loss within 200 ms (AoU-13).", methods: [TGT]}
+  - {id: TSR-SENS-01a, parents: [FSR-SENS-01a], asil: D, allocation: [SW], status: assumed,
+     text: "Per tick, treat as invalid: a non-finite value, a negative group voltage, max below min, a temperature outside [-100, 200] C -> fail-safe outputs on that tick.", methods: [EG, FI, BV]}
+  - {id: TSR-SENS-01b, parents: [FSR-SENS-01c], asil: D, allocation: [SW], status: assumed,
+     text: "Per tick, treat as invalid: a group voltage outside [1.0, 5.0] V or a temperature outside [-40, 125] C, with the windows as calibration data.", methods: [EG, FI, BV]}
+  - {id: TSR-SENS-02, parents: [FSR-SENS-02a], asil: D, allocation: [SW], status: assumed,
+     text: "Per tick, check calibration (finite, trip and recovery on the right sides, delays >= 1) and state (tripped in {0, 1}, count below its limit) -> fail-safe outputs on that tick.", methods: [FI-CS]}
+  - {id: TSR-SENS-03, parents: [FSR-SENS-03], asil: D, allocation: [SW], status: assumed,
+     text: "Detect a stuck or drifting measurement (no change beyond the resolution while current flows; max/min inconsistent over time) within the latent-fault FDTI.", methods: [FI, CL],
+     verifiable: false, verifiable_note: "window, drift rate and FDTI TBD"}
+  - {id: TSR-SENS-04, parents: [FSR-SENS-04], asil: D, allocation: [SW], status: assumed,
+     text: "After a fail-safe tick every channel stays tripped and clears only by its own recovery rule on consecutive valid samples.", methods: [RB, FI]}
+  - {id: TSR-SENS-05, parents: [FSR-SENS-01b], asil: D, allocation: [SW], status: assumed,
+     text: "In OM-DRIVE, on an invalid sample hold the last valid value for at most K = 1 tick and set a degraded flag; a second invalid sample forces the fail-safe.", methods: [RB, FI]}
+  - {id: TSR-SENS-06, parents: [FSR-SENS-05], asil: D, allocation: [SW], status: assumed,
+     text: "Check each measurement's freshness indicator (rolling counter or age <= 1 tick) and the plausibility of the current sign against the operating mode and the group-voltage trend.", methods: [FI]}
+  - {id: TSR-SENS-07, parents: [FSR-SENS-02b], asil: D, allocation: [PLATFORM], realisation: out_of_sil, status: assumed,
+     text: "The platform checks the CRC and version of the calibration block at start-up and blocks both permissions if it fails (AoU-07).", methods: [AN, TGT]}
+  - {id: TSR-DIAG-01, parents: [FSR-DIAG-01], asil: QM, allocation: [SW], status: assumed,
+     text: "Set the channel bit on every tick of the tripped interval and bit 31 on every invalid tick; v3 adds a separate warning output.", methods: [RB]}
+  - {id: TSR-DIAG-02, parents: [FSR-DIAG-02], asil: D, allocation: [HW, PLATFORM], realisation: out_of_sil, status: assumed,
+     text: "Run the latent-fault tests of FSR-DIAG-02 before each charge and every <= 8 h; block charging if a test fails.", methods: [AN, TGT]}
+  - {id: TSR-WARN-01, parents: [FSR-WARN-01], asil: QM, allocation: [SW], status: assumed,
+     text: "Warning signal within 10 ticks after T >= 65 C (55 C maximum operating temperature + 10 C).", methods: [RB, BV]}
+  - {id: TSR-WARN-02, parents: [FSR-WARN-02], asil: QM, allocation: [SW], status: assumed,
+     text: "Warning signal within 10 ticks after the UN R100 05-series Annex 9K para 5 criteria hold: (i) and (iii), or (ii) and (iii), with (iii) = dT/dt >= 1 C/s for at least 3 consecutive seconds; from per-group voltage and temperature rate.", methods: [RB]}
+  - {id: TSR-INIT-01, parents: [FSR-INIT-01], asil: D, allocation: [SW], status: assumed,
+     text: "After reset, both permissions stay 0 until the latches are restored and one valid sample of every input has been evaluated; the deep-discharge latch condition is evaluated before the first charge permission.", methods: [RB, FI]}
+  - {id: TSR-INIT-02, parents: [FSR-INIT-01], asil: D, allocation: [ACT, HW], realisation: out_of_sil, status: assumed,
+     text: "Switching elements are open by default at power-up and on loss of supply.", methods: [AN, TGT]}
+  - {id: TSR-ACT-01, parents: [FSR-ACT-01], asil: D, allocation: [SW], status: assumed,
+     text: "If a permission is 0 and the path current stays above the residual level for more than d + 1 ticks, flag a stuck switching element and keep the flag until reset.", methods: [RB, FI]}
+  - {id: TSR-ACT-02, parents: [FSR-ACT-02], asil: D, allocation: [HW, ACT], realisation: out_of_sil, status: assumed,
+     text: "A second independent disconnect path (second contactor or pyro-fuse) opens on the stuck-switch flag within the FTTI.", methods: [AN, TGT]}
+  - {id: TSR-ACT-03, parents: [FSR-ACT-03], asil: D, allocation: [HW, SW], realisation: out_of_sil, status: assumed,
+     text: "Above the contactor breaking capability, the semiconductor or pyro path opens first; the contactor opens after the current has fallen.", methods: [AN, TGT]}
+  - {id: TSR-SHOCK-01, parents: [FSR-SHOCK-01], asil: B, allocation: [HW, ACT], realisation: out_of_sil, status: assumed,
+     text: "HV disconnect <= 30 ms on a crash signal.", methods: [TGT]}
+  - {id: TSR-SHOCK-02, parents: [FSR-SHOCK-02], asil: B, allocation: [HW, VCU], realisation: out_of_sil, status: assumed,
+     text: "Insulation monitoring per ISO 6469-3: warning on the first fault; disconnect when stationary or at a second fault.", methods: [TGT]}
+
+# ------------------------------------------------------------------ software safety requirements (ISO 26262-6:2018 cl. 6) - decided 2026-11-08 (except SWSR-SENS-05; planned rows stay assumed)
+# realized_by: REQ rows in a requirement set (the oracle input), each with an evidence scope.
+# planned_row: full spec of a v3-only row; it enters a requirement set only when the platform
+# can evaluate it. Existing checks are in bms_core/oracle/; checks_new are proposals (design 9.3).
+evidence_scopes:
+  trip:                     # credited part of a tier-2 trip row
+    checks: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, "CHK-FET-*-DURING", CHK-FAULTMASK, CHK-PHYS-CUTOFF, CHK-REACTION-BUDGET, "CHK-TRACE-REFMODEL (up to the first expected recovery tick)"]
+    excluded_families: [REC]
+    excluded_checks: [CHK-RECOVERY-LATENCY, CHK-RECOVERY-COND, CHK-PHYS-RESUME, "CHK-TRACE-REFMODEL (after the first expected recovery tick)"]
+  recovery_v2_contract:     # never credited; shown as a known deviation where a goal requires a latch
+    checks: [CHK-RECOVERY-LATENCY, CHK-RECOVERY-COND, CHK-PHYS-RESUME, "CHK-TRACE-REFMODEL (after the first expected recovery tick)"]
+    families: [REC]
+  no_unintended_trip:       # SG-PROP / SG-REGEN view of a trip row
+    checks: [CHK-FALSE-TRIP, "CHK-TRIP-LATENCY (early side only)", CHK-FS-NO-FALSE]
+  full:                     # every check that names the row
+    checks: ["*"]
+
+software_safety_requirements:
+  # ---------------------------------------------------------------- SG-OVCH
+  - id: SWSR-OVCH-01
+    parents: [TSR-OVCH-02]
+    asil: D
+    credited: true
+    text: "If max_group_voltage_v >= 4.23 V on 3 consecutive ticks, set charge_enable = 0 and fault bit 0 on the 3rd tick and keep them while tripped; software reaction N + d <= 4 ticks."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-COVS-TRIP-01, scope: trip}]
+    non_credited_evidence: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-COVS-TRIP-01, scope: recovery_v2_contract, deviation: DEV-01}]
+    evidence:
+      tiers: [A, B]
+      checks_existing: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-FET-CHARGE_ENABLE-DURING, CHK-FAULTMASK, CHK-TRACE-REFMODEL, CHK-PHYS-CUTOFF]
+      checks_new: [CHK-REACTION-BUDGET, SR-03-STATIC-BUDGET, CHK-DIAG-MASK-INTERVAL]
+      methods: [requirements_based, boundary_value, equivalence_class, fault_injection, back_to_back, static_budget_rule]
+    note: "tier 2 verified in isolation (v2 calibration profile); concurrent with tier 1 needs v3 channel COVS"
+    status: assumed
+  - id: SWSR-OVCH-02
+    parents: [TSR-OVCH-05]
+    asil: D
+    credited: true
+    text: "After REQ-COVS-TRIP-01 trips, charge_enable stays 0 until a reset input is asserted (no automatic recovery)."
+    realisation: v3
+    planned_row:
+      id: REQ-COVS-LATCH-01
+      title: Over-voltage latch
+      channel: COVS                   # new channel (v3)
+      kind: latch                     # new kind (v3)
+      latch: {set_by: REQ-COVS-TRIP-01, holds: {charge_enable: 0, discharge_enable: unchanged}, released_by: {input: reset_request, value: 1}}
+      status: assumed
+      verification_methods: [requirements_based, fault_injection]
+    evidence: {checks_new: [CHK-LATCH-HELD]}
+    status: assumed
+  - id: SWSR-OVCH-03
+    parents: [FSR-OVCH-03]
+    related_goals: [SG-OVCH]
+    asil: QM
+    credited: false
+    text: "Tier-1 over-voltage trip 4.20 V / 50 ticks, recovery 4.10 V / 20 ticks."
+    realisation: today
+    realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-COV-TRIP-01, scope: full}]
+    status: assumed
+  - id: SWSR-OVCH-04
+    parents: [TSR-OVCH-02]
+    asil: D
+    credited: true
+    text: "Closed-loop outcome (L2, check T4): with the safety calibration and the actuator, the true max group voltage stays <= the hazard limit 4.25 V."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-COV-SAFE-01, scope: full}]
+    evidence: {tiers: [B], checks_existing: [CHK-OUTCOME-BOUND, CHK-PLANT-VALIDITY], note: "INCONCLUSIVE outside the plant validity map (today always, 4.25 V lies near SOC 1)"}
+    status: assumed
+  - id: SWSR-OVCH-05
+    parents: [TSR-OVCH-02, TSR-OCUR-02, TSR-OTEMP-02, TSR-PROP-01]
+    asil: D
+    credited: true
+    text: "charge_enable = NOT(COV OR OCC OR OT OR UT) on every tick."
+    realisation: today
+    realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-FET-LOGIC-01, scope: full}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FET-LOGIC-01, scope: full}]
+    evidence: {checks_existing: [CHK-FET-CHARGE_ENABLE-DURING], checks_new: [CHK-FET-FORMULA], note: "implicit today: the FET checks name the trip ids"}
+    status: assumed
+  - id: SWSR-OVCH-06
+    parents: [FSR-OVCH-03]
+    related_goals: [SG-OVCH]
+    asil: QM
+    credited: false
+    text: "Closed-loop outcome with the tier-1 calibration: the true max group voltage stays <= 4.25 V."
+    realisation: today
+    realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-COV-SAFE-01, scope: full}]
+    evidence: {tiers: [B], checks_existing: [CHK-OUTCOME-BOUND, CHK-PLANT-VALIDITY]}
+    status: assumed
+  # ---------------------------------------------------------------- SG-OVDCH
+  - id: SWSR-OVDCH-01
+    parents: [TSR-OVDCH-01]
+    asil: B
+    credited: true
+    text: "If min_group_voltage_v <= 2.44 V on 3 consecutive ticks, set discharge_enable = 0 and fault bit 1 on the 3rd tick; software reaction N + d <= 4 ticks."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUVS-TRIP-01, scope: trip}]
+    non_credited_evidence: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUVS-TRIP-01, scope: recovery_v2_contract, deviation: DEV-02}]
+    evidence:
+      tiers: [A, B]
+      checks_existing: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-FET-DISCHARGE_ENABLE-DURING, CHK-FAULTMASK, CHK-TRACE-REFMODEL, CHK-PHYS-CUTOFF]
+      checks_new: [CHK-REACTION-BUDGET, SR-03-STATIC-BUDGET, CHK-DIAG-MASK-INTERVAL]
+    status: assumed
+  - id: SWSR-OVDCH-02
+    parents: [TSR-OVDCH-02]
+    asil: B
+    credited: true
+    text: "If min_group_voltage_v <= 2.01 V on 3 consecutive ticks (any mode, incl. the first valid samples after start-up), set charge_enable = 0 and keep it until a reset input is asserted."
+    realisation: v3
+    planned_row:
+      id: REQ-DDL-LATCH-01
+      title: Deep-discharge charge-inhibit latch
+      channel: DDL                    # new channel (v3)
+      kind: latch
+      condition: {signal: min_group_voltage_v, operator: "<=", threshold: {value: 2.01, unit: V, derivation: "hazard limit 2.00 V + sensor error 0.010 V"}}
+      qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+      latch: {holds: {charge_enable: 0, discharge_enable: unchanged}, released_by: {input: reset_request, value: 1}}
+      status: assumed
+    evidence: {checks_new: [CHK-LATCH-HELD]}
+    status: assumed
+  - {id: SWSR-OVDCH-03, parents: [FSR-OVDCH-03], related_goals: [SG-OVDCH], asil: QM, credited: false, realisation: today, status: assumed,
+     text: "Tier-1 under-voltage trip 2.50 V / 50 ticks, recovery 2.70 V / 20 ticks.",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-CUV-TRIP-01, scope: full}]}
+  - id: SWSR-OVDCH-04
+    parents: [TSR-OVDCH-01]
+    asil: B
+    credited: true
+    text: "Closed-loop outcome (L2, check T4): with the safety calibration and the actuator, the true min group voltage stays >= the hazard limit 2.00 V."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUV-SAFE-01, scope: full}]
+    evidence: {tiers: [B], checks_existing: [CHK-OUTCOME-BOUND, CHK-PLANT-VALIDITY], note: "INCONCLUSIVE outside the plant validity map"}
+    status: assumed
+  - {id: SWSR-OVDCH-05, parents: [TSR-OVDCH-01, TSR-OTEMP-02, TSR-OCUR-03, TSR-PROP-01], asil: C, credited: true, realisation: today, status: assumed,
+     text: "discharge_enable = NOT(CUV OR OCD OR OT OR UT) on every tick.",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-FET-LOGIC-02, scope: full}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FET-LOGIC-02, scope: full}],
+     note: "implements the safe states of SG-OVDCH, SG-OTEMP and SG-OCUR and lies on the cause path of SG-PROP: ASIL C"}
+  - {id: SWSR-OVDCH-06, parents: [FSR-OVDCH-03], related_goals: [SG-OVDCH], asil: QM, credited: false, realisation: today, status: assumed,
+     text: "Closed-loop outcome with the tier-1 calibration: the true min group voltage stays >= 2.00 V.",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-CUV-SAFE-01, scope: full}]}
+  # ---------------------------------------------------------------- SG-OTEMP
+  - id: SWSR-OTEMP-01
+    parents: [TSR-OTEMP-02]
+    asil: C
+    credited: true
+    text: "If temperature_c >= 57 C on 3 consecutive ticks, set both permissions to 0 and fault bit 4 on the 3rd tick; software reaction N + d <= 4 ticks."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OTS-TRIP-01, scope: trip}]
+    non_credited_evidence: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OTS-TRIP-01, scope: recovery_v2_contract}]
+    evidence:
+      tiers: [A]
+      checks_existing: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-FET-CHARGE_ENABLE-DURING, CHK-FET-DISCHARGE_ENABLE-DURING, CHK-FAULTMASK, CHK-TRACE-REFMODEL]
+      checks_new: [CHK-REACTION-BUDGET, SR-03-STATIC-BUDGET]
+    note: "Tier A only (no thermal model); REQ-OTS-TRIP-01 declares tiers [A] as well"
+    status: assumed
+  - {id: SWSR-OTEMP-02, parents: [FSR-OTEMP-02], related_goals: [SG-OTEMP], asil: QM, credited: false, realisation: today, status: assumed,
+     text: "Tier-1 over-temperature trip 55 C / 50 ticks (both directions).",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-OT-TRIP-01, scope: full}]}
+  - id: SWSR-OTEMP-03
+    parents: [FSR-OTEMP-03]
+    related_goals: [SG-OTEMP]
+    asil: QM
+    credited: false
+    text: "Charge-only over-temperature at 45 C -> charge_enable = 0."
+    realisation: v3
+    planned_row:
+      id: REQ-OTC-TRIP-01
+      title: Charge over-temperature trip (charge window upper bound)
+      channel: OTC
+      kind: trip
+      condition: {signal: temperature_c, operator: ">=", threshold: {value: 45.0, unit: degC, source: {doc: "M50T spec Rev.0", page: 9, item: "charge temperature 0-45 C (section 5.1)"}, derivation: "used directly", assumptions: ["A-OTC-1: hysteresis 5 C as A-OT-2"]}}
+      qualification: {time_s: 5.0, ticks: 50, basis: assumed}
+      recovery: {condition: {signal: temperature_c, operator: "<=", threshold: {value: 40.0, unit: degC, source: {doc: "team assumption", page: null}, derivation: "trip - hysteresis(5 C)"}}, time_s: 5.0, ticks: 50, basis: assumed}
+      expected_outputs: {while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: "TBD (v3)"}}
+      status: assumed
+    status: assumed
+  # ---------------------------------------------------------------- SG-LTCH
+  - id: SWSR-LTCH-01
+    parents: [TSR-LTCH-01]
+    asil: B
+    credited: true
+    text: "If the minimum cell temperature <= 2 C on 3 consecutive ticks, set charge_enable = 0; discharge_enable unchanged; software reaction N + d <= 4 ticks."
+    realisation: v3
+    planned_row:
+      id: REQ-UTC-TRIP-01
+      title: Charge under-temperature trip (charge window lower bound, tier 2)
+      channel: UTC
+      kind: trip
+      condition: {signal: temperature_min_c, operator: "<=", threshold: {value: 2.0, unit: degC, source: {doc: "M50T spec Rev.0", page: 9, item: "charge temperature 0-45 C (section 5.1)"}, derivation: "hazard limit 0 C + sensor error 2 K", assumptions: ["A-UTC-1: sensor error 2 K", "A-UTC-2: hysteresis 5 C as A-UT-2"]}}
+      qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+      reaction_budget: {ticks: 4, basis: assumed}
+      recovery: {condition: {signal: temperature_min_c, operator: ">=", threshold: {value: 7.0, unit: degC, source: {doc: "team assumption", page: null}, derivation: "trip + hysteresis(5 C)"}}, time_s: 5.0, ticks: 50, basis: assumed}
+      expected_outputs: {while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: "TBD (v3)"}}
+      status: assumed
+    status: assumed
+  - {id: SWSR-LTCH-02, parents: [FSR-LTCH-02], related_goals: [SG-LTCH], asil: QM, credited: false, realisation: today, status: assumed,
+     text: "Tier-1 under-temperature trip -20 C / 50 ticks (both directions).",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-UT-TRIP-01, scope: full}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-UT-TRIP-01, scope: full}]}
+  # ---------------------------------------------------------------- SG-OCUR
+  - id: SWSR-OCUR-01
+    parents: [TSR-OCUR-02]
+    asil: C
+    credited: true
+    text: "For the active calibration region: if pack_current_a >= the charge-current detection threshold (3S4P: 16.30 A for [25, 200] C, 6.98 A for [-100, 25) C) on 3 consecutive ticks, set charge_enable = 0 and fault bit 2; software reaction N + d <= 4 ticks."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCCS-TRIP-01, scope: trip}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCCS-TRIP-02, scope: trip}]
+    non_credited_evidence: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCCS-TRIP-01, scope: recovery_v2_contract, deviation: DEV-08}]
+    evidence: {tiers: [A, B], checks_existing: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-FET-CHARGE_ENABLE-DURING, CHK-FAULTMASK, CHK-TRACE-REFMODEL, CHK-PHYS-CUTOFF], checks_new: [CHK-REACTION-BUDGET, SR-03-STATIC-BUDGET]}
+    note: "region selection is outside the DUT (AoU-14, DEV-07): each run uses the calibration of its start temperature"
+    status: assumed
+  - id: SWSR-OCUR-02
+    parents: [TSR-OCUR-03]
+    asil: C
+    credited: true
+    text: "For the active calibration region: if pack_current_a <= the discharge-current detection threshold (3S4P: -34.92 A for [25, 200] C, -69.84 A for [10, 25) C, -11.64 A for [-100, 10) C) on 3 consecutive ticks, set discharge_enable = 0 and fault bit 3; software reaction N + d <= 4 ticks."
+    realisation: v2_profile
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-01, scope: trip}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-02, scope: trip}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-03, scope: trip}]
+    non_credited_evidence: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-01, scope: recovery_v2_contract, deviation: DEV-08}]
+    evidence: {tiers: [A, B], checks_existing: [CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-FET-DISCHARGE_ENABLE-DURING, CHK-FAULTMASK, CHK-TRACE-REFMODEL, CHK-PHYS-CUTOFF], checks_new: [CHK-REACTION-BUDGET, SR-03-STATIC-BUDGET]}
+    note: "region selection is outside the DUT (AoU-14, DEV-07)"
+    status: assumed
+  - {id: SWSR-OCUR-03, parents: [FSR-OCUR-04], related_goals: [SG-OCUR], asil: QM, credited: false, realisation: today, status: assumed,
+     text: "Tier-1 over-current trips (existing values).",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-OCC-TRIP-01, scope: full}, {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCC-TRIP-02, scope: full},
+                   {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-01, scope: full}, {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-02, scope: full},
+                   {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-03, scope: full}]}
+  - id: SWSR-OCUR-04
+    parents: [TSR-OCUR-05]
+    related_goals: [SG-OCUR]
+    regulation_refs: [R100-6.10, GB38031-5.2.12]
+    asil: QM
+    credited: false
+    text: "Assert a charge-stop request before the charge path opens."
+    realisation: v3
+    planned_row:
+      id: REQ-CHGREQ-STOP-01
+      title: Charge-stop request before a charge-side cut
+      channel: CHG
+      kind: request
+      request: {output: charge_stop_request, asserted_when: "any charge-side channel is qualifying (count >= 1) or tripped", must_precede: "charge_enable falling to 0"}
+      status: assumed
+    status: assumed
+  # ---------------------------------------------------------------- SG-PROP and SG-REGEN
+  - id: SWSR-PROP-01
+    parents: [TSR-PROP-01]
+    asil: C
+    credited: true
+    text: "On the mission profiles MISSION-DRIVE, -REGEN, -ACCH, -DCFC (envelope incl. legitimate transients, bounded sensor errors inside AoU-01..03): no channel trips, both permissions stay 1, status is never -1; evaluated with BOTH calibration profiles (tier 1 and safety)."
+    realisation: new_check
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-NFT-MISSION-01, scope: full}]
+    evidence: {tiers: [A, B], checks_new: [CHK-NO-FALSE-TRIP, SR-12-ENVELOPE-MARGIN], generator_family_new: MISSION, calibrations: [tier1_deployed, safety_profile]}
+    note: "the row's expectations do not depend on thresholds, so the same row judges runs with either calibration; after the demo the row is also added to the next version of the tier-1 set"
+    status: assumed
+  - id: SWSR-PROP-03
+    parents: [TSR-PROP-02]
+    asil: C
+    credited: true
+    text: "In OM-DRIVE, at a tier-1 discharge-side condition, output a warning and a discharge-power limit instead of a discharge cut; a tier-2 condition still cuts at once."
+    realisation: v3
+    planned_row:
+      id: REQ-DERATE-DRIVE-01
+      title: Warn and derate at operating limits while driving
+      channel: MODE
+      kind: derate
+      derate: {modes: [OM-DRIVE], at: [CUV, OCD, OT, UT], instead_of: discharge_cut, warning: "TBD bit", discharge_limit_a: "TBD (team)", tier2_cut: immediate}
+      status: assumed
+    status: assumed
+  - id: SWSR-PROP-04a
+    parents: [TSR-PROP-04]
+    asil: C
+    credited: true
+    text: "Tier-1 profile: every discharge-side trip happens on the N-th consecutive qualifying sample, never earlier; no fail-safe on valid inputs."
+    realisation: today
+    realized_by:
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-CUV-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-02, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-OCD-TRIP-03, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-OT-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-UT-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-V0, req: REQ-FS-INPUT-01, scope: no_unintended_trip}
+    note: "credits the tier-1 rows only for SG-PROP (no early or false trip); they stay non-credited for the battery goals"
+    status: assumed
+  - id: SWSR-PROP-04b
+    parents: [TSR-PROP-04]
+    asil: C
+    credited: true
+    text: "Safety profile: every discharge-side trip happens on the N-th consecutive qualifying sample, never earlier; no fail-safe on valid inputs."
+    realisation: v2_profile
+    realized_by:
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUVS-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-02, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-03, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OTS-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-UT-TRIP-01, scope: no_unintended_trip}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FS-INPUT-01, scope: no_unintended_trip}
+    status: assumed
+  - id: SWSR-REGEN-01
+    parents: [TSR-REGEN-01]
+    asil: B
+    credited: true
+    text: "In OM-DRIVE, at a tier-1 charge-side condition, output a charge-power (regen) limit that ramps to 0 before any tier-1 charge cut."
+    realisation: v3
+    planned_row:
+      id: REQ-REGEN-LIMIT-01
+      title: Announce regen loss before an operating-limit charge cut while driving
+      channel: MODE
+      kind: derate
+      derate: {modes: [OM-DRIVE, OM-REGEN], at: [COV, OCC, OT, UT], output: charge_power_limit, ramp_ticks: "TBD", tier2_cut: immediate}
+      status: assumed
+    status: assumed
+  # ---------------------------------------------------------------- sensing, calibration, state
+  - {id: SWSR-SENS-01, parents: [TSR-SENS-01a], asil: D, credited: true, realisation: today, status: assumed,
+     text: "On every invalid tick (non-finite, V < 0, max < min, T outside [-100, 200] C): status -1, both permissions 0, bit 31, all channels tripped.",
+     realized_by: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-FS-INPUT-01, scope: full}, {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FS-INPUT-01, scope: full}],
+     evidence: {checks_existing: [CHK-FS-ON-INVALID, CHK-FS-NO-FALSE, CHK-FS-SPEC]},
+     note: "v2 applies this in every mode; the driving branch (FSR-SENS-01b) is a realisation gap (DEV-03)"}
+  - id: SWSR-SENS-02
+    parents: [TSR-SENS-01b]
+    asil: D
+    credited: true
+    text: "Plausibility windows as calibration data: group voltage [1.0, 5.0] V, temperature [-40, 125] C; window edges +/- 1 ulp as boundary values."
+    realisation: v3
+    planned_row:
+      id: REQ-FS-PLAUS-01
+      title: Plausibility windows force a fail-safe tick
+      channel: FS
+      kind: plausibility
+      windows: {max_group_voltage_v: [1.0, 5.0], min_group_voltage_v: [1.0, 5.0], temperature_c: [-40.0, 125.0]}
+      expected_outputs: {on_invalid_tick: {status: -1, charge_enable: 0, discharge_enable: 0, fault_mask_bit: 31, all_channels_tripped: true}}
+      status: assumed
+    note: "the v2 header fixes [-100, 200] C and V < 0, so the v2 DUT would FAIL; needs v3; the v2 contract is not revised (D-07, 2026-11-08); plausibility windows become calibration data in v3"
+    status: assumed
+  - id: SWSR-SENS-03
+    parents: [TSR-SENS-02]
+    asil: D
+    credited: true
+    text: "On a corrupted calibration slot (NaN, delay 0, recovery on the wrong side) or corrupted state (tripped not in {0, 1}, count at or above its limit): fail-safe outputs on that tick."
+    realisation: new_check
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FS-INPUT-01, scope: full}]
+    evidence: {tiers: [A], checks_new: [CHK-FS-ON-CORRUPT], generator_families_new: [FS-CFG, FS-STATE], harness_new: "per-tick calibration/state override in harness_a/dll_runner.py"}
+    note: "wrong-but-plausible values (e.g. 4.52 instead of 4.23) pass this check; they are caught only by the static rules SR-10/SR-11 and review (FSR-SENS-02b)"
+    status: assumed
+  - id: SWSR-SENS-04
+    parents: [TSR-SENS-04]
+    asil: D
+    credited: true
+    text: "After an invalid tick, every channel stays tripped and clears only after its own recovery condition held for its recovery ticks on consecutive valid samples."
+    realisation: new_check
+    realized_by: [{reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FS-AFTER-02, scope: full}]
+    supersedes: [{reqset: REQSET-M50T-3S4P-V0, req: REQ-FS-AFTER-01, note: "status undefined there; replaced inside the safety set only"}]
+    evidence: {tiers: [A, B], checks_existing: [CHK-FS-AFTER], note: "CHK-FS-AFTER and CHK-TRACE-AFTER-INVALID are bound to the id REQ-FS-AFTER-01 today (bms_core/oracle/checks.py, reference_model.py); the defined check must bind to the row by kind and expected-output key"}
+    status: assumed
+  - id: SWSR-SENS-05
+    parents: [TSR-SENS-03]
+    asil: D
+    credited: true
+    text: "Detect stuck or drifting group-voltage and temperature measurements inside the valid range within the latent-fault FDTI."
+    realisation: v3
+    verifiable: false
+    verifiable_note: "window, drift rate and FDTI TBD"
+    planned_row:
+      id: REQ-FS-STUCK-01
+      title: Stuck or drifting measurement detection
+      channel: FS
+      kind: plausibility_time
+      stuck: {signals: [max_group_voltage_v, min_group_voltage_v, temperature_c], window_s: "TBD (needs sensor data)", min_abs_current_a: "TBD", fdti_s: "TBD (time-to-limit estimate)"}
+      status: assumed
+    evidence: {tiers: [B], generator_family_new: SENS-B, note: "until v3: residual-risk OBSERVATION only (true signal vs DUT input), never a DUT FAIL"}
+    status: assumed
+  - id: SWSR-SENS-06
+    parents: [TSR-SENS-05]
+    asil: D
+    credited: true
+    text: "In OM-DRIVE, hold the last valid value for at most K = 1 tick on an invalid sample, with a degraded flag; a second invalid sample forces the fail-safe; degraded reaction N + d + K <= 5 ticks."
+    realisation: v3
+    planned_row:
+      id: REQ-FS-HOLD-01
+      title: Hold last valid value on a single invalid sample while driving
+      channel: FS
+      kind: hold_last_value
+      hold: {modes: [OM-DRIVE], max_hold_ticks: 1, degraded_flag: 1, then: fail_safe}
+      reaction_budget: {ticks: 5, basis: "approved exception (K = 1, D-04, 2026-11-08)"}
+      status: assumed
+    note: "conflicts with the v2 contract (fail-safe on the first invalid tick); D-07 (2026-11-08) keeps v2 unchanged for the demo, so this row is realised with v3 (DEV-03); replaces SWSR-PROP-02 of revision 1"
+    status: assumed
+  - id: SWSR-SENS-07
+    parents: [TSR-SENS-06]
+    asil: D
+    credited: true
+    text: "Treat a measurement without a fresh value (age > 1 tick) or a current sign that contradicts the mode and the voltage trend as invalid."
+    realisation: v3
+    planned_row:
+      id: REQ-FS-STALE-01
+      title: Stale data and current polarity plausibility
+      channel: FS
+      kind: plausibility_time
+      stale: {freshness_input: "rolling counter per signal (v3)", max_age_ticks: 1}
+      polarity: {rule: "TBD: sign of pack_current_a vs operating mode and sign of the group-voltage change"}
+      status: assumed
+    status: assumed
+  # ---------------------------------------------------------------- diagnostics, warnings
+  - id: SWSR-DIAG-01
+    parents: [TSR-DIAG-01]
+    related_goals: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR]
+    regulation_refs: [R100-6.13]
+    asil: QM
+    credited: false
+    text: "Set the channel bit on every tick of the tripped interval and bit 31 on every invalid tick."
+    realisation: new_check
+    realized_by:                                  # every trip row of the safety set and REQ-FS-INPUT-01, listed by id
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-COVS-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-CUVS-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCCS-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCCS-TRIP-02, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-02, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OCDS-TRIP-03, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-OTS-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-UT-TRIP-01, scope: full}
+      - {reqset: REQSET-M50T-3S4P-SAFETY-V0, req: REQ-FS-INPUT-01, scope: full}
+    evidence: {checks_existing: [CHK-FAULTMASK], checks_new: [CHK-DIAG-MASK-INTERVAL], note: "CHK-FAULTMASK checks the trip tick only"}
+    status: assumed
+  - id: SWSR-WARN-01
+    parents: [TSR-WARN-01]
+    related_goals: [SG-OTEMP]
+    regulation_refs: [R100-6.14]
+    asil: QM
+    credited: false
+    text: "Thermal-event warning within 10 ticks after T >= 65 C."
+    realisation: v3
+    planned_row:
+      id: REQ-WARN-TE-01
+      title: Thermal-event warning signal
+      channel: WARN
+      kind: warning
+      warning: {signal: temperature_c, operator: ">=", threshold: {value: 65.0, unit: degC, derivation: "55 C maximum operating temperature + 10 C (the margin R100 Annex 9G uses for its fallback end condition)"}, latency_ticks_max: 10, output: "warning_mask bit TBD"}
+      status: assumed
+    status: assumed
+  - id: SWSR-WARN-02
+    parents: [TSR-WARN-02]
+    related_goals: [SG-OTEMP]
+    regulation_refs: [R100-6.15, R100-9K-5, GB38031-5.2.7b]
+    asil: QM
+    credited: false
+    text: "Thermal-propagation warning within 10 ticks after the R100 05-series Annex 9K para 5 criteria hold."
+    realisation: v3
+    planned_row:
+      id: REQ-WARN-TP-01
+      title: Thermal-propagation warning signal
+      channel: WARN
+      kind: warning
+      warning: {criteria: "Annex 9K para 5: (i) initiation-cell voltage drop > 25 % of the initial voltage for >= 1 s; (ii) initiation-cell temperature above the maximum operating temperature; (iii) dT/dt >= 1 C/s for >= 3 consecutive seconds; detected if (i) and (iii), or (ii) and (iii)", latency_ticks_max: 10, needs: [per_group_voltage, temperature_rate]}
+      status: assumed
+    status: assumed
+  # ---------------------------------------------------------------- start-up, switching elements
+  - id: SWSR-INIT-01
+    parents: [TSR-INIT-01]
+    asil: D
+    credited: true
+    text: "After reset, both permissions stay 0 until the latches are restored and one valid sample of every input has been evaluated; the deep-discharge latch condition is evaluated before the first charge permission."
+    realisation: v3
+    planned_row:
+      id: REQ-INIT-01
+      title: Start-up permissions
+      channel: MODE
+      kind: startup
+      startup: {permissions_until: [latches_restored, one_valid_evaluation_per_input], latch_checks_before_first_charge_permission: [REQ-DDL-LATCH-01]}
+      status: assumed
+    note: "v2 gives permissions from the first call (no restore input); with all channels untripped this is the normal qualification delay, but restored latches are impossible in v2"
+    status: assumed
+  - id: SWSR-ACT-01
+    parents: [TSR-ACT-01]
+    asil: D
+    credited: true
+    text: "If a permission is 0 and |pack_current_a| stays above the residual level for more than d + 1 ticks in that direction, set a stuck-switch flag and keep it until reset."
+    realisation: v3
+    planned_row:
+      id: REQ-ACT-STUCK-01
+      title: Stuck switching element detection
+      channel: ACT
+      kind: plausibility_time
+      stuck_switch: {residual_current_a: 0.1, max_ticks_after_command: 2, output: "stuck_switch_flag (v3)"}
+      status: assumed
+    status: assumed
+
+# ------------------------------------------------------------------ known deviations (matrix G) - what v2 and today's platform cannot realise
+# Each deviation is reported as a concept problem or realisation gap; it never changes a verdict.
+known_deviations:
+  - {id: DEV-01, goal: SG-OVCH, requirement: FSR-OVCH-02, kind: realisation_gap,
+     text: "The goal requires a latched charge inhibit; REQ-COVS-TRIP-01 recovers automatically (v2 contract: 4.10 V for 20 ticks). Recovery evidence of REQ-COVS-TRIP-01 is excluded from the SG-OVCH roll-up; a latching DUT would FAIL these recovery checks.",
+     resolution: "v3 latch (SWSR-OVCH-02), D-11 (2026-11-08); the v2 quasi-latch is evaluated after the demo and not used for it"}
+  - {id: DEV-02, goal: SG-OVDCH, requirement: FSR-OVDCH-02, kind: realisation_gap,
+     text: "No v2 channel inhibits charging on the minimum group voltage: REQ-CUVS-TRIP-01 leaves charge_enable unchanged and recovers automatically (2.70 V for 20 ticks). The charge-after-deep-discharge path of SG-OVDCH is missing.",
+     resolution: "v3 deep-discharge latch (SWSR-OVDCH-02)"}
+  - {id: DEV-03, goal: SG-PROP, requirement: FSR-SENS-01b, kind: realisation_gap,
+     text: "v2 forces the fail-safe on every invalid tick in every mode; one invalid sample while driving removes propulsion for >= 5 s with the tier-1 calibration.",
+     resolution: "v3 operating-mode input and hold-last-value (SWSR-SENS-06)"}
+  - {id: DEV-04, goal: SG-PROP, requirement: FSR-PROP-02, kind: realisation_gap,
+     text: "v2 tier-1 discharge-side trips (CUV, OCD, OT, UT) cut the discharge path in every mode, including driving.",
+     resolution: "v3 operating-mode input, warning and discharge-power-limit outputs (SWSR-PROP-03)"}
+  - {id: DEV-05, goal: SG-LTCH, requirement: FSR-LTCH-01, kind: realisation_gap,
+     text: "v2 has no charge-only temperature channel; UT (-20 C, tier 1) cuts both paths and does not realise the 0 C charge limit.",
+     resolution: "v3 channel UTC (SWSR-LTCH-01)"}
+  - {id: DEV-06, goal: [SG-OTEMP, SG-LTCH, SG-OCUR], requirement: [AoU-03a, AoU-03b], kind: concept_problem,
+     text: "One temperature input cannot be both the hottest cell (OT/OTS) and the coldest cell (UT/UTC, current-region selection) in a non-uniform pack.",
+     resolution: "v3 with two temperature inputs"}
+  - {id: DEV-07, goal: SG-OCUR, requirement: TSR-OCUR-06, kind: realisation_gap,
+     text: "Run-time calibration scheduling is outside the DUT and not built; each SIL run uses the calibration of its start temperature, so a profile that crosses a region boundary is judged against a stale calibration.",
+     resolution: "reference scheduler in the Tier A runner plus a check; until then keep MISSION and REG profiles inside one region or label them"}
+  - {id: DEV-08, goal: SG-OCUR, requirement: MB-08, kind: realisation_gap, note: "re-enable while the hazard persists",
+     text: "Tier-2 current trips recover automatically; with a persisting charger or inverter fault the path cycles (trip after 3 ticks, recovery after 10 ticks), letting over-current flow in bursts.",
+     resolution: "v3: a retry limit or a latch after repeated trips, chosen when v3 is designed (D-11, 2026-11-08); no count or criterion yet"}
+  - {id: DEV-09, goal: SG-PROP, requirement: FSR-PROP-01, kind: concept_problem,
+     text: "Legitimate pulse currents above the continuous rating exist (datasheet: 'allowable high rate current', not quantified); OCDS at 1.2 x the continuous rating with 0.3 s qualification may cut propulsion on such pulses.",
+     resolution: "obtain the pulse rating; consider a time-dependent (I2t) current limit (v3); D-19 (2026-11-08): pulses stay out of the MISSION envelope until a pulse rating is known"}
+  - {id: DEV-10, goal: [SG-OVCH, SG-OVDCH], requirement: FSR-INIT-01, kind: realisation_gap,
+     text: "v2 has no latch and no restore input; start-up rules cannot be expressed.", resolution: "v3"}
+  - {id: DEV-11, goal: [SG-OVCH, SG-OVDCH, SG-OTEMP, SG-LTCH, SG-OCUR],
+     requirement: [SWSR-OVCH-01, SWSR-OVCH-04, SWSR-OVDCH-01, SWSR-OVDCH-04, SWSR-OTEMP-01, SWSR-OCUR-01, SWSR-OCUR-02, SWSR-PROP-04b], kind: realisation_gap,
+     note: "goal: all battery goals; requirement: the tier concept (design 4.4), realised in v2 by the tier-2 rows of the safety calibration profile (D-09 8-1)",
+     text: "v2 has one slot per channel: tier 2 is verified in isolation with the safety calibration profile; concurrent operation with tier 1 is not verified.", resolution: "v3 parallel tier-2 channels"}
+  - {id: DEV-12, goal: SG-REGEN, requirement: FSR-REGEN-01, kind: realisation_gap,
+     text: "v2 tier-1 charge-side trips while driving cut regen without announcing it (no charge-power-limit output).", resolution: "v3 output (SWSR-REGEN-01)"}
+
+# ------------------------------------------------------------------ safety validation criteria (ISO 26262-3:2018 cl. 7.4.3) - placeholders
+# Validation happens on the real REESS and vehicle: every row is not applicable in SIL.
+safety_validation_criteria:
+  - {id: SVC-OVCH, goal: SG-OVCH, criterion: "With the charger control disabled (R100 Annex 9G style), charging is terminated before any cell group exceeds 4.25 V; no venting.", status: placeholder}
+  - {id: SVC-OVDCH, goal: SG-OVDCH, criterion: "After any cell group reached 2.00 V or less, the vehicle refuses charging and regen until a service reset, also after a power cycle.", status: placeholder}
+  - {id: SVC-OTEMP, goal: SG-OTEMP, criterion: "With cooling disabled and continuous cycling (R100 Annex 9I style), current is stopped before any cell exceeds 60 C.", status: placeholder}
+  - {id: SVC-LTCH, goal: SG-LTCH, criterion: "After a cold soak at -10 C, charging and regen are refused until the coldest cell is above 2 C.", status: placeholder}
+  - {id: SVC-OCUR, goal: SG-OCUR, criterion: "A DC charger over-current (R100 Annex 9J style) and an inverter over-current are terminated within 1.0 s; no cell exceeds 60 C.", status: placeholder}
+  - {id: SVC-SHORT, goal: SG-SHORT, criterion: "An external short circuit (<= 5 mOhm) is interrupted within 100 ms.", status: placeholder}
+  - {id: SVC-PROP, goal: SG-PROP, criterion: "In a defined drive-cycle and fault-injection campaign, no discharge cut occurs except at tier-2 conditions; tier-1 conditions lead to warning and derating.", status: placeholder}
+  - {id: SVC-REGEN, goal: SG-REGEN, criterion: "On a charge cut during regen braking, the deceleration deficit is compensated within 200 ms (target TBD in m/s2).", status: placeholder}
+  - {id: SVC-SHOCK, goal: SG-SHOCK, criterion: "After a crash signal the HV bus is disconnected within 30 ms; an insulation fault produces a warning.", status: placeholder}
+
+# ------------------------------------------------------------------ regulation map (design section 6) - scope decided by D-06 (2026-11-08)
+# aspect: requirement | test_procedure | acceptance_criterion | documentation | warning | definition
+# sil_role: proxy | partial_proxy | software_backup | documentation_support | not_assessable_in_sil
+# status_now: status today; reachable: status reachable with DUT v2 after the planned work.
+# Quotes only from public texts (UNECE, Korean law), each with its paragraph; ISO / GB paraphrased.
+regulation_map:
+  - id: R100-6.7
+    regulation: "UN R100"
+    edition: "03 series (ECE/TRANS/WP.29/2020/109); the 02 series used at least 1/3C"
+    clause: "6.7 + Annex 9G (overcharge protection); component-based procedure 9G 3.2.4"
+    aspect: test_procedure
+    summary: "Charge from mid SOC with the manufacturer's maximum charge current, test-equipment charge limits disabled, until the REESS protection terminates the current."
+    quote: "9G 3.2.4 (a): 'The charge control limits of the test equipment shall be disabled'; (b): 'with the maximum charge current specified by the manufacturer'"
+    links: [SG-OVCH, SWSR-OVCH-01, SWSR-OVCH-03, SWSR-OVCH-04, SWSR-OCUR-01]
+    scenarios: [REG-OVC-A, REG-OVC-B]
+    sil_role: proxy
+    status_now: missing
+    reachable: partial
+    surrogate_note: &surrogate "The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS."
+    note: "L1 trip timing and L2 current termination; outcome bound INCONCLUSIVE outside the plant validity map; +10 C and 12 h fallbacks not representable. REG-OVC-A uses the declared maximum charge current (AoU-12); REG-OVC-B is a stress variant above it."
+  - id: R100-6.7.2
+    regulation: "UN R100"
+    edition: "03 series (ECE/TRANS/WP.29/2020/109)"
+    clause: "6.7.2.1-6.7.2.2 (acceptance criteria; same pattern in 6.6.2, 6.8.2, 6.9.2, 6.10.2)"
+    aspect: acceptance_criterion
+    quote: "6.7.2.1: 'During the test there shall be no evidence of: (a) Electrolyte leakage; (b) Rupture (applicable to high voltage REESS(s) only); (c) Venting (for REESS other than open-type traction battery); (d) Fire; (e) Explosion.'"
+    links: []
+    scenarios: []
+    sil_role: not_assessable_in_sil
+    status_now: not_applicable_in_sil
+    reachable: not_applicable_in_sil
+    surrogate_note: *surrogate
+  - {id: R100-6.8, regulation: "UN R100", edition: "03 series", clause: "6.8 + Annex 9H (over-discharge protection)", aspect: test_procedure,
+     summary: "Discharge from a low SOC within the normal range at a stable current until the protection terminates the current.",
+     quote: "Annex 9H fallback: 'discharged to 25 per cent of its nominal voltage level'",
+     links: [SG-OVDCH, SWSR-OVDCH-01, SWSR-OVDCH-03, SWSR-OVDCH-04], scenarios: [REG-ODC], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: R100-6.9, regulation: "UN R100", edition: "03 series", clause: "6.9 + Annex 9I (over-temperature protection)", aspect: test_procedure,
+     summary: "Heat with cooling deactivated and continuous cycling until the REESS inhibits or limits charge/discharge.",
+     quote: "Annex 9I 3.3: 'The on-board sensor, if existing may be used'",
+     links: [SG-OTEMP, SWSR-OTEMP-01, SWSR-OTEMP-02], scenarios: [REG-OTP], sil_role: proxy, status_now: missing, reachable: partial, note: "open loop only (Tier A)", surrogate_note: *surrogate}
+  - {id: R100-6.10, regulation: "UN R100", edition: "03 series", clause: "6.10 + Annex 9J (overcurrent protection, M1/N1 with DC charging); REESS-level procedure 9J para 5 (breakout harness)", aspect: test_procedure,
+     summary: "Raise the DC charge current within 5 s from the highest normal level to the overcurrent level (failure of the DC supply assumed) until the protection terminates charging.",
+     quote: "Annex 9J 5(c): 'The charge current is then increased over 5 seconds from the highest normal charge current to the overcurrent level determined in accordance with paragraph 2.(c) above.'",
+     links: [SG-OCUR, SWSR-OCUR-01, SWSR-OCUR-03, FSR-OCUR-05], scenarios: [REG-OCC], sil_role: proxy, status_now: missing, reachable: partial,
+     note: "9J para 4 is the vehicle-based procedure through the DC inlet; the SIL proxy follows para 5", surrogate_note: *surrogate}
+  - {id: R100-6.6, regulation: "UN R100", edition: "03 series", clause: "6.6 + Annex 9F (external short circuit protection)", aspect: test_procedure,
+     summary: "Short the terminals through <= 5 mOhm until the protection terminates the short-circuit current.",
+     links: [SG-SHORT, FSR-SHORT-01, SWSR-OCUR-02, SWSR-OCUR-03], scenarios: [REG-ESC], sil_role: software_backup, status_now: missing, reachable: partial,
+     note: "primary protection is hardware (not applicable in SIL); software trip shown as non-credited backup only", surrogate_note: *surrogate}
+  - {id: R100-6.11, regulation: "UN R100", edition: "03 series", clause: "6.11 (low-temperature protection, documentation on request)", aspect: documentation,
+     quote: "6.11 (d): 'Action taken when the REESS temperature is at or lower than the lower boundary for safe operation of the REESS.'",
+     links: [SG-LTCH, SWSR-LTCH-01, SWSR-LTCH-02], scenarios: [REG-LT], sil_role: documentation_support, status_now: missing, reachable: partial,
+     note: "-20 C trip evidenced; 0 C charge-only window needs v3", surrogate_note: *surrogate}
+  - {id: R100-6.13, regulation: "UN R100", edition: "03 series", clause: "6.13 + 5.2.3 (warning on operational failure of REESS controls)", aspect: warning,
+     quote: "6.13: 'in the event of operational failure of the vehicle controls (e.g. input and output signals to the management system of REESS, sensors within REESS, etc.)'",
+     links: [FSR-DIAG-01, FSR-SENS-01a, FSR-SENS-02a, FSR-SENS-03, SWSR-SENS-01, SWSR-SENS-03, SWSR-SENS-04, SWSR-DIAG-01], scenarios: [REG-CTRLFAIL], sil_role: partial_proxy, status_now: missing, reachable: partial,
+     note: "no separate warning output in v2; plausible-but-wrong sensors not detected", surrogate_note: *surrogate}
+  - {id: R100-6.14, regulation: "UN R100", edition: "03 series", clause: "6.14 + 2.45 (warning in the case of a thermal event)", aspect: warning,
+     quote: "2.45: 'significantly higher (as defined by the manufacturer) than the maximum operating temperature'",
+     links: [FSR-WARN-01, SWSR-WARN-01], scenarios: [REG-TE], sil_role: proxy, status_now: missing, reachable: missing, note: "D-08 (2026-11-08): the OT fault bit is not used as the thermal-event signal; missing until the v3 warning output (REQ-WARN-TE-01)", surrogate_note: *surrogate}
+  - {id: R100-6.15, regulation: "UN R100", edition: "03 series 6.15.1 (ECE/TRANS/WP.29/2020/109); 05 series 6.15.1 + 6.15.3 (ECE/TRANS/WP.29/2025/41)", clause: "6.15 (thermal propagation warning)", aspect: warning,
+     quote: "03 series 6.15.1: 'to allow egress or 5 minutes prior to the presence of a hazardous situation inside the passenger compartment'; 05 series 6.15.1: 'in order to allow egress', deemed met if the hazardous situation 'does not occur within 5 minutes following the warning signal'",
+     links: [FSR-WARN-02, SWSR-WARN-02], scenarios: [REG-TP], sil_role: proxy, status_now: missing, reachable: missing,
+     note: "the 5 min are a lead time before a hazardous situation (03) or a no-hazard period after the warning (05), judged physically: not applicable in SIL; needs v3 (per-group voltage, dT/dt, warning output)", surrogate_note: *surrogate}
+  - {id: R100-9K-5, regulation: "UN R100", edition: "05 series (ECE/TRANS/WP.29/2025/41)", clause: "Annex 9K para 5 (detection criteria of thermal runaway, part of the test procedure)", aspect: definition,
+     summary: "(i) initiation-cell voltage drop of more than 25 % of the initial voltage for at least 1 s; (ii) initiation-cell temperature above the maximum operating temperature; (iii) dT/dt of at least 1 C/s for at least 3 consecutive seconds; runaway detected if (i) and (iii), or (ii) and (iii).",
+     quote: "(iii) '... for at least 3 consecutive seconds'",
+     links: [SWSR-WARN-02], scenarios: [REG-TP], sil_role: proxy, status_now: missing, reachable: missing,
+     note: "the criteria detect a runaway that has already started; the team uses them for the propagation warning only", surrogate_note: *surrogate}
+  - {id: R100-5.2.4, regulation: "UN R100", edition: "03 series", clause: "5.2.4 (low-SOC warning)", aspect: warning, links: [], scenarios: [], sil_role: not_assessable_in_sil, status_now: not_applicable_in_sil, reachable: not_applicable_in_sil, note: "needs an SOC estimator outside the DUT", surrogate_note: *surrogate}
+  - {id: KMVSS-18-3-2, regulation: "자동차 및 자동차부품의 성능과 기준에 관한 규칙 (KMVSS)", edition: "시행 2026-07-10 (국토교통부령 제1602호)", clause: "제18조의3 제2호", aspect: requirement,
+     quote: "제18조의3 제2호: '설계된 범위를 초과하는 과충전을 방지하고 과전류를 차단할 수 있는 기능을 갖출 것'",
+     links: [SG-OVCH, SG-OCUR, SWSR-OVCH-01, SWSR-OCUR-01, SWSR-OCUR-02], scenarios: [REG-OVC-A, REG-OVC-B, REG-OCC], sil_role: proxy, status_now: missing, reachable: partial,
+     note: "the only explicit BMS function in Korean law; 제18조의3 제3호 (no fire or explosion under the notified conditions) is physical", surrogate_note: *surrogate}
+  - {id: KMVSS-112-14, regulation: "KMVSS; 자동차관리법", edition: "KMVSS 제112조의14 (신설 2025-02-14); 자동차관리법 제30조의7", clause: "제112조의14 (구동축전지는 제18조의3 각 호의 기준을 따름) and the government battery safety procedure", aspect: requirement,
+     links: [SG-OVCH, SG-OCUR], scenarios: [], sil_role: not_assessable_in_sil, status_now: not_applicable_in_sil, reachable: not_applicable_in_sil,
+     note: "the government battery safety procedure consists of physical tests by an authorised body; the platform evidence is engineering evidence for the team, not part of that procedure", surrogate_note: *surrogate}
+  - {id: KMVSS-48.7.4, regulation: "KMVSS 시행세칙 (국토교통부고시 제2026-359호)", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 48.7.4 단락시험", aspect: test_procedure, links: [SG-SHORT], scenarios: [REG-ESC], sil_role: software_backup, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: KMVSS-48.7.5, regulation: "KMVSS 시행세칙", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 48.7.5 과충전시험", aspect: test_procedure, links: [SG-OVCH], scenarios: [REG-OVC-A, REG-OVC-B], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: KMVSS-48.7.6, regulation: "KMVSS 시행세칙", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 48.7.6 과방전시험", aspect: test_procedure, links: [SG-OVDCH], scenarios: [REG-ODC], sil_role: proxy, status_now: missing, reachable: partial,
+     note: "start SOC '정상 동작 범위보다 낮은 수준' differs from R100 'low level, but within normal operating range'", surrogate_note: *surrogate}
+  - {id: KMVSS-48.7.7, regulation: "KMVSS 시행세칙", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 48.7.7 과열방지시험", aspect: test_procedure, links: [SG-OTEMP], scenarios: [REG-OTP], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: KMVSS-48.7.8, regulation: "KMVSS 시행세칙", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 48.7.8 과전류시험 (<= 4.5 t)", aspect: test_procedure, links: [SG-OCUR], scenarios: [REG-OCC], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: KMVSS-48-PASS, regulation: "KMVSS 시행세칙", edition: "국토교통부고시 제2026-359호", clause: "별표1 제48호 pass criteria", aspect: acceptance_criterion,
+     quote: "'파열(고전원만 해당), 전해질 누출, 벤팅, 발화, 폭발이 없을 것'", links: [], scenarios: [], sil_role: not_assessable_in_sil, status_now: not_applicable_in_sil, reachable: not_applicable_in_sil, surrogate_note: *surrogate}
+  - {id: GB38031-5.2.14, regulation: "GB 38031", edition: "2025 (notified draft text read)", clause: "5.2.14 / 8.2.14 (overcharge protection)", aspect: test_procedure,
+     summary: "Charge with the fastest strategy the maker permits from mid SOC until automatic termination or a termination signal; the maker's abnormal-termination limits must not be triggered (paraphrase).",
+     links: [SG-OVCH, SWSR-OVCH-01, SWSR-OVCH-04], scenarios: [REG-OVC-A, REG-OVC-B], sil_role: proxy, status_now: missing, reachable: partial, note: "discharge-positive sign convention in GB 38031 6.1.11", surrogate_note: *surrogate}
+  - {id: GB38031-5.2.15, regulation: "GB 38031", edition: "2025 (draft)", clause: "5.2.15 / 8.2.15 (over-discharge protection)", aspect: test_procedure, links: [SG-OVDCH], scenarios: [REG-ODC], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: GB38031-5.2.11, regulation: "GB 38031", edition: "2025 (draft)", clause: "5.2.11 / 8.2.11 (over-temperature protection)", aspect: test_procedure, links: [SG-OTEMP], scenarios: [REG-OTP], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: GB38031-5.2.12, regulation: "GB 38031", edition: "2025 (draft)", clause: "5.2.12 / 8.2.12 (overcurrent protection, external DC charging)", aspect: test_procedure, links: [SG-OCUR, FSR-OCUR-05], scenarios: [REG-OCC], sil_role: proxy, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: GB38031-5.2.13, regulation: "GB 38031", edition: "2025 (draft)", clause: "5.2.13 / 8.2.13 (external short-circuit protection)", aspect: test_procedure, links: [SG-SHORT], scenarios: [REG-ESC], sil_role: software_backup, status_now: missing, reachable: partial, surrogate_note: *surrogate}
+  - {id: GB38031-5.2.7b, regulation: "GB 38031", edition: "2025 (draft; final per secondary source)", clause: "5.2.7 b) (thermal propagation; alarm no later than 5 min after thermal runaway, paraphrase)", aspect: warning, links: [FSR-WARN-02], scenarios: [REG-TP], sil_role: proxy, status_now: missing, reachable: missing, surrogate_note: *surrogate}
+  - {id: GB38031-C2, regulation: "GB 38031", edition: "2025 (draft)", clause: "Annex C.2 (parameters and thresholds of the thermal-event alarm, paraphrase)", aspect: documentation, links: [FSR-WARN-01], scenarios: [REG-TE], sil_role: documentation_support, status_now: missing, reachable: missing, surrogate_note: *surrogate}
+  - {id: ISO6469-1-5.5.2, regulation: "ISO 6469-1", edition: "2019", clause: "5.5.2 / 6.6.2 (overcharge protection)", aspect: requirement, links: [SG-OVCH], scenarios: [REG-OVC-A], sil_role: proxy, status_now: missing, reachable: partial, note: "clause titles only (preview); content not verified", surrogate_note: *surrogate}
+  - {id: ISO6469-1-5.5.3, regulation: "ISO 6469-1", edition: "2019", clause: "5.5.3 / 6.6.3 (overdischarge protection)", aspect: requirement, links: [SG-OVDCH], scenarios: [REG-ODC], sil_role: proxy, status_now: missing, reachable: partial, note: "content not verified", surrogate_note: *surrogate}
+  - {id: ISO6469-1-5.5.4, regulation: "ISO 6469-1", edition: "2019", clause: "5.5.4 / 6.6.4 (protection against internal overheating)", aspect: requirement, links: [SG-OTEMP], scenarios: [REG-OTP], sil_role: proxy, status_now: missing, reachable: partial, note: "content not verified", surrogate_note: *surrogate}
+  - {id: ISO6469-1-5.4.3, regulation: "ISO 6469-1", edition: "2019", clause: "5.4.3 / 6.5.1 (short-circuit protection)", aspect: requirement, links: [SG-SHORT], scenarios: [REG-ESC], sil_role: software_backup, status_now: missing, reachable: partial, note: "content not verified", surrogate_note: *surrogate}
+  - {id: ISO6469-1-AMD1-5.7, regulation: "ISO 6469-1", edition: "2019/Amd 1:2022", clause: "5.7, 6.7, Clause 7 (thermal propagation)", aspect: requirement, links: [FSR-WARN-02], scenarios: [REG-TP], sil_role: proxy, status_now: missing, reachable: missing, note: "no pass/fail criteria; its introduction says it is not meant for regulatory approval tests", surrogate_note: *surrogate}
+
+# ------------------------------------------------------------------ deviations every REG report row lists (design 6.5)
+# applies_to: the REG scenarios of design 6.4; design 6.5 asks every REG report row to list all of them.
+regulation_deviations:
+  - {id: REGDEV-01, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Temperature fixed at 25 °C; no thermal model, so the "+10 °C above maximum operating temperature" and "temperature stabilised" end conditions cannot be represented.'}
+  - {id: REGDEV-02, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'SIL time budgets and voltage guards replace the 12 h / 2 h fallbacks.'}
+  - {id: REGDEV-03, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Ideal switch with 1-tick delay; no contactor welding, no current-dependent opening delay.'}
+  - {id: REGDEV-04, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Plant valid only at SOC 0.3–0.4 and −1.498..+0.509 C per cell: L2 claims elsewhere are INCONCLUSIVE.'}
+  - {id: REGDEV-05, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'The 3S4P surrogate is not a high-voltage REESS; isolation criteria do not apply.'}
+  - {id: REGDEV-06, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Korean translation differences, shown as notes [P: regulation research]: 48.7.4 end condition wording; 48.7.6 start SOC "정상 동작 범위보다 낮은 수준" versus R100 "low level, but within normal operating range"; 48.7.8 applies to vehicles ≤ 4.5 t instead of "M1/N1 with DC charging".'}
+  - {id: REGDEV-07, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'GB 38031 uses discharge-positive current (6.1.11), the opposite of our +charge convention: convert before comparing numbers.'}
+  - {id: REGDEV-08, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'The declared maximum charge current (9.70 A) is a team assumption for a hypothetical manufacturer (AoU-12); REG-OVC-B deliberately exceeds it.'}
+  - {id: REGDEV-09, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Only REESS-level procedures are modelled (9G 3.2.4, 9J para 5); vehicle-based procedures (9J para 4 through the DC inlet, dynamometer discharge) are not.'}
+  - {id: REGDEV-10, applies_to: [REG-OVC-A, REG-OVC-B, REG-ODC, REG-OTP, REG-OCC, REG-ESC, REG-LT, REG-CTRLFAIL, REG-TE, REG-TP], text: 'Profiles that cross a temperature region keep the calibration of their start temperature (DEV-07); such runs are labelled.'}
+
+# ------------------------------------------------------------------ unit-level profile of the DUT unit (design 7.7a, D-14; status rules of Phase 1)
+# Evaluated once per DUT build at the unit ASIL D; the unit item (U-DUT) is one more child of every
+# credited goal in the roll-up (design 8.2). Item and evidence are the text of design 7.7a: table and
+# entry numbers are ISO 26262-6:2018 numbers from secondary sources (D-10; the recommendation levels are
+# not restated), and "(7.5)" is design section 7.5 (host-versus-target difference analysis).
+unit_profile:
+  - {id: U1, item: "Structural coverage (Table 9)", evidence: "every statement, branch and MC/DC condition covered or justified", phase1_status: partial, rule: "partial when a coverage union of the DUT source is loaded (Simulink Coverage of the Tier B runs; design 7.3), else missing"}
+  - {id: U2, item: "Static analysis and coding guidelines (Table 7 1h)", evidence: "analyser report with a MISRA C rule set, findings triaged, deviation record", phase1_status: missing, rule: "missing until an analyser report exists (D-14: tool chosen after a trial)"}
+  - {id: U3, item: "Inspection (Table 7 1c)", evidence: "dated inspection record of the DUT source and its validity checks", phase1_status: missing, rule: "missing until a dated inspection record exists"}
+  - {id: U4, item: "Control-flow and data-flow analysis (Table 7 1f, 1g)", evidence: "written analysis (Phase 2, before any tool-based analysis) or tool report", phase1_status: missing, rule: "missing until the written analysis exists (Phase 2, D-14)"}
+  - {id: U5, item: "Mutation (fault injection at code level)", evidence: "v2 kill matrix against both requirement sets, survivors justified", phase1_status: partial, rule: "partial: the kill matrix exists for the v1 DUT and the illustrative set only"}
+  - {id: U6, item: "Interface test (Table 7 1k)", evidence: "contract tests incl. FS-CFG and FS-STATE", phase1_status: partial, rule: "partial: the v2 contract tests exist; FS-CFG and FS-STATE are not built"}
+  - {id: U7, item: "Host/target difference analysis (7.5)", evidence: "the list of 7.5 in the report", phase1_status: missing, rule: "missing until the report carries the list (the text exists in the design)"}
+
+changes:
+  - {date: "2026-11-03", by: "design step", ids: ["*"], reason: "revision 1 (first draft)", impact: "-"}
+  - {date: "2026-11-06", by: "design step (revision 2)", ids: ["*"], reason: "review findings: goals around hazards (hazard limit vs detection threshold), timing in integer ticks, tiered derating instead of post-limit emergency operation, HE-08 = C and SG-SHORT split, SG-REGEN and new hazardous events, credited vs related links, atomic rows, full-domain applicability, quote fixes", impact: "every ASIL, threshold and timing value is still DRAFT; see design change log"}
+  - {date: "2026-11-08", by: "Claude (transcribed on 2026-11-09), recording the team lead's decisions of 2026-11-08 (decisions.md)", ids: ["*"], reason: "decisions D-02..D-19 and the new D-20 of 2026-11-08 (decisions.md)", impact: "CUVS detection threshold 2.10 V -> 2.44 V (D-03); threshold_setup added (D-20); decided items approved, with one approval entry and content_sha256 per item (D-12); FSR-SENS-03, TSR-SENS-03, SWSR-SENS-05, the planned rows and the concept header stay assumed; SG-OVCH rise_basis now cites FSR-REGEN-01 (editorial); versions 0.3.0"}
+  - {date: "2026-11-09", by: "Claude (record corrections after review)", ids: [SG-OVCH, SWSR-DIAG-01, threshold_setup], reason: "review of the revision-3 record (decisions.md, Record corrections of 2026-11-09)", impact: "no decided value changed; SG-OVCH latent_sensing_faults.fdti has its own status: assumed; SWSR-DIAG-01 realized_by lists its rows by id; two proposals by Claude left the approved threshold_setup block (decisions.md, D-20 open points); the content_sha256 of these three items recomputed; header notes on the transcription of the approval entries"}
+  - {date: "2026-11-09", by: "Claude (safety implementation run, transcription into requirements/)", ids: ["*"], reason: "machine files requirements/safety/SC-M50T-3S4P-V0.yaml and requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml transcribed from revision 3 (docs/safety/requirements_draft.yaml at commit 1b89c1e)", impact: "no decided value changed; items approved in revision 3 have status assumed until the team lead has reviewed the transcribed approval entries (no approval entries yet); structured fields, filled-in hashes, setting_envelope, regulation_deviations, unit_profile and surrogate notes added; iso26262_items removed (D-10); see the file header"}

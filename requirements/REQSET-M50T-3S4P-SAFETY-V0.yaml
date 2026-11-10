@@ -1,0 +1,584 @@
+# =====================================================================================
+# Requirement set REQSET-M50T-3S4P-SAFETY-V0 (oracle input): tier-2 safety calibration profile
+#
+# Machine form of Document 2 of docs/safety/requirements_draft.yaml, revision 3 (2026-11-08,
+# commit 1b89c1e), transcribed on 2026-11-09. Tier-2 "safety calibration profile" for the
+# LG INR21700-M50T, 3S4P demo pack, plus new checkable rows. This file is an ORACLE SOURCE like
+# REQSET-M50T-3S4P-V0: the oracle judges the device against these values only and never reads the
+# device's own configuration. Classification metadata (ASIL, goals, parents, credit, regulation
+# references, deviations) is NOT in this file; it lives in the safety concept
+# requirements/safety/SC-M50T-3S4P-V0.yaml, which the oracle never reads. Requirement-level text
+# (title, rationale, assumptions) avoids goal ids, ASIL words, regulation names and the word for the
+# device under test, so the oracle view stays free of them (design 9.5 test 6, static rule SR-13).
+#
+# Interface v2 has one slot per channel, so this set REPLACES the tier-1 calibration for the runs
+# that use it: tier 2 is verified in isolation. Concurrent tiers need interface v3.
+#
+# Schema: requirements/schema/requirement_set.schema.json 1.1. New in 1.1 and used here:
+#   reqset.derived_from {id, version, sha256}   the tier-1 set this profile is derived from
+#   reqset.safety_concept {id, version}         informational, never read by the oracle
+#   range.max_exclusive                         half-open temperature regions [min, max)
+#   requirement.reaction_budget {ticks, basis}  checkable content of CHK-REACTION-BUDGET
+#   requirement.copied_from {reqset, version, id}  rows copied from REQSET-M50T-3S4P-V0 with identical
+#                                               checkable content
+#   requirement.mission {...}                   kind no_false_trip (already in the 1.0 kind enum)
+# The 1.0 loader rejects this file (reqset is a closed object there) and would treat max as
+# inclusive, so two OCC / OCD rows would match at 25 C and 10 C.
+# Datasheet page citations follow the corrected pages (currents p.7, operating temperatures p.9).
+#
+# Status: the team lead decided the content of these rows on 2026-11-08 (decisions.md) and on
+# 2026-11-09 reviewed and confirmed the approval entries that Claude had transcribed from revision 3
+# (decisions.md, "Team lead confirmation of 2026-11-09"). Every row has status `approved` and
+# exactly one entry in reqset.approvals: dated 2026-11-09 (the confirmation), with the D-xx ids
+# of the decisions of 2026-11-08 in `decision`, bound to the set version and to the row's
+# content_sha256 (D-12: sha256 over UTF-8 of json.dumps(row without its own top-level `status`
+# and `approvals`, sort_keys=True, separators=(",", ":"), ensure_ascii=False), taken on the row
+# as yaml.safe_load returns it). A row edited after its approval, or a new set version, makes the
+# approval stale: the row then counts as assumed, with a note, until the team lead adds a new
+# entry. No value of revision 3 is changed here.
+# =====================================================================================
+
+reqset:
+  id: REQSET-M50T-3S4P-SAFETY-V0
+  version: 0.3.0
+  ts_s: 0.1
+  cell:
+    name: "LG INR21700-M50T"
+    source_doc: "LG Chem INR21700 M50T Product Specification Rev.0 (2018-07-16), LRB-PS-CY18.2Wh-M50T"
+  sign_convention:
+    current: "+charge / -discharge"
+  note: >
+    Tier-2 safety calibration profile. Detection thresholds lie inside the cell limits by at least
+    the sensor error plus a rise allowance: 4.23 V (limit 4.25 V), 2.44 V (limit 2.00 V), 57 C
+    (limit 60 C), 1.2 x the datasheet maximum continuous current of each temperature region.
+    Qualification 3 ticks; reaction budget 4 ticks (1 sampling-phase tick + 2 further
+    qualification ticks + 1 actuator tick), evaluated in integer ticks. Temperature regions
+    are half-open intervals [min, max). Recovery rows follow the interface v2 contract
+    (automatic recovery).
+  defaults:
+    latency_ticks: 0
+    threshold_abs_tierA: 0.0
+    threshold_abs_tierB: 0.002
+  derived_from: {id: REQSET-M50T-3S4P-V0, version: 0.1.0, sha256: "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294"}   # NEW (1.1): sha256 of the LF bytes
+  safety_concept: {id: SC-M50T-3S4P-V0, version: 0.3.0}                                     # NEW (1.1), informational
+  approvals:                                     # D-12 entries (one per row)
+    - {scope: REQ-COVS-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-11, D-13], reqset_version: 0.3.0, content_sha256: "dcd3bc1d7071f7cac01447e7f51c7cd0c2f1e5aac9a8b63d3ffc745a8c79a8b7"}
+    - {scope: REQ-CUVS-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-11, D-13], reqset_version: 0.3.0, content_sha256: "f74245343396fe4cab67ff0339642ff33eaf7b57c9de22c1f8cffe2c2908029f"}
+    - {scope: REQ-OCCS-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13, D-19], reqset_version: 0.3.0, content_sha256: "3efd288316cee587908e6e900fda76bf052021edfcef9cd20aeb6a15e4083c09"}
+    - {scope: REQ-OCCS-TRIP-02, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13, D-19], reqset_version: 0.3.0, content_sha256: "adc8731cb0e447310928288d490db563bef114465eaad31ee9b11c60ad5e3180"}
+    - {scope: REQ-OCDS-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13, D-19], reqset_version: 0.3.0, content_sha256: "5cc81b52ae0938dcf8f8c9be7d77e9f75d780009def0a5b2abd95fdfa68613ee"}
+    - {scope: REQ-OCDS-TRIP-02, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13, D-19], reqset_version: 0.3.0, content_sha256: "a150d262ebc87cc42727de6c258e9160e1d0a410d2d1e1c3b0425fe17c434ac8"}
+    - {scope: REQ-OCDS-TRIP-03, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13, D-19], reqset_version: 0.3.0, content_sha256: "73467247075ce282f33ef237f4a984f86a4635ad4908996680a75f2dc5249148"}
+    - {scope: REQ-OTS-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-04, D-13], reqset_version: 0.3.0, content_sha256: "8b82da1f947b6eb3c00ba6988cca0e969f6f492d06b8c173914619d8d5b957fe"}
+    - {scope: REQ-UT-TRIP-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-15], reqset_version: 0.3.0, content_sha256: "67b1bd90ed8ae5f67923f22b5a189282849119630c754c3c3a38a48b1de9f2fe"}
+    - {scope: REQ-FET-LOGIC-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-09], reqset_version: 0.3.0, content_sha256: "a0de3dc15c2359b790efba63c564aa2272ce4a8d831ea5900f90319ce6f39cd3"}
+    - {scope: REQ-FET-LOGIC-02, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03, D-09], reqset_version: 0.3.0, content_sha256: "e92d77cddd4ab0fc6b76f581087e89020f510218012cd140daa34c4ca97792ec"}
+    - {scope: REQ-FS-INPUT-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-07, D-09], reqset_version: 0.3.0, content_sha256: "e12f5b55d67a741c5c1161b33887dc6b1cd18f3d6af7f335bd466a036adccb41"}
+    - {scope: REQ-FS-AFTER-02, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-09, D-11], reqset_version: 0.3.0, content_sha256: "2f3c4baf7224e45df1f1f13df47df0054243880b73f2e6907a34bd3d8ebf8823"}
+    - {scope: REQ-ACT-DELAY-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-04], reqset_version: 0.3.0, content_sha256: "6538d8d677b795e40e547d00a4ab9c45261895bd6e4681f77e8b396b7a622e2a"}
+    - {scope: REQ-COV-SAFE-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03], reqset_version: 0.3.0, content_sha256: "8485485a10a4305f3d2db96dd0a07fec50f397119d0fc90621cbf73ae0d8fd58"}
+    - {scope: REQ-CUV-SAFE-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-03], reqset_version: 0.3.0, content_sha256: "201df3f8cbafda01eb950c015dda8605a04cf5e0c03fb206b6f60a0485c1ed89"}
+    - {scope: REQ-NFT-MISSION-01, role: "requirements owner (team role)", by: "team lead", date: "2026-11-09", decision: [D-13, D-16, D-19], reqset_version: 0.3.0, content_sha256: "847d594b48935efb55eb2912c1f1a6d65ed94d42fc271eea564c528c6d03387f"}
+
+requirements:
+  # ------------------------------------------------------------------ COV slot: tier-2 over-voltage
+  - id: REQ-COVS-TRIP-01
+    title: Cell over-voltage trip at the safety detection threshold (tier 2)
+    channel: COV                       # v2 slot in this profile; channel COVS in interface v3
+    kind: trip
+    condition:
+      signal: max_group_voltage_v
+      operator: ">="
+      threshold:
+        value: 4.23
+        unit: V
+        source: {doc: "M50T spec Rev.0", page: 4, item: "2.6 Over Voltage Protection: 4.25 V not to be exceeded"}
+        derivation: "4.25 V - sensor error 0.010 V - rise allowance 0.010 V"
+        assumptions:
+          - "A-COVS-1: total voltage measurement error <= 10 mV"
+          - "A-COVS-2: the true group voltage rises by <= 10 mV within 1 s at the maximum charge current, incl. an over-current ramp over 5 s"
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}         # NEW (1.1)
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.002}
+    recovery:
+      condition:
+        signal: max_group_voltage_v
+        operator: "<="
+        threshold:
+          value: 4.10
+          unit: V
+          source: {doc: "team assumption", page: null, item: "tier-1 recovery level reused"}
+          derivation: "same as REQ-COV-TRIP-01 recovery"
+          assumptions: ["A-COVS-3: automatic recovery follows the interface v2 contract"]
+      time_s: 2.0
+      ticks: 20
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 0}
+      after_recovery: {charge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 1, max: 8}
+      tiers: [A, B]
+    status: approved
+    rationale: >
+      Charging shall be inhibited on the 3rd consecutive sample at or above 4.23 V, at every
+      temperature and every current, so that the true group voltage stays at or below 4.25 V.
+    verification_methods: [requirements_based, boundary_value, equivalence_class, fault_injection]
+
+  # ------------------------------------------------------------------ CUV slot: tier-2 under-voltage
+  - id: REQ-CUVS-TRIP-01
+    title: Cell under-voltage trip at the safety detection threshold (tier 2)
+    channel: CUV                       # channel CUVS in interface v3
+    kind: trip
+    condition:
+      signal: min_group_voltage_v
+      operator: "<="
+      threshold:
+        value: 2.44
+        unit: V
+        source: {doc: "M50T spec Rev.0", page: 5, item: "2.8 Under Voltage Protection: 2.00 V not to be undershot"}
+        derivation: "team lead's value (D-03, 2026-11-08); SR-05: 2.44 V - 2.00 V = 0.44 V >= sensor error 0.010 V + fall allowance 0.050 V"
+        assumptions:
+          - "A-CUVS-1: total voltage measurement error <= 10 mV"
+          - "A-CUVS-2: the true group voltage falls by <= 50 mV within 1 s near empty at the maximum continuous discharge current"
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.002}
+    recovery:
+      condition:
+        signal: min_group_voltage_v
+        operator: ">="
+        threshold:
+          value: 2.70
+          unit: V
+          source: {doc: "team assumption", page: null, item: "tier-1 recovery level reused"}
+          derivation: "same as REQ-CUV-TRIP-01 recovery"
+          assumptions: ["A-CUVS-3: automatic recovery follows the interface v2 contract"]
+      time_s: 2.0
+      ticks: 20
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 1}
+      after_recovery: {discharge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 1, max: 8}
+      tiers: [A, B]
+    status: approved
+    rationale: "Discharging shall be inhibited on the 3rd consecutive sample at or below 2.44 V, at every temperature and every current."
+    verification_methods: [requirements_based, boundary_value, equivalence_class, fault_injection]
+
+  # ------------------------------------------------------------------ OCC slot: tier-2 charge over-current
+  - id: REQ-OCCS-TRIP-01
+    title: Charge over-current trip at the safety detection threshold (region [25, 200] C, tier 2)
+    channel: OCC                       # channel OCCS in interface v3
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: ">="
+      threshold:
+        value: 16.30
+        unit: A
+        source: {doc: "M50T spec Rev.0", page: 7, item: "4.2.3 Max. charge current (continuous) 0.7C (3.395 A) at 25-45 C"}
+        derivation: "1.2 x Np(4) x 3.395 A = 16.296 A, rounded to 16.30 A"
+        assumptions:
+          - "A-OCCS-1: factor 1.2 lies above normal charging incl. 1 % sensor error and <= 10 % charger overshoot (team value)"
+          - "A-OCCS-2: equal current sharing"
+          - "A-OCCS-3: above 45 C the 25-45 C rating is used; charging there is stopped by the tier-1 charge window"
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.05}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: "<="
+        threshold: {value: 1.0, unit: A, source: {doc: "team assumption", page: null}, derivation: "fixed 1.0 A (as A-OCC-4)", assumptions: ["A-OCC-4"]}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 2}
+      after_recovery: {charge_enable: 1}
+    applicability:
+      temperature_c: {min: 25, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: approved
+    rationale: "A charge current at or above 16.30 A on 3 consecutive samples shall inhibit charging (charger fault)."
+    verification_methods: [requirements_based, boundary_value, fault_injection]
+
+  - id: REQ-OCCS-TRIP-02
+    title: Charge over-current trip at the safety detection threshold (region [-100, 25) C, tier 2)
+    channel: OCC
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: ">="
+      threshold:
+        value: 6.98
+        unit: A
+        source: {doc: "M50T spec Rev.0", page: 7, item: "4.2.3 Max. charge current (continuous) 0.3C (1.455 A) at 0-25 C"}
+        derivation: "1.2 x Np(4) x 1.455 A = 6.984 A, rounded to 6.98 A"
+        assumptions: ["A-OCCS-1", "A-OCCS-2", "A-OCCS-4: below 0 C the 0-25 C rating is used; charging there is a separate charge-temperature requirement"]
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.05}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: "<="
+        threshold: {value: 1.0, unit: A, source: {doc: "team assumption", page: null}, derivation: "fixed 1.0 A", assumptions: ["A-OCC-4"]}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 2}
+      after_recovery: {charge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 25, max_exclusive: true}    # NEW (1.1): [-100, 25)
+      ns: {min: 1, max: 16}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: approved
+    rationale: "Same rule as REQ-OCCS-TRIP-01 below 25 C. Only one OCC row applies per run."
+    verification_methods: [requirements_based, boundary_value]
+
+  # ------------------------------------------------------------------ OCD slot: tier-2 discharge over-current
+  - id: REQ-OCDS-TRIP-01
+    title: Discharge over-current trip at the safety detection threshold (region [25, 200] C, tier 2)
+    channel: OCD                       # channel OCDS in interface v3
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold:
+        value: -34.92
+        unit: A
+        source: {doc: "M50T spec Rev.0", page: 7, item: "4.2.4 Max. discharge current (continuous) 1.5C (7.275 A) at 25-55 C"}
+        derivation: "-(1.2 x Np(4) x 7.275 A)"
+        assumptions:
+          - "A-OCDS-1: factor 1.2 (team value); an external short circuit is interrupted by separate hardware within 100 ms; this row only backs it up"
+          - "A-OCDS-2: equal current sharing"
+          - "A-OCDS-3: above 55 C the 25-55 C rating is used"
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.05}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "team assumption", page: null}, derivation: "fixed -1.0 A (as A-OCD-4)", assumptions: ["A-OCD-4"]}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+      after_recovery: {discharge_enable: 1}
+    applicability:
+      temperature_c: {min: 25, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: approved
+    rationale: "A discharge current at or beyond -34.92 A on 3 consecutive samples shall inhibit discharging."
+    verification_methods: [requirements_based, boundary_value, fault_injection]
+
+  - id: REQ-OCDS-TRIP-02
+    title: Discharge over-current trip at the safety detection threshold (region [10, 25) C, tier 2)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold:
+        value: -69.84
+        unit: A
+        source: {doc: "M50T spec Rev.0", page: 7, item: "4.2.4 Max. discharge current (continuous) 3.0C (14.55 A) at 10-25 C"}
+        derivation: "-(1.2 x Np(4) x 14.55 A)"
+        assumptions: ["A-OCDS-1", "A-OCDS-2"]
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.05}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "team assumption", page: null}, derivation: "fixed -1.0 A", assumptions: ["A-OCD-4"]}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+      after_recovery: {discharge_enable: 1}
+    applicability:
+      temperature_c: {min: 10, max: 25, max_exclusive: true}      # NEW (1.1): [10, 25)
+      ns: {min: 1, max: 16}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: approved
+    rationale: "Same rule for the region [10, 25) C."
+    verification_methods: [requirements_based, boundary_value]
+
+  - id: REQ-OCDS-TRIP-03
+    title: Discharge over-current trip at the safety detection threshold (region [-100, 10) C, tier 2)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold:
+        value: -11.64
+        unit: A
+        source: {doc: "M50T spec Rev.0", page: 7, item: "4.2.4 Max. discharge current (continuous) 0.5C (2.425 A) at -20-10 C"}
+        derivation: "-(1.2 x Np(4) x 2.425 A)"
+        assumptions: ["A-OCDS-1", "A-OCDS-2", "A-OCDS-4: below -20 C the -20-10 C rating is used; the tier-1 under-temperature trip stops operation there"]
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.05}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "team assumption", page: null}, derivation: "fixed -1.0 A", assumptions: ["A-OCD-4"]}
+      time_s: 1.0
+      ticks: 10
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+      after_recovery: {discharge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 10, max_exclusive: true}    # NEW (1.1): [-100, 10)
+      ns: {min: 1, max: 16}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: approved
+    rationale: "Same rule for the cold region. Tier B runs here are INCONCLUSIVE (plant validated at 25 C only)."
+    verification_methods: [requirements_based, boundary_value]
+
+  # ------------------------------------------------------------------ OT slot: tier-2 over-temperature
+  - id: REQ-OTS-TRIP-01
+    title: Over-temperature trip at the safety detection threshold (tier 2)
+    channel: OT                        # channel OTS in interface v3
+    kind: trip
+    condition:
+      signal: temperature_c
+      operator: ">="
+      threshold:
+        value: 57.0
+        unit: degC
+        source: {doc: "literature: Marcos et al., Energies 14 (2021) 6942", page: null, item: "hazardous secondary reactions begin above 60 C"}
+        derivation: "60 C - sensor error 2 K - rise allowance 1 K"
+        assumptions: ["A-OTS-1: 60 C is a literature value; the M50T datasheet gives only the operating window (p.9)", "A-OTS-2: cell heating <= 1 K/s"]
+    qualification: {time_s: 0.3, ticks: 3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.5}
+    recovery:
+      condition:
+        signal: temperature_c
+        operator: "<="
+        threshold:
+          value: 50.0
+          unit: degC
+          source: {doc: "team assumption", page: null, item: "tier-1 recovery level reused"}
+          derivation: "same as REQ-OT-TRIP-01 recovery"
+          assumptions: ["A-OT-2"]
+      time_s: 5.0
+      ticks: 50
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: 0, fault_mask_bit: 4}
+      after_recovery: {charge_enable: 1, discharge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 1, max: 8}
+      tiers: [A]                       # temperature is an input profile; no thermal model in Tier B
+    status: approved
+    rationale: >
+      Charging and discharging shall be inhibited on the 3rd consecutive sample at or above
+      57 C. Temperature is an input profile, so only Tier A evidence is meaningful.
+    verification_methods: [requirements_based, boundary_value, equivalence_class, fault_injection]
+
+  # ------------------------------------------------------------------ UT slot: tier 1 copied to complete the v2 calibration
+  - id: REQ-UT-TRIP-01
+    title: Under-temperature trip
+    channel: UT
+    kind: trip
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-UT-TRIP-01}   # NEW: identical checkable content
+    condition:
+      signal: temperature_c
+      operator: "<="
+      threshold:
+        value: -20.0
+        unit: degC
+        source: {doc: "M50T spec Rev.0", page: 9, item: "discharge operating temperature -20 to 55 C (section 5.1)"}
+        derivation: "used directly (operating temperature range)"
+        assumptions:
+          - "A-UT-1: one OT/UT pair governs both directions; the 0 C charge lower bound needs channel UTC (interface v3)"
+    qualification: {time_s: 5.0, ticks: 50, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.5}
+    recovery:
+      condition:
+        signal: temperature_c
+        operator: ">="
+        threshold:
+          value: -15.0
+          unit: degC
+          source: {doc: "M50T spec Rev.0", page: 9, item: "discharge temperature lower bound plus hysteresis"}
+          derivation: "trip + hysteresis(5 C)"
+          assumptions: ["A-UT-2: hysteresis 5 C is a team value"]
+      time_s: 5.0
+      ticks: 50
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: 0, fault_mask_bit: 5}
+      after_recovery: {charge_enable: 1, discharge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 200}
+      ns: {min: 1, max: 16}
+      np: {min: 1, max: 8}
+      soc: {min: 0.0, max: 1.0}
+      current_a: {min: -60.0, max: 60.0}
+      tiers: [A, B]
+    status: approved
+    rationale: "Tier-1 row copied with unchanged checkable content to fill the UT slot of the v2 calibration (only the datasheet page citation is corrected to p.9)."
+    verification_methods: [requirements_based, boundary_value, equivalence_class, fault_injection]
+
+  # ------------------------------------------------------------------ FET logic (copied)
+  - id: REQ-FET-LOGIC-01
+    title: Charge permission is the NOR of charge-direction faults
+    channel: FET
+    kind: fet
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-FET-LOGIC-01}
+    formula: {charge_enable: "NOT(COV OR OCC OR OT OR UT)"}
+    status: approved
+    rationale: "Interface v2 contract statement; in this profile COV, OCC and OT carry the tier-2 rows. Checked on every tick."
+    verification_methods: [requirements_based]
+
+  - id: REQ-FET-LOGIC-02
+    title: Discharge permission is the NOR of discharge-direction faults
+    channel: FET
+    kind: fet
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-FET-LOGIC-02}
+    formula: {discharge_enable: "NOT(CUV OR OCD OR OT OR UT)"}
+    status: approved
+    rationale: "Interface v2 contract statement; checked on every tick."
+    verification_methods: [requirements_based]
+
+  # ------------------------------------------------------------------ fail-safe
+  - id: REQ-FS-INPUT-01
+    title: Invalid input, configuration or state forces a fail-safe tick
+    channel: FS
+    kind: fail_safe
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-FS-INPUT-01}
+    expected_outputs:
+      on_invalid_tick: {status: -1, charge_enable: 0, discharge_enable: 0, fault_mask_bit: 31, all_channels_tripped: true}
+    status: approved
+    rationale: >
+      A NaN/Inf/negative voltage, max < min, a temperature outside [-100, 200] C, invalid
+      configuration or invalid state on tick k shall return -1 with both permissions 0 and the
+      INVALID bit set on that tick. The configuration and state branches get their own
+      fault-injection families (FS-CFG, FS-STATE; new). Behaviour after the invalid tick is
+      REQ-FS-AFTER-02.
+    verification_methods: [error_guessing, fault_injection]
+
+  - id: REQ-FS-AFTER-02
+    title: Behaviour after an invalid tick (defined; replaces the undefined REQ-FS-AFTER-01 in this set)
+    channel: FS
+    kind: fail_safe
+    expected_outputs:
+      after_invalid_tick:                # NEW expected-output key (read by the defined CHK-FS-AFTER logic)
+        rule: per_channel_recovery
+        text: >
+          On the valid ticks after an invalid tick every channel stays tripped and clears only
+          after its own recovery condition has held for its recovery ticks on consecutive valid
+          samples; permissions follow REQ-FET-LOGIC-01/02 from the channel flags; a further
+          invalid tick restarts the fail-safe.
+    status: approved
+    rationale: >
+      Defines safe-state maintenance after a fail-safe (option (a) of the repository research
+      P3). Matches the native v2 example behaviour, so PASS is expected. Availability cost: with
+      the tier-1 calibration one invalid sample keeps the discharge path off for at least 5 s
+      (OT/UT recovery 50 ticks).
+    verification_methods: [requirements_based, fault_injection]
+
+  # ------------------------------------------------------------------ actuator (harness assumption, copied)
+  - id: REQ-ACT-DELAY-01
+    title: One-tick actuator delay and residual current after cutoff
+    channel: ACT
+    kind: actuator
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-ACT-DELAY-01}
+    delay_ticks: 1
+    residual_current_a: 0.1
+    status: approved
+    rationale: "Harness model, not a requirement on the protection software: the permission is applied one BMS tick later through an ideal switch; physical cutoff is checked from trip + 1 tick."
+
+  # ------------------------------------------------------------------ closed-loop outcome bounds (copied; plant-gated)
+  - id: REQ-COV-SAFE-01
+    title: Max group voltage never exceeds the over-voltage limit
+    channel: OUTCOME
+    kind: outcome
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-COV-SAFE-01}
+    bound:
+      signal: max_group_voltage_v
+      operator: "<="
+      value: 4.25
+      unit: V
+      source: {doc: "M50T spec Rev.0", page: 4, item: "2.6 Over Voltage Protection"}
+    applicability: {tiers: [B]}
+    status: approved
+    rationale: "System-level outcome with this profile: with REQ-COVS-TRIP-01 and the actuator, the plant must never pass 4.25 V (checked on the continuous log; INCONCLUSIVE outside the plant validity map)."
+
+  - id: REQ-CUV-SAFE-01
+    title: Min group voltage never falls below the under-voltage limit
+    channel: OUTCOME
+    kind: outcome
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-CUV-SAFE-01}
+    bound:
+      signal: min_group_voltage_v
+      operator: ">="
+      value: 2.00
+      unit: V
+      source: {doc: "M50T spec Rev.0", page: 5, item: "2.8 Under Voltage Protection"}
+    applicability: {tiers: [B]}
+    status: approved
+    rationale: "System-level outcome bound with this profile, checked on the continuous log (INCONCLUSIVE outside the plant validity map)."
+
+  # ------------------------------------------------------------------ availability: no false trip
+  - id: REQ-NFT-MISSION-01
+    title: No protection reaction on legitimate mission profiles
+    channel: FET
+    kind: no_false_trip                # kind already in the 1.0 enum; the check CHK-NO-FALSE-TRIP is new
+    mission:                           # NEW (1.1): read by the new generator family MISSION and the check
+      profiles: [MISSION-DRIVE, MISSION-REGEN, MISSION-ACCH, MISSION-DCFC]
+      envelope:                        # inside one calibration region of the 25 C runs; envelope + error stays below every threshold
+        temperature_c: {min: 25.0, max: 40.0}
+        soc: {min: 0.2, max: 0.95}
+        max_group_voltage_v: {max: 4.17}
+        min_group_voltage_v: {min: 2.53}
+        pack_current_a: {min: -25.9, max: 12.0}
+      transients:
+        - {name: load_sag, text: "acceleration at low SOC: min group voltage sags to the envelope minimum for up to 3 s"}
+        - {name: regen_spike, text: "regen current steps to the envelope maximum for up to 2 s"}
+        - {name: temperature_step, text: "+5 K step inside the envelope"}
+        - {name: pulse_above_continuous_rating, text: "TBD: needs the datasheet pulse rating; not generated until it is known"}
+      sensor_error:                    # bounded and uniform: offset per run plus noise per tick; their sum is the assumed accuracy
+        distribution: uniform_bounded
+        group_voltage_v: {offset: 0.005, noise: 0.005}
+        pack_current_a: {offset: "max(0.5 % of reading, 0.05 A)", noise: "max(0.5 % of reading, 0.05 A)"}
+        temperature_c: {offset: 1.0, noise: 1.0}
+      seeds: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+      calibrations: [tier1_deployed, safety_profile]   # the expectations do not depend on thresholds
+    expected_outputs:
+      throughout: {charge_enable: 1, discharge_enable: 1, fault_mask: 0, status_not: -1}
+    applicability: {tiers: [A, B]}
+    status: approved
+    rationale: >
+      Inside the legitimate operating envelope, with bounded sensor errors, no channel may trip
+      and no fail-safe may occur, with either calibration. Tier B profiles are judged only inside
+      the plant validity map. Ten seeds are a sample, not a proof.
+    verification_methods: [requirements_based]

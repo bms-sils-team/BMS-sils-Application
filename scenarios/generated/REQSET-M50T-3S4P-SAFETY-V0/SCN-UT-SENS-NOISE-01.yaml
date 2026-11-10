@@ -1,0 +1,33 @@
+id: SCN-UT-SENS-NOISE-01
+tier: A
+verifies:
+- REQ-UT-TRIP-01
+expect: no_trip
+segments:
+- ticks: 10
+  values:
+    temperature_c: nominal
+- ticks: 100
+  values:
+    temperature_c: thr-1ulp
+- ticks: 10
+  values:
+    temperature_c: nominal
+faults:
+- type: noise
+  signal: temperature_c
+  t0_tick: 10
+  t1_tick: 110
+  value: 0.25
+  seed: 7
+  period_ticks: 0
+  duty: 0.5
+generator:
+  family: SENS
+  variant: NOISE
+  seed: 0
+  generator_version: 0.1.0
+title: UT SENS NOISE
+notes: 'small gaussian noise around just-below: expectation is computed by the reference
+  model on the noisy input'
+version: 1.0.0

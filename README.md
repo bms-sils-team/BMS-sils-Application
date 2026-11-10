@@ -57,8 +57,10 @@ leaves a reproducible evidence record (versions, hashes, signals, checks).
 - [`evidence/README.md`](evidence/README.md): the dated evidence snapshot kept in git, because
   `runs/` and `reports/*.html` are not (the capability check is in
   `evidence/2026-11-06/capability_check/`).
-- [`docs/safety/README.md`](docs/safety/README.md): safety design (draft, being reviewed by the
-  team).
+- [`docs/safety/README.md`](docs/safety/README.md): the safety concept and its decision record
+  (revision 3, decided by the team lead on 2026-11-08, DRAFT items marked); its machine files are
+  in `requirements/safety/` and `requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml` (safety core of
+  2026-11-10).
 - Platform: [`docs/architecture.md`](docs/architecture.md),
   [`docs/dut_interface.md`](docs/dut_interface.md), [`docs/demo_script.md`](docs/demo_script.md);
   data and sources: [`docs/data_sources.md`](docs/data_sources.md),
@@ -274,7 +276,7 @@ docs/           dut_interface.md, architecture.md, demo_script.md, standards_evi
                 identification_m50t.md (real-data identification: data per stage, hold-outs, results, limitations, re-run),
                 plant_model_accuracy.md + figures/accuracy/ (model accuracy against measurements), cell_modeling_data_guide.md
                 (data needed for the next cell type), capability_status.md (what the app can do today, gaps G1-G26),
-                safety/ (safety design, draft being reviewed by the team; docs/safety/README.md)
+                safety/ (safety concept and decision record, revision 3; docs/safety/README.md)
 evidence/       dated evidence snapshots kept in git (evidence/README.md; capability check: evidence/2026-11-06/capability_check/)
 runs/, build/, Output/, slcov_output/   generated, git-ignored
 ```

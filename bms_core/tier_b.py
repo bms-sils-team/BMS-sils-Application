@@ -19,6 +19,15 @@ ended the process or looped). The pre-flight finds these in seconds, without sta
 the engine's classification of its own errors (``error_class`` in result.json:
 ``dut_build_failed``, ``dut_interface``) maps to the same codes. run_record.json is written in
 every case.
+
+Safety layer (design 4.5 T2, decision D-20, critique C5; each only when its input is given, so a run of a set
+without these rows and without these arguments is judged and recorded as before): a verified trip row that carries
+``reaction_budget`` also gets CHK-REACTION-BUDGET in its Tier B form (the plant shows the cut). A run that carries a
+settings record (``settings``) lists the setting rows of its tier beside the DUT's checks (results.setting_checks)
+and judges the hazard-limit rows REQ-COV-SAFE-01 and REQ-CUV-SAFE-01 of its requirement set on plant.csv with
+CHK-OUTCOME-BOUND, plant-gated (results.hazard_limit_checks; hazard_limit_checks), whatever the scenario verifies:
+a true group voltage beyond a hazard limit is FAIL whatever the thresholds of the setup table (D-20(5)).
+results.checks and results.verdict stay the DUT's.
 """
 
 from __future__ import annotations
@@ -37,13 +46,14 @@ import numpy as np
 
 from bms_core import __version__
 from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RUNTIME, ENTRY_V2, DutProblem,
-                                     designed_outcome_met, dut_problem_check, reconcile, trace_checks)
+                                     designed_outcome_met, dut_problem_check, reconcile, run_record_blocks, trace_checks)
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
                                            not_applicable_check, tier_b_conditions)
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
+from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec
 
@@ -66,6 +76,8 @@ ENGINE_ERROR_IDENTIFIER = {"Simulink:CustomCode:CustomCodeLibBuildError": DUT_BU
 # the Korean locale)
 ENGINE_REASON_FIELDS = ("error_reason", "error_compiler_line", "error")
 SCENARIO_INVALID = "SCENARIO_INVALID"
+# the hazard-limit rows (kind outcome) a run with a settings record always judges on plant.csv (critique C5, D-20(5))
+HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
 
 def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_s: float, coverage: bool = True) -> dict:
@@ -211,6 +223,8 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
             checks += evaluate_trip_requirement(r, log_r, tier="B")
             if plant_r is not None and act is not None:
                 checks += evaluate_physical_cutoff(r, act, log_r, plant_r)
+            if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier B form
+                checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=plant_r)
             if k_until is not None:
                 follow_from[r["channel"]] = min(k_until, follow_from.get(r["channel"], k_until))
         elif r["kind"] == "fail_safe":
@@ -239,6 +253,51 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
     return aggregate(checks), checks, env
+
+
+def hazard_limit_checks(rs: RequirementSet, out_dir: Optional[Path], *, envelope: Optional[dict] = None,
+                        conditions: Optional[RunConditions] = None, not_run: str = "") -> list[CheckResult]:
+    """The hazard-limit rows HAZARD_LIMIT_ROWS (REQ-COV-SAFE-01, REQ-CUV-SAFE-01) of the run's requirement set judged
+    on the run's plant.csv with CHK-OUTCOME-BOUND, whatever the scenario verifies (critique C5, D-20(5)): run_tier_b
+    records them for every run that carries a settings record (results.hazard_limit_checks), beside the setting rows.
+
+    Plant-gated as every outcome check (bms_core/oracle/plant_validity.py gate_plant_dependent with the run's
+    ``envelope``): outside the validated cell map a bound is INCONCLUSIVE, and one CHK-PLANT-VALIDITY says why. A row
+    the set does not hold is CHK-REQ-USABLE REQ_UNKNOWN, an unusable row REQ_INVALID, a row whose applicability
+    excludes the run (``conditions``) NOT_APPLICABLE; without a plant log (``out_dir`` None or no plant.csv, or the
+    run was not simulated: ``not_run`` says why) the bound is INCONCLUSIVE MISSING_SIGNAL. Never part of the DUT
+    verdict."""
+    plant_file = Path(out_dir) / "plant.csv" if out_dir is not None else None
+    plant = load_plant_csv(plant_file) if (not not_run and plant_file is not None and plant_file.is_file()) else None
+    checks: list[CheckResult] = []
+    judged: list[str] = []
+    for rid in HAZARD_LIMIT_ROWS:
+        try:
+            lr = rs.by_id(rid)
+        except KeyError:
+            checks.append(CheckResult("CHK-REQ-USABLE", rid, INCONCLUSIVE, reason_code="REQ_UNKNOWN",
+                                      reason=f"requirement set {rs.id} holds no hazard-limit row {rid}"))
+            continue
+        if not lr.usable:
+            checks.append(CheckResult("CHK-REQ-USABLE", rid, INCONCLUSIVE, reason_code="REQ_INVALID",
+                                      reason="; ".join(lr.problems), basis=lr.effective_status))
+            continue
+        r = oracle_view(lr)
+        if conditions is not None:
+            app = assess_requirement(r, conditions)
+            if not app["applicable"]:
+                checks.append(not_applicable_check(r, app))
+                continue
+        judged.append(rid)
+        if plant is None:
+            why = f"plant.csv ({not_run})" if not_run else "plant.csv"
+            checks.append(CheckResult("CHK-OUTCOME-BOUND", rid, INCONCLUSIVE, reason_code="MISSING_SIGNAL", reason=why,
+                                      basis=r.get("status", "assumed")))
+        else:
+            checks += evaluate_outcome_bound(r, plant)
+    if plant is None:                             # no bound was judged on a plant log: nothing to gate
+        return checks
+    return gate_plant_dependent(checks, envelope, judged)
 
 
 # ----------------------------------------------------------------------------- DUT pre-flight (before MATLAB)
@@ -509,7 +568,8 @@ def _json_sha(obj) -> Optional[str]:
 
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
-               cancel=None, coverage: bool = True, host_check: bool = True) -> dict:
+               cancel=None, coverage: bool = True, host_check: bool = True, settings: Optional[dict] = None,
+               setting_checks=None, profile: Optional[dict] = None, provenance: Optional[dict] = None) -> dict:
     """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json, in every case).
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
@@ -520,9 +580,22 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     The record's ``engine`` section is the engine result (result.json) as returned by the adapter; its run
     information fields ``warnings`` (list of strings) and ``pack_initial_hysteresis_state_ignored`` (bool),
     written by the engine from 2026-11-02 on, are carried in one representation (bms_core.adapters.normalise_engine_notes).
-    ``results.applicability`` is the applicability of every verified requirement to the run's conditions."""
+    ``results.applicability`` is the applicability of every verified requirement to the run's conditions.
+
+    Safety layer, each only when given (module docstring): ``settings`` (the settings record of the run's tier,
+    bms_core/settings.py settings_record) is written as the record's ``settings`` key and makes the run judge the
+    hazard-limit rows (results.hazard_limit_checks, hazard_limit_checks); ``setting_checks`` (its CHK-SETTING-ENVELOPE
+    rows) are listed in results.setting_checks; ``profile`` {role, label} and ``provenance`` {safety_concept {id,
+    version, sha256}} become the record's keys of the same names (a tier-2 set gets the DEV-11 profile by itself,
+    bms_core.evidence.suite.calibration_profile). results.checks, results.verdict and results.basis stay the DUT's: a
+    setting row or a hazard-limit check never enters them; bms_core.evidence.suite.record_exit_checks gives the DUT's
+    checks and these rows together, for the exit code (an abnormal setting or a hazard limit beyond its bound: 1)."""
     from bms_core.adapters import choose_adapter, normalise_engine_notes, run_job_batch, run_job_engine
 
+    if settings is not None and not isinstance(settings, dict):
+        raise ValueError(f"settings must be a settings record (dict), not {type(settings).__name__}")
+    record_top, record_results = run_record_blocks(rs, settings=settings, setting_checks=setting_checks, profile=profile,
+                                                   provenance=provenance)       # checked before anything runs
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     desc = dut_desc if isinstance(dut_desc, dict) else {}
@@ -540,6 +613,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     unknown = [rid for rid in spec.verifies if rid not in req_by_id]
     applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
     envelope, used_adapter, problem = None, None, pf.problem
+    judged = False                                # the closed loop ran and its logs were judged
     if pf.problem is not None or unknown or job is None:
         # nothing is simulated: the DUT cannot be judged (pre-flight), the scenario names requirements the set does not
         # hold, or the closed loop cannot run this scenario
@@ -568,6 +642,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         problem = classify_engine_error(engine) if status != "ok" else None
         if status == "ok" and (out_dir / "signals.csv").is_file():
             verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)
+            judged = True
         elif problem is not None:
             verdict, checks = INCONCLUSIVE, [dut_problem_check(spec.verifies, problem)]
         else:
@@ -576,6 +651,11 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
             why = (engine.get("error", "engine failed") if status != "ok"
                    else "the engine reported ok but wrote no signals.csv")
             checks = [CheckResult("CHK-ENGINE", ",".join(spec.verifies), INCONCLUSIVE, reason_code=code, reason=str(why)[:500])]
+    if settings is not None:                      # critique C5: the hazard limits, whatever the scenario verifies
+        not_run = "" if judged else ("the closed loop did not run to a judged end: "
+                                     + (_clean_line(engine.get("error"), 200) or str(engine.get("engine_status"))))
+        record_results["hazard_limit_checks"] = [c.to_dict() for c in hazard_limit_checks(
+            rs, out_dir, envelope=envelope, conditions=cond, not_run=not_run)]
     sources = list(desc.get("sources") or []) if isinstance(desc.get("sources"), (list, tuple)) else []
     record = {
         "run_id": out_dir.name,
@@ -604,5 +684,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                     "applicability": applicability},
         "artifacts": {"job": "job.json", "signals_csv": "signals.csv", "plant_csv": "plant.csv", "engine_result": "result.json"},
     }
+    record["results"].update(record_results)      # safety layer, only when given: setting_checks, hazard_limit_checks
+    record.update(record_top)                     # safety layer, only when given or found: profile, settings, provenance
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     return record

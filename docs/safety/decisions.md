@@ -34,11 +34,19 @@ approval by any authority or an assessment.
   팀장이 2026-11-09에 둘 다 확인하고 확정했습니다("모두 확인 및 확정."). 이제 승인 기록은 팀장의
   기록이고, 설계서 9.6절 Phase 1의 2번 작업(요구사항 폴더로 옮기기)의 전제 조건이 채워졌습니다
   (맨 끝 "Team lead confirmation of 2026-11-09").
-- 아직 아무것도 구현하지 않았습니다. 다음 구현은 설계서 9.6절 Phase 1이고, D-20 작업은 Phase 1의
-  13번으로 들어갔습니다. 13번의 우선순위('필수')와 작업량(2.5 pd)은 결정에 들어 있지 않고 Claude가
+- 2026-11-10에 설계서 9.6절 Phase 1의 핵심(요구사항 폴더의 안전 개념과 2단 요구사항 세트, 로더,
+  정적 규칙, 근거 집계, D-20 설정 표)을 구현했고, 보고서·CLI·UI는 다음 구현 단계입니다. D-20 작업은
+  Phase 1의 13번입니다. 13번의 우선순위('필수')와 작업량(2.5 pd)은 결정에 들어 있지 않고 Claude가
   기록하면서 제안한 것이라, 팀장이 바꾸거나 일부를 Phase 2로 옮길 수 있습니다.
 - 2026-11-09 검토에서 기록을 바로잡았습니다. 결정된 값은 바뀌지 않았습니다 (맨 끝 "Record
   corrections of 2026-11-09").
+- 팀장 결정 (2026-11-10): 구현 검토에서 나온 질문에 모두 권장안을 택했습니다("일단 추천 부분으로
+  모두 작업 진행."). 사용자가 2단 COVS·CUVS·OTS 차단값을 넣으면 복귀값도 권장 행의 간격(0.13 V,
+  0.26 V, 7 °C)을 지키며 함께 움직입니다. 1단과 같은 방식이고, 전류 채널은 두 단 모두 복귀값이
+  고정입니다. 복귀 시나리오(REC) 안의 차단 쪽 체크도 차단 근거 범위에 넣기로 했습니다. 근거
+  범위(evidence_scopes)는 승인 기록 대상이 아니어서 승인 기록은 바뀌지 않고, 다음 구현 단계에서
+  반영합니다. ISO 26262-8 6절은 '증거 일부'로 표시합니다(구현 전에는 '증거 생성됨'). 같은 날 이
+  기록과 설계서·README의 낡은 문장도 바로잡았습니다 (맨 끝 "Team lead decisions of 2026-11-10").
 
 ## Decisions
 
@@ -66,7 +74,7 @@ All decisions of 2026-11-08 were made by the team lead, who holds both team role
 | D-17 | Korean status words and forbidden-word lists | approved | The four Korean status words of design section 0 and the forbidden-word lists are adopted; the longer lists in `requirements_draft.yaml` are the reference (sheet suggestion); verdicts stay PASS / FAIL / INCONCLUSIVE in English on every screen (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: other translations read like a verdict about the standard; status and verdict stay separate columns (section 0, 8.2) |
 | D-18 | Handling of research notes that restate ISO tables | approved | Keep `research_iso26262.md` out of the repository and all deliverables and redact §4.3–4.5 and §5.4 just before anyone shares the folder; exclude the revision-1 design backup and the downloaded third-party documents from any sharing (sheet suggestion); Claude redacts at the team lead's request, and the notes stay in a local folder outside the repository and OneDrive (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the note restates secondary-source recommendation levels of ISO tables cell by cell, and paid standards are cited by number only (1.6) |
 | D-19 | Legitimate pulse currents and the current-limit form | approved | Keep pulse currents above the continuous rating out of the MISSION envelope until a pulse rating is known (DEV-09 stays visible); keep the fixed limit (1.2 × continuous rating, 0.3 s) now and consider an I²t limit in v3; the pulse values stay blank. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: no source gives the M50T pulse rating, and the design does not create values without a source (5.8, A-32) |
-| D-20 | Threshold precedence and abnormal settings | approved | The user's thresholds are used and blank fields take the recommended values (tier 1 from `bms_core/recommend.py`, tier 2 from D-03); with only tier-1 values entered, the recommended tier-2 protection applies as well. A setting on the unsafe side of the cell-specification safety envelope is an abnormal setting: it is marked, the run still uses it, and it gets its own FAIL check row (full text below). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | team lead: message 1 (user-set protection thresholds come first, recommended values otherwise; a parameter outside the range the cell specification gives with two-tier protection is abnormal), clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude from these sources (the team lead's confirmation of the wording is open) |
+| D-20 | Threshold precedence and abnormal settings | approved | The user's thresholds are used and blank fields take the recommended values (tier 1 from `bms_core/recommend.py`, tier 2 from D-03); with only tier-1 values entered, the recommended tier-2 protection applies as well. A setting on the unsafe side of the cell-specification safety envelope is an abnormal setting: it is marked, the run still uses it, and it gets its own FAIL check row (full text below). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | team lead: message 1 (user-set protection thresholds come first, recommended values otherwise; a parameter outside the range the cell specification gives with two-tier protection is abnormal), clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude from these sources (the team lead confirmed the wording on 2026-11-09) |
 
 ## Details per decision
 
@@ -388,7 +396,8 @@ The sheet was not edited; message 2 applies.
   list says partial (approvals not yet hash-checked); choose one. The map's status vocabulary has
   no value for "not applicable in SIL". How to split the combined cl. 10 / cl. 11 item and which
   of the four status words cl. 10 gets, how far the mark reaches, and whether the two regulation
-  items belong in `iso26262_items` are not decided.
+  items belong in `iso26262_items` are not decided. The cl. 6 choice is closed: partial
+  (team lead, 2026-11-10; "Team lead decisions of 2026-11-10").
 
 ### D-11 Post-fail-safe behaviour and latches
 
@@ -441,8 +450,9 @@ change them.
   the transcribed entries; entries rewritten with hashes of the split files' items if the content
   changes), item 4 (approved badges; one person holds both roles); Phase 2 "Version-bound
   approvals" (hash check, stale status, SR-08).
-- Open points: until the Phase 2 check, nothing detects an edit made after approval, so edited
-  content keeps the approved badge (the consequence of 8-4 (a)). Design 8.5 says approval entries
+- Open points (as recorded on 2026-11-09; see "Update 2026-11-10" at the end of this item): until
+  the Phase 2 check, nothing detects an edit made after approval, so edited content keeps the
+  approved badge (the consequence of 8-4 (a)). Design 8.5 says approval entries
   are written by a human; the entries dated 2026-11-08 were transcribed by Claude on 2026-11-09
   from the team lead's answers, including which decision covers which item, so they count as the
   team lead's entries only once the team lead has reviewed them and the review is recorded here.
@@ -451,6 +461,10 @@ change them.
   form (row above) are open for the team lead. The Korean UI names of the two roles are not
   defined. D-20: thresholds a user enters before a run are not team-approved values, while 8.3
   asks for a DRAFT or approved badge on every threshold; the badge for user values is not decided.
+  Update 2026-11-10: the team lead confirmed the entries on 2026-11-09 ("Team lead confirmation of
+  2026-11-09"), and the Phase 1 implementation checks each entry's content_sha256 and version in
+  the loader and in SR-08, so an item edited after its approval falls back to assumed (approval
+  stale).
 
 ### D-13 Numeric DRAFT parameters
 
@@ -722,7 +736,8 @@ Notes for the implementation (design 4.4.1):
      SR-10 and SR-11 treat it, is not decided.
   3. D-20 bounds trip thresholds only. Recovery thresholds and qualification delays a user may
      enter (for example a tier-2 qualification of 50 ticks) have no envelope; SR-03 and SR-04
-     cover the approved rows only.
+     cover the approved rows only. The recovery of a typed tier-2 voltage or temperature trip
+     moves with the trip (team lead, 2026-11-10; "Team lead decisions of 2026-11-10").
   4. Tier order (see D-16): a tier-1 value equal to its tier-2 value is inside the envelope but
      leaves no warning band.
   5. Badge for user values (see D-12); the 1.25 × current hazard limit has no outcome row today
@@ -852,7 +867,9 @@ inconsistencies in the D-03 answers; its answers are final.
 - After a decision, the values it fixes change status to `approved` in `requirements_draft.yaml`.
   Each approval entry is bound to the content it approves (D-12): it names the scope, role, person,
   date, decisions, version and the content_sha256 of the item; the canonicalisation rule is in the
-  YAML header. Until the Phase 2 loader checks the hashes, an entry is shown as approved (D-12 8-4).
+  YAML header. Since the Phase 1 implementation (2026-11-10) the loader and SR-08 check
+  content_sha256 and the version; an item edited after its approval counts as assumed (approval
+  stale).
 - To change an approved value: edit the item, record a new decision here, and replace the approval
   entry (the old hash no longer matches the content).
 - The approval entries of 2026-11-08 were transcribed by Claude on 2026-11-09. Design 8.5 asks for
@@ -893,3 +910,53 @@ laptop firewall setting that is not part of the safety record) and answered: "�
   its `decision` ids, with content_sha256 computed on the machine-file item.
 - D-20 open point 11: the English text of D-20 is confirmed.
 - No decided value changed. The other open points stay as listed.
+
+## Team lead decisions of 2026-11-10
+
+The independent review of the Phase 1 implementation (design 9.6) raised two questions for the
+team lead, and Claude also asked about the D-10 open point on ISO 26262-8:2018 cl. 6. Claude gave a
+recommendation for each; the team lead answered: "일단 추천 부분으로 모두 작업 진행." ("for now, go
+ahead with the recommended option everywhere").
+
+- D-20, recovery of a typed tier-2 trip (review finding F8b; D-20 open point 3): the
+  implementation kept the recovery rows of REQSET-M50T-3S4P-SAFETY-V0 fixed, so a typed COVS at
+  or below 4.10 V, a CUVS at or above 2.70 V or an OTS at or below 50 °C, each inside the
+  envelope, made its row unusable and stopped the whole tier-2 run. Decided: a typed COVS, CUVS
+  or OTS trip moves its recovery threshold with it and keeps the distance of the recommended row
+  (COVS 0.13 V below the trip, CUVS 0.26 V above, OTS 7 °C below), as tier 1 does for COV, CUV,
+  OT and UT. Typing the recommended value gives the same trip and recovery values, the same DUT
+  configuration and the same generated scenarios as a blank field; the typed value is still
+  recorded as a user entry (D-20 item 2), and a typed value always builds a set of its own
+  (assumed, with unbound evidence), while blank fields at 25 °C and Np 4 use the committed safety
+  set itself. The current channels keep their fixed recovery in both tiers (OCC and OCCS 1.00 A,
+  OCD and OCDS −1.00 A).
+  The approved `threshold_setup` block and the safety set do not change: this is a rule of
+  `bms_core/settings.py` for the sets it builds, which stay assumed.
+- Evidence scopes, trip-side checks inside REC scenarios (review finding F4): `evidence_scopes.trip`
+  of the concept leaves out the REC family, so a trip-side FAIL inside a recovery scenario
+  (CHK-TRIP-LATENCY, CHK-FALSE-TRIP, CHK-REACTION-BUDGET or the reference-model trace before the
+  first expected recovery tick) never enters a goal's verdicts. Decided: these trip-side checks
+  will count in the trip scope; only the recovery-side checks stay out. The change touches
+  `evidence_scopes`, which is not an approval scope of revision 3 (it has no status, none of the
+  189 confirmed entries covers it, and the D-12 header of `requirements_draft.yaml` does not list
+  it), so no approval goes stale; it is made in the next implementation run (report, CLI and UI)
+  and recorded in the concept's change log, and the concept version stays 0.3.0 so that the 172
+  concept entries stay valid. Until then the
+  roll-up counts such FAILs as `fail_outside_scope` on every row from the leaf to the goal, so
+  they are shown, never hidden.
+- D-10 open point, ISO 26262-8:2018 cl. 6 in `docs/standards_evidence_map.yaml`: the item is
+  partial (Korean 증거 일부; the map gave `generated` at 90ef9a5 and this implementation run set it
+  to partial), because one person holds both approval roles (D-12 deviation), the
+  rows of REQSET-M50T-3S4P-V0 have no approval entry, and the concept header, FSR-SENS-03,
+  TSR-SENS-03, SWSR-SENS-05 and the 15 planned rows stay assumed. Closed.
+- Record corrections (the final check of the implementation run and the check before its commit
+  found stale statements): in `requirements_draft.yaml` the comment above `threshold_setup` and the
+  D-12 header comments of Documents 1 and 2; in this record the reason column of D-20, the D-12
+  open points, the Process section and the Korean summary; `docs/safety/README.md`; and the design
+  (header, 1.1, 4.4.1, 8.5, 9, 9.6 and the D-20 row of 10, with Appendix C row R3-16). They said
+  that the review of the approval entries or the confirmation of the D-20 wording was open, that
+  nothing was implemented, or that the loader checked no hash; they now point to the confirmation
+  of 2026-11-09 and to the Phase 1 core implemented on 2026-11-10. The YAML changes are comments
+  only, so revision 3 and its content hashes are unchanged, and the design sections that tests pin
+  (6.5 and 7.7a) are untouched.
+- No decided value changed.

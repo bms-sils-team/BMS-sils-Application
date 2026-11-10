@@ -1,0 +1,1874 @@
+# D-12 approval entries prepared for the team lead's review (design 9.6 Phase 1 item 2; D-12).
+# NOT an approval record: every date is null. One entry per item that revision 3 of
+# docs/safety/requirements_draft.yaml (commit 1b89c1e) approves; scope, role, by and decision as in revision 3,
+# content_sha256 taken on the item of the machine file after its statuses are set to approved
+# (tools/safety/apply_approvals.py, module docstring). Written by apply_approvals.py pending.
+# Moved here from the run's git-ignored work folder on 2026-11-10 (review finding F16); the data below did not change.
+# `sources` names the files as they were when this was written (generated_utc): that concept and that set are, byte
+# for byte, the no-entry fixture tests/fixtures/safety/approvals_pending/ (the machine files carry the entries since
+# 2026-11-10).
+generated_utc: '2026-11-09T10:08:16+00:00'
+sources:
+  revision3:
+    path: docs/safety/requirements_draft.yaml
+    sha256: fed5dbf71fd94828c9025039b7619402ab1462415e6a264a104c0f2af65ea44b
+  concept:
+    path: requirements/safety/SC-M50T-3S4P-V0.yaml
+    sha256: 98365ced93108ba72f6ecbbe0bd73b4d3d1497096e38c1441ae76721b99de586
+  reqset:
+    path: requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml
+    sha256: d72699ed41b6c6f45e4c29efd9f23f5d234de88959e624ee1578a24bf2275e1f
+counts:
+  concept: 172
+  reqset: 17
+concept_approvals:
+- scope: safety_concept.timing
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: ee5a65c73323f52ea250780a01c48118acb6b0c45075276631e95671b1bb202e
+- scope: safety_concept.status_words
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-17
+  concept_version: 0.3.0
+  content_sha256: e9c58c3fce342483b35802fdb77e37ba72130bab2dcb31055c5b05f86439bead
+- scope: safety_concept.role_holders
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-12
+  concept_version: 0.3.0
+  content_sha256: 0a46b600d0f722f8cec2bb3684172a712cc4ebd1f910cfcc820b9cbe2ebecb4a
+- scope: AoU-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 4fc779d24155e1d249bedfb4d12a76467440c2278445cecbaef7dc0bbb22810f
+- scope: AoU-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: c80877c09fb9a8d9fa9a68978747edcdb60c7bc66fbf76ec653f57b9d48a7436
+- scope: AoU-03a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 613fdade116c0ee6fc1ec64623517e2939914a170a1f86ca03d5d686f63e6c52
+- scope: AoU-03b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-07
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: b18a604e70a03889051288ff97872e556170113d92e97ba073bc819d36079c5b
+- scope: AoU-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  concept_version: 0.3.0
+  content_sha256: 3d848e7f16b45617908be0472455f2d394615ae2730f74ff45d9906b8b5efcb3
+- scope: AoU-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: be5eae08b8ddb8f73112097435d3ea630a3918593c2fe38b169014c6e2bf460a
+- scope: AoU-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: fefc177d1448c863a88a1a0aa89597bf1b672eae543ae86767f9beaa84b69f13
+- scope: AoU-07
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: a8f14f99d411b6d64cc84c7701aa55829107acd5e656497259b0c16422968103
+- scope: AoU-08
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-07
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 8f5e63f27fb35dd0713652883f53502aaba23dc5c8e333b10098c9d1dc92f7dc
+- scope: AoU-09
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  concept_version: 0.3.0
+  content_sha256: e0fb78f38d2721dd3ac421191d38664b94f2d69ede2302f8db48c13cd5ab3da1
+- scope: AoU-10
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  concept_version: 0.3.0
+  content_sha256: f559f633052e86ea325664ec15f086ec59f1f085b38e9c577b427a9b5ad0f645
+- scope: AoU-11
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-06
+  concept_version: 0.3.0
+  content_sha256: 1fb2c8c70dc6d3e5e9f6d83fabdff75c7bc6357c7a767d635085186f78a81e38
+- scope: AoU-12
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 6b6f9972c6e0574a8f293e297866d5945c651809d0e7cf370664b7b55ea5edac
+- scope: AoU-13
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: d5290a77c124de478bee9728b10ab05ef42f384e759f2abc7aadb6abba2dc3f1
+- scope: AoU-14
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 8b6a64c157477cfd5ecab1ce8cfa33a78bc1788bae278ff11f59ac9c5f688fda
+- scope: hara
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: dbf82381b70578ce60329dea1f77bc5430731befab0246345738dd0a689ac50d
+- scope: HE-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 2f293fbfb16728af779cbab906989bbf16c05658fff3f627eec396c86818a778
+- scope: HE-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 3be7448a6733d5fee27545d4574c964f0fd60b45416c20734ad6248b0fa83c66
+- scope: HE-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: a9100936965daa812fd655de409504ad4a908ef6ad8249f5a00f8ba91aacb5dd
+- scope: HE-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 9103adefa59390865115eb45650bf06cb7faebc8f9e70e89f7386923dd8d85a8
+- scope: HE-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: fab88884d95fd3ed2e7206832b0f2637ccbaa33243e5758ce38f9688fe4dd7ec
+- scope: HE-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: b933355d30486111e610f1bd06d5dd25b1bea486a1b893f3078e2f397426a49f
+- scope: HE-07
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 4f2ab9755df42e2039f05e70b710f80af36ff45ddf77e1f0c222d534256b55f9
+- scope: HE-08
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 3643bcf19b7d5f4576fd2d18fdd09c306a055a58d0297c129023c127811a9d61
+- scope: HE-09
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 6bc067c69027b8cc61c34e0fb3f7974d3254485fb0ffe68a73545c6db1440539
+- scope: HE-10
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 81699f3ee5aca2ccad0f96a0af8c54beeaf10404ed71cf864906202ed7c7a24c
+- scope: HE-11
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 57137023f8206b935f6943bf2eb02da608dd71c7299799da42a6bb3b972fddcf
+- scope: HE-12
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 46e31184886084b24edfabc3844d1cddef5531d6353960ef783ee39d70cd20b4
+- scope: HE-13
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 6ffe2939d55079a8c28ae2121a21d65a0c6ea6c2829a8d839903a8d220811573
+- scope: HE-14
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: f7ab0cce576a086b441ef6b4d4d216de659b810ce1ebaa9a563d67d47a929454
+- scope: HE-15
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: 5ef6354ddc38634d0e70184c8dc74b21b0b47335434bcd299aea87b2c5ac5caa
+- scope: HE-16
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: f3638c50562c586cb7b236ef19f07afe1b70b673ce1e0dea732ecf66ddd5638a
+- scope: HE-17
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: e2fe60c9cb045a7333978a3fcf84676696e987efc4a0b71e62e6430a5430b15d
+- scope: HE-18
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  concept_version: 0.3.0
+  content_sha256: d11950277988f9cf22fef4e8441a9370eab5be327940b5fdb738249b1018c8e4
+- scope: SG-OVCH
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 9aa1b1a1731b470881969bf904067dcdfb994aaa8ff68d11d70bd57057b0e9e3
+- scope: SG-OVDCH
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 97d4529fb5607348677126b3622a7f67bae3c759f719918d7400db18047a2aa9
+- scope: SG-OTEMP
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 88911db22b4db2c885046f28fe94c1748d9f540cb7359ed521d240565b71ffca
+- scope: SG-LTCH
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 658767b64e588fa97fb35fde4439ef7c3db5653e7917c21bdbf4b44494c32a7b
+- scope: SG-OCUR
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-13
+  - D-16
+  - D-19
+  concept_version: 0.3.0
+  content_sha256: 424213ecf2ed6e80f605aaef647098ffece9025fdf724bed222fe3d4f9b975a4
+- scope: SG-SHORT
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f00a0e1314b9a7a06d2b1d2aab77933378ebd73a34e966992792f87597b2be17
+- scope: SG-PROP
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 38288bcbfbac650fc4a0b74d10fe3c5f7594abac854c20ee04d54daada564417
+- scope: SG-REGEN
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 5134a3731e47ddf15f7ebda701d8645359d2af18a3e168623990fc2b44582749
+- scope: SG-SHOCK
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: afd084e55870b2d17f3486f7f5d8c37b0e33da7946cf84ef1f9bbd79ca117799
+- scope: threshold_setup
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-20
+  concept_version: 0.3.0
+  content_sha256: e96ac12862509fc2c5e11e167e0c7ce48ea2da16a73c434ebfd270ab72ce64c1
+- scope: FSR-OVCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 80839a361298e699fc7366400aa1d4003833e508ce1eb134e21b17e0c2899f3e
+- scope: FSR-OVCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: c1ced1e2d714c39d875b9e36a409d3a60b235e8e12769353ae6344df1a3f5858
+- scope: FSR-OVCH-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f2762d636df6d749014b3cdc81cb24282363b9a23d56acfbb06bbb504f791358
+- scope: FSR-OVCH-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: f3acba047243117bc61abd3a478757bb01f231771f79c717170b05943ded4171
+- scope: FSR-OVDCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: dbec4e7fcae3d9d1adf9c418ef0672c161168ccde4955bdcd4557f3d02d62433
+- scope: FSR-OVDCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: ce043b76a3039c670e4011751bd07a035a2b7523d36cc1dbde19085025959b9a
+- scope: FSR-OVDCH-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: b6f995481ab412d3c71648dd833f327d19e75b6e5a78ac3a4b0e3c14f0659842
+- scope: FSR-OVDCH-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 59d268949eb1f8e0a7eade49fac4d7df545ac90f2a3cf7ac9c67b33e4b745b54
+- scope: FSR-OTEMP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 1f0f6abebb5d3ad2138ac96e41177f2086b36401b4370b55a6ff28c7dacf1aec
+- scope: FSR-OTEMP-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 3195e2a4350a8ca1d5f809b085fb7170747065388cb3e41bcab93142a8e81032
+- scope: FSR-OTEMP-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 90561903241ab8dcfcfdbadfa6917a8819b828964ea55da28711fd2a16cc9130
+- scope: FSR-OTEMP-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f85d180e306239827cbf67388bdb06bdd5b095a98b4d5da132dce2880d5f5adf
+- scope: FSR-OTEMP-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: b273208e686643981c7c2f67211baba71b205591ca1401d67ba9b6cc5bf29899
+- scope: FSR-LTCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 09d361c2d66d1101f662dc038d3a37c2899fe637d0f903035fe9977b16104e0f
+- scope: FSR-LTCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 7330d656299033bb2bb4dc9ed340a88a73d6f80ede41a4ed9b6aaaaa13b978b7
+- scope: FSR-OCUR-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f5fcfd0f9f7c9a750564eeffa5ce6b079489017cb045aa1b404aa9de21174d3d
+- scope: FSR-OCUR-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 70a2253ec1363c72361ca8e93c19a11426313fb0dd8c7d0a650520f7caf86e41
+- scope: FSR-OCUR-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: b08fd7071ec289e1f579b81dfd7954a4d94d90d8de1b4f96ead5c583a8beb300
+- scope: FSR-OCUR-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 02a0bf3930a1e24207fd9b0ce8db5589adfbd9a2de25865b701e6c606bf229d6
+- scope: FSR-SHORT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 321b0461f000e6337fa0d5367b647bc2ec8fa362b8b89d4a45d9700cc8c4260d
+- scope: FSR-PROP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: a2eb573bff9f8d0532e01f22ca7d3d65bd79aaddacf836d2a74432528e6dd310
+- scope: FSR-PROP-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 7c2ae45e0c495a124e6223c30594b57acc636550b10693561d339ccebfba253e
+- scope: FSR-PROP-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 3c46ed0990f21eafa55d39839ecb73b0ca7308a61c2fecf1a78a822c176a7333
+- scope: FSR-REGEN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 67d707cbd3d5f9be2de88609029745d38b2c7efdad77144bafd22f8844a4fd7d
+- scope: FSR-REGEN-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: f6d87adf072cb4faa027ca3c3ee0ce9f8aacfa07347a4748ce089525c29cd261
+- scope: FSR-SENS-01a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 6730e1762e48180a5bad5eed09e0d1073fdae1653b44bb0e2566052648002a5f
+- scope: FSR-SENS-01b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-07
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 13b433e5c32c79b7e8cdb5762890b2cbe2ca95a9fe15cca8e3d13f735e89b597
+- scope: FSR-SENS-01c
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 2d73e53f8abf760300b82f5ecc759c0248745fa024854542c48117cccf150b11
+- scope: FSR-SENS-02a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: dc109ecc9778c942e05fda3d30b19fcd049852b70fbbdc3b6cc297061341d43d
+- scope: FSR-SENS-02b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 25518ebf5e05bf274a84f3f610fcbf2f9532f739175f32c4a262ca0e60b8ad02
+- scope: FSR-SENS-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: f34f959b5f58fda5297ebae0834b4960b20fe94e0056d94194330cec61d136cd
+- scope: FSR-SENS-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 10af41e52bb3d17481dc79d9efba39ffdbb7f2dea07890f6a9a2ed863772e03a
+- scope: FSR-DIAG-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 12f9ec6ee7b70ff57a174b29b27d7299a99dcd1229259d2c1d9fe8145a6cfea8
+- scope: FSR-DIAG-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: fd3521ae83cd3a3ae72ca3b6b1aa50a8bc3c73aae6a3e9e38240493317881776
+- scope: FSR-WARN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-08
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: fbbb2eb2804e8bda205f03b8228a94e0b5512b68a994ba4f939facfc90847208
+- scope: FSR-WARN-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-06
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 1c219844ea7f4026810c6d00f5ab25ac2c7eb883317c6b66ff32f24efcdb0a39
+- scope: FSR-INIT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 3981a883c944b584f3183ceac590a78d2d9cf72693e62eca9b66a026060bf5cd
+- scope: FSR-INIT-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 5b1e3ed63d619816b5c6c41fea8552b4e90a5a6e3e6a11861e747d212f63978a
+- scope: FSR-ACT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f5f75e8ab346ee97a28efe62fd92abd58a857c6c92af7a3c801e76641d21cf6f
+- scope: FSR-ACT-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: e25ec63a127b674aeb907f71e95260b2ad39082b49fb3a1f3310bcba3a750f80
+- scope: FSR-ACT-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 40106e987a731de6c62c7f6ce3f2c5470488ba709fd26b1be579a6aa08a907b6
+- scope: FSR-SHOCK-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: bae89e257288ef70d4337b23dc7da505927a51b43cb240a01e4d5aee4c3d81ee
+- scope: FSR-SHOCK-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: bfa3ef1b82839b094f101bf0438010db6e55ca65a5d0b6158861f64de625a608
+- scope: TSR-OVCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: b8bfc4355ece078ab5db3cf8b4bfb855ecfec2a3620a09eeae0a143e879ff95f
+- scope: TSR-OVCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: d8c6de69c3bd64e3ed366e6c9287b2709740183fd4801d0a459cfc9013727189
+- scope: TSR-OVCH-03a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: d7d1967cdbacfee48f2f00f6b9d00519dc9fddd2073bba6b46954566d607e8d1
+- scope: TSR-OVCH-03b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 911eb76cb59f7a2c95055056a9ae432a3f649498824e658946b20ffecceb9b89
+- scope: TSR-OVCH-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: b05f9eabb5f4208dd9538482c0361d4069653ea45421550caff56529f788c042
+- scope: TSR-OVCH-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: 4d654939fa8b66d7986012463fb7a414d22cd0ca151ccec06e0f859b55893aac
+- scope: TSR-NVM-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: 242ad3b6fc4d035781dffa41d9a4d0c0238a846a9be110fac4e057b45427ac7e
+- scope: TSR-OVDCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 7aeb4a64aaf3a13a10f83c1a330e0cea867b028e87576871df6d46ea53e16ffb
+- scope: TSR-OVDCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 14df886e88f662708a26a9c1bce248fc03a2c4b66fe7256c4442aac9d61eff46
+- scope: TSR-OVDCH-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 2659f1cf7781a701e54fa462b36a3ce717e7d3bf074b1aec4d9801131ef24fc3
+- scope: TSR-OTEMP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 8bf82298c7a3625077ba6afd90cf5e4481af1fa211a568c5c7f16a565277471b
+- scope: TSR-OTEMP-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: e32b234cb4be0286176586bd02bf1a1fe6bb4428d274f710f6eb693c2d4e6d75
+- scope: TSR-OTEMP-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 57a1fc3687aafecb901171e5340993570430233c3c4b04ecc6cf323fb66a1473
+- scope: TSR-OTEMP-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 1ebcdae07cd9c4ee4d04c82c08b25de8994f5344e9e6df158e21a84fbc667ee0
+- scope: TSR-LTCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 30f56c93e700719e9138911f5a4f1be1ef09bde86580e729f38c8832810f3452
+- scope: TSR-LTCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 8c45cd7f88b4fc0e748c24c7d723c10d37dc1eca8bf489989f3511dac05a2a1c
+- scope: TSR-OCUR-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: e45d5c41ddaba72a9ed4a2ba2578393a1d0d194a192714df2e77944e637e90b6
+- scope: TSR-OCUR-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 65fb988a4ee30547de6adbeae459281713fe5129f3166fbcb3390b88c218cc23
+- scope: TSR-OCUR-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 284134046971461b77156286c1366b3482309b5a9d7c5b4368bec98d628ed762
+- scope: TSR-OCUR-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 5af0697319a9ee395d370e66be6d8aad7143c1522d560e0b3386ed5c0716a458
+- scope: TSR-OCUR-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: d47c5bc89d499375252a387a207db1196f0edd46511311fff94d53ba40c12e0f
+- scope: TSR-SHORT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 20e4d0ab05203637aae414293d3548562ed32946ab3f6820c0261f9f1c590027
+- scope: TSR-PROP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  - D-16
+  - D-19
+  concept_version: 0.3.0
+  content_sha256: 049ac9a6063b6f49a2046a756dc5af844eeb35c096ec6c9827d6ae16b3cd62f6
+- scope: TSR-PROP-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: bd11226a9f054c34ef716880d500087cbba22423236464d020be08eb2a580f1d
+- scope: TSR-PROP-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: ced07a8968715dbe9864819397b8cccd178e849840417d9de677d2cf269b9cfd
+- scope: TSR-REGEN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 3db21ed4b687d459111c7f32e8135f10441344e26bae094512c6be02342a63d3
+- scope: TSR-REGEN-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 9d192390159f12b3073c46ea5255813d9f9f254aee1fae82bb7bdd7a7eb94e46
+- scope: TSR-SENS-01a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 59a6b2bd51ca426b07f7cf441a110fc93df564de9aee0ff52656bfe5626ec826
+- scope: TSR-SENS-01b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 51070b581dddb5be79e48d76e496a8fd0d0c79a4407a303f2f1bc651ec74f179
+- scope: TSR-SENS-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 8f8e6848789ba26dfd565690f56a63e803cb1647b116a2805bba0116412e1d61
+- scope: TSR-SENS-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: 0780236fd37b2dbad4369fb35662ce38fdec81387fa4064eed89d647da675092
+- scope: TSR-SENS-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-07
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 7eaee94c0953bb84fee11d3a6072956cd624169cdcc9c38e563b35afde8b22b7
+- scope: TSR-SENS-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: c9984209940b12e846fbddadc16f94ac9c3ee29b47e981878bd6166b7904255b
+- scope: TSR-SENS-07
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 192326b94d26bcd8bfc39e4f59b01c3b8b10209c2ff13036034dc3a011f319dc
+- scope: TSR-DIAG-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 5f94a8b73cd689b0d08acac8d0f10d150212c7bd6dc33f52cbfcd883c6bfe141
+- scope: TSR-DIAG-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: c8c573b707117e9e3f2061d700b4a44606877d5be08fe64a6f6ccc7b113b194a
+- scope: TSR-WARN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-08
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 8431efc27393d6f0b24f409017d5e97b7f8052369541e590d604310d8b700ad2
+- scope: TSR-WARN-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-06
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: fd37f6fbe1673b74043830a25304e86da34ab10e1d496fc3e98c056fb145c61b
+- scope: TSR-INIT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 7af06de30da1cf11e7483db5520940b9f935e705d8e21d2a02893d9dd31d68c4
+- scope: TSR-INIT-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: a527003b7b52995ee9e0e334b48d0808383696f4c548301c887ae4bf7287318b
+- scope: TSR-ACT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: d390a3a0fbf46e02dfa2e1d6cba27c30477fd9a78f3ab6c678b86806277d965e
+- scope: TSR-ACT-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 5772e417c8460b6ad781cd8e33497c6255dd11cfd2482adc241449eb9c8538d7
+- scope: TSR-ACT-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 5d4e61ac0db89f4e7b7c65b98887ff136b3d6d158ea7da9edee8d130f14d2994
+- scope: TSR-SHOCK-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 1e0cf23e2400011fc2a929ffaa811268e764de61308e0bf7fa791f4dc5b09923
+- scope: TSR-SHOCK-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 275e60648751f06018d4296bdcaabcd79a89f4b2953b615eaab68e56652163fa
+- scope: SWSR-OVCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: eded5d1f52bf0f489ddd0cbe797117fc00dc52bb02e59c0174e6445061d1570a
+- scope: SWSR-OVCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: a33ab0f5af485c60fdfb6ae5aa0a4b36dd576dade68d49d02722fa6ecf08d649
+- scope: SWSR-OVCH-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 6a67cd3b20bb3db638d9603adb394a0f1883cc4ab46915c50b30d525fa8aed91
+- scope: SWSR-OVCH-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: e26683bef8ecf9b80f8fa3b1f821059feb2e922d45a3b0d2e3c891a00ae52a90
+- scope: SWSR-OVCH-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: fba276b3ffeaae98123a82f814fca9de9edf81b6b6ee3d94b5531c4268ce2b59
+- scope: SWSR-OVCH-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 2d1f3764dca94f0eea6e74b0367eae15587586f132aa79a8ecfa19100c08b91d
+- scope: SWSR-OVDCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 6d6681186b8822204cf040d5bed123957cb14772d30b18d057b4171965cee229
+- scope: SWSR-OVDCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-11
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: eb88fe72c6a9b86c8bc1175a9bd9578694ad21a33bd249b16659a074860d5ec3
+- scope: SWSR-OVDCH-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 6c3b9e8cce571c8b30a9edf46f21da6a6f148e161292c400acaa513b44e45c3a
+- scope: SWSR-OVDCH-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: b47dbee37e7d8252ad298194174b4a35b00a197e5327f54338ef06e2dfff9966
+- scope: SWSR-OVDCH-05
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 2ddcffa3d0b1a08f8d060933e3efeb9488d632d882ceb0f5662873cd41736bb2
+- scope: SWSR-OVDCH-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 1d4d1d0e9b2c511457649f93e206c72ed971e8f1062036ab464604c37ad529cf
+- scope: SWSR-OTEMP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 183c17afb49855d7b7e327fb6f38d082d672cf6067872efccb59cfcd5d508ad0
+- scope: SWSR-OTEMP-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 4278cc68c289bd24d6eb0d07a521b0b4083dea740dcf74557363e680c1e7bb01
+- scope: SWSR-OTEMP-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: fd740f524795f478bfec63840b105cd31f79c58f52a5745bec9c384e79b0d709
+- scope: SWSR-LTCH-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: b4ebb887d9b0106d67ecbea949f1619842da1290285f724990d0616cea2e36ef
+- scope: SWSR-LTCH-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: f0d32434ce06e224fc4d186136291e5c8bb8879e2d03a2f4dc04c7eda071940f
+- scope: SWSR-OCUR-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  - D-19
+  concept_version: 0.3.0
+  content_sha256: 507f45723d742e8ecc94b413d7679140a0a6dd984f00bd3ff9110f26c0368e20
+- scope: SWSR-OCUR-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-04
+  - D-09
+  - D-13
+  - D-19
+  concept_version: 0.3.0
+  content_sha256: b5d4ff5e8d530bb2f6d8ebea301e26a38895c0fff708ca217165c770b20fd1f2
+- scope: SWSR-OCUR-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: a21b04489464a0bd1d29dcfa68c9176a44f25df563d88e87dfc73fb035f8615d
+- scope: SWSR-OCUR-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: da5f3424e44405fd200f5b5b154b61200f4181e081bace35be70135b8d55d8dc
+- scope: SWSR-PROP-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-13
+  - D-16
+  - D-19
+  concept_version: 0.3.0
+  content_sha256: a60a1f8a6c828ee91f1a96752c6d4bebc058de45e736b713f997bda7f0c34c08
+- scope: SWSR-PROP-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 6205a114f32949189782cd41a331a3b6a52a9dac5c52dffb67da8074ebc0126b
+- scope: SWSR-PROP-04a
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 6b6360ced4ab0a3b3017128ee497beadf119896739e0858c2453a43572f95d5c
+- scope: SWSR-PROP-04b
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-03
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: 4dc023a78e59bf4497a6088b90bdb1d8c806fca6d55d14d40f184c5523e17fe5
+- scope: SWSR-REGEN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: accbfff5b1b50e8ebdf0c14233b27d3fc6eef43722463442982f04f6522a27ae
+- scope: SWSR-SENS-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 8b29a8af04451760d471a4751021af045539f505922ad93bc1fa378addd57f88
+- scope: SWSR-SENS-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: b00312dd0f2ad9e07b5159d57f4536ac7fe70144a93f5148d5762c60f75366a9
+- scope: SWSR-SENS-03
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 3a23a917d990b2a215cf96d624b51ad6779c96b851e22053b4c0ceff7c9da33c
+- scope: SWSR-SENS-04
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-09
+  - D-11
+  concept_version: 0.3.0
+  content_sha256: e6bc9f2f3e10452b33825c0dfd04daa283d8a49d7b2e04a0c4135a2c7655ede6
+- scope: SWSR-SENS-06
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-04
+  - D-07
+  - D-09
+  - D-16
+  concept_version: 0.3.0
+  content_sha256: afcc8e4abe73b42c950a70a6a2568b94d96a49d2e312f39c448a3fa56e24cb7b
+- scope: SWSR-SENS-07
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: a08244e1393afe20db2568d087751308436f435ead3996fcd2d74b55df8580f3
+- scope: SWSR-DIAG-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: d4e288498b3ef11b3c4268ec750a5d7aa3ffa8e8b713998814e1c7da30f3a144
+- scope: SWSR-WARN-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-07
+  - D-08
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 05ef8a77e3faeb477e4c7c805875dfa7e8d93f07be31bc5ced858f9bb7de9eb5
+- scope: SWSR-WARN-02
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-05
+  - D-06
+  - D-07
+  - D-09
+  - D-13
+  concept_version: 0.3.0
+  content_sha256: 0554a1bc6ccedcac29c9783c1df629246ce87953b892893a5cc105f03aa130e4
+- scope: SWSR-INIT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: bef94caac7c00f034d3b7630eb0a4e55bdcd5f23b8c70875ee2544846fc06ea0
+- scope: SWSR-ACT-01
+  role: safety-concept owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-02
+  - D-07
+  - D-09
+  concept_version: 0.3.0
+  content_sha256: 734b8fd13894f220c44f5b8ec5fde03c73abb850b2c1834d3f53e315b9331772
+reqset_approvals:
+- scope: REQ-COVS-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-11
+  - D-13
+  reqset_version: 0.3.0
+  content_sha256: dcd3bc1d7071f7cac01447e7f51c7cd0c2f1e5aac9a8b63d3ffc745a8c79a8b7
+- scope: REQ-CUVS-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-11
+  - D-13
+  reqset_version: 0.3.0
+  content_sha256: f74245343396fe4cab67ff0339642ff33eaf7b57c9de22c1f8cffe2c2908029f
+- scope: REQ-OCCS-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: 3efd288316cee587908e6e900fda76bf052021edfcef9cd20aeb6a15e4083c09
+- scope: REQ-OCCS-TRIP-02
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: adc8731cb0e447310928288d490db563bef114465eaad31ee9b11c60ad5e3180
+- scope: REQ-OCDS-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: 5cc81b52ae0938dcf8f8c9be7d77e9f75d780009def0a5b2abd95fdfa68613ee
+- scope: REQ-OCDS-TRIP-02
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: a150d262ebc87cc42727de6c258e9160e1d0a410d2d1e1c3b0425fe17c434ac8
+- scope: REQ-OCDS-TRIP-03
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: 73467247075ce282f33ef237f4a984f86a4635ad4908996680a75f2dc5249148
+- scope: REQ-OTS-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-04
+  - D-13
+  reqset_version: 0.3.0
+  content_sha256: 8b82da1f947b6eb3c00ba6988cca0e969f6f492d06b8c173914619d8d5b957fe
+- scope: REQ-UT-TRIP-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-15
+  reqset_version: 0.3.0
+  content_sha256: 67b1bd90ed8ae5f67923f22b5a189282849119630c754c3c3a38a48b1de9f2fe
+- scope: REQ-FET-LOGIC-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  reqset_version: 0.3.0
+  content_sha256: a0de3dc15c2359b790efba63c564aa2272ce4a8d831ea5900f90319ce6f39cd3
+- scope: REQ-FET-LOGIC-02
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  - D-09
+  reqset_version: 0.3.0
+  content_sha256: e92d77cddd4ab0fc6b76f581087e89020f510218012cd140daa34c4ca97792ec
+- scope: REQ-FS-INPUT-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-07
+  - D-09
+  reqset_version: 0.3.0
+  content_sha256: e12f5b55d67a741c5c1161b33887dc6b1cd18f3d6af7f335bd466a036adccb41
+- scope: REQ-FS-AFTER-02
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-09
+  - D-11
+  reqset_version: 0.3.0
+  content_sha256: 2f3c4baf7224e45df1f1f13df47df0054243880b73f2e6907a34bd3d8ebf8823
+- scope: REQ-ACT-DELAY-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-04
+  reqset_version: 0.3.0
+  content_sha256: 6538d8d677b795e40e547d00a4ab9c45261895bd6e4681f77e8b396b7a622e2a
+- scope: REQ-COV-SAFE-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  reqset_version: 0.3.0
+  content_sha256: 8485485a10a4305f3d2db96dd0a07fec50f397119d0fc90621cbf73ae0d8fd58
+- scope: REQ-CUV-SAFE-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-03
+  reqset_version: 0.3.0
+  content_sha256: 201df3f8cbafda01eb950c015dda8605a04cf5e0c03fb206b6f60a0485c1ed89
+- scope: REQ-NFT-MISSION-01
+  role: requirements owner (team role)
+  by: team lead
+  date: null
+  decision:
+  - D-13
+  - D-16
+  - D-19
+  reqset_version: 0.3.0
+  content_sha256: 847d594b48935efb55eb2912c1f1a6d65ed94d42fc271eea564c528c6d03387f

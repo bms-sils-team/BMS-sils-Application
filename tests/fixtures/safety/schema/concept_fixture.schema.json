@@ -1,0 +1,54 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/test-fixture/safety_concept_minimal",
+  "title": "Test fixture: a small closed schema of the safety-concept shape",
+  "description": "Used by tests/python/test_loader_v11.py to test bms_core.requirements.load_concept_document without the real concept schema. Every object is closed.",
+  "type": "object",
+  "required": ["safety_concept", "safety_goals", "approvals"],
+  "additionalProperties": false,
+  "properties": {
+    "safety_concept": {
+      "type": "object",
+      "required": ["id", "version", "date", "status"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^SC-[A-Z0-9-]+$"},
+        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "date": {"type": "string", "format": "date"},
+        "status": {"enum": ["assumed", "approved", "draft"]},
+        "disclaimer": {"type": "string"}
+      }
+    },
+    "safety_goals": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "title", "status"],
+        "additionalProperties": false,
+        "properties": {
+          "id": {"type": "string", "pattern": "^SG-[A-Z]+$"},
+          "title": {"type": "string"},
+          "status": {"enum": ["assumed", "approved", "draft"]}
+        }
+      }
+    },
+    "approvals": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["by", "role", "date", "scope", "concept_version", "content_sha256", "decision"],
+        "additionalProperties": false,
+        "properties": {
+          "by": {"type": "string"},
+          "role": {"type": "string"},
+          "date": {"type": ["string", "null"], "format": "date"},
+          "scope": {"type": "string"},
+          "concept_version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+          "content_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+          "decision": {"type": "array", "items": {"type": "string", "pattern": "^D-[0-9]{2}$"}}
+        }
+      }
+    }
+  }
+}

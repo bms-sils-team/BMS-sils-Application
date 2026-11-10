@@ -1,0 +1,22 @@
+id: SCN-FS-INPUT-NEG-V-01
+tier: A
+verifies:
+- REQ-FS-INPUT-01
+expect: fail_safe
+segments:
+- ticks: 10
+  values: {}
+- ticks: 3
+  values:
+    max_group_voltage_v: -0.1
+    min_group_voltage_v: -0.1
+faults: []
+generator:
+  family: FS
+  variant: NEG-V
+  seed: 0
+  generator_version: 0.1.0
+title: fail-safe on negative group voltages
+notes: 'negative group voltages: each of the 3 invalid ticks must show status -1,
+  both FETs off, INVALID bit, all channels tripped'
+version: 1.0.0

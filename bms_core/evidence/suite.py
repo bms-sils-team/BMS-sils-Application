@@ -29,6 +29,23 @@ never returns cannot end or block the judging process: the suite result is alway
 A v1 DLL without a build record (built by hand, the mutants) is judged; the suite result says
 that no record was found. Requirement applicability (bms_core/oracle/applicability.py) is
 checked before a requirement is judged, against the conditions declared for the run.
+
+Safety layer (design 4.4, 4.5 T2, 8.4 step 6, decision D-20). Everything below appears only when its input is
+given, so a suite of a set without these rows and without these arguments is the same as before:
+
+* CHK-REACTION-BUDGET (bms_core/oracle/safety_checks.py) is judged for every verified trip row that carries
+  ``reaction_budget`` (schema 1.1; only the tier-2 rows do), with the set's actuator row. Rows without it get no
+  result.
+* ``setting_checks`` (the CHK-SETTING-ENVELOPE rows that bms_core/settings.py builds outside the oracle for the
+  abnormal settings of the run's tier, D-20(4)) become one pseudo result ``SETTING-<name>-ENVELOPE`` each, family
+  SETTINGS, appended after the scenarios (setting_pseudo_results). They verify no DUT requirement, so they never
+  change the verdict of a DUT requirement; they keep the FAIL in ``counts`` and so the exit code (1), and the suite
+  result also gives ``dut_counts`` (every family but SETTINGS) and ``setting_counts`` (critique C6).
+* ``settings`` (the settings record of the run's tier), ``profile`` ({role, label}: the calibration profile; on a
+  tier-2 safety calibration profile the label is the DEV-11 sentence, because interface v2 runs the tier-2
+  calibration in isolation), ``provenance`` ({safety_concept {id, version, sha256}, settings {sha256}}) and the
+  harness ``tier`` are written into the suite result only when given; the profile of a tier-2 set is also found
+  from the set itself (calibration_profile).
 """
 
 from __future__ import annotations
@@ -36,6 +53,7 @@ from __future__ import annotations
 import collections
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -44,12 +62,14 @@ from typing import Callable, Iterable, Optional
 from bms_core.harness_a import DutConfig, DutDll
 from bms_core.harness_a import run_sequence as _run_sequence_here
 from bms_core.harness_a.dll_runner import DutRuntimeError, to_signal_log
-from bms_core.oracle import INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
+from bms_core.oracle import FAIL, INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (applicability_record, assess, assess_requirement, follow_logged_channels,
                                            not_applicable_check, tier_a_conditions)
 from bms_core.oracle.checks import CheckResult, evaluate_fail_safe_requirement
 from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
+from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
+from bms_core.safety_vocab import DEV11_LABEL
 from bms_core.scenarios import ScenarioSpec, realise_tier_a
 
 from .trace import TRACE_BASIS, traceability_matrix
@@ -405,12 +425,15 @@ def open_dut(dll_path, *, entry: str = "caller", cfg: Optional[DutConfig] = None
 # evidence gap. Every other INCONCLUSIVE (undefined requirement, ambiguous onset, tick-grid
 # error, ...) is left untouched.
 DESIGNED_INCONCLUSIVE = {
-    "no_trip": {"CHK-COND-REACHED": {"CONDITION_NEVER_MET"}, "CHK-PHYS-CUTOFF": {"CONDITION_NEVER_MET"}},
+    # CHK-REACTION-BUDGET (rows with reaction_budget only) gives the same designed outcomes as CHK-COND-REACHED: no
+    # qualifying run in a no-trip scenario, a fail-safe before the condition in a fail-safe scenario
+    "no_trip": {"CHK-COND-REACHED": {"CONDITION_NEVER_MET"}, "CHK-PHYS-CUTOFF": {"CONDITION_NEVER_MET"},
+                "CHK-REACTION-BUDGET": {"CONDITION_NEVER_MET"}},
     "no_fail_safe": {"CHK-FS-ON-INVALID": {"CONDITION_NEVER_MET"}},
-    "fail_safe": {"CHK-COND-REACHED": {"FAILSAFE_BEFORE_CONDITION"}},
+    "fail_safe": {"CHK-COND-REACHED": {"FAILSAFE_BEFORE_CONDITION"}, "CHK-REACTION-BUDGET": {"FAILSAFE_BEFORE_CONDITION"}},
     # quantised sensor: if the quantised sample never reaches the threshold, the DUT correctly
     # does not trip; that is an observability gap of the sensor, not a DUT defect
-    "trip_if_observable": {"CHK-COND-REACHED": {"CONDITION_NEVER_MET"}},
+    "trip_if_observable": {"CHK-COND-REACHED": {"CONDITION_NEVER_MET"}, "CHK-REACTION-BUDGET": {"CONDITION_NEVER_MET"}},
     # trip that stays latched by design (stimulus never satisfies the recovery condition)
     "trip_latched": {"CHK-RECOVERY-COND": {"CONDITION_NEVER_MET"}, "CHK-PHYS-RESUME": {"NOT_REQUESTED"}},
 }
@@ -467,6 +490,195 @@ class ScenarioResult:
     run_id: str = ""
 
 
+# ----------------------------------------------------------------------------- safety layer: settings and profiles
+SETTINGS_FAMILY = "SETTINGS"
+SETTING_CHECK_ID = "CHK-SETTING-ENVELOPE"
+SETTING_REASON_CODE = "SETTING_OUTSIDE_ENVELOPE"
+SETTING_EXPECT = "setting_inside_envelope"
+PROFILE_TIER1 = "tier1_operating_limits"
+PROFILE_TIER2 = "tier2_safety_calibration_profile"
+PROFILE_ROLES = (PROFILE_TIER1, PROFILE_TIER2)
+#: The bound text of a CHK-SETTING-ENVELOPE row, for rows without inside_when / bound_value: the machine form
+#: ('abs<= 34.92 A', '<= 4.23 V') or the display form of bms_core/settings.py ('|value| <= 34.92 A', '<= 57 °C').
+_BOUND_TEXT = re.compile(r"^\s*(abs<=|\|value\|\s*<=|<=|>=)\s*([-+]?[0-9][0-9.eE+-]*)")
+
+
+@dataclass
+class SettingResult(ScenarioResult):
+    """A pseudo result of family SETTINGS (decision D-20(4)): one setting of the setup table outside its envelope bound,
+    as one CHK-SETTING-ENVELOPE row that bms_core/settings.py builds outside the oracle. It is not a scenario: no DUT
+    ran for it (ticks 0) and it verifies no DUT requirement (``verifies`` is empty), so it never changes the verdict of
+    a requirement; ``scenario_sha256`` is the sha256 of the settings table, ``setting`` says which setting and which
+    bound: {name, tier, value (the text as typed), bound, unit, inside_when, source}."""
+    setting: dict = field(default_factory=dict)
+
+
+def is_setting_result(result) -> bool:
+    """True for a SETTINGS pseudo result (an object or its dict in a suite file)."""
+    fam = result.get("family") if isinstance(result, dict) else getattr(result, "family", None)
+    return fam == SETTINGS_FAMILY
+
+
+def _check_dict(check) -> dict:
+    if isinstance(check, dict):
+        return dict(check)
+    if hasattr(check, "to_dict"):
+        return check.to_dict()
+    raise TypeError(f"not a check result: {check!r}")
+
+
+def _settings_row(settings: Optional[dict], name) -> dict:
+    """The row of the settings record for one setting name ({} when the record has none)."""
+    rows = (settings or {}).get("rows") if isinstance(settings, dict) else None
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and name is not None and row.get("name") == name:
+            return row
+    return {}
+
+
+def _setting_block(check: dict, settings: Optional[dict]) -> dict:
+    """{name, tier, value, bound, unit, inside_when, source} of one CHK-SETTING-ENVELOPE row: from the row itself
+    (measured: name, setting, unit, source; expected: inside_when and bound_value, else the bound text) and, where the
+    settings record has the setting, from its row there (tier, bound {op, value, unit})."""
+    m = check.get("measured") if isinstance(check.get("measured"), dict) else {}
+    e = check.get("expected") if isinstance(check.get("expected"), dict) else {}
+    name = m.get("name")
+    row = _settings_row(settings, name)
+    bound = row.get("bound") if isinstance(row.get("bound"), dict) else {}
+    op, value = bound.get("op"), bound.get("value")
+    if op is None or value is None:              # the row's own data (bms_core/settings.py envelope_checks)
+        op = op or e.get("inside_when")
+        value = value if value is not None else e.get("bound_value")
+    if op is None or value is None:              # an older row: its bound text, machine or display form
+        parsed = _BOUND_TEXT.match(str(e.get("bound") or ""))
+        if parsed:
+            text_op = "abs<=" if parsed.group(1).startswith("|") else parsed.group(1)
+            op, value = op or text_op, value if value is not None else parsed.group(2)
+    tier = row.get("tier") if row.get("tier") is not None else (settings or {}).get("tier")
+    return {"name": name, "tier": tier, "value": m.get("setting", row.get("typed")),
+            "bound": None if value is None else str(value), "unit": m.get("unit") or bound.get("unit") or row.get("unit"),
+            "inside_when": op, "source": m.get("source") or row.get("source")}
+
+
+def setting_pseudo_results(setting_checks, settings: Optional[dict] = None) -> list[ScenarioResult]:
+    """One pseudo result ``SETTING-<name>-ENVELOPE`` (family SETTINGS, variant <name>) per CHK-SETTING-ENVELOPE row
+    (bms_core/settings.py envelope_checks: one FAIL row per abnormal setting of a tier, D-20(4)), in the given order,
+    to append after the scenarios of a suite (run_suite; the CLI for Tier B suites). The row is kept as it is (its
+    verdict, normally FAIL, is the pseudo result's verdict); ``verifies`` is empty, ``expect`` is
+    'setting_inside_envelope', ``ticks`` 0 and ``scenario_sha256`` the settings table's sha256 (``settings['sha256']``).
+
+    Only CHK-SETTING-ENVELOPE rows naming a setting are accepted (ValueError otherwise): nothing else enters a suite
+    this way, and the oracle never sees them."""
+    out: list[ScenarioResult] = []
+    sha = str((settings or {}).get("sha256") or "") if isinstance(settings, dict) else ""
+    for c in setting_checks or []:
+        d = _check_dict(c)
+        if d.get("check_id") != SETTING_CHECK_ID:
+            raise ValueError(f"not a {SETTING_CHECK_ID} row: {d.get('check_id')!r}")
+        block = _setting_block(d, settings)
+        if not block["name"]:
+            raise ValueError(f"a {SETTING_CHECK_ID} row must name its setting (measured.name): {d}")
+        verdict = str(d.get("verdict") or FAIL)
+        code = str(d.get("reason_code") or SETTING_REASON_CODE)
+        out.append(SettingResult(
+            scenario_id=f"SETTING-{block['name']}-ENVELOPE", family=SETTINGS_FAMILY, variant=str(block["name"]),
+            verifies=[], expect=SETTING_EXPECT, verdict=verdict, ticks=0,
+            reason_codes=sorted({code} - {"OK"}), checks=[d], scenario_sha256=sha, setting=block))
+    return out
+
+
+def is_tier2_set(rs: RequirementSet) -> bool:
+    """True when the requirement set is a tier-2 safety calibration profile: one of its rows carries
+    ``reaction_budget`` (schema 1.1). Only the tier-2 rows do (REQSET-M50T-3S4P-SAFETY-V0 and the sets
+    bms_core/settings.py builds from it); the tier-1 sets carry none."""
+    return any(isinstance(r.data, dict) and "reaction_budget" in r.data for r in rs.requirements)
+
+
+def calibration_profile(rs: RequirementSet, *, settings: Optional[dict] = None,
+                        profile: Optional[dict] = None) -> Optional[dict]:
+    """The calibration profile a suite or run record names ({"role", "label"}), or None (no key is written).
+
+    ``profile`` when given ({role: tier1_operating_limits | tier2_safety_calibration_profile, label}); else the tier
+    of the settings record (tier 2: role tier2_safety_calibration_profile with the record's label, by default the
+    DEV-11 sentence; tier 1: tier1_operating_limits with the record's label, normally none); else a tier-2 set
+    (is_tier2_set) gets the tier-2 role and the DEV-11 sentence: interface v2 has one slot per channel, so the tier-2
+    calibration runs in isolation and its records say so (design 4.4, known deviation DEV-11). Any other set gets
+    None. A settings record of the other tier than the set (a tier-1 record with a tier-2 set or the reverse) is a
+    caller error: ValueError, never a silent relabel."""
+    if profile is not None:
+        if not isinstance(profile, dict) or profile.get("role") not in PROFILE_ROLES:
+            raise ValueError(f"profile must be {{'role': one of {PROFILE_ROLES}, 'label': ...}}, not {profile!r}")
+        return {"role": profile["role"], "label": profile.get("label")}
+    tier = _settings_tier(settings)
+    if tier is not None:
+        if (tier == 2) != is_tier2_set(rs):
+            raise ValueError(f"the settings record is for tier {tier}, but the requirement set {rs.id} is "
+                             f"{'a tier-2 safety calibration profile' if is_tier2_set(rs) else 'not a tier-2 profile'}")
+        if tier == 2:
+            return {"role": PROFILE_TIER2, "label": settings.get("label") or DEV11_LABEL}
+        return {"role": PROFILE_TIER1, "label": settings.get("label")}
+    if is_tier2_set(rs):
+        return {"role": PROFILE_TIER2, "label": DEV11_LABEL}
+    return None
+
+
+def _settings_tier(settings: Optional[dict]) -> Optional[int]:
+    """The tier of a settings record (1 or 2; 'tier1' / 'tier2' read the same), or None."""
+    tier = settings.get("tier") if isinstance(settings, dict) else None
+    return {"1": 1, "2": 2, "tier1": 1, "tier2": 2}.get(str(tier).strip().lower()) if tier is not None else None
+
+
+def provenance_block(provenance: Optional[dict], settings: Optional[dict] = None) -> Optional[dict]:
+    """The provenance a suite or run record names, or None: ``provenance`` as given (safety_concept {id, version,
+    sha256}: the concept the run was judged under, design 8.4 step 6), plus settings {sha256} when a settings record is
+    given and the provenance names none."""
+    if provenance is not None and not isinstance(provenance, dict):
+        raise ValueError(f"provenance must be a dict, not {provenance!r}")
+    out = {k: v for k, v in (provenance or {}).items() if v is not None}
+    sc = out.get("safety_concept")
+    if sc is not None and not (isinstance(sc, dict) and {"id", "version", "sha256"} <= set(sc)):
+        raise ValueError(f"provenance.safety_concept must name id, version and sha256, not {sc!r}")
+    if isinstance(settings, dict) and settings.get("sha256") and "settings" not in out:
+        out["settings"] = {"sha256": settings["sha256"]}
+    return out or None
+
+
+def run_record_blocks(rs: RequirementSet, *, settings: Optional[dict] = None, setting_checks=None,
+                      profile: Optional[dict] = None, provenance: Optional[dict] = None) -> tuple[dict, dict]:
+    """The keys a run record (Tier A ``run``, Tier B run_tier_b) gains from the safety-layer inputs, each only when it
+    is given or found: (top level {profile, settings, provenance}, results {setting_checks}). results.checks and
+    results.verdict stay the DUT's; the setting rows are listed beside them (``setting_checks``, an empty list when a
+    settings record has no abnormal setting)."""
+    top: dict = {}
+    prof = calibration_profile(rs, settings=settings, profile=profile)
+    if prof is not None:
+        top["profile"] = prof
+    if settings is not None:
+        top["settings"] = settings
+    prov = provenance_block(provenance, settings)
+    if prov is not None:
+        top["provenance"] = prov
+    res: dict = {}
+    if setting_checks is not None or settings is not None:
+        res["setting_checks"] = [_check_dict(c) for c in setting_checks or []]
+    return top, res
+
+
+def record_exit_checks(record: dict) -> list[dict]:
+    """The checks that decide the exit code of a run record (bms_core.cli exit_code, with results.verdict): the DUT's
+    results.checks, then the setting rows (results.setting_checks) and the hazard-limit checks
+    (results.hazard_limit_checks, Tier B) that a run with a settings record lists beside them, so an abnormal setting
+    or a hazard limit beyond its bound gives exit code 1 (D-20(4), D-20(5)). A record without them gives its checks."""
+    res = record.get("results") if isinstance(record, dict) and isinstance(record.get("results"), dict) else {}
+    return [*(res.get("checks") or []), *(res.get("setting_checks") or []), *(res.get("hazard_limit_checks") or [])]
+
+
+def actuator_view(rs: RequirementSet) -> Optional[dict]:
+    """The oracle view of the set's first usable actuator row (kind actuator), or None: the d of CHK-REACTION-BUDGET
+    (Tier A) and the residual current of the Tier B checks."""
+    return next((oracle_view(r) for r in rs.requirements if r.kind == "actuator" and r.usable), None)
+
+
 @dataclass
 class SuiteResult:
     created_utc: str
@@ -484,10 +696,33 @@ class SuiteResult:
     dut_problem: Optional[dict] = None
     run_conditions: Optional[dict] = None
     applicability: Optional[dict] = None
+    # safety layer, written only when set (module docstring): the harness tier ("A" / "B"); the calibration profile
+    # {role, label} (calibration_profile); the settings record of the run's tier (bms_core/settings.py
+    # settings_record); provenance {safety_concept {id, version, sha256}, settings {sha256}} (provenance_block)
+    tier: Optional[str] = None
+    profile: Optional[dict] = None
+    settings: Optional[dict] = None
+    provenance: Optional[dict] = None
 
     @property
     def counts(self) -> dict:
+        """Verdict counts over every result, SETTINGS pseudo results included (their FAIL keeps exit code 1)."""
         return dict(collections.Counter(r.verdict for r in self.results))
+
+    @property
+    def dut_counts(self) -> dict:
+        """Verdict counts of the DUT scenarios only (every family but SETTINGS)."""
+        return dict(collections.Counter(r.verdict for r in self.results if not is_setting_result(r)))
+
+    @property
+    def setting_counts(self) -> dict:
+        """Verdict counts of the SETTINGS pseudo results (one FAIL per abnormal setting)."""
+        return dict(collections.Counter(r.verdict for r in self.results if is_setting_result(r)))
+
+    @property
+    def abnormal_settings(self) -> int:
+        """How many settings of the run's tier lie outside their envelope ("abnormal settings: n", 비정상 설정 n건)."""
+        return sum(1 for r in self.results if is_setting_result(r) and r.verdict == FAIL)
 
     @property
     def dut_problem_codes(self) -> list[str]:
@@ -514,6 +749,12 @@ class SuiteResult:
         for key in ("dut_check", "dut_problem", "run_conditions", "applicability"):   # written only when set (Tier A run_suite)
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
+        for key in ("tier", "profile", "settings", "provenance"):                    # safety layer: only when given
+            if getattr(self, key) is not None:
+                d[key] = getattr(self, key)
+        if self.settings is not None or any(is_setting_result(r) for r in self.results):
+            d["dut_counts"] = self.dut_counts
+            d["setting_counts"] = self.setting_counts
         return d
 
     def save(self, path: Path) -> None:
@@ -609,6 +850,8 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
         if r["kind"] == "trip":
             trip_reqs.append(r)
             checks += evaluate_trip_requirement(r, slog, tier="A")
+            if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier A form
+                checks += evaluate_reaction_budget(r, actuator_view(rs), slog, tier="A")
         elif r["kind"] == "fail_safe":
             checks += evaluate_fail_safe_requirement(r, slog)
         else:
@@ -622,16 +865,32 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
 def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig, dll_path: Path,
               *, out: Optional[Path] = None, entry: str = "caller",
               progress: Optional[Callable[[int, int, ScenarioResult], None]] = None, conditions=None,
-              isolate: bool = True, allow_unverified: bool = False, time_limit_s: Optional[float] = None) -> SuiteResult:
+              isolate: bool = True, allow_unverified: bool = False, time_limit_s: Optional[float] = None,
+              setting_checks=None, settings: Optional[dict] = None, profile: Optional[dict] = None,
+              provenance: Optional[dict] = None, tier: Optional[str] = None) -> SuiteResult:
     """Judge every scenario against one DUT DLL. A DUT that cannot be judged (open_dut) gives every scenario one
     CHK-DUT INCONCLUSIVE with a DUT_* reason code, and the suite result is still built and written; ``conditions``
     are the run conditions declared for the applicability guard (see evaluate_scenario). The DUT runs in a worker
     process (``isolate``): a scenario whose call ends the worker or does not return within the time limit is
     INCONCLUSIVE with DUT_RUNTIME and the next scenario runs in a new worker. ``allow_unverified`` and
-    ``time_limit_s``: see open_dut."""
+    ``time_limit_s``: see open_dut.
+
+    Safety layer (module docstring; each only when given): ``setting_checks`` (CHK-SETTING-ENVELOPE rows of the
+    run's tier, bms_core/settings.py envelope_checks) are appended after the scenarios as SETTINGS pseudo results
+    (setting_pseudo_results), also when the DUT cannot be judged; ``settings`` is the settings record of the run's
+    tier (settings_record), ``profile`` {role, label} the calibration profile (default: calibration_profile),
+    ``provenance`` {safety_concept {id, version, sha256}} and ``tier`` the harness tier ("A"). The scenario verdicts
+    do not depend on any of them."""
+    if tier is not None and tier != "A":
+        raise ValueError(f"run_suite judges Tier A: tier must be 'A' (the harness tier of the suite), not {tier!r}")
+    if settings is not None and not isinstance(settings, dict):
+        raise ValueError(f"settings must be a settings record (dict), not {type(settings).__name__}")
     specs = list(specs)
+    pseudo = setting_pseudo_results(setting_checks, settings)        # refuses anything but CHK-SETTING-ENVELOPE rows
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     cond = tier_a_conditions(conditions)
+    prof = calibration_profile(rs, settings=settings, profile=profile)
+    prov = provenance_block(provenance, settings)
     dut = open_dut(dll_path, entry=entry, cfg=cfg, isolate=isolate, allow_unverified=allow_unverified, time_limit_s=time_limit_s)
     try:
         verified = list(dict.fromkeys(rid for s in specs for rid in s.verifies if rid in req_by_id))
@@ -639,7 +898,8 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
                          dut_dll_sha256=dut.sha256 or "", reqset_id=rs.id, reqset_sha256=rs.sha256, dut_entry=entry,
                          dut_check=dut.info(), dut_problem=dut.problem.to_dict() if dut.problem else None,
                          run_conditions=cond.to_dict(),
-                         applicability=applicability_record(assess([req_by_id[rid] for rid in verified], cond), cond))
+                         applicability=applicability_record(assess([req_by_id[rid] for rid in verified], cond), cond),
+                         tier=tier, profile=prof, settings=settings, provenance=prov)
         for i, spec in enumerate(specs):
             missing = [v for v in spec.verifies if v not in req_by_id]
             if missing:
@@ -664,6 +924,7 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
             sr.results.append(res)
             if progress:
                 progress(i + 1, len(specs), res)
+        sr.results += pseudo                      # after the scenarios: the abnormal settings of the run's tier (D-20(4))
         if sr.dut_check is not None:
             sr.dut_check["worker_restarts"] = int(getattr(dut.dll, "restarts", 0) or 0) if dut.dll is not None else 0
     finally:

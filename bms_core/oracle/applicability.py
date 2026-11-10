@@ -1,15 +1,18 @@
 """Requirement applicability guard: does a verified requirement apply to the run being judged?
 
 A requirement's ``applicability`` (requirements/schema/requirement_set.schema.json) states the
-conditions under which it holds: ``tiers`` and the closed ranges ``ns``, ``np``,
-``temperature_c``, ``current_a`` and ``soc``. Judged outside them, a verdict would be read as
+conditions under which it holds: ``tiers`` and the ranges ``ns``, ``np``, ``temperature_c``,
+``current_a`` and ``soc``. Judged outside them, a verdict would be read as
 evidence for a pack the requirement was not written for: in the capability check of 2026-11-03
 the OCD trip requirement written for 4 cells in parallel was reported PASS on 1P, 2P, 3P and 8P
 packs (docs/capability_status.md, gap G7).
 
 Rule (both tiers, applied before any check of a requirement is evaluated):
 
-* a range is closed, ``min <= value <= max``, as in ``RequirementSet.applicable_trips``;
+* a range is judged by ``bms_core.requirements.in_range``, the one range rule of the platform (also
+  used by ``RequirementSet.applicable_trips``): closed, ``min <= value <= max``, or half-open,
+  ``min <= value < max``, when the range sets ``max_exclusive: true`` (printed ``[min, max)``; the
+  temperature regions of one channel tile the axis this way without overlap);
   ``tiers`` lists the tiers the requirement may be judged in;
 * the run's value of a dimension is what the run declares, never a DUT input sample and never
   DUT configuration:
@@ -50,7 +53,8 @@ channel whose (verified) requirement does not apply from the log, without judgin
 channel that is out of scope never produces a FAIL of the requirements that are in scope.
 
 Independence: this module reads requirements and the run's declared conditions only; it never
-reads DUT configuration (tests/python/test_oracle_poc_replay.py enforces the import ban).
+reads DUT configuration, and from outside the oracle package it imports only the range rule
+``bms_core.requirements.in_range`` (tests/python/test_oracle_poc_replay.py enforces the import ban).
 """
 
 from __future__ import annotations
@@ -60,6 +64,8 @@ from dataclasses import asdict, dataclass, field
 from typing import Iterable, Optional
 
 import numpy as np
+
+from bms_core.requirements import in_range
 
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
@@ -72,7 +78,8 @@ LABEL = {"tiers": "tier", "ns": "ns", "np": "np", "temperature_c": "temperature"
          "soc": "initial cell SOC"}
 UNIT = {"temperature_c": " degC", "current_a": " A"}
 RULE = ("a verified requirement is judged only when every applicability dimension it constrains and the run declares lies "
-        "in its closed range (tiers: the judging tier; ns, np, temperature: the pack of a Tier B job or the conditions "
+        "in its range ([min, max], or [min, max) when the range sets max_exclusive; tiers: the judging tier; ns, np, "
+        "temperature: the pack of a Tier B job or the conditions "
         "declared for a Tier A run; current: every requested pack-current level in force on the tick grid until the end of "
         "a Tier B plant-mode job; soc: every initial cell SOC of a Tier B job); otherwise it gets one CHK-APPLICABILITY "
         "INCONCLUSIVE NOT_APPLICABLE and none of its checks; when only a later current level lies outside the range, the "
@@ -223,13 +230,15 @@ def _fmt(x) -> str:
     return f"{x:g}" if isinstance(x, (int, float)) else str(x)
 
 
-def _range(spec) -> Optional[tuple[float, float]]:
-    if not isinstance(spec, dict):
-        return None
-    lo, hi = _num(spec.get("min")), _num(spec.get("max"))
-    if lo is None and hi is None:
-        return None
-    return (-math.inf if lo is None else lo, math.inf if hi is None else hi)
+def _has_bounds(spec) -> bool:
+    """A range with at least one numeric bound (a missing bound is unbounded on that side)."""
+    return isinstance(spec, dict) and (_num(spec.get("min")) is not None or _num(spec.get("max")) is not None)
+
+
+def _range_text(spec: dict) -> str:
+    """``[min, max]``, or ``[min, max)`` for a half-open range (``max_exclusive: true``)."""
+    close = ")" if spec.get("max_exclusive") is True else "]"
+    return f"[{_fmt(spec.get('min'))}, {_fmt(spec.get('max'))}{close}"
 
 
 def assess_requirement(req: dict, cond: RunConditions) -> dict:
@@ -257,18 +266,16 @@ def assess_requirement(req: dict, cond: RunConditions) -> dict:
             if str(run) not in allowed:
                 out["violations"].append(f"tier {run} not in [{', '.join(allowed)}]")
             continue
-        rng = _range(spec)
-        if rng is None:
+        if not _has_bounds(spec):
             out["not_checked"][dim] = "the requirement's range has neither min nor max"
             continue
         out["checked"].append(dim)
         out["measured"][dim] = run
-        lo, hi = rng
         vals = run if isinstance(run, list) else [run]
-        outside = [v for v in vals if not (lo <= float(v) <= hi)]
+        outside = [v for v in vals if not in_range(spec, float(v))]
         first_out = None
         if outside and dim == "current_a" and cond.current_schedule:
-            first_out = next((s for s in cond.current_schedule if not (lo <= float(s["a"]) <= hi)), None)
+            first_out = next((s for s in cond.current_schedule if not in_range(spec, float(s["a"]))), None)
         if first_out is not None:
             if float(first_out["from_s"]) > 0.0:
                 # in range at the start, outside from first_out on: judged on the run before that time only
@@ -276,13 +283,13 @@ def assess_requirement(req: dict, cond: RunConditions) -> dict:
                 if out.get("judged_until_s") is None or until < out["judged_until_s"]:
                     out["judged_until_s"] = until
                 out.setdefault("partial", []).append(
-                    f"{LABEL[dim]} {_fmt(float(first_out['a']))}{UNIT[dim]} outside [{_fmt(spec.get('min'))}, "
-                    f"{_fmt(spec.get('max'))}] from t = {_fmt(until)} s: judged on t < {_fmt(until)} s only")
+                    f"{LABEL[dim]} {_fmt(float(first_out['a']))}{UNIT[dim]} outside {_range_text(spec)} "
+                    f"from t = {_fmt(until)} s: judged on t < {_fmt(until)} s only")
                 continue
             outside = [float(first_out["a"])] + [v for v in outside if float(v) != float(first_out["a"])]
         if outside:
             out["violations"].append(f"{LABEL[dim]} {', '.join(_fmt(v) for v in outside[:4])}{UNIT.get(dim, '')} "
-                                     f"outside [{_fmt(spec.get('min'))}, {_fmt(spec.get('max'))}]")
+                                     f"outside {_range_text(spec)}")
     out["applicable"] = not out["violations"]
     return out
 

@@ -1,0 +1,261 @@
+# Known-bad mutations of the safety data for the static rules of bms_core/safety.py
+# (design 9.5 tests 4 and 11, SR-01 .. SR-15 and BIND; read by tests/python/test_safety_rules.py).
+#
+# Each case copies a base form of the two safety files into a temporary folder, applies its edits to the parsed
+# YAML, writes the files again and loads them with the real loaders (schema-validated). The base forms:
+#   pending   tests/fixtures/safety/approvals_pending/ (no approval entry, nothing approved): edits never make an
+#             approval stale, so a case shows its own rule only
+#   applied   tests/fixtures/safety/approvals_applied/ (the confirmed approval entries, data as the machine files)
+# REQSET-M50T-3S4P-V0 is always the committed file (it is never edited).
+#
+# rebind (after the edits): sha256 = write the new sha256 of the edited safety set into the concept's reqsets entry;
+# config = also write the hash of the DUT configuration derived from it (config_binding). This keeps BIND and SR-11
+# quiet where the case is about another rule.
+#
+# path: keys and list indexes; {id: X} selects the list element with that id, {scope: X} the approval entry of that
+# scope. value: the new value; delete: true removes the key or element. "{forbidden_en}" in a text stands for the
+# first word of the D-17 list anywhere_en (bms_core.safety_vocab.DEFAULT_LISTS), so this file holds no such word.
+#
+# expect: the findings the case ADDS to the findings of its unedited base (rule, kind and the ids that must be among
+# the finding's ids). The test checks that every added finding belongs to an expected rule and that every expected
+# finding is there.
+
+cases:
+  # ------------------------------------------------------------------ BIND
+  - id: bind-sha-mismatch
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-NFT-MISSION-01}, rationale], value: "Edited after the review."}
+    expect:
+      - {rule: BIND, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0]}
+  - id: bind-wrong-concept-version-in-the-set
+    base: pending
+    edits:
+      - {file: safety, path: [reqset, safety_concept, version], value: 0.2.0}
+    rebind: [sha256]
+    expect:
+      - {rule: BIND, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0]}
+
+  # ------------------------------------------------------------------ SR-01 dangling links
+  - id: sr01-dangling-parent
+    base: pending
+    edits:
+      - {file: concept, path: [functional_safety_requirements, {id: FSR-OVCH-04}, parents], value: [SG-OVCH, SG-NOPE]}
+    expect:
+      - {rule: SR-01, kind: problem, ids: [FSR-OVCH-04, SG-NOPE]}
+  - id: sr01-dangling-req-link
+    base: pending
+    edits:
+      - {file: concept, path: [software_safety_requirements, {id: SWSR-DIAG-01}, realized_by, 0, req], value: REQ-COVS-TRIP-09}
+    expect:
+      - {rule: SR-01, kind: problem, ids: [SWSR-DIAG-01]}
+  - id: sr01-undesigned-reg-scenario
+    base: pending
+    edits:
+      - {file: concept, path: [regulation_map, {id: R100-6.8}, scenarios], value: [REG-ODC, REG-NOPE]}
+    expect:
+      - {rule: SR-01, kind: problem, ids: [R100-6.8, REG-NOPE]}
+
+  # ------------------------------------------------------------------ SR-02 hierarchy
+  - id: sr02-asil-inversion
+    base: pending
+    edits:
+      - {file: concept, path: [technical_safety_requirements, {id: TSR-OVCH-02}, asil], value: C}
+    expect:
+      - {rule: SR-02, kind: problem, ids: [TSR-OVCH-02, FSR-OVCH-01]}
+  - id: sr02-credited-flag
+    base: pending
+    edits:
+      - {file: concept, path: [functional_safety_requirements, {id: FSR-OVCH-03}, credited], value: true}
+    expect:
+      - {rule: SR-02, kind: problem, ids: [FSR-OVCH-03]}
+  - id: sr02-class-on-a-non-leaf
+    base: pending
+    edits:
+      - {file: concept, path: [technical_safety_requirements, {id: TSR-OVCH-02}, realisation], value: today}
+    expect:
+      - {rule: SR-02, kind: problem, ids: [TSR-OVCH-02]}
+
+  # ------------------------------------------------------------------ SR-03 / SR-04 (design 9.5 test 4)
+  - id: sr03-four-tick-tier2-row
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-COVS-TRIP-01}, qualification], value: {time_s: 0.4, ticks: 4, basis: assumed}}
+    rebind: [sha256, config]
+    expect:
+      - {rule: SR-03, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0:REQ-COVS-TRIP-01], text: "4 + 1 = 5 > 4"}
+  - id: sr04-ftti-sum-exceeded
+    base: pending
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OVCH}, timing_budget, margin_ms], value: 300}
+    expect:
+      - {rule: SR-04, kind: problem, ids: [SG-OVCH], text: "850 ms > FTTI 800 ms"}
+  - id: sr04-margin-below-minimum
+    base: pending
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OTEMP}, timing_budget, margin_ms], value: 140}
+    expect:
+      - {rule: SR-04, kind: problem, ids: [SG-OTEMP], text: "140 ms < 150 ms"}
+  - id: sr04-degraded-budget-without-the-exception
+    base: pending
+    edits:
+      - {file: concept, path: [safety_concept, timing, hold_exception, k_ticks], value: 0}
+    expect:
+      - {rule: SR-04, kind: problem, ids: [safety_concept.timing], text: "4 + 1 = 5 > 4"}
+
+  # ------------------------------------------------------------------ SR-05 margin rule (design 9.5 test 11)
+  - id: sr05-threshold-too-close
+    base: pending
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OVCH}, detection_threshold, value], value: 4.24}
+      - {file: safety, path: [requirements, {id: REQ-COVS-TRIP-01}, condition, threshold, value], value: 4.24}
+    rebind: [sha256, config]
+    expect:
+      - {rule: SR-05, kind: problem, ids: [SG-OVCH], text: "gap 0.01 < sensor error 0.01 + rise allowance 0.01"}
+  - id: sr05-current-region-too-close
+    base: pending
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OCUR}, detection_thresholds, 1, hazard_limit_a], value: 16.40}
+    expect:
+      - {rule: SR-05, kind: problem, ids: [SG-OCUR]}
+
+  # ------------------------------------------------------------------ SR-06 safe state
+  - id: sr06-latched-goal-auto-recovering-row
+    base: pending
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OTEMP}, safe_state], value: {charge_enable: 0, discharge_enable: 0, latched: true, held_until: service_reset}}
+    expect:
+      - {rule: SR-06, kind: problem, ids: [SG-OTEMP, REQ-OTS-TRIP-01]}
+
+  # ------------------------------------------------------------------ SR-07 planned rows
+  - id: sr07-planned-row-active
+    base: pending
+    edits:
+      - {file: concept, path: [software_safety_requirements, {id: SWSR-ACT-01}, planned_row, id], value: REQ-ACT-DELAY-01}
+    expect:
+      - {rule: SR-07, kind: problem, ids: [REQ-ACT-DELAY-01]}
+
+  # ------------------------------------------------------------------ SR-08 approvals (applied base: hash-bound entries)
+  - id: sr08-hash-mismatch-is-stale
+    base: applied
+    edits:
+      - {file: concept, path: [safety_goals, {id: SG-OTEMP}, title], value: "Avoid a battery thermal event from cells above their safe temperature"}
+    expect:
+      - {rule: SR-08, kind: information, ids: [SG-OTEMP], text: "approval stale: content changed since 2026-11-09"}
+  - id: sr08-legacy-entry
+    base: applied
+    edits:
+      - {file: concept, path: [safety_concept, approvals, {scope: SG-OTEMP}, content_sha256], delete: true}
+      - {file: concept, path: [safety_concept, approvals, {scope: SG-OTEMP}, concept_version], delete: true}
+    expect:
+      - {rule: SR-08, kind: information, ids: [SG-OTEMP], text: "legacy approval entry"}
+  - id: sr08-approved-without-an-entry
+    base: applied
+    edits:
+      - {file: concept, path: [safety_concept, approvals, {scope: SG-OTEMP}], delete: true}
+    expect:
+      - {rule: SR-08, kind: problem, ids: [SG-OTEMP]}
+  - id: sr08-entry-not-dated-yet
+    base: applied
+    edits:
+      - {file: concept, path: [safety_concept, approvals, {scope: SG-OTEMP}, date], value: null}
+    expect:
+      - {rule: SR-08, kind: information, ids: [SG-OTEMP], text: "approval pending"}
+      - {rule: SR-08, kind: problem, ids: [SG-OTEMP]}
+  - id: sr08-edited-set-row-is-stale
+    base: applied
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-NFT-MISSION-01}, rationale], value: "Edited after the approval."}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-08, kind: information, ids: [REQSET-M50T-3S4P-SAFETY-V0:REQ-NFT-MISSION-01], text: "approval stale"}
+  # scopes match case-sensitively on every platform (fnmatch.fnmatch would ignore the case on Windows)
+  - id: sr08-scope-matches-case-sensitively
+    base: applied
+    edits:
+      - {file: concept, path: [safety_concept, approvals, {scope: SG-OTEMP}, scope], value: sg-otemp}
+    expect:
+      - {rule: SR-08, kind: problem, ids: [sg-otemp], text: "approval entry for sg-otemp covers no item of the concept"}
+      - {rule: SR-08, kind: problem, ids: [SG-OTEMP], text: "no dated approval entry covers it"}
+
+  # ------------------------------------------------------------------ SR-09 coverage (design 9.5 test 11)
+  - id: sr09-gap-below-25
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-OCCS-TRIP-02}, applicability, temperature_c], value: {min: -100, max: 24.999}}
+      - {file: concept, path: [safety_goals, {id: SG-OCUR}, detection_thresholds, 0, max], value: 24.999}
+      - {file: concept, path: [safety_goals, {id: SG-OCUR}, detection_thresholds, 0, max_exclusive], value: false}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-09, kind: problem, ids: [SG-OCUR, REQ-OCCS-TRIP-01, REQ-OCCS-TRIP-02], text: "(24.999, 25)"}
+  - id: sr09-overlap-at-10
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-OCDS-TRIP-03}, applicability, temperature_c], value: {min: -100, max: 10}}
+      - {file: concept, path: [safety_goals, {id: SG-OCUR}, detection_thresholds, 2, max_exclusive], value: false}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-09, kind: problem, ids: [SG-OCUR, REQ-OCDS-TRIP-03], text: "at 10"}
+  # an overlap at the bound temperature also breaks the derivation of the DUT configuration (two OCC rows apply at
+  # 25 degC), so SR-11 fires as well; and the 6.98 A row then applies at 25 degC, inside the mission envelope
+  # (25-40 degC, up to 12.0 A of charge current), so SR-12 fires too
+  - id: sr09-overlap-at-25
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-OCCS-TRIP-02}, applicability, temperature_c], value: {min: -100, max: 25}}
+      - {file: concept, path: [safety_goals, {id: SG-OCUR}, detection_thresholds, 0, max_exclusive], value: false}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-09, kind: problem, ids: [SG-OCUR, REQ-OCCS-TRIP-02], text: "at 25"}
+      - {rule: SR-11, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0]}
+      - {rule: SR-12, kind: problem, ids: [REQ-NFT-MISSION-01, REQSET-M50T-3S4P-SAFETY-V0:REQ-OCCS-TRIP-02]}
+
+  # ------------------------------------------------------------------ SR-10 threshold equality (design 9.5 test 11)
+  - id: sr10-wrong-but-plausible-calibration
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-COVS-TRIP-01}, condition, threshold, value], value: 4.52}
+    rebind: [sha256, config]
+    expect:
+      - {rule: SR-10, kind: problem, ids: [SG-OVCH, REQ-COVS-TRIP-01], text: "trips at 4.52"}
+
+  # ------------------------------------------------------------------ SR-11 configuration binding (design 9.5 test 11)
+  - id: sr11-tier1-configuration-bound-as-the-safety-profile
+    base: pending
+    edits:
+      - {file: concept, path: [safety_concept, config_binding, 0, derived_dut_config_sha256], value: "c9b70bbcef7d53ab016361d3d73ff0f7f19ade9bd0df2e8e1428ffa4b3270275"}
+    expect:
+      - {rule: SR-11, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0]}
+
+  # ------------------------------------------------------------------ SR-12 mission envelope (design 9.5 test 11)
+  - id: sr12-envelope-touches-a-threshold
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-NFT-MISSION-01}, mission, envelope, max_group_voltage_v, max], value: 4.19}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-12, kind: problem, ids: [REQ-NFT-MISSION-01, REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01], text: "4.19 + sensor error 0.01 = 4.2 is not strictly below"}
+
+  # ------------------------------------------------------------------ SR-13 oracle-view hygiene
+  - id: sr13-classification-text-in-a-safety-row
+    base: pending
+    edits:
+      - {file: safety, path: [requirements, {id: REQ-COVS-TRIP-01}, rationale], value: "Realises SG-OVCH (ASIL D) for the DUT."}
+    rebind: [sha256]
+    expect:
+      - {rule: SR-13, kind: problem, ids: [REQSET-M50T-3S4P-SAFETY-V0:REQ-COVS-TRIP-01]}
+
+  # ------------------------------------------------------------------ SR-15 vocabulary
+  - id: sr15-quote-on-a-paraphrase-row
+    base: pending
+    edits:
+      - {file: concept, path: [regulation_map, {id: GB38031-5.2.15}, quote], value: "'a quoted sentence'"}
+    expect:
+      - {rule: SR-15, kind: problem, ids: [GB38031-5.2.15]}
+  # the finding names the list and the place, never the word itself (a page that shows the finding stays clean)
+  - id: sr15-forbidden-word-in-a-note
+    base: pending
+    edits:
+      - {file: concept, path: [software_safety_requirements, {id: SWSR-OVCH-01}, note], value: "this row makes the pack {forbidden_en}"}
+    expect:
+      - {rule: SR-15, kind: problem, text: "a word of the D-17 list anywhere_en in software_safety_requirements["}

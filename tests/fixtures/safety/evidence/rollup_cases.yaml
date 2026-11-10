@@ -1,0 +1,471 @@
+# Synthetic evidence for the roll-up of the safety concept (design 9.5 test 5; tests/python/test_safety_rollup.py).
+#
+# Not evidence of any DUT: every suite below is made up to drive one rule of bms_core/safety_rollup.py, against the real
+# concept (requirements/safety/SC-M50T-3S4P-V0.yaml) and the real sets. The test writes each suite as a
+# suite_result.json into a temporary folder:
+#   reqset             the set id; reqset_sha256 is the loaded set's sha256 (bound) unless the suite gives one
+#   tier               written as the suite's "tier" key when given (Tier A suites usually carry none: inferred)
+#   dut_source         sha256 of the DUT source named in a build record (Tier A); dut_dll the DLL sha256
+#   results            scenario, family, variant, verifies, expect (default "trip"), checks, optional verdict
+#                      (default: FAIL > INCONCLUSIVE > PASS over the checks), optional run_id; scenario_sha256 is
+#                      sha256("<set>|<scenario>|<content>") with content "" unless given, so the same scenario id
+#                      has the same key in every suite of one set and a different key in another set
+#   checks             {id, req, verdict, code (default OK), expected, measured}
+# runs (per case): run records written as RUN-*/run_record.json, built from a suite result (from: suite/scenario).
+#
+# expect (per case):
+#   rows        {row id or "<set>:<req>@<scope>": {status, verdicts (subset), reasons (substrings), no_reasons,
+#               fail_outside_scope (FAILs below the row that its credited scopes leave out), outside_scenarios
+#               (the scenario ids of a leaf's outside_scope list)}}
+#   deviations  {DEV id: verdicts summed over its evidence entries (subset)}
+#   findings    [{rule, kind, text}] that must be present
+#   evidence    subset of the result's "evidence" block (counted, by_set, ...)
+#   related     {goal: [row ids in the related block of matrix A]}
+
+suites:
+  v0_cov_tier_a:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    dut_dll: "af6ca54e0c1062f6c29bb223de3864a5d5f1fcf091d0385bc40a4e65e29dcc2e"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: PASS}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-COV-TRIP-01, verdict: PASS}
+      - scenario: SCN-THR-COV-JUSTBELOW-01
+        family: THR
+        variant: JUSTBELOW
+        verifies: [REQ-COV-TRIP-01]
+        expect: no_trip
+        checks:
+          - {id: CHK-COND-REACHED, req: REQ-COV-TRIP-01, verdict: PASS, code: NOT_REACHED_BY_DESIGN}
+      - scenario: SCN-TIM-COV-N-01
+        family: TIM
+        variant: N
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+      - scenario: SCN-TIM-COV-N+1-01
+        family: TIM
+        variant: N+1
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+      - scenario: SCN-SENS-COV-NOISE-01
+        family: SENS
+        variant: NOISE
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: FAIL, code: MISSED_TRIP}
+
+  v0_cov_tier_b:
+    reqset: REQSET-M50T-3S4P-V0
+    tier: B
+    dut_dll: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-CL-COV-CHARGE-01
+        family: CL
+        variant: COV-CHARGE
+        verifies: [REQ-COV-TRIP-01]
+        run_id: RUN-20261110-0001
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: PASS}
+          - {id: CHK-PHYS-CUTOFF, req: REQ-COV-TRIP-01, verdict: PASS}
+
+  v0_cov_safe_plant:
+    reqset: REQSET-M50T-3S4P-V0
+    tier: B
+    dut_dll: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-CL-COV-SAFE-01
+        family: CL
+        variant: COV-SAFE
+        verifies: [REQ-COV-SAFE-01]
+        run_id: RUN-20261110-0002
+        checks:
+          - {id: CHK-OUTCOME-BOUND, req: REQ-COV-SAFE-01, verdict: INCONCLUSIVE, code: PLANT_OUT_OF_VALIDITY}
+          - {id: CHK-PLANT-VALIDITY, req: REQ-COV-SAFE-01, verdict: INCONCLUSIVE, code: PLANT_OUT_OF_VALIDITY}
+
+  v0_cuv_early_late:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-TIM-CUV-N-01
+        family: TIM
+        variant: N
+        verifies: [REQ-CUV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-CUV-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+      - scenario: SCN-TIM-CUV-N-1-01
+        family: TIM
+        variant: N-1
+        verifies: [REQ-CUV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-CUV-TRIP-01, verdict: FAIL, code: EARLY_TRIP}
+      - scenario: SCN-THR-CUV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-CUV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-CUV-TRIP-01, verdict: PASS}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-CUV-TRIP-01, verdict: FAIL, code: LATE_RECOVERY, expected: {recovery_tick: [70, 70]}}
+
+  v0_occ_not_applicable:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-OCC-AT-02
+        family: THR
+        variant: AT
+        verifies: [REQ-OCC-TRIP-02]
+        checks:
+          - {id: CHK-APPLICABILITY, req: REQ-OCC-TRIP-02, verdict: INCONCLUSIVE, code: NOT_APPLICABLE}
+
+  safety_covs:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS}
+          - {id: CHK-REACTION-BUDGET, req: REQ-COVS-TRIP-01, verdict: PASS, measured: {k_first: 10, k_trip: 12, d: 1, n_ticks: 4}}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS, expected: {recovery_tick: [40, 40]}}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-COVS-TRIP-01, verdict: PASS}
+      # the REC family is outside the trip scope and belongs to the recovery scope (DEV-01)
+      - scenario: SCN-REC-COV-AT-01
+        family: REC
+        variant: AT
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-COVS-TRIP-01, verdict: FAIL, code: EARLY_RECOVERY, expected: {recovery_tick: [60, 60]}}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-COVS-TRIP-01, verdict: FAIL, code: TRACE_MISMATCH, measured: {first_mismatch_COV: {tick: 55}}}
+      # a trace mismatch after the first expected recovery tick (30) counts in the recovery scope only
+      - scenario: SCN-CYCLE-COV-X3-01
+        family: CYCLE
+        variant: X3
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS, expected: {recovery_tick: [30, 30]}}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-COVS-TRIP-01, verdict: FAIL, code: TRACE_MISMATCH, measured: {first_mismatch_COV: {tick: 45}}}
+      # a trace mismatch before it (12 < 50) counts in the trip scope
+      - scenario: SCN-TIM-COV-N-01
+        family: TIM
+        variant: N
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS, expected: {recovery_tick: [50, 50]}}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-COVS-TRIP-01, verdict: FAIL, code: TRACE_MISMATCH, measured: {first_mismatch_COV: {tick: 12}}}
+
+  safety_ots_complete:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-OT-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-OTS-TRIP-01, verdict: PASS}
+          - {id: CHK-REACTION-BUDGET, req: REQ-OTS-TRIP-01, verdict: PASS, measured: {k_first: 10, k_trip: 12, d: 1, n_ticks: 4}}
+          - {id: CHK-TRACE-REFMODEL, req: REQ-OTS-TRIP-01, verdict: PASS}
+      - scenario: SCN-THR-OT-NORMAL-01
+        family: THR
+        variant: NORMAL
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-OTS-TRIP-01, verdict: PASS}
+          - {id: CHK-REACTION-BUDGET, req: REQ-OTS-TRIP-01, verdict: PASS, measured: {k_first: 5, k_trip: 6, d: 1, n_ticks: 3}}
+      - scenario: SCN-SENS-OT-NOISE-01
+        family: SENS
+        variant: NOISE
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-OTS-TRIP-01, verdict: PASS}
+
+  # a trip-side FAIL inside a REC scenario: the trip scope leaves the REC family out, so the FAIL is counted in
+  # fail_outside_scope of the trip rows up to the goal (and shown in the recovery scope under its deviation)
+  safety_ots_rec_trip_fail:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-OT-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-OTS-TRIP-01, verdict: PASS}
+          - {id: CHK-REACTION-BUDGET, req: REQ-OTS-TRIP-01, verdict: PASS, measured: {k_first: 10, k_trip: 12, d: 1, n_ticks: 4}}
+      - scenario: SCN-OT-REC-AT-01
+        family: REC
+        variant: AT
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-OTS-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+          - {id: CHK-RECOVERY-LATENCY, req: REQ-OTS-TRIP-01, verdict: PASS, expected: {recovery_tick: [60, 60]}}
+
+  safety_ots_dut_problem:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    dut_dll: "1111111111111111111111111111111111111111111111111111111111111111"
+    results:
+      - scenario: SCN-THR-OT-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-OTS-TRIP-01]
+        checks:
+          - {id: CHK-DUT, req: REQ-OTS-TRIP-01, verdict: INCONCLUSIVE, code: DUT_BUILD_FAILED}
+
+  safety_mission_and_settings:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-EXAMPLE-MISSION-01
+        family: EXAMPLE
+        variant: MISSION-DRIVE
+        verifies: [REQ-NFT-MISSION-01]
+        expect: no_trip
+        checks:
+          - {id: CHK-KIND, req: REQ-NFT-MISSION-01, verdict: INCONCLUSIVE, code: KIND_NOT_EVALUATED}
+      - scenario: SETTING-COVS-ENVELOPE
+        family: SETTINGS
+        variant: COVS
+        verifies: [REQ-COVS-TRIP-01]
+        expect: setting_inside_envelope
+        checks:
+          - {id: CHK-SETTING-ENVELOPE, req: REQ-COVS-TRIP-01, verdict: FAIL, code: SETTING_OUTSIDE_ENVELOPE}
+
+  safety_other_bytes:
+    reqset: REQSET-M50T-3S4P-SAFETY-V0
+    reqset_sha256: "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+
+  built_set:
+    reqset: REQSET-UI-T2-0A1B2C3D
+    reqset_sha256: "0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d0a1b2c3d"
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-COVS-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COVS-TRIP-01, verdict: PASS}
+
+  v0_cov_at_fail:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        family: THR
+        variant: AT
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: FAIL, code: LATE_TRIP}
+
+  v0_cov_at_new_content:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "538a1bf7f8a60b5129f6f1c7cf5a82e4961669444790704db4ec95cc41944f1c"
+    results:
+      - scenario: SCN-THR-COV-AT-01
+        content: regenerated
+        family: THR
+        variant: AT
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: PASS}
+
+  team_dut_cov:
+    reqset: REQSET-M50T-3S4P-V0
+    dut_source: "2222222222222222222222222222222222222222222222222222222222222222"
+    dut_dll: "3333333333333333333333333333333333333333333333333333333333333333"
+    results:
+      - scenario: SCN-THR-COV-FAR-01
+        family: THR
+        variant: FAR
+        verifies: [REQ-COV-TRIP-01]
+        checks:
+          - {id: CHK-TRIP-LATENCY, req: REQ-COV-TRIP-01, verdict: FAIL, code: MISSED_TRIP}
+
+cases:
+  # ------------------------------------------------------------------ a FAIL is never hidden
+  - id: fail-is-never-hidden
+    suites: [v0_cov_tier_a, v0_cov_tier_b]
+    expect:
+      rows:
+        SWSR-OVCH-03: {status: evidence generated, verdicts: {PASS: 3, FAIL: 3, INCONCLUSIVE: 0}, no_reasons: true}
+        FSR-OVCH-03: {status: partial, verdicts: {PASS: 3, FAIL: 3}}      # SWSR-OVCH-06 has no evidence: missing
+        "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01@full": {status: evidence generated, verdicts: {FAIL: 3}}
+
+  # ------------------------------------------------------------------ credited-only parent rule; related block
+  - id: related-rows-are-shown-not-rolled-up
+    suites: [v0_cov_tier_a, v0_cov_tier_b]
+    expect:
+      rows:
+        SG-OVCH: {status: partial, verdicts: {PASS: 0, FAIL: 0, INCONCLUSIVE: 0, not_assessed: 0}}
+      related:
+        SG-OVCH: [FSR-OVCH-03, FSR-DIAG-01, SWSR-OVCH-03, SWSR-OVCH-06, SWSR-DIAG-01]
+
+  # ------------------------------------------------------------------ a declared tier without evidence
+  - id: declared-tier-without-evidence
+    suites: [v0_cov_tier_a]
+    expect:
+      rows:
+        SWSR-OVCH-03: {status: partial, reasons: ["declared tier B has no assessed scenario"], verdicts: {FAIL: 3}}
+
+  # ------------------------------------------------------------------ the recovery scope stays under DEV-01
+  - id: recovery-scope-under-its-deviation
+    suites: [safety_covs]
+    expect:
+      rows:
+        # the REC scenario and the CYCLE trace mismatch after the recovery tick FAIL outside the trip scope: counted
+        # apart (2), never in the goal's verdicts or status
+        SWSR-OVCH-01: {status: partial, verdicts: {PASS: 2, FAIL: 1}, fail_outside_scope: 2,
+                       outside_scenarios: [SCN-CYCLE-COV-X3-01, SCN-REC-COV-AT-01]}
+        SG-OVCH: {status: partial, verdicts: {PASS: 2, FAIL: 1}, fail_outside_scope: 2}
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-COVS-TRIP-01@trip": {verdicts: {PASS: 2, FAIL: 1}, fail_outside_scope: 2}
+        # the trace mismatch of SCN-TIM-COV-N-01 before the recovery tick belongs to the trip side
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-COVS-TRIP-01@recovery_v2_contract": {verdicts: {PASS: 2, FAIL: 2},
+                                                                              fail_outside_scope: 1}
+      deviations:
+        DEV-01: {PASS: 2, FAIL: 2}
+
+  # ------------------------------------------------------------------ a trip FAIL in a REC scenario is not hidden
+  - id: trip-fail-in-a-rec-scenario-is-counted-outside-the-scope
+    suites: [safety_ots_rec_trip_fail]
+    expect:
+      rows:
+        SWSR-OTEMP-01: {verdicts: {PASS: 1, FAIL: 0}, fail_outside_scope: 1, outside_scenarios: [SCN-OT-REC-AT-01]}
+        FSR-OTEMP-01: {verdicts: {FAIL: 0}, fail_outside_scope: 1}
+        SG-OTEMP: {verdicts: {FAIL: 0}, fail_outside_scope: 1}
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-OTS-TRIP-01@trip": {verdicts: {PASS: 1, FAIL: 0}, fail_outside_scope: 1}
+        # LATE_TRIP is outside the no-unintended-trip scope too (critique C12)
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-OTS-TRIP-01@no_unintended_trip": {verdicts: {PASS: 1, FAIL: 0},
+                                                                          fail_outside_scope: 1}
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-OTS-TRIP-01@recovery_v2_contract": {verdicts: {FAIL: 1}, fail_outside_scope: 0}
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-OTS-TRIP-01@full": {verdicts: {PASS: 1, FAIL: 1}, fail_outside_scope: 0}
+
+  # ------------------------------------------------------------------ v2_profile caps at partial
+  - id: v2-profile-caps-at-partial
+    suites: [safety_ots_complete]
+    expect:
+      rows:
+        SWSR-OTEMP-01: {status: partial, verdicts: {PASS: 3}, reasons: ["tier verified in isolation"],
+                        only_reasons: ["tier verified in isolation with the v2 safety calibration profile (DEV-11)"]}
+
+  # ------------------------------------------------------------------ a DUT_* INCONCLUSIVE is kept in the trip scope
+  - id: dut-problem-is-kept-in-the-trip-scope
+    suites: [safety_ots_dut_problem]
+    expect:
+      rows:
+        SWSR-OTEMP-01: {status: partial, verdicts: {INCONCLUSIVE: 1}, reasons: ["assessed only INCONCLUSIVE"]}
+
+  # ------------------------------------------------------------------ plant-gated and INCONCLUSIVE-only rows
+  - id: plant-gated-inconclusive-only
+    suites: [v0_cov_safe_plant]
+    expect:
+      rows:
+        SWSR-OVCH-06: {status: partial, verdicts: {INCONCLUSIVE: 1},
+                       reasons: ["assessed only INCONCLUSIVE", "plant validity gate"]}
+
+  # ------------------------------------------------------------------ an unbuilt new check; SETTINGS rows are no evidence
+  - id: new-check-not-built-and-settings-rows
+    suites: [safety_mission_and_settings]
+    expect:
+      rows:
+        SWSR-PROP-01: {status: missing, reasons: ["not built yet: CHK-NO-FALSE-TRIP, MISSION"]}
+        "REQSET-M50T-3S4P-SAFETY-V0:REQ-NFT-MISSION-01@full": {status: missing, verdicts: {not_assessed: 1},
+                                                               reasons: ["not evaluated"]}
+        SWSR-OVCH-01: {status: missing, verdicts: {FAIL: 0}}
+      evidence: {records: 1, counted: 1}
+
+  # ------------------------------------------------------------------ the early side only (critique C12)
+  - id: no-unintended-trip-counts-the-early-side-only
+    suites: [v0_cuv_early_late]
+    expect:
+      rows:
+        # the LATE_TRIP and the late recovery are outside this scope: counted apart, visible in the full scope
+        "REQSET-M50T-3S4P-V0:REQ-CUV-TRIP-01@no_unintended_trip": {verdicts: {PASS: 1, FAIL: 1, INCONCLUSIVE: 0},
+                                                                   fail_outside_scope: 2}
+        "REQSET-M50T-3S4P-V0:REQ-CUV-TRIP-01@full": {verdicts: {PASS: 0, FAIL: 3}, fail_outside_scope: 0}
+        SWSR-OVDCH-03: {verdicts: {FAIL: 3}, fail_outside_scope: 0}
+
+  # ------------------------------------------------------------------ a run outside a row's applicability is not assessed
+  - id: not-applicable-is-not-assessed
+    suites: [v0_occ_not_applicable]
+    expect:
+      rows:
+        "REQSET-M50T-3S4P-V0:REQ-OCC-TRIP-02@full": {status: missing, verdicts: {not_assessed: 1, INCONCLUSIVE: 0}}
+
+  # ------------------------------------------------------------------ unbound evidence is ignored with a finding
+  - id: unbound-evidence-is-ignored
+    suites: [safety_other_bytes, built_set]
+    expect:
+      rows:
+        SWSR-OVCH-01: {status: missing, verdicts: {PASS: 0, FAIL: 0}}
+      evidence: {records: 2, counted: 0}
+      findings:
+        - {rule: SR-14, kind: information, text: "evidence of REQSET-M50T-3S4P-SAFETY-V0 is not rolled up"}
+        - {rule: SR-14, kind: information, text: "evidence of REQSET-UI-T2-0A1B2C3D is not rolled up"}
+
+  # ------------------------------------------------------------------ SR-14: sets never merge; ambiguous keys; versions
+  - id: shared-scenario-ids-stay-apart
+    suites: [v0_cov_tier_a, safety_covs]
+    expect:
+      evidence: {by_set: {REQSET-M50T-3S4P-V0: 5, REQSET-M50T-3S4P-SAFETY-V0: 4}}
+      no_findings: [{rule: SR-14, text: "ambiguous"}, {rule: SR-14, text: "different scenario contents"}]
+  - id: one-key-two-verdicts-is-ambiguous
+    suites: [v0_cov_tier_a, v0_cov_at_fail]
+    expect:
+      findings:
+        - {rule: SR-14, kind: problem, text: "ambiguous evidence: SCN-THR-COV-AT-01 of REQSET-M50T-3S4P-V0"}
+      rows:
+        "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01@full": {verdicts: {PASS: 2, FAIL: 4}}
+  - id: two-contents-of-one-scenario
+    suites: [v0_cov_tier_a, v0_cov_at_new_content]
+    expect:
+      findings:
+        - {rule: SR-14, kind: information, text: "SCN-THR-COV-AT-01 of REQSET-M50T-3S4P-V0 appears with 2 different scenario contents"}
+
+  # ------------------------------------------------------------------ several DUT builds are reported; one can be selected
+  - id: several-dut-builds-are-reported
+    suites: [v0_cov_tier_a, team_dut_cov]
+    expect:
+      findings:
+        - {rule: SR-14, kind: information, text: "evidence of 2 DUT builds"}
+      rows:
+        "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01@full": {verdicts: {FAIL: 4}}
+  - id: one-dut-build-selected
+    suites: [v0_cov_tier_a, team_dut_cov]
+    dut_sha256: "2222222222222222222222222222222222222222222222222222222222222222"
+    expect:
+      evidence: {counted: 1}
+      findings:
+        - {rule: SR-14, kind: information, text: "evidence of other DUT builds is not rolled up"}
+      rows:
+        "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01@full": {verdicts: {PASS: 0, FAIL: 1}}
+
+  # ------------------------------------------------------------------ a run the suite already counts is read once
+  - id: run-record-of-a-suite-run-is-read-once
+    suites: [v0_cov_tier_b]
+    runs:
+      - {from: v0_cov_tier_b, scenario: SCN-CL-COV-CHARGE-01}
+      - {from: v0_cov_tier_b, scenario: SCN-CL-COV-CHARGE-01, run_id: RUN-20261110-0099}
+    expect:
+      evidence: {records: 2, counted: 2}
+      rows:
+        "REQSET-M50T-3S4P-V0:REQ-COV-TRIP-01@full": {verdicts: {PASS: 2}}

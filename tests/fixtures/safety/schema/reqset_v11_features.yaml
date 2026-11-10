@@ -1,0 +1,209 @@
+# Test fixture: every key that requirement_set.schema.json 1.1 adds (tests/python/test_schema_v11.py,
+# tests/python/test_loader_v11.py). Not a requirement set of the platform; values are illustrative.
+
+reqset:
+  id: REQSET-TEST-V11-FEATURES
+  version: 0.0.1
+  ts_s: 0.1
+  cell:
+    name: "test cell"
+  sign_convention:
+    current: "+charge / -discharge"
+  note: "Fixture with half-open temperature regions, reaction budgets, copied rows and a mission row."
+  defaults:
+    latency_ticks: 0
+    threshold_abs_tierA: 0.0
+    threshold_abs_tierB: 0.002
+  derived_from: {id: REQSET-M50T-3S4P-V0, version: 0.1.0, sha256: "0b3d835f3df4868c007a605e47b9575ac773be2f8892bd2ae5144aad4c6f2294"}
+  safety_concept: {id: SC-TEST-FIXTURE, version: 0.0.1}
+  approvals: []
+
+requirements:
+  - id: REQ-COVS-TRIP-01
+    title: Over-voltage trip (fixture)
+    channel: COV
+    kind: trip
+    condition:
+      signal: max_group_voltage_v
+      operator: ">="
+      threshold: {value: 4.23, unit: V, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    tolerance: {latency_ticks: 0, threshold_abs_tierA: 0.0, threshold_abs_tierB: 0.002}
+    recovery:
+      condition:
+        signal: max_group_voltage_v
+        operator: "<="
+        threshold: {value: 4.10, unit: V, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 2.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 0}
+      after_recovery: {charge_enable: 1}
+    applicability:
+      temperature_c: {min: -100, max: 200}
+      np: {min: 1, max: 8}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row with a reaction budget."
+
+  - id: REQ-OCCS-TRIP-01
+    title: Charge over-current trip, region [25, 200] (fixture)
+    channel: OCC
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: ">="
+      threshold: {value: 16.30, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: "<="
+        threshold: {value: 1.0, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 1.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 2}
+    applicability:
+      temperature_c: {min: 25, max: 200}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row, upper temperature region."
+
+  - id: REQ-OCCS-TRIP-02
+    title: Charge over-current trip, region [-100, 25) (fixture)
+    channel: OCC
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: ">="
+      threshold: {value: 6.98, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: "<="
+        threshold: {value: 1.0, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 1.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {charge_enable: 0, discharge_enable: unchanged, fault_mask_bit: 2}
+    applicability:
+      temperature_c: {min: -100, max: 25, max_exclusive: true}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row, lower temperature region (half-open)."
+
+  - id: REQ-OCDS-TRIP-01
+    title: Discharge over-current trip, region [25, 200] (fixture)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold: {value: -34.92, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 1.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+    applicability:
+      temperature_c: {min: 25, max: 200}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row, upper temperature region."
+
+  - id: REQ-OCDS-TRIP-02
+    title: Discharge over-current trip, region [10, 25) (fixture)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold: {value: -69.84, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 1.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+    applicability:
+      temperature_c: {min: 10, max: 25, max_exclusive: true}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row, middle temperature region (half-open)."
+
+  - id: REQ-OCDS-TRIP-03
+    title: Discharge over-current trip, region [-100, 10) (fixture)
+    channel: OCD
+    kind: trip
+    condition:
+      signal: pack_current_a
+      operator: "<="
+      threshold: {value: -11.64, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+    qualification: {time_s: 0.3, basis: assumed}
+    reaction_budget: {ticks: 4, basis: assumed}
+    recovery:
+      condition:
+        signal: pack_current_a
+        operator: ">="
+        threshold: {value: -1.0, unit: A, source: {doc: "fixture", page: null}, derivation: "fixture value"}
+      time_s: 1.0
+      basis: assumed
+    expected_outputs:
+      while_tripped: {discharge_enable: 0, charge_enable: unchanged, fault_mask_bit: 3}
+    applicability:
+      temperature_c: {min: -100, max: 10, max_exclusive: true}
+      np: {min: 4, max: 4}
+      tiers: [A, B]
+    status: assumed
+    rationale: "Fixture row, cold temperature region (half-open)."
+
+  - id: REQ-FET-LOGIC-01
+    title: Charge permission is the NOR of charge-direction faults (copied, fixture)
+    channel: FET
+    kind: fet
+    copied_from: {reqset: REQSET-M50T-3S4P-V0, version: 0.1.0, id: REQ-FET-LOGIC-01}
+    formula: {charge_enable: "NOT(COV OR OCC OR OT OR UT)"}
+    status: assumed
+    rationale: "Fixture copy."
+
+  - id: REQ-NFT-MISSION-01
+    title: No protection reaction on legitimate mission profiles (fixture)
+    channel: FET
+    kind: no_false_trip
+    mission:
+      profiles: [MISSION-DRIVE]
+      envelope:
+        temperature_c: {min: 25.0, max: 40.0}
+        max_group_voltage_v: {max: 4.17}
+      transients:
+        - {name: load_sag, text: "fixture transient"}
+      sensor_error:
+        distribution: uniform_bounded
+        group_voltage_v: {offset: 0.005, noise: 0.005}
+      seeds: [0, 1]
+      calibrations: [tier1_deployed, safety_profile]
+    expected_outputs:
+      throughout: {charge_enable: 1, discharge_enable: 1, fault_mask: 0, status_not: -1}
+    applicability: {tiers: [A, B]}
+    status: assumed
+    rationale: "Fixture mission row."

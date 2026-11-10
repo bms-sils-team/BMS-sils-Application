@@ -1,0 +1,24 @@
+id: SCN-OCC-THR-FAR-01
+tier: A
+verifies:
+- REQ-OCCS-TRIP-01
+expect: trip
+segments:
+- ticks: 10
+  values:
+    pack_current_a: nominal
+- ticks: 13
+  values:
+    pack_current_a: 17.930000000000003
+- ticks: 20
+  values:
+    pack_current_a: rec+1ulp
+faults: []
+generator:
+  family: THR
+  variant: FAR
+  seed: 0
+  generator_version: 0.1.0
+title: OCC THR FAR
+notes: far beyond the threshold (17.93 A)
+version: 1.0.0

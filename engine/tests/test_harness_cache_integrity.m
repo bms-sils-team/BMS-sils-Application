@@ -5,9 +5,9 @@
 %
 % Team firmware fixtures: the capability check's copies ok, broken_hal and broken_noentry,
 % copied into a new temporary folder, from the folder in the environment variable
-% BMS_TEAM_FW_FIXTURES, else the K2 work folder of 2026-11-03 on the demo laptop, else
-% tests/fixtures/team_fw (the same variants in the repository); where none exists the test
-% generates equivalent fixtures from dut/examples/protection_v2. Two more are generated here:
+% BMS_TEAM_FW_FIXTURES, else from tests/fixtures/team_fw (the variants kept in the repository);
+% where that folder lacks the three variants the test generates equivalent fixtures from
+% dut/examples/protection_v2. Two more are generated here:
 % a bms_dut_v2.h that declares the entry with three float arguments, and one with double scalar
 % inputs (the check's "sigmismatch" moved into the header).
 %
@@ -55,10 +55,7 @@ try
     % ---- fixtures
     fw_src = string(getenv("BMS_TEAM_FW_FIXTURES"));
     if strlength(fw_src) == 0
-        fw_src = "C:/Users/hyuns/AppData/Local/Temp/claude/C--Users-hyuns/cc986323-c597-4128-989b-39f3f76d5ebc/scratchpad/capcheck/k2/team_fw";
-        if ~has_variants(fw_src)
-            fw_src = fullfile(repo, "tests", "fixtures", "team_fw");   % the same variants kept in the repository
-        end
+        fw_src = fullfile(repo, "tests", "fixtures", "team_fw");   % the variants kept in the repository
     end
     fw = fullfile(tmp, "team_fw");
     fixtures_origin = make_fixtures(fw, fw_src, repo);

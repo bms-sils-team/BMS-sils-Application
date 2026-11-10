@@ -8,8 +8,8 @@
 - 바뀐 것: 2단 저전압 검출 임계값 CUVS가 2.10 V에서 **2.44 V**로 바뀌었습니다 (팀장 값, D-03). 1단 CUV 2.50 V와 위험 한계 2.00 V는 그대로입니다. 새 결정 **D-20**: 보호 임계값은 사용자가 시뮬레이션 전에 넣은 값을 쓰고 빈 칸은 권장값을 쓰며, 1단만 넣으면 권장 2단 보호도 적용합니다. 셀 사양의 안전 범위를 벗어난 설정은 '비정상 설정'으로 표시하고 FAIL 판정 행을 하나씩 만듭니다 (시뮬레이션은 그대로 실행).
 - 아직 정해지지 않은 항목(잠복 고장 검출 시간, v3 계획 행의 TBD 값 등)은 초안(DRAFT)으로 남아 있고 `decisions.md`의 "Still DRAFT or open" 목록에 있습니다.
 - 이 플랫폼은 인증·형식승인·적합 판정을 하지 않습니다. 표준과 법규에 대한 상태는 **증거 생성됨 / 증거 일부 / 증거 없음 / SIL 적용 불가**로만 표시합니다.
-- 승인 기록은 Claude가 팀장의 답을 옮겨 적은 것이라, 팀장이 확인해야 팀장의 기록이 됩니다 (`decisions.md`, D-12). 이 확인은 Phase 1의 2번 작업 전에 필요합니다. D-20의 영어 문안도 팀장의 확인이 남아 있습니다.
-- 아직 아무것도 구현하지 않았습니다. 다음은 설계서 9.6절 Phase 1 구현이고, D-20 작업이 Phase 1의 13번으로 들어갔습니다 (우선순위 '필수'와 작업량은 Claude의 제안이며 팀장이 정합니다). 요구사항 YAML은 앱이 읽지 않도록 `requirements/`가 아닌 이 폴더에 둡니다.
+- 승인 기록은 Claude가 팀장의 답을 옮겨 적은 것이고, 팀장이 2026-11-09에 승인 기록과 D-20의 영어 문안을 확인하고 확정했습니다 (`decisions.md`, "Team lead confirmation of 2026-11-09").
+- 설계서 9.6절 Phase 1의 핵심은 2026-11-10에 구현했고 보고서·CLI·UI는 다음 구현 단계이며, D-20 작업은 Phase 1의 13번입니다 (우선순위 '필수'와 작업량은 Claude의 제안이며 팀장이 정합니다). 이 폴더의 요구사항 YAML(개정 3)은 결정 기록입니다. 구현이 읽는 기계용 파일은 `requirements/`에 있습니다: 안전 개념 `requirements/safety/SC-M50T-3S4P-V0.yaml`은 bms_core의 안전 모듈(정적 규칙, 근거 집계, D-20 설정 표)이 읽고 오라클은 읽지 않으며, 2단 요구사항 세트 `requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml`은 2단 패스의 오라클 입력입니다. 앱의 안전 화면은 다음 구현 단계입니다.
 
 ## What is here
 
@@ -17,7 +17,7 @@
 |---|---|
 | `design_ev_bms_safety.md` | The design (revision 3, 2026-11-08): purpose, scope and disclaimer; item definition of the BMS protection function; HARA; safety goals with ASIL, hazard limits, detection thresholds, safe states and FTTI; the timing model; the two-tier protection concept and the threshold setup of decision D-20 (4.4.1); the requirement hierarchy; regulation mapping (UN R100 03 series, KMVSS, GB 38031, ISO 6469-1); verification strategy per ASIL; evidence matrix design; implementation plan against the 2026-11-25 demo; the team decisions with the decided option per row (section 10); sources (Appendix A); assumptions with their decision status (Appendix B); change log (Appendix C). |
 | `decisions.md` | The decision log: D-01 approved on 2026-11-06; D-02..D-19 decided and D-20 added on 2026-11-08 by the team lead, who holds both team roles (D-12). Every sub-item with its source (the team lead's answer, the design recommendation, the sheet writer's safe choice, or a marked default), the team lead's words, the clarifications, deviations, follow-up work, open points, and the hashes of the Korean decision sheets. |
-| `requirements_draft.yaml` | The same content as data, in two YAML documents: Document 1 is the safety concept (goals, FSR, TSR, SWSR, links, known deviations, regulation map, the D-20 threshold setup; never read by the oracle); Document 2 is the oracle requirement set of the safety profile. Decided items have `status: approved` and one approval entry each with a `content_sha256` of the item (the canonicalisation rule is in the file header); open items stay `assumed`. It needs the loader extension of design section 9.2 before the platform can use it. |
+| `requirements_draft.yaml` | The same content as data, in two YAML documents: Document 1 is the safety concept (goals, FSR, TSR, SWSR, links, known deviations, regulation map, the D-20 threshold setup; never read by the oracle); Document 2 is the oracle requirement set of the safety profile. Decided items have `status: approved` and one approval entry each with a `content_sha256` of the item (the canonicalisation rule is in the file header); open items stay `assumed`. The platform loads the machine files transcribed from it (`requirements/safety/SC-M50T-3S4P-V0.yaml`, `requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml`); this draft stays the decision record. |
 
 How it was made: three research passes (ISO 26262 applied to an EV BMS; EV battery
 regulations; the repository's integration points), a design draft, two independent critiques
@@ -49,13 +49,15 @@ that resolved every high and medium finding (revision 2), and the team lead's de
   team values; the items listed under "Still DRAFT or open" in `decisions.md` stay DRAFT (in the
   YAML: `assumed`). An approval records a team decision; it does not verify a value, and the
   assumptions of design Appendix B keep their confirmation methods.
-- **Nothing is implemented yet.** The next step is the implementation plan of design 9.6
-  Phase 1, which now includes the D-20 threshold setup as item 13; its priority (must) and
-  estimate are Claude's proposal, and the team lead decides them (`decisions.md`, D-20).
+- **Implementation.** The core of design 9.6 Phase 1 was implemented on 2026-11-10 (the machine
+  files under `requirements/`, the loader with hash-bound approvals, the static rules, the
+  evidence roll-up and the D-20 threshold setup, item 13); the report, CLI and UI follow in the
+  next implementation run. For item 13, its priority (must) and estimate are Claude's proposal,
+  and the team lead decides them (`decisions.md`, D-20).
 - **Approval entries.** The approval entries in `requirements_draft.yaml` were transcribed by
-  Claude from the team lead's answers; they count as the team lead's entries once the team lead
-  has reviewed them (`decisions.md`, D-12). That review comes before design 9.6 Phase 1 item 2
-  copies the files to `requirements/`.
+  Claude from the team lead's answers; the team lead reviewed and confirmed them, and the English
+  wording of D-20, on 2026-11-09 (`decisions.md`, "Team lead confirmation of 2026-11-09"); the
+  machine files under `requirements/` carry them, dated 2026-11-09.
 - **No compliance claim.** The disclaimer in design section 1.3 applies to everything derived
   from these files, in English and Korean.
 - **Copyright.** ISO and other paid standards are cited by part, clause and table number only;

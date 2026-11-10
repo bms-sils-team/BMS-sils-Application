@@ -1,15 +1,32 @@
 # Standards evidence map: which verification principles this platform applies and what
 # evidence it produces. Rendered verbatim into every report together with the disclaimer.
 #
-# status: generated   -> produced automatically by the platform for every run/suite
-#         partial     -> produced, but with a documented limitation
-#         missing     -> not produced in this version (listed so nobody assumes it)
-#         not_applicable -> outside the platform's scope by decision
+# status (shown with the four status words of decision D-17, bms_core/safety_vocab.py):
+#   generated       -> evidence generated: produced automatically by the platform for every run/suite
+#   partial         -> partial: produced, but with a documented limitation
+#   missing         -> missing: not produced in this version (listed so nobody assumes it)
+#   not_applicable  -> not applicable in SIL: cannot be evidenced on the host platform, or outside
+#                      the platform's scope by decision
 #
 # This is a university capstone verification platform. It applies SELECTED principles of
 # ISO 26262 and Automotive SPICE as engineering practice. It does not claim conformity,
 # an ASIL, a tool confidence level, or any capability level, and it produces no
 # certification evidence.
+#
+# Citation rules (design 1.6 of docs/safety/design_ev_bms_safety.md): ISO 26262:2018 is cited by
+# part, clause, table and entry number only; no text or table of the standard is reproduced and
+# no recommendation level of a standard's table is restated. The Part 6 clause and table numbers
+# come from secondary sources (decision D-10, 2026-11-08): every item that cites one carries
+# source_note "secondary source, to verify" until the number is checked against a library copy
+# of ISO 26262-6:2018 before the final report.
+#
+# Decision D-10 changes: structural coverage is cited as cl. 9.4.4 / Table 9 (was cl. 9.4.5), the
+# test environment as cl. 9.4.5 (was cl. 9.4.3); the former "independence of the verification"
+# item now reads "test cases derived from requirements"; the former combined cl. 10 / cl. 11 item
+# is split (cl. 11 is not applicable in SIL). The items after the line "D-10 merged new items"
+# are the one merged list of new items (design 9.4, matrix E of design 8.1 and the iso26262_items
+# of docs/safety/requirements_draft.yaml); each appears once, and the ISO 26262-8:2018 cl. 6 item
+# above them was updated instead of being added twice.
 
 disclaimer: >
   Selected ISO 26262 / Automotive SPICE verification principles applied as engineering
@@ -20,21 +37,31 @@ items:
   - ref: "ISO 26262-6:2018 cl. 9 (software unit verification), methods table 7"
     principle: "Requirements-based test, boundary values, equivalence classes, error guessing, fault injection"
     status: generated
+    source_note: "secondary source, to verify"
     evidence: "generated scenario families THR/TIM/REC/CYCLE/INT/SENS/FS/COMB (scenarios/generated/<reqset>), verdicts in suite_result.jsonl, traceability REQ x SCN per requirement in this report (each requirement's verdict in a scenario comes from the checks that name it, not from the scenario verdict)"
 
-  - ref: "ISO 26262-6:2018 cl. 9.4.5 (structural coverage of the unit)"
+  - ref: "ISO 26262-6:2018 cl. 9.4.4, Table 9 (structural coverage of the unit)"
     principle: "Statement / branch / MC/DC coverage of the software unit under test"
     status: partial
+    source_note: "secondary source, to verify"
     evidence: "Simulink Coverage (custom-code analysis: statement, decision, condition, MC/DC) of the DUT C source in every closed-loop run, merged into a union over the closed-loop runs (python -m bms_core coverage, reports/coverage/coverage_union.json, report section 5b); the Tier A suites are not instrumented and add no coverage; no coverage target is claimed and MC/DC is far from complete"
 
-  - ref: "ISO 26262-6:2018 cl. 10 (software integration and verification), cl. 11 (embedded software testing)"
+  - ref: "ISO 26262-6:2018 cl. 10 (software integration and verification)"
     principle: "Verification in a representative environment (closed loop with the plant)"
     status: partial
-    evidence: "Tier B closed loop: Simscape Battery Ns x Np pack of LG M50T cells with the shipped identified stage (engine/plant/shipped_stage.json; OCV, R0 and RC dynamics identified from public Imperial M50T measurements, docs/identification_m50t.md), measured cell-to-cell spread, physical cutoff and outcome checks. The stage carries a validity map derived from hold-outs never used for fitting (rule strict-per-bin v2: SOC bins of 0.1 with the per-cell C-rate range where every counted hold-out meets RMSE <= 20 mV and max |error| <= 50 mV); outcome claims outside the map are INCONCLUSIVE, and a positive-control scenario shows an outcome claim judged inside it. Limits: 25 degC only (temperature axis not identified, no thermal model), ideal FET actuator; the shipped stage validates one SOC bin (S5 on 2026-11-02: SOC 0.3..0.4 at -1.498..+0.509 C per cell), so most outcome claims are INCONCLUSIVE, and the shipped stage depends on the rule-4 classification of one Oxford Brookes cell, fixed before any model result (sensitivity in report section 1c)"
+    source_note: "secondary source, to verify"
+    evidence: "One unit with one entry function, so there is no software integration to verify; the unit is verified with its environment in the Tier B closed loop: Simscape Battery Ns x Np pack of LG M50T cells with the shipped identified stage (engine/plant/shipped_stage.json; OCV, R0 and RC dynamics identified from public Imperial M50T measurements, docs/identification_m50t.md), measured cell-to-cell spread, physical cutoff and outcome checks. The stage carries a validity map derived from hold-outs never used for fitting (rule strict-per-bin v2: SOC bins of 0.1 with the per-cell C-rate range where every counted hold-out meets RMSE <= 20 mV and max |error| <= 50 mV); outcome claims outside the map are INCONCLUSIVE, and a positive-control scenario shows an outcome claim judged inside it. Limits: 25 degC only (temperature axis not identified, no thermal model), ideal FET actuator; the shipped stage validates one SOC bin (S5 on 2026-11-02: SOC 0.3..0.4 at -1.498..+0.509 C per cell), so most outcome claims are INCONCLUSIVE, and the shipped stage depends on the rule-4 classification of one Oxford Brookes cell, fixed before any model result (sensitivity in report section 1c)"
 
-  - ref: "ISO 26262-8:2018 cl. 9 (verification): independence of the verification"
+  - ref: "ISO 26262-6:2018 cl. 11 (testing of the embedded software)"
+    principle: "Testing of the embedded software in its target environment"
+    status: not_applicable
+    source_note: "secondary source, to verify"
+    evidence: "host build (MSVC x64) without target hardware: not applicable in SIL. The Tier A and Tier B scenario sets are kept as files, so they can be replayed on a target (PIL / HIL) later; the differences between host and target are the item 'test environment: differences to target' below"
+
+  - ref: "ISO 26262-6:2018 Table 8; ISO 26262-8:2018 9.4.2 (test cases derived from requirements)"
     principle: "Expected results derived from the requirement specification, never from the implementation"
     status: generated
+    source_note: "secondary source, to verify"
     evidence: "oracle reads only the requirement set + logs (import ban test), DUT-vs-requirement mismatch tests, reference model trace"
 
   - ref: "ISO 26262-8:2018 cl. 11 (confidence in the use of software tools)"
@@ -43,9 +70,9 @@ items:
     evidence: "mutation kill matrix (14 seeded defects, see this report), back-to-back reference model vs DUT, oracle self-tests; no TCL determination"
 
   - ref: "ISO 26262-8:2018 cl. 6 (specification and management of safety requirements)"
-    principle: "Requirements have identifiers, status, source and rationale; changes are traceable"
-    status: generated
-    evidence: "requirement set YAML with id/status/source/derivation/assumptions, sha256 recorded in every run record; approvals with dated scope"
+    principle: "Requirements have identifiers, status, source and rationale; safety requirements carry an ASIL and their hierarchy links; changes are traceable"
+    status: partial
+    evidence: "requirement set YAML with id/status/source/derivation/assumptions, sha256 recorded in every run record; approvals with dated scope. The safety concept (requirements/safety/SC-M50T-3S4P-V0.yaml) adds the ASIL of each goal and requirement, the hierarchy safety goal -> FSR -> TSR -> SWSR -> REQ row with credited and related links, and approval entries bound to a version and a content sha256 (decision D-12). The team lead confirmed the approval entries of the safety concept and of REQSET-M50T-3S4P-SAFETY-V0 on 2026-11-09; the requirement-set loader and the static rules of the safety concept check each entry's content sha256 and version, and an item edited later falls back to assumed (approval stale). Partial: one person holds both approval roles (decision D-12); the rows of REQSET-M50T-3S4P-V0 have no approval entry, and the header of the safety concept, FSR-SENS-03, TSR-SENS-03, SWSR-SENS-05 and the 15 planned v3 rows stay assumed"
 
   - ref: "Automotive SPICE 4.0 SWE.4 (software unit verification)"
     principle: "Unit verification against unit requirements with traceability and recorded results"
@@ -67,12 +94,72 @@ items:
     status: generated
     evidence: "run_record.json: DUT source/DLL sha256, compiler and flags (reproducible /Brepro builds), the checked build_record.json of the DUT DLL (sha256 of every source and header, descriptor hash; a record that does not describe the loaded DLL is refused as DUT_RECORD_MISMATCH), the DUT files and the harness of a closed-loop run, requirement set sha256, scenario sha256, MATLAB version/toolboxes, model sha256, plant file sha256; the plant files are byte-reproducible from code and data (no wall-clock fields; identified_from records generator, options, input sha256 and the rule-4 decision; engine/tests/test_ident_m50t_real.m regenerates them and compares byte for byte)"
 
-  - ref: "ISO 26262-6:2018 cl. 9.4.3 (test environment: differences to target)"
+  - ref: "ISO 26262-6:2018 cl. 9.4.5 (test environment: differences to target)"
     principle: "Differences between the test environment and the target environment are analysed"
     status: partial
-    evidence: "host-compiled (MSVC x64, /fp:precise) pure-C DUT; float32 semantics checked at the oracle; target-specific timing/HAL out of scope (documented in docs/dut_interface.md)"
+    source_note: "secondary source, to verify"
+    evidence: "host-compiled (MSVC x64, /fp:precise) pure-C DUT; float32 semantics checked at the oracle; target-specific timing/HAL out of scope (documented in docs/dut_interface.md); the host-versus-target differences and the tests they leave for a target are listed in design 7.5 of docs/safety/design_ev_bms_safety.md"
 
   - ref: "Thermal model / temperature dynamics"
     principle: "Plant temperature dynamics"
     status: not_applicable
     evidence: "fixed temperature input (decision ②); public datasets contain no heating/cooling identification data"
+
+  # ------------------------------------------------------------------ D-10 merged new items (one list, each item once)
+  - ref: "ISO 26262-3:2018 cl. 5-7 (item definition, hazard analysis and risk assessment, functional safety concept)"
+    principle: "Item definition, hazard analysis and risk assessment, and safety goals as the source of the safety requirements"
+    status: not_applicable
+    evidence: "team document stored as traceability data (requirements/safety/SC-M50T-3S4P-V0.yaml; the team lead's decisions D-02 to D-20 of 2026-11-08, approval entries confirmed by the team lead on 2026-11-09). The platform does not determine or judge a HARA, an ASIL, an FTTI or a safety goal, and no confirmation review of the concept exists"
+
+  - ref: "ISO 26262-3:2018 cl. 7.4.3 (safety validation criteria)"
+    principle: "Criteria for the safety validation of the safety goals at vehicle level"
+    status: not_applicable
+    evidence: "placeholders only (the SVC rows of the safety concept); safety validation needs the real REESS and a vehicle"
+
+  - ref: "Regulation acceptance criteria: UN R100 03 series 6.6.2, 6.7.2, 6.8.2, 6.9.2, 6.10.2; KMVSS 시행세칙 별표1 제48호; GB 38031-2025 5.2.11-5.2.15"
+    principle: "Physical outcome of the battery protection tests (no electrolyte leakage, rupture, venting, fire or explosion)"
+    status: not_applicable
+    evidence: "physical outcome of a real battery: the plant has no thermal, abuse or cell-chemistry model, so these criteria cannot be evidenced on the host platform. The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS."
+
+  - ref: "ISO 26262-4:2018 cl. 6.4.2 (safety mechanisms, software share)"
+    principle: "Safety mechanisms detect faults and reach a safe state within the fault tolerant time interval"
+    status: partial
+    evidence: "the tier-2 trips at the detection thresholds (REQSET-M50T-3S4P-SAFETY-V0) and the fail-safe on invalid input are judged by Tier A suites, with the reaction budget counted in integer ticks (CHK-REACTION-BUDGET); tier 2 is verified with the v2 safety calibration profile; concurrent operation with tier 1 not verified (DEV-11). Latches, degraded modes, the start-up rule and switch diagnostics need DUT interface v3; the hardware path is not applicable in SIL"
+
+  - ref: "ISO 26262-6:2018 cl. 6 (specification of software safety requirements)"
+    principle: "Software safety requirements derived from the technical safety requirements, with ASIL, timing and traceable links"
+    status: partial
+    source_note: "secondary source, to verify"
+    evidence: "SWSR rows of the safety concept with ASIL, credited parent links, realisation class and timing budget, linked to the REQ rows of the oracle requirement sets with an evidence scope; mode-dependent requirements need DUT interface v3"
+
+  - ref: "ISO 26262-6:2018 Annex C (software configuration and calibration data)"
+    principle: "Calibration data are specified, verified and protected against corruption"
+    status: partial
+    source_note: "secondary source, to verify"
+    evidence: "the thresholds and delays handed to the DUT are derived from the requirement set, never from the DUT. PASS shows the DUT logic with this calibration; the calibration values are verified by review only (ISO 26262-6:2018 Annex C), helped by the static rules of the safety-concept loader (SR-10 compares the thresholds with the concept). Per-tick plausibility of single values is planned (FSR-SENS-02a); the integrity of the calibration block is outside the DUT (AoU-07)"
+
+  - ref: "ISO 26262-8:2018 cl. 8 (change management)"
+    principle: "Changes to safety requirements and their approvals are recorded and traceable"
+    status: partial
+    evidence: "change log of the safety concept (date, by, ids, reason, impact), superseded links between requirement rows, and approval entries bound to a version and a content sha256 (decision D-12): an edited item falls back to assumed (approval stale); no change-request workflow or impact analysis"
+
+  - ref: "ISO 26262-10:2018 cl. 12 (safety-related availability)"
+    principle: "Availability requirements weighed against the battery safety goals"
+    status: partial
+    evidence: "guidance used for SG-PROP and SG-REGEN (arbitration of decision D-16): no-early-trip and no-false-trip evidence from the generated Tier A families (CHK-TRIP-LATENCY, CHK-FALSE-TRIP); the MISSION family with its no-false-trip check is planned after the demo; warnings and power limits need DUT interface v3"
+
+  - ref: "Regulation protection tests: UN R100 03 series 6.6-6.10 with Annex 9F-9J; KMVSS 시행세칙 별표1 제48호 48.7.4-48.7.8; GB 38031-2025 5.2.11-5.2.15"
+    principle: "The protection reacts to the faults these tests provoke (overcharge, over-discharge, over-temperature, overcurrent, external short circuit) and stops the current"
+    status: partial
+    evidence: "SIL proxies: the generated Tier A families and the Tier B closed-loop trip and cut-off runs show the trip decision, its timing and the current termination these tests provoke (the external short circuit only as a software backup of the hardware protection); outcome bounds are INCONCLUSIVE outside the plant validity map. The dedicated REG scenario family (design 6.4) is designed, not built; the physical test outcome is the item 'Regulation acceptance criteria' (not applicable in SIL). The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS."
+
+  - ref: "ISO 26262-6:2018 cl. 8 / Table 7 entry 1h (coding guidelines, static code analysis)"
+    principle: "Coding guidelines and static code analysis of the unit"
+    status: missing
+    source_note: "secondary source, to verify"
+    evidence: "only compiler warnings as errors (cl /W4 /WX) on the DUT source; one analyser that can check a MISRA C rule set is chosen after a tool trial, with triaged findings and a deviation record (decision D-14, after the demo)"
+
+  - ref: "ISO 26262-9:2018 cl. 5-7 (ASIL decomposition, coexistence of elements, dependent failures)"
+    principle: "ASIL-oriented and safety-oriented analyses"
+    status: missing
+    evidence: "no ASIL decomposition is made (tier 1 is not credited for the battery goals, design 4.4); the DUT unit implements requirements of several ASILs without a coexistence argument, so it is verified with the profile of the highest ASIL; no dependent-failure analysis (derating by an inverter that may itself be the faulty element is not credited)"

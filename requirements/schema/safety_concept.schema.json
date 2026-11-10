@@ -1,0 +1,861 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/safety_concept/0.3",
+  "title": "BMS SILS safety concept (team document)",
+  "description": "Team-authored safety concept stored as traceability data (requirements/safety/*.yaml). Never read by the oracle; classification metadata never changes a verdict. Every object is closed (additionalProperties false) except planned_row (the open specification of a v3 row); keys a file may leave out are optional. Written from the key inventory of requirements/safety/SC-M50T-3S4P-V0.yaml (revision 3 of docs/safety/requirements_draft.yaml after the normalisations listed in that file's header) plus the keys the safety tooling reads (design 8.4, 9.2). A typo in a key fails the load (bms_core.requirements.load_concept_document).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["safety_concept", "assumptions_of_use", "operating_modes", "hara", "safety_goals", "functional_safety_requirements", "technical_safety_requirements", "evidence_scopes", "software_safety_requirements", "known_deviations", "safety_validation_criteria", "regulation_map", "regulation_deviations", "unit_profile", "setting_envelope", "changes"],
+  "properties": {
+    "safety_concept": {"$ref": "#/$defs/header"},
+    "assumptions_of_use": {"type": "array", "items": {"$ref": "#/$defs/assumption_of_use"}},
+    "operating_modes": {"type": "array", "items": {"$ref": "#/$defs/operating_mode"}},
+    "hara": {"$ref": "#/$defs/hara"},
+    "safety_goals": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/safety_goal"}},
+    "threshold_setup": {"$ref": "#/$defs/threshold_setup"},
+    "setting_envelope": {"$ref": "#/$defs/setting_envelope"},
+    "functional_safety_requirements": {"type": "array", "items": {"$ref": "#/$defs/fsr"}},
+    "technical_safety_requirements": {"type": "array", "items": {"$ref": "#/$defs/tsr"}},
+    "evidence_scopes": {"$ref": "#/$defs/evidence_scopes"},
+    "software_safety_requirements": {"type": "array", "items": {"$ref": "#/$defs/swsr"}},
+    "known_deviations": {"type": "array", "items": {"$ref": "#/$defs/known_deviation"}},
+    "safety_validation_criteria": {"type": "array", "items": {"$ref": "#/$defs/validation_criterion"}},
+    "regulation_map": {"type": "array", "items": {"$ref": "#/$defs/regulation_row"}},
+    "regulation_deviations": {"type": "array", "items": {"$ref": "#/$defs/regulation_deviation"}},
+    "unit_profile": {"type": "array", "items": {"$ref": "#/$defs/unit_item"}},
+    "changes": {"type": "array", "items": {"$ref": "#/$defs/change"}}
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "date": {"type": "string", "format": "date", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$", "description": "ISO 8601 date as a quoted string (a YAML date would break the D-12 hash recipe)"},
+    "semver": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "decision_id": {"type": "string", "pattern": "^D-[0-9]{2}$"},
+    "decision": {"oneOf": [{"$ref": "#/$defs/decision_id"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/decision_id"}}], "description": "the decision id(s) that fixed the content (decisions.md)"},
+    "item_status": {"type": "string", "enum": ["assumed", "approved", "rejected", "superseded"], "description": "approved only together with a covering, hash-bound approval entry (D-12)"},
+    "value_status": {"type": "string", "enum": ["assumed", "draft", "approved"], "description": "status of a value inside an item (asil, detection threshold, FTTI, ...); part of the item's hashed content"},
+    "asil": {"type": "string", "enum": ["QM", "A", "B", "C", "D"]},
+    "unit": {"type": "string", "enum": ["V", "A", "degC"]},
+    "id": {"type": "string", "pattern": "^[A-Za-z][A-Za-z0-9.-]*$", "description": "an id (no free text)"},
+    "id_or_ids": {"oneOf": [{"$ref": "#/$defs/id"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/id"}}]},
+    "sg_id": {"type": "string", "pattern": "^SG-[A-Z]+$"},
+    "sg_or_sgs": {"oneOf": [{"$ref": "#/$defs/sg_id"}, {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/sg_id"}}]},
+    "row_id": {"type": "string", "pattern": "^(FSR|TSR|SWSR)-[A-Z]+-[0-9]{2}[a-c]?$"},
+    "regulation_id": {"type": "string", "pattern": "^(R100|KMVSS|GB38031|ISO6469)-[A-Za-z0-9.-]+$"},
+    "reqset_id": {"type": "string", "pattern": "^REQSET-[A-Z0-9-]+$"},
+    "req_id": {"type": "string", "pattern": "^REQ-[A-Z]+-[A-Z]+-[0-9]{2}(-[A-Z]+)?$"},
+    "string_list": {"type": "array", "items": {"$ref": "#/$defs/text"}},
+    "evidence_status_key": {"type": "string", "enum": ["evidence_generated", "partial", "missing", "not_applicable_in_sil"]},
+    "range_bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["min", "max", "max_exclusive", "bound"],
+      "properties": {
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "max_exclusive": {"type": "boolean", "description": "true: the half-open region [min, max); false: [min, max]"},
+        "bound": {"type": "number"}
+      }
+    },
+
+    "header": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema", "id", "version", "date", "status", "reqsets", "config_binding", "timing", "approvals", "status_words"],
+      "properties": {
+        "schema": {"type": "string", "pattern": "^bms-sils/safety_concept/[0-9]+\\.[0-9]+$", "description": "the schema version the file is written for (this schema: bms-sils/safety_concept/0.3)"},
+        "id": {"type": "string", "pattern": "^SC-[A-Z0-9-]+$"},
+        "version": {"$ref": "#/$defs/semver"},
+        "date": {"$ref": "#/$defs/date"},
+        "status": {"$ref": "#/$defs/item_status"},
+        "standard_edition": {"$ref": "#/$defs/text"},
+        "item": {"$ref": "#/$defs/text"},
+        "disclaimer": {"$ref": "#/$defs/text"},
+        "disclaimer_ko": {"$ref": "#/$defs/text"},
+        "reqsets": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "version", "sha256", "role"],
+            "properties": {
+              "id": {"$ref": "#/$defs/reqset_id"},
+              "version": {"$ref": "#/$defs/semver"},
+              "sha256": {"$ref": "#/$defs/sha256"},
+              "role": {"type": "string", "enum": ["tier1_operating_limits", "tier2_safety_calibration_profile"]}
+            }
+          }
+        },
+        "config_binding": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reqset", "temperature_c", "np", "derived_dut_config_sha256"],
+            "properties": {
+              "reqset": {"$ref": "#/$defs/reqset_id"},
+              "temperature_c": {"type": "number"},
+              "np": {"type": "integer", "minimum": 1},
+              "ns": {"type": "integer", "minimum": 1},
+              "derived_dut_config_sha256": {"$ref": "#/$defs/sha256", "description": "bms_core.dut_config.canonical_config_sha256 of the configuration derived from the set at (temperature_c, np)"}
+            }
+          }
+        },
+        "timing": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["ts_ms", "defaults", "margin_min_ms", "hold_exception"],
+          "properties": {
+            "status": {"$ref": "#/$defs/item_status"},
+            "ts_ms": {"type": "integer", "minimum": 1},
+            "defaults": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["sensing_ms", "sw_budget_ticks", "switch_ms", "actuator_delay_ticks"],
+              "properties": {
+                "sensing_ms": {"type": "integer", "minimum": 0},
+                "sw_budget_ticks": {"type": "integer", "minimum": 1},
+                "switch_ms": {"type": "integer", "minimum": 0},
+                "actuator_delay_ticks": {"type": "integer", "minimum": 0}
+              }
+            },
+            "margin_min_ms": {"type": "integer", "minimum": 0},
+            "hold_exception": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["k_ticks", "status"],
+              "properties": {
+                "k_ticks": {"type": "integer", "minimum": 0},
+                "status": {"$ref": "#/$defs/value_status"},
+                "decision": {"$ref": "#/$defs/decision"}
+              }
+            },
+            "rules": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "sw_reaction_static": {"$ref": "#/$defs/text"},
+                "sw_reaction_measured_tier_a": {"$ref": "#/$defs/text"},
+                "sw_reaction_measured_tier_b": {"$ref": "#/$defs/text"},
+                "ftti_sum_ms": {"$ref": "#/$defs/text"},
+                "margin_rule": {"$ref": "#/$defs/text"},
+                "hold_exception": {"$ref": "#/$defs/text"}
+              }
+            }
+          }
+        },
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}},
+        "roles": {"$ref": "#/$defs/string_list"},
+        "role_holders": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["holders"],
+          "properties": {
+            "status": {"$ref": "#/$defs/item_status"},
+            "holders": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["role", "holder"],
+                "properties": {"role": {"$ref": "#/$defs/text"}, "holder": {"$ref": "#/$defs/text"}, "note": {"$ref": "#/$defs/text"}}
+              }
+            },
+            "report": {"$ref": "#/$defs/text"}
+          }
+        },
+        "status_words": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["en", "ko", "forbidden_anywhere_en", "forbidden_near_reference_en", "forbidden_anywhere_ko"],
+          "properties": {
+            "status": {"$ref": "#/$defs/item_status"},
+            "en": {"const": ["evidence generated", "partial", "missing", "not applicable in SIL"]},
+            "ko": {"const": ["증거 생성됨", "증거 일부", "증거 없음", "SIL 적용 불가"]},
+            "forbidden_anywhere_en": {"type": "array", "minItems": 13, "maxItems": 13, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+            "forbidden_near_reference_en": {"type": "array", "minItems": 5, "maxItems": 5, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+            "forbidden_anywhere_ko": {"type": "array", "minItems": 7, "maxItems": 7, "uniqueItems": true, "items": {"$ref": "#/$defs/text"}},
+            "exemptions": {"$ref": "#/$defs/text"},
+            "verdict_words": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["en"],
+              "properties": {"en": {"const": ["PASS", "FAIL", "INCONCLUSIVE"]}, "korean_screens": {"$ref": "#/$defs/text"}}
+            },
+            "test": {"$ref": "#/$defs/text"}
+          }
+        }
+      }
+    },
+
+    "approval": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["by", "role", "date", "scope"],
+      "description": "D-12 entry: scope = an item id, or the path of a block without an id (safety_concept.timing, safety_concept.status_words, safety_concept.role_holders, hara, threshold_setup); content_sha256 = sha256 of the canonical JSON of the item without its own status and approvals (an entry without it is a legacy entry, reported by SR-08); date null = not yet approved",
+      "properties": {
+        "by": {"$ref": "#/$defs/text"},
+        "role": {"$ref": "#/$defs/text"},
+        "date": {"oneOf": [{"$ref": "#/$defs/date"}, {"type": "null"}]},
+        "scope": {"$ref": "#/$defs/text"},
+        "concept_version": {"$ref": "#/$defs/semver"},
+        "content_sha256": {"$ref": "#/$defs/sha256"},
+        "decision": {"$ref": "#/$defs/decision"}
+      }
+    },
+
+    "assumption_of_use": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text", "status"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^AoU-[0-9]{2}[ab]?$"},
+        "text": {"$ref": "#/$defs/text"},
+        "allocation": {"$ref": "#/$defs/text"},
+        "sil_check": {"$ref": "#/$defs/text"},
+        "status": {"$ref": "#/$defs/item_status"}
+      }
+    },
+    "operating_mode": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "properties": {"id": {"type": "string", "pattern": "^OM-[A-Z]+$"}, "text": {"$ref": "#/$defs/text"}}
+    },
+
+    "hara": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["operational_situations", "malfunctioning_behaviours", "hazardous_events"],
+      "properties": {
+        "status": {"$ref": "#/$defs/item_status"},
+        "rules": {"$ref": "#/$defs/string_list"},
+        "operational_situations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "mode", "text", "e"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^OS-[0-9]{2}$"},
+              "mode": {"type": "string", "pattern": "^OM-[A-Z]+$"},
+              "text": {"$ref": "#/$defs/text"},
+              "e": {"type": "string", "pattern": "^E[0-4]$"},
+              "e_rationale": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "malfunctioning_behaviours": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "text"],
+            "properties": {"id": {"type": "string", "pattern": "^MB-[0-9]{2}[ab]?$"}, "text": {"$ref": "#/$defs/text"}}
+          }
+        },
+        "hazardous_events": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["id", "mb", "os", "s", "e", "c", "asil", "status"],
+            "properties": {
+              "id": {"type": "string", "pattern": "^HE-[0-9]{2}$"},
+              "mb": {"type": "string", "pattern": "^MB-[0-9]{2}[ab]?$"},
+              "os": {"type": "string", "pattern": "^OS-[0-9]{2}$"},
+              "event": {"$ref": "#/$defs/text"},
+              "s": {"type": "string", "pattern": "^S[0-3]$"},
+              "e": {"type": "string", "pattern": "^E[0-4]$"},
+              "c": {"type": "string", "pattern": "^C[0-3]$"},
+              "s_rationale": {"$ref": "#/$defs/text"},
+              "c_rationale": {"$ref": "#/$defs/text"},
+              "asil": {"$ref": "#/$defs/asil"},
+              "literature": {"$ref": "#/$defs/text"},
+              "note": {"$ref": "#/$defs/text"},
+              "status": {"$ref": "#/$defs/item_status"}
+            }
+          }
+        },
+        "not_rated": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["mb", "os", "reason"],
+            "properties": {
+              "mb": {"type": "string", "pattern": "^MB-[0-9]{2}[ab]?$"},
+              "os": {"type": "string", "pattern": "^OS-[0-9]{2}$"},
+              "reason": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+
+    "draft_value": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["value", "status"],
+      "properties": {
+        "value": {"$ref": "#/$defs/asil"},
+        "status": {"$ref": "#/$defs/value_status"},
+        "literature_range": {"$ref": "#/$defs/text"},
+        "rationale": {"$ref": "#/$defs/text"},
+        "decision": {"$ref": "#/$defs/decision"}
+      }
+    },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["doc"],
+      "properties": {"doc": {"$ref": "#/$defs/text"}, "page": {"type": ["integer", "null"]}, "item": {"$ref": "#/$defs/text"}}
+    },
+    "safety_goal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "title", "asil", "hazardous_events", "ftti", "status"],
+      "properties": {
+        "id": {"$ref": "#/$defs/sg_id"},
+        "title": {"$ref": "#/$defs/text"},
+        "asil": {"$ref": "#/$defs/draft_value"},
+        "hazardous_events": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^HE-[0-9]{2}$"}},
+        "hazard_limit": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["signal", "source"],
+          "properties": {
+            "signal": {"$ref": "#/$defs/text"},
+            "applies_to": {"type": "string", "enum": ["true_value"]},
+            "must_stay": {"type": "string", "enum": ["<=", ">="]},
+            "value": {"type": "number"},
+            "unit": {"$ref": "#/$defs/unit"},
+            "condition": {"$ref": "#/$defs/text"},
+            "rule": {"$ref": "#/$defs/text"},
+            "source": {"$ref": "#/$defs/source"}
+          }
+        },
+        "detection_threshold": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "unit", "status"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"$ref": "#/$defs/unit"},
+            "status": {"$ref": "#/$defs/value_status"},
+            "use": {"$ref": "#/$defs/text"},
+            "derivation": {"$ref": "#/$defs/text"},
+            "history": {"$ref": "#/$defs/text"},
+            "decision": {"$ref": "#/$defs/decision"}
+          }
+        },
+        "latch_threshold": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "unit", "status"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"$ref": "#/$defs/unit"},
+            "status": {"$ref": "#/$defs/value_status"},
+            "use": {"$ref": "#/$defs/text"},
+            "derivation": {"$ref": "#/$defs/text"},
+            "realisation": {"$ref": "#/$defs/realisation"},
+            "decision": {"$ref": "#/$defs/decision"}
+          }
+        },
+        "second_level": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value", "unit"],
+          "properties": {
+            "value": {"type": "number"},
+            "unit": {"$ref": "#/$defs/unit"},
+            "allocation": {"$ref": "#/$defs/text"},
+            "requirement": {"$ref": "#/$defs/row_id"},
+            "note": {"$ref": "#/$defs/text"}
+          }
+        },
+        "margin": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sensor_error", "rise_allowance"],
+          "description": "static rule SR-05: |hazard limit - detection threshold| >= sensor error + rise allowance, in the unit of the detection threshold",
+          "properties": {
+            "sensor_error": {
+              "oneOf": [
+                {"type": "number", "minimum": 0},
+                {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": ["relative", "absolute_min"],
+                  "description": "max(relative x |reading|, absolute_min)",
+                  "properties": {"relative": {"type": "number", "minimum": 0}, "absolute_min": {"type": "number", "minimum": 0}}
+                }
+              ]
+            },
+            "rise_allowance": {"type": ["number", "null"], "minimum": 0},
+            "unit": {"$ref": "#/$defs/unit"},
+            "rise_basis": {"$ref": "#/$defs/text"}
+          }
+        },
+        "detection_thresholds": {
+          "type": "array",
+          "description": "per temperature region (SG-OCUR): value = factor x Np x cell_continuous_a, hazard_limit_a = hazard_factor x Np x cell_continuous_a, rounded half-up to 0.01 A, negative for discharge",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["direction", "min", "max", "max_exclusive", "cell_continuous_a", "factor", "value", "unit"],
+            "properties": {
+              "direction": {"type": "string", "enum": ["charge", "discharge"]},
+              "min": {"type": "number"},
+              "max": {"type": "number"},
+              "max_exclusive": {"type": "boolean"},
+              "cell_continuous_a": {"type": "number", "exclusiveMinimum": 0},
+              "factor": {"type": "number", "exclusiveMinimum": 0},
+              "value": {"type": "number"},
+              "unit": {"$ref": "#/$defs/unit"},
+              "hazard_factor": {"type": "number", "exclusiveMinimum": 0},
+              "hazard_limit_a": {"type": "number"},
+              "status": {"$ref": "#/$defs/value_status"},
+              "derivation": {"$ref": "#/$defs/text"}
+            }
+          }
+        },
+        "safe_state": {
+          "oneOf": [
+            {"type": "null"},
+            {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "charge_enable": {"type": ["integer", "string"]},
+                "discharge_enable": {"type": ["integer", "string"]},
+                "regen": {"$ref": "#/$defs/text"},
+                "latched": {"type": "boolean"},
+                "held_until": {"$ref": "#/$defs/text"},
+                "set_before": {"$ref": "#/$defs/text"},
+                "cooling_request": {"$ref": "#/$defs/text"},
+                "affected_path_open": {"type": "boolean"},
+                "order": {"$ref": "#/$defs/text"},
+                "no_credit_for": {"$ref": "#/$defs/text"},
+                "path_interrupted_by": {"$ref": "#/$defs/text"},
+                "crash": {"$ref": "#/$defs/text"},
+                "insulation_fault": {"$ref": "#/$defs/text"}
+              }
+            }
+          ]
+        },
+        "emergency_operation": {"type": "null", "description": "no emergency operation after a detection threshold (D-16 option a)"},
+        "ftti": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["value_ms", "status"],
+          "properties": {
+            "value_ms": {"type": ["integer", "null"], "minimum": 0},
+            "status": {"$ref": "#/$defs/value_status"},
+            "informative": {"type": "boolean"},
+            "counted_from": {"$ref": "#/$defs/text"},
+            "rationale": {"$ref": "#/$defs/text"}
+          }
+        },
+        "timing_budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["sensing_ms", "sw_budget_ticks", "switch_ms", "margin_ms"],
+          "properties": {
+            "sensing_ms": {"type": "integer", "minimum": 0},
+            "sw_budget_ticks": {"type": "integer", "minimum": 1},
+            "switch_ms": {"type": "integer", "minimum": 0},
+            "margin_ms": {"type": "integer", "minimum": 0},
+            "design_rule_ms": {"type": "integer", "minimum": 0, "description": "deadline used instead of the FTTI where the goal has no short FTTI (SG-OVDCH discharge cut, D-04)"},
+            "applies_to": {"$ref": "#/$defs/text"}
+          }
+        },
+        "latent_sensing_faults": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["fdti"],
+          "properties": {
+            "fdti": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["value", "status"],
+              "properties": {"value": {"type": ["string", "integer"]}, "status": {"$ref": "#/$defs/value_status"}}
+            },
+            "mechanisms": {"type": "array", "items": {"$ref": "#/$defs/row_id"}}
+          }
+        },
+        "l2_check": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reqset", "req", "check"],
+            "properties": {"reqset": {"$ref": "#/$defs/reqset_id"}, "req": {"$ref": "#/$defs/req_id"}, "check": {"type": "string", "pattern": "^CHK-[A-Z0-9-]+$"}}
+          }
+        },
+        "plant_validity": {"$ref": "#/$defs/text"},
+        "v2_gap": {"$ref": "#/$defs/text"},
+        "definition_unintended": {"$ref": "#/$defs/text"},
+        "cuvs_consequence": {"$ref": "#/$defs/text"},
+        "standard_ref": {"$ref": "#/$defs/text"},
+        "realisation": {"$ref": "#/$defs/realisation"},
+        "note": {"$ref": "#/$defs/text"},
+        "regulation_refs": {"type": "array", "items": {"$ref": "#/$defs/regulation_id"}},
+        "status": {"$ref": "#/$defs/item_status"}
+      }
+    },
+
+    "threshold_setup": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["envelope"],
+      "description": "D-20 threshold precedence, display and abnormal settings (decided block, hashed as a whole); setting_envelope is its machine form",
+      "properties": {
+        "status": {"$ref": "#/$defs/item_status"},
+        "sources": {"$ref": "#/$defs/string_list"},
+        "precedence": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "channels_tier1": {"$ref": "#/$defs/string_list"},
+            "channels_tier2": {"$ref": "#/$defs/string_list"},
+            "channels_tier2_v3": {"$ref": "#/$defs/string_list"},
+            "rule": {"$ref": "#/$defs/text"},
+            "recommended_tier1": {"$ref": "#/$defs/text"},
+            "recommended_tier2": {"$ref": "#/$defs/text"},
+            "only_tier1_entered": {"$ref": "#/$defs/text"}
+          }
+        },
+        "display": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "where": {"$ref": "#/$defs/text"},
+            "per_channel_columns": {"$ref": "#/$defs/string_list"},
+            "value_source": {"$ref": "#/$defs/string_list"}
+          }
+        },
+        "envelope": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bounds"],
+          "properties": {
+            "rule": {"$ref": "#/$defs/text"},
+            "comparison": {"$ref": "#/$defs/text"},
+            "bounds": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["channels", "inside_when", "unit"],
+                "properties": {
+                  "channels": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Z]+$"}},
+                  "interface": {"type": "string", "enum": ["v2", "v3"]},
+                  "setting": {"$ref": "#/$defs/text"},
+                  "inside_when": {"type": "string", "enum": ["<=", ">="]},
+                  "bound": {"type": "number"},
+                  "rule": {"$ref": "#/$defs/text"},
+                  "unit": {"$ref": "#/$defs/unit"},
+                  "bounds_3s4p": {"type": "array", "items": {"$ref": "#/$defs/range_bounds"}},
+                  "source": {"$ref": "#/$defs/text"}
+                }
+              }
+            }
+          }
+        },
+        "abnormal_setting": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "definition": {"$ref": "#/$defs/text"},
+            "ui_term": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["en", "ko"],
+              "properties": {"en": {"const": "abnormal setting"}, "ko": {"const": "비정상 설정"}}
+            },
+            "marked_in": {"$ref": "#/$defs/string_list"},
+            "run": {"$ref": "#/$defs/text"},
+            "check_row": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "name_proposed": {"type": "string", "pattern": "^CHK-[A-Z0-9-]+$"},
+                "rows": {"$ref": "#/$defs/text"},
+                "verdict": {"type": "string", "enum": ["FAIL"]},
+                "reason": {"$ref": "#/$defs/text"}
+              }
+            }
+          }
+        },
+        "hazard_limits": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "rule": {"$ref": "#/$defs/text"},
+            "limits": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["signal"],
+                "properties": {
+                  "signal": {"$ref": "#/$defs/text"},
+                  "condition": {"$ref": "#/$defs/text"},
+                  "must_stay": {"type": "string", "enum": ["<=", ">="]},
+                  "value": {"type": "number"},
+                  "unit": {"$ref": "#/$defs/unit"},
+                  "rule": {"$ref": "#/$defs/text"}
+                }
+              }
+            }
+          }
+        },
+        "platform_rule": {"$ref": "#/$defs/text"}
+      }
+    },
+
+    "setting_envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["decision", "on_bound", "rows"],
+      "description": "machine form of threshold_setup.envelope (D-20 item 3), read by bms_core/settings.py, never by the oracle",
+      "properties": {
+        "decision": {"type": "string", "const": "D-20"},
+        "on_bound": {"type": "string", "const": "inside"},
+        "rows": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["channels", "operator", "unit", "basis", "interface"],
+            "properties": {
+              "channels": {"type": "array", "minItems": 1, "items": {"type": "string", "pattern": "^[A-Z]+$"}},
+              "operator": {"type": "string", "enum": ["<=", ">=", "abs<="], "description": "a setting is inside when setting <operator> bound (abs<=: |setting| <= bound); a value on the bound is inside"},
+              "value": {"type": "number"},
+              "rule": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["factor", "regions_from", "direction"],
+                "description": "bound = factor x Np x cell_continuous_a of the region of regions_from that contains the temperature",
+                "properties": {
+                  "factor": {"type": "number", "exclusiveMinimum": 0},
+                  "regions_from": {"type": "string", "pattern": "^SG-[A-Z]+\\.detection_thresholds$"},
+                  "direction": {"type": "string", "enum": ["charge", "discharge"]},
+                  "rounding": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["mode", "quantum"],
+                    "properties": {"mode": {"type": "string", "enum": ["ROUND_HALF_UP"]}, "quantum": {"type": "number", "exclusiveMinimum": 0}}
+                  }
+                }
+              },
+              "unit": {"$ref": "#/$defs/unit"},
+              "basis": {"$ref": "#/$defs/text"},
+              "interface": {"type": "string", "enum": ["v2", "v3"]}
+            },
+            "oneOf": [{"required": ["value"]}, {"required": ["rule"]}]
+          }
+        }
+      }
+    },
+
+    "realisation": {"type": "string", "enum": ["today", "new_check", "v2_profile", "v3", "out_of_sil"]},
+    "scope": {"type": "string", "enum": ["trip", "recovery_v2_contract", "no_unintended_trip", "full"]},
+    "req_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reqset", "req", "scope"],
+      "properties": {
+        "reqset": {"$ref": "#/$defs/reqset_id"},
+        "req": {"$ref": "#/$defs/req_id"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "deviation": {"type": "string", "pattern": "^DEV-[0-9]{2}$"}
+      }
+    },
+    "model_link": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["reqset", "req"],
+      "properties": {
+        "reqset": {"$ref": "#/$defs/reqset_id"},
+        "req": {"$ref": "#/$defs/req_id"},
+        "scope": {"$ref": "#/$defs/scope"},
+        "deviation": {"type": "string", "pattern": "^DEV-[0-9]{2}$"}
+      }
+    },
+    "method_code": {"type": "string", "enum": ["RB", "BV", "EC", "EG", "FI", "FI-CS", "MUT", "B2B", "SC", "CL", "ST", "AN", "TGT", "existing_suites"]},
+    "planned_row": {
+      "type": "object",
+      "required": ["id", "kind"],
+      "description": "specification of a v3 row: it enters a requirement set only when the platform can evaluate it (SR-07); open object",
+      "properties": {"id": {"type": "string", "pattern": "^REQ-[A-Z0-9-]+$"}, "kind": {"$ref": "#/$defs/text"}}
+    },
+    "evidence": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tiers": {"type": "array", "items": {"type": "string", "enum": ["A", "B"]}},
+        "checks_existing": {"type": "array", "items": {"type": "string", "pattern": "^CHK-[A-Z0-9_-]+$"}},
+        "checks_new": {"type": "array", "items": {"type": "string", "pattern": "^(CHK|SR)-[A-Z0-9_-]+$"}},
+        "methods": {"type": "array", "items": {"type": "string", "enum": ["requirements_based", "boundary_value", "equivalence_class", "error_guessing", "fault_injection", "back_to_back", "static_budget_rule"]}},
+        "generator_family_new": {"$ref": "#/$defs/text"},
+        "generator_families_new": {"$ref": "#/$defs/string_list"},
+        "harness_new": {"$ref": "#/$defs/text"},
+        "calibrations": {"type": "array", "items": {"type": "string", "enum": ["tier1_deployed", "safety_profile"]}},
+        "note": {"$ref": "#/$defs/text"}
+      }
+    },
+    "requirement_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "parents", "asil", "text", "status"],
+      "description": "common shape of FSR, TSR and SWSR rows; the three link types are parents (credited), related_goals (context) and regulation_refs",
+      "properties": {
+        "id": {"$ref": "#/$defs/row_id"},
+        "parents": {"type": "array", "items": {"type": "string", "pattern": "^(SG-[A-Z]+|(FSR|TSR|SWSR)-[A-Z]+-[0-9]{2}[a-c]?)$"}},
+        "related_goals": {"type": "array", "items": {"$ref": "#/$defs/sg_id"}},
+        "regulation_refs": {"type": "array", "items": {"$ref": "#/$defs/regulation_id"}},
+        "asil": {"$ref": "#/$defs/asil"},
+        "driver": {"type": "string", "enum": ["SG", "REG"]},
+        "allocation": {"type": "array", "minItems": 1, "items": {"type": "string", "enum": ["SW", "SENS", "ACT", "HW", "VCU", "BRAKE", "CHG", "TMS", "NVM", "PLATFORM", "SYSTEM"]}},
+        "credited": {"type": "boolean"},
+        "text": {"$ref": "#/$defs/text"},
+        "rationale": {"$ref": "#/$defs/text"},
+        "methods": {"type": "array", "items": {"$ref": "#/$defs/method_code"}},
+        "realisation": {"$ref": "#/$defs/realisation"},
+        "realized_by": {"type": "array", "items": {"$ref": "#/$defs/req_link"}},
+        "modelled_by": {"type": "array", "items": {"$ref": "#/$defs/model_link"}},
+        "non_credited_evidence": {"type": "array", "items": {"$ref": "#/$defs/req_link"}},
+        "supersedes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["reqset", "req"],
+            "properties": {"reqset": {"$ref": "#/$defs/reqset_id"}, "req": {"$ref": "#/$defs/req_id"}, "note": {"$ref": "#/$defs/text"}}
+          }
+        },
+        "planned_row": {"$ref": "#/$defs/planned_row"},
+        "evidence": {"$ref": "#/$defs/evidence"},
+        "verifiable": {"type": "boolean"},
+        "verifiable_note": {"$ref": "#/$defs/text"},
+        "note": {"$ref": "#/$defs/text"},
+        "status": {"$ref": "#/$defs/item_status"}
+      }
+    },
+    "fsr": {"allOf": [{"$ref": "#/$defs/requirement_row"}], "required": ["credited"], "properties": {"id": {"pattern": "^FSR-"}}},
+    "tsr": {"allOf": [{"$ref": "#/$defs/requirement_row"}], "properties": {"id": {"pattern": "^TSR-"}}},
+    "swsr": {"allOf": [{"$ref": "#/$defs/requirement_row"}], "required": ["credited"], "properties": {"id": {"pattern": "^SWSR-"}}},
+
+    "evidence_scopes": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "which checks of a REQ row count for a link (design 5.1); the generic checks of the roll-up count in every scope",
+      "properties": {
+        "trip": {"$ref": "#/$defs/evidence_scope"},
+        "recovery_v2_contract": {"$ref": "#/$defs/evidence_scope"},
+        "no_unintended_trip": {"$ref": "#/$defs/evidence_scope"},
+        "full": {"$ref": "#/$defs/evidence_scope"}
+      }
+    },
+    "evidence_scope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["checks"],
+      "properties": {
+        "checks": {"$ref": "#/$defs/string_list"},
+        "families": {"$ref": "#/$defs/string_list"},
+        "excluded_families": {"$ref": "#/$defs/string_list"},
+        "excluded_checks": {"$ref": "#/$defs/string_list"}
+      }
+    },
+
+    "known_deviation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "goal", "requirement", "kind", "text"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^DEV-[0-9]{2}$"},
+        "goal": {"$ref": "#/$defs/sg_or_sgs"},
+        "requirement": {"$ref": "#/$defs/id_or_ids"},
+        "kind": {"type": "string", "enum": ["realisation_gap", "concept_problem"]},
+        "text": {"$ref": "#/$defs/text"},
+        "resolution": {"$ref": "#/$defs/text"},
+        "note": {"$ref": "#/$defs/text"},
+        "status": {"$ref": "#/$defs/item_status"}
+      }
+    },
+    "validation_criterion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "goal", "criterion", "status"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^SVC-[A-Z]+$"},
+        "goal": {"$ref": "#/$defs/sg_id"},
+        "criterion": {"$ref": "#/$defs/text"},
+        "status": {"type": "string", "enum": ["placeholder"]}
+      }
+    },
+    "regulation_row": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "regulation", "clause", "aspect", "links", "sil_role", "status_now", "reachable", "surrogate_note"],
+      "properties": {
+        "id": {"$ref": "#/$defs/regulation_id"},
+        "regulation": {"$ref": "#/$defs/text"},
+        "edition": {"$ref": "#/$defs/text"},
+        "clause": {"$ref": "#/$defs/text"},
+        "aspect": {"type": "string", "enum": ["requirement", "test_procedure", "acceptance_criterion", "documentation", "warning", "definition"]},
+        "summary": {"$ref": "#/$defs/text"},
+        "quote": {"$ref": "#/$defs/text"},
+        "links": {"type": "array", "items": {"type": "string", "pattern": "^(SG-[A-Z]+|(FSR|TSR|SWSR)-[A-Z]+-[0-9]{2}[a-c]?)$"}},
+        "scenarios": {"type": "array", "items": {"type": "string", "pattern": "^REG-[A-Z0-9-]+$"}},
+        "sil_role": {"type": "string", "enum": ["proxy", "partial_proxy", "software_backup", "documentation_support", "not_assessable_in_sil"]},
+        "status_now": {"$ref": "#/$defs/evidence_status_key"},
+        "reachable": {"$ref": "#/$defs/evidence_status_key"},
+        "note": {"$ref": "#/$defs/text"},
+        "surrogate_note": {"type": "string", "const": "The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS.", "description": "D-06: on every regulation row"},
+        "status": {"$ref": "#/$defs/item_status"}
+      }
+    },
+    "regulation_deviation": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "text"],
+      "description": "design 6.5: deviations every REG report row lists",
+      "properties": {
+        "id": {"type": "string", "pattern": "^REGDEV-[0-9]{2}$"},
+        "applies_to": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "text": {"$ref": "#/$defs/text"}
+      }
+    },
+    "unit_item": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "item", "phase1_status"],
+      "description": "design 7.7a unit-level profile item of the DUT unit",
+      "properties": {
+        "id": {"type": "string", "pattern": "^U[1-7]$"},
+        "item": {"$ref": "#/$defs/text"},
+        "evidence": {"$ref": "#/$defs/text"},
+        "phase1_status": {"$ref": "#/$defs/evidence_status_key"},
+        "rule": {"$ref": "#/$defs/text"}
+      }
+    },
+    "change": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["date", "by", "ids", "reason"],
+      "properties": {
+        "date": {"$ref": "#/$defs/date"},
+        "by": {"$ref": "#/$defs/text"},
+        "ids": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}},
+        "reason": {"$ref": "#/$defs/text"},
+        "impact": {"$ref": "#/$defs/text"}
+      }
+    }
+  }
+}

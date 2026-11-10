@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "bms-sils/requirement_set/1.0",
+  "$id": "bms-sils/requirement_set/1.1",
   "title": "BMS protection requirement set",
-  "description": "Independent, human-approved oracle source for the BMS SILS platform. The oracle reads only this file plus logged signals; it never reads DUT configuration.",
+  "description": "Independent, human-approved oracle source for the BMS SILS platform. The oracle reads only this file plus logged signals; it never reads DUT configuration. Version 1.1 adds, without changing a required list or an enum of 1.0: reqset.derived_from, reqset.safety_concept, range.max_exclusive, requirement.reaction_budget, requirement.copied_from, requirement.mission and the version-bound approval keys; range and approval are closed objects.",
   "type": "object",
   "required": ["reqset", "requirements"],
   "additionalProperties": false,
@@ -13,18 +13,42 @@
       "additionalProperties": false,
       "properties": {
         "id": {"type": "string", "pattern": "^REQSET-[A-Z0-9-]+$"},
-        "version": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+        "version": {"$ref": "#/$defs/semver"},
         "ts_s": {"type": "number", "exclusiveMinimum": 0, "description": "BMS tick period used to derive tick counts"},
         "cell": {"type": "object", "required": ["name"], "properties": {"name": {"type": "string"}, "source_doc": {"type": "string"}}},
         "sign_convention": {"type": "object", "required": ["current"], "properties": {"current": {"type": "string", "const": "+charge / -discharge"}}},
         "note": {"type": "string"},
         "defaults": {"$ref": "#/$defs/tolerance_defaults"},
-        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}}
+        "approvals": {"type": "array", "items": {"$ref": "#/$defs/approval"}},
+        "derived_from": {
+          "type": "object",
+          "description": "1.1: the requirement set this one was derived from (byte identity of that file)",
+          "required": ["id", "version", "sha256"],
+          "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "pattern": "^REQSET-[A-Z0-9-]+$"},
+            "version": {"$ref": "#/$defs/semver"},
+            "sha256": {"$ref": "#/$defs/sha256"}
+          }
+        },
+        "safety_concept": {
+          "type": "object",
+          "description": "1.1: the safety concept this set belongs to (information for people; the oracle never reads the concept)",
+          "required": ["id", "version"],
+          "additionalProperties": false,
+          "properties": {
+            "id": {"type": "string", "pattern": "^SC-[A-Z0-9-]+$"},
+            "version": {"$ref": "#/$defs/semver"}
+          }
+        }
       }
     },
     "requirements": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/requirement"}}
   },
   "$defs": {
+    "semver": {"type": "string", "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+$"},
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+    "decision_id": {"type": "string", "pattern": "^D-[0-9]{2}$"},
     "tolerance_defaults": {
       "type": "object",
       "additionalProperties": false,
@@ -36,12 +60,23 @@
     },
     "approval": {
       "type": "object",
+      "description": "1.1: closed. A dated entry covers the ids its scope glob matches. With content_sha256 (decision D-12: sha256 of the canonical JSON of the row without its own status and approvals) and reqset_version, it approves a row only while both match; date null = not yet approved.",
       "required": ["by", "role", "date", "scope"],
+      "additionalProperties": false,
       "properties": {
         "by": {"type": "string"},
         "role": {"type": "string"},
         "date": {"type": ["string", "null"], "format": "date"},
-        "scope": {"type": "string", "description": "glob over requirement ids, e.g. 'REQ-COV-*'"}
+        "scope": {"type": "string", "description": "glob over requirement ids, e.g. 'REQ-COV-*'"},
+        "reqset_version": {"$ref": "#/$defs/semver"},
+        "content_sha256": {"$ref": "#/$defs/sha256"},
+        "decision": {
+          "description": "the decision id(s) that fixed the approved content (docs/safety/decisions.md)",
+          "oneOf": [
+            {"$ref": "#/$defs/decision_id"},
+            {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/decision_id"}}
+          ]
+        }
       }
     },
     "source": {
@@ -106,7 +141,51 @@
         "tiers": {"type": "array", "items": {"type": "string", "enum": ["A", "B"]}}
       }
     },
-    "range": {"type": "object", "required": ["min", "max"], "properties": {"min": {"type": "number"}, "max": {"type": "number"}}},
+    "range": {
+      "type": "object",
+      "description": "closed [min, max]; with max_exclusive: true half-open [min, max) (1.1; bms_core.requirements.in_range)",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": {"type": "number"},
+        "max": {"type": "number"},
+        "max_exclusive": {"type": "boolean"}
+      }
+    },
+    "reaction_budget": {
+      "type": "object",
+      "description": "1.1: software reaction budget in integer ticks, judged by CHK-REACTION-BUDGET",
+      "required": ["ticks", "basis"],
+      "additionalProperties": false,
+      "properties": {
+        "ticks": {"type": "integer", "minimum": 1},
+        "basis": {"type": "string", "enum": ["datasheet", "assumed", "assumed-illustrative", "approved"]}
+      }
+    },
+    "copied_from": {
+      "type": "object",
+      "description": "1.1: the row this one copies with unchanged checkable content",
+      "required": ["reqset", "version", "id"],
+      "additionalProperties": false,
+      "properties": {
+        "reqset": {"type": "string", "pattern": "^REQSET-[A-Z0-9-]+$"},
+        "version": {"$ref": "#/$defs/semver"},
+        "id": {"type": "string", "pattern": "^REQ-[A-Z]+-[A-Z]+-[0-9]{2}(-[A-Z]+)?$"}
+      }
+    },
+    "mission": {
+      "type": "object",
+      "description": "1.1: legitimate mission profiles of a no_false_trip row (closed at this level; the nested objects are open)",
+      "additionalProperties": false,
+      "properties": {
+        "profiles": {"type": "array", "items": {"type": "string"}},
+        "envelope": {"type": "object"},
+        "transients": {"type": "array", "items": {"type": "object"}},
+        "sensor_error": {"type": "object"},
+        "seeds": {"type": "array", "items": {"type": "integer"}},
+        "calibrations": {"type": "array", "items": {"type": "string"}}
+      }
+    },
     "requirement": {
       "type": "object",
       "required": ["id", "channel", "kind", "status", "rationale"],
@@ -127,7 +206,10 @@
         "formula": {"type": "object", "description": "fet kind: boolean expression over channel trip flags; outcome kind: bound"},
         "bound": {"type": "object", "description": "outcome kind only: {signal, operator, value, unit, source}"},
         "delay_ticks": {"type": "integer", "minimum": 0, "description": "actuator kind only"},
-        "residual_current_a": {"type": "number", "minimum": 0, "description": "actuator kind only"}
+        "residual_current_a": {"type": "number", "minimum": 0, "description": "actuator kind only"},
+        "reaction_budget": {"$ref": "#/$defs/reaction_budget"},
+        "copied_from": {"$ref": "#/$defs/copied_from"},
+        "mission": {"$ref": "#/$defs/mission"}
       },
       "allOf": [
         {"if": {"properties": {"kind": {"const": "trip"}}}, "then": {"required": ["condition", "qualification", "expected_outputs", "applicability"]}},

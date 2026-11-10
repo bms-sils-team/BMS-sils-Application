@@ -1347,13 +1347,36 @@ def page_firmware() -> None:
             "start only after its build on this page passed. The command line builds a team folder with bms_core.dut_build too.")
 
 
+@st.cache_data(show_spinner=False)
+def _is_derived_profile(path: str, mtime_ns: int) -> bool:
+    """True when the requirement set at path is a derived profile (reqset.derived_from names the tier-1 set it comes
+    from), for example the tier-2 safety calibration profile REQSET-M50T-3S4P-SAFETY-V0. mtime_ns keys the cache."""
+    import yaml
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        return bool(isinstance(data, dict) and isinstance(data.get("reqset"), dict) and data["reqset"].get("derived_from"))
+    except Exception:  # noqa: BLE001  (an unreadable set stays listed; _reqset reports its problem)
+        return False
+
+
+def _selectable_reqsets() -> list[Path]:
+    """The requirement sets page ③ offers as the oracle source: every requirements/REQSET-*.yaml except derived
+    profiles. A derived tier-2 safety calibration profile is not a stand-alone oracle source for this page: it is
+    judged as the tier-2 pass of the safety flow (bms_core.settings), whose screens come with the next UI work."""
+    files = sorted((ROOT / "requirements").glob("REQSET-*.yaml"))
+    return [f for f in files if not _is_derived_profile(str(f), f.stat().st_mtime_ns)]
+
+
 def page_requirements() -> None:
     st.header("③ Requirements & DUT thresholds")
-    files = sorted((ROOT / "requirements").glob("REQSET-*.yaml"))
+    files = _selectable_reqsets()
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
     sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0,
                        key="reqset_select")
+    st.caption("Tier-2 safety calibration profiles derived from a tier-1 set (for example REQSET-M50T-3S4P-SAFETY-V0) "
+               "are not listed: they run as the tier-2 pass of the safety flow, not as a stand-alone oracle source.")
     if files[names.index(sel)] != Path(st.session_state.reqset_path):
         st.session_state.reqset_path = files[names.index(sel)]
     rs = _reqset()
