@@ -237,9 +237,11 @@ Not implemented:
   the type gauge IC + host MCU two examples exist since 2026-11-13
   (`dut/examples/gauge_host`, and `dut/examples/gauge_host_smbus` with a
   simulated SMBus and host firmware that keeps internal state), and both tiers
-  reset such firmware and log and plot the values it has; host commands and a
-  check of the state of charge are not implemented (`docs/project_focus.md`,
-  section 8).
+  reset such firmware and log and plot the values it has. Since 2026-11-14 the
+  host runner (Tier A) also gives such firmware commands from outside the pack
+  and records and plots them with the reports it sends; the answer to a command
+  is not judged yet, and the closed loop does not give commands yet. A check of
+  the state of charge is not implemented (`docs/project_focus.md`, section 8).
 - A thermal model of the pack, and the comparison with a measured 1S4P module.
 - A managed Simulink Test suite and automated fault search.
 

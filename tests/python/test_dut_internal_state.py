@@ -26,7 +26,7 @@ import numpy as np
 import pytest
 
 from bms_core import dut_build as db
-from bms_core.dut_build import (MISRA_SCOPE_RULES, RESET_DEF_FILE, RESET_ENTRY, RESET_HEADER, build_dut,
+from bms_core.dut_build import (MISRA_SCOPE_RULES, RESET_ENTRY, RESET_HEADER, build_dut,
                                 closed_loop_note_where, internal_state_names, internal_state_note)
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
 from bms_core.safety_vocab import find_forbidden
@@ -158,12 +158,9 @@ def test_long_lists_of_names_are_cut():
     assert internal_state_names(many, limit=20).count(",") == 8 and "more" not in internal_state_names(many, limit=20)
 
 
-def test_the_reset_header_and_the_export_file_name_the_entry():
-    assert RESET_ENTRY == "bms_dut_reset_v2"
+def test_the_reset_header_names_the_entry():
+    assert RESET_ENTRY == "bms_dut_reset_v2" == db.OPTIONAL_ENTRIES["reset"]["symbol"]
     assert f"void {RESET_ENTRY}(void);" in RESET_HEADER.read_text(encoding="utf-8")
-    exports = [ln.strip() for ln in RESET_DEF_FILE.read_text(encoding="utf-8").splitlines()
-               if ln.strip() and not ln.lstrip().startswith(";")]
-    assert exports == ["LIBRARY bms_dut_v2", "EXPORTS", "bms_dut_step_v2", RESET_ENTRY]
 
 
 # ----------------------------------------------------------------------------- what the builder records
@@ -200,9 +197,16 @@ def test_the_reset_entry_is_exported_only_when_the_firmware_defines_it(built):
             ("s_count", "file", "internal"), ("s_tripped", "file", "internal")]
     assert with_reset["internal_state"]["reset_entry"] == RESET_ENTRY
     assert sorted(with_reset["dll"]["exports"]) == [RESET_ENTRY, "bms_dut_step_v2"]
-    assert with_reset["def_file"]["path"].endswith("tools/bms_dut_v2_reset.def") and "bms_dut_v2_reset.def" in with_reset["link_flags"]
+    # the export file of a DUT with an optional entry is written for that build, next to the DLL (builder 1.5.0)
+    export_file = Path(with_reset["def_file"]["path"])
+    assert with_reset["def_file"]["generated"] is True and export_file.parent == Path(built["static_state"].dll).parent
+    assert f"/DEF:{export_file}" in with_reset["link_flags"]
+    listed = [ln.strip() for ln in export_file.read_text(encoding="ascii").splitlines()
+              if ln.strip() and not ln.lstrip().startswith(";")]
+    assert listed == ["LIBRARY bms_dut_v2", "EXPORTS", "bms_dut_step_v2", RESET_ENTRY]
     assert without["internal_state"]["reset_entry"] is None
     assert without["dll"]["exports"] == ["bms_dut_step_v2"]
+    assert without["def_file"]["path"].endswith("tools/bms_dut_v2.def") and "generated" not in without["def_file"]
     assert db.verify_build_record(built["static_state"].dll)[0] is True
 
 

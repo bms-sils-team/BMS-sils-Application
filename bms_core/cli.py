@@ -136,11 +136,12 @@ def _write_signals_csv(path: Path, log: dict) -> None:
             fh.write(",".join(repr(float(log[c][k])) if c in floats else str(int(log[c][k])) for c in cols) + "\n")
 
 
-def _write_telemetry_csv(path: Path, log: dict) -> bool:
+def _write_telemetry_csv(path: Path, log: dict, columns=None) -> bool:
     """telemetry.csv: what the firmware has, tick by tick (the columns of the optional telemetry entry of the DUT,
-    contracts/signals_csv/1, part 1.1). Written only for a DUT with that entry; returns whether it was written."""
+    contracts/signals_csv/1, part 1.1). Written only for a DUT with that entry; returns whether it was written.
+    With ``columns`` the same writer writes commands.csv (COMMAND_COLUMNS) and report.csv (REPORT_COLUMNS)."""
     from bms_core.harness_a.dll_runner import TELEMETRY_COLUMNS
-    cols = [c for c in TELEMETRY_COLUMNS if c in log]
+    cols = [c for c in (TELEMETRY_COLUMNS if columns is None else columns) if c in log]
     if not cols:
         return False
     with path.open("w", encoding="utf-8", newline="") as fh:
@@ -254,6 +255,11 @@ def cmd_run(args) -> int:
         artifacts["signals_csv"] = "signals.csv"
         if _write_telemetry_csv(out_dir / "telemetry.csv", log):
             artifacts["telemetry_csv"] = "telemetry.csv"
+        from bms_core.harness_a.dll_runner import COMMAND_COLUMNS, REPORT_COLUMNS
+        if _write_telemetry_csv(out_dir / "commands.csv", log, COMMAND_COLUMNS):      # what the DUT was given from outside
+            artifacts["commands_csv"] = "commands.csv"
+        if _write_telemetry_csv(out_dir / "report.csv", log, REPORT_COLUMNS):         # what the firmware sent out
+            artifacts["report_csv"] = "report.csv"
     record = {
         "run_id": run_id,
         "created_utc": datetime.now(timezone.utc).isoformat(),

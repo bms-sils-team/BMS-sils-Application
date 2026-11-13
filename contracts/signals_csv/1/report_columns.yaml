@@ -1,0 +1,40 @@
+# Column rules of report.csv: contract C14, bms-sils/signals-csv/1, part 1.2 (spec: README.md next to this file).
+# Machine-readable; tests/python/test_dut_commands.py checks the file the Tier A writer writes against it.
+schema: bms-sils/signals-csv/1
+part: "1.2"
+status: in force
+file: report.csv
+optional: true   # written only for a DUT that exports the report entry bms_dut_report_v2
+entry: dut/interface/bms_dut_v2_report.h
+format:
+  delimiter: ","
+  header: the first line names the columns; no quoting; ASCII text
+  line_end: LF from the Tier A writer
+  numbers: decimal text; a value the firmware does not have is written nan
+grid: one row per row of the signals.csv of the same run, with the same t
+kinds:
+  float: a decimal number
+  float_or_nan: a decimal number, or nan (the firmware has no such value, BMS_DUT_V2_RPT_NONE)
+columns:   # in the order the writer writes them; index = position in the array of the report entry
+  - {name: t, kind: float, unit: s, what: "tick time, equal to t of signals.csv"}
+  - {name: rpt_charge_voltage_v, kind: float_or_nan, unit: V, index: 0, what: "charge voltage the pack asks of a charger"}
+  - {name: rpt_charge_current_a, kind: float_or_nan, unit: A, index: 1, what: "charge current the pack asks of a charger"}
+  - {name: rpt_charge_limit_a, kind: float_or_nan, unit: A, index: 2, what: "highest charge current the pack grants the system"}
+  - {name: rpt_discharge_limit_a, kind: float_or_nan, unit: A, index: 3, what: "highest discharge current the pack grants the system"}
+  - {name: rpt_alive_counter, kind: float_or_nan, index: 4, what: "a counter the firmware raises with every report it sends"}
+  - {name: rpt_fault_pin, kind: float_or_nan, index: 5, what: "1: the fault output of the pack is active"}
+  - {name: rpt_power_mode, kind: float_or_nan, index: 6, what: "0: running, 1: low power (asleep), 2: shut down"}
+  - {name: rpt_heater_drive, kind: float_or_nan, index: 7, what: "1: the firmware drives the heater (reserved: the virtual pack has no thermal model)"}
+  - {name: rpt_fan_drive, kind: float_or_nan, index: 8, what: "1: the firmware drives the fan (reserved: the virtual pack has no thermal model)"}
+  - {name: rpt_balancing_active, kind: float_or_nan, index: 9, what: "1: the firmware balances cells (reserved: the virtual pack has no balancing)"}
+  - {name: rpt_spare_10, kind: float_or_nan, index: 10, what: "free for the firmware"}
+  - {name: rpt_spare_11, kind: float_or_nan, index: 11, what: "free for the firmware"}
+  - {name: rpt_spare_12, kind: float_or_nan, index: 12, what: "free for the firmware"}
+  - {name: rpt_spare_13, kind: float_or_nan, index: 13, what: "free for the firmware"}
+  - {name: rpt_spare_14, kind: float_or_nan, index: 14, what: "free for the firmware"}
+  - {name: rpt_spare_15, kind: float_or_nan, index: 15, what: "free for the firmware"}
+layouts:
+  tier_a:
+    writer: bms_core/cli.py:_write_telemetry_csv with REPORT_COLUMNS (from bms_core/harness_a/dll_runner.py:run_sequence with a DUT that has the report entry)
+    columns: [t, rpt_charge_voltage_v, rpt_charge_current_a, rpt_charge_limit_a, rpt_discharge_limit_a, rpt_alive_counter, rpt_fault_pin, rpt_power_mode, rpt_heater_drive, rpt_fan_drive, rpt_balancing_active, rpt_spare_10, rpt_spare_11, rpt_spare_12, rpt_spare_13, rpt_spare_14, rpt_spare_15]
+reader: bms_core/report/render.py:plot_run reads by column name and draws the values; no check reads this file and it never changes a verdict

@@ -10,6 +10,8 @@
 JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여부와 상관없습니다. 오늘 판독기는 모르는 최상위 키를 아무
 메시지 없이 버립니다(DEBT-14). 스키마는 최상위와 `segments`·`faults` 항목을 닫아 두고, 테스트가 커밋된 시나리오
 490개(`scenarios/` 481개와 기준선 추가 시나리오 9개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
+2026-11-14 추가: Tier A 구간에 선택 키 `commands`(팩 바깥에서 들어오는 명령)를 적을 수 있습니다. 명령 진입점이
+있는 DUT에만 전달되며, 이 키가 없는 시나리오의 증거 키는 그대로입니다.
 
 ## Status and identity
 
@@ -77,6 +79,15 @@ the first verified requirement:
 The files write the symbols in lower case; the reader also folds case and trims spaces. `realise_tier_a` builds the
 (N, 4) tick array from the segments in order and then applies the faults.
 
+A segment may also carry `commands` (addition of 2026-11-14): a map from a command name to a number, what reaches the
+pack from outside during the segment. The names are the sixteen values of the optional command entry of the DUT
+(`dut/interface/bms_dut_v2_command.h`, `bms_core.dut_build.COMMAND_NAMES`): `charge_request`, `discharge_request`,
+`shutdown_request`, `charger_present`, `button`, `fault_reset`, `heartbeat`, `heater_request`, `fan_request`,
+`balancing_request` and `spare_10` to `spare_15`. A command a segment leaves out has its default in that segment (the
+system allows charging and discharging, asks for nothing else and is heard); it is not carried over from the segment
+before. `commands_from_segments` (`bms_core/harness_a/dll_runner.py`) builds the (N, 16) table the DUT is given, tick
+by tick, before each step. A DUT without the command entry ignores it. No generated scenario has this key.
+
 ## `faults` (scenario form)
 
 Each entry is one sensor fault on one DUT input, active on the ticks `t0_tick <= k < t1_tick`:
@@ -118,7 +129,8 @@ through (DEBT-14). An empty `pack` or `stimulus` is left out of the evidence key
 
 (requirement set id, scenario id, scenario SHA-256), where the SHA-256 is
 `hashlib.sha256(json.dumps(spec.to_dict(), sort_keys=True).encode("utf-8")).hexdigest()` and `to_dict` is
-`dataclasses.asdict` of the record with an empty `pack` and `stimulus` left out (`ScenarioSpec.to_dict`, `sha256`).
+`dataclasses.asdict` of the record with an empty `pack` and `stimulus` and the empty `commands` of a segment left out
+(`ScenarioSpec.to_dict`, `sha256`).
 The key is computed from the record as read, every field at its value or its default: a field left out of the file
 and the same field written at its default give the same key, and line endings or the YAML layout never change it. A
 new optional field must be left out of `to_dict` while it holds its default (design section 3.1, rule R11), or every

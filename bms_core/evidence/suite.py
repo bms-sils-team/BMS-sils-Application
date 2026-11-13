@@ -61,7 +61,8 @@ from typing import Callable, Iterable, Optional
 
 from bms_core.harness_a import DutConfig, DutDll
 from bms_core.harness_a import run_sequence as _run_sequence_here
-from bms_core.harness_a.dll_runner import DutRuntimeError, to_signal_log
+from bms_core.harness_a.dll_runner import (DutRuntimeError, command_onset, commands_from_segments, log_before,
+                                           to_signal_log)
 from bms_core.oracle import FAIL, INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (applicability_record, assess, assess_requirement, follow_logged_channels,
                                            not_applicable_check, tier_a_conditions)
@@ -813,14 +814,19 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
 
     ``conditions``: the conditions declared for the run (a dict with ns / np / temperature_c, or a RunConditions);
     a verified requirement whose applicability excludes them gets one CHK-APPLICABILITY NOT_APPLICABLE instead of
-    its checks. A call into the DUT that does not complete is a DutCallError, never a FAIL: one that raised
+    its checks. A scenario can give a DUT with the command entry commands from outside the pack (the ``commands`` of
+    its segments). The requirement set does not describe how the pack answers them, so the checks judge the ticks
+    before the first command that leaves its default, and one CHK-COMMAND-RESPONSE INCONCLUSIVE (REQ_UNDEFINED) says
+    that the ticks from there on are recorded and not judged. A call into the DUT that does not complete is a
+    DutCallError, never a FAIL: one that raised
     (ctypes OSError, e.g. an access violation inside the DUT) gives DUT_INTERFACE, a DUT that ended its worker process
     or did not return in time gives DUT_RUNTIME. Any other error is the harness's own and is raised as it is."""
     stim = realise_tier_a(spec, req_by_id)
     if getattr(stim, "ndim", 0) != 2 or not len(stim):
         raise ValueError(f"{spec.id}: the scenario realises no Tier A ticks")
+    commands = commands_from_segments(spec.segments)     # None: no segment sets a command (the DUT gets the defaults)
     try:
-        log = run_sequence(dll, cfg, stim, ts_s=ts_s)
+        log = run_sequence(dll, cfg, stim, ts_s=ts_s, **({} if commands is None else {"commands": commands}))
     except DutRuntimeError as e:          # the worker reported it, or the call did not complete there
         raise DutCallError(DutProblem(e.reason_code, " ".join(str(e.reason).split()),
                                       {**e.detail, "scenario": spec.id})) from e
@@ -829,12 +835,13 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
         raise DutCallError(DutProblem(DUT_INTERFACE, f"the call into the DUT raised {type(e).__name__}: {msg} (a crash inside the DUT "
                                                      "or an entry signature that does not match the v2 contract)",
                                       {"exception": type(e).__name__, "scenario": spec.id})) from e
-    slog = to_signal_log(log)
+    command = command_onset(log)                   # (tick, names) when the DUT was given a command, else None
+    slog = to_signal_log(log if command is None else log_before(log, command[0]))
     cond = tier_a_conditions(conditions)
     checks: list[CheckResult] = []
     trip_reqs = []
     out_of_scope: set = set()
-    for rid in spec.verifies:
+    for rid in (spec.verifies if len(slog.t) else []):  # a command in the first tick leaves no tick to judge
         lr = rs.by_id(rid)
         r = req_by_id[rid]
         if not lr.usable:
@@ -858,6 +865,15 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
             checks.append(CheckResult("CHK-KIND", rid, INCONCLUSIVE, reason_code="KIND_NOT_EVALUATED",
                                       reason=f"kind '{r['kind']}' has no Tier A check yet", basis=lr.effective_status))
     checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope)
+    if command is not None:
+        first, names = command
+        recorded = len(log["t"]) - first
+        checks.append(CheckResult(
+            "CHK-COMMAND-RESPONSE", ",".join(spec.verifies), INCONCLUSIVE, reason_code="REQ_UNDEFINED",
+            expected="a requirement that describes how the pack answers a command from outside",
+            measured={"first_command_tick": first, "ticks_judged": first, "ticks_recorded_only": recorded, "commands": names},
+            reason=f"from tick {first} on the DUT is given commands from outside the pack ({', '.join(names)}); the "
+                   f"requirement set does not describe the answer to them, so these {recorded} ticks are recorded, not judged"))
     checks = reconcile(checks, spec.expect)
     return aggregate(checks), checks, log
 

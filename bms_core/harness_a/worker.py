@@ -399,7 +399,7 @@ class IsolatedDut:
         return self.time_limit_base_s + self.time_limit_per_tick_s * max(0, int(n_ticks))
 
     def run_sequence(self, config: DutConfig, inputs, *, ts_s: float = 0.1, initial_state=None,
-                     time_limit_s: Optional[float] = None) -> dict:
+                     time_limit_s: Optional[float] = None, commands=None) -> dict:
         """One tick sequence through the DUT in the worker (see :func:`bms_core.harness_a.run_sequence`). Raises
         DutRuntimeError when the call does not complete (module docstring); other errors of the harness are raised as
         their own type, as in this process."""
@@ -411,6 +411,8 @@ class IsolatedDut:
         t, d = config.as_flat()
         msg = {"op": "run", "thresholds": [float(x) for x in t], "delays": [int(x) for x in d], "inputs": inputs,
                "ts_s": float(ts_s), "initial_state": _state_to_msg(initial_state)}
+        if commands is not None:                     # the command values of every tick, for a DUT with the command entry
+            msg["commands"] = np.asarray(commands, dtype=np.float64)
         reply = self._request(msg, limit, f"running {n} ticks")
         if reply.get("ok"):
             log = reply["log"]
@@ -539,7 +541,8 @@ def _serve(parent_pid: Optional[int] = None) -> int:
                 cfg = DutConfig.from_flat(msg["thresholds"], msg["delays"])
                 try:
                     log = run_sequence(dll, cfg, msg["inputs"], ts_s=float(msg["ts_s"]),
-                                       initial_state=_state_from_msg(msg.get("initial_state")))
+                                       initial_state=_state_from_msg(msg.get("initial_state")),
+                                       commands=msg.get("commands"))
                     reply = {"ok": True, "log": log}
                 except OSError as e:            # ctypes: an exception inside the DUT (e.g. an access violation)
                     reply = {"ok": False, "error": {"kind": "dut_call", "type": type(e).__name__, "message": str(e)}}

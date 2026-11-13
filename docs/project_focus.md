@@ -35,6 +35,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 같은 날 추가: 보여 줄 "저전력" 동작은 MCU 절전 모드가 아니라 과방전 자기 차단입니다. 쓰지 않는 팩의 최저 셀이
   2700 mV에 닿으면 호스트가 전원 유지 핀을 내립니다. 게이지 IC + 호스트 MCU(SMBus) 예제가 이 동작을 하고,
   결과 그래프의 FET 패널에 전원 유지 핀이 나옵니다. 이 동작을 판정하는 검사는 아직 없습니다(8절).
+- 같은 날 추가: 펌웨어가 받는 명령(충·방전 요청, 셧다운 요청, 하트비트 등)과 내보내는 보고(충전 요청, 전류 한도,
+  고장 출력, 전원 모드)를 두 단계로 넣습니다. 1단계는 명령 주기·기록·그래프, 2단계는 판정입니다. 1단계의 호스트
+  실행(Tier A) 부분이 들어갔고, 명령이 들어간 뒤의 구간은 기록만 하고 판정하지 않습니다(8절).
 
 ## 1. What BMS SILS is
 
@@ -296,6 +299,14 @@ State on 2026-11-13:
   without a charge current, and not in the first 120 s after power-on, the host lets the supply of its
   board go. The pack then goes on with the gauge alone. The telemetry and the FET panel of the run plot
   show the supply-hold pin; no check judges the cut, because no requirement describes it yet.
+- Commands and reports, step one (the decision below). A DUT takes what reaches the pack from outside through
+  an optional command entry and hands out what it sends through an optional report entry
+  ([`docs/dut_interface.md`](dut_interface.md), "Commands and reports"). A Tier A scenario sets commands per
+  segment; the host runner records both in `commands.csv` and `report.csv`, and the run plot draws them. The
+  second example answers the requests of a system (output wanted, heartbeat, shutdown) and reports what it
+  asks of a charger and what it grants. A run with a command is judged on the ticks before the first command
+  and is INCONCLUSIVE for the rest: no requirement describes the answer to a command yet. The closed loop
+  does not call the two entries yet.
 
 Decided by the team lead later on 2026-11-13:
 
@@ -309,3 +320,7 @@ Decided by the team lead later on 2026-11-13:
   nobody uses and that its own board drains: when the lowest cell reaches 2700 mV, the host pulls its
   supply-hold pin low. The example of the type gauge IC + host MCU with SMBus shows it. How many days a
   pack takes to get there is given as a calculation; the last minutes are run tick by tick.
+- The platform contract gets command inputs and report outputs of the firmware, sixteen values each, in two
+  steps: first the stimulus, the record and the plot; then checks that judge how the firmware answers a
+  command. The slots for a heater, a fan and cell balancing are reserved now, although the virtual pack has
+  no model for them yet. After that comes a long-run mode of the host runner (a sparse log with events).

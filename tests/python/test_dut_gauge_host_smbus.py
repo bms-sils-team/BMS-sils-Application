@@ -3,8 +3,8 @@
 The example has two parts. ``firmware/`` is the host MCU firmware, the code under test: a driver for the gauge and
 the host application, written like firmware for an MCU, with its state in static variables and with the board
 behind ``board.h``. ``sim/`` stands for the board on the PC: a virtual gauge with registers in the units of the
-gauge, a simulated SMBus, and the entries of the platform contract (bms_dut_step_v2, the reset entry and the
-telemetry entry).
+gauge, a simulated SMBus, and the entries of the platform contract (bms_dut_step_v2, the reset entry, the telemetry
+entry, and the command and report entries).
 Decisions of the team lead of 2026-11-13: the SMBus traffic is simulated, not replaced; firmware with internal
 state is run as it is. Expectations:
 
@@ -20,6 +20,11 @@ state is run as it is. Expectations:
   them: a missing first word of the FET command, and a wrong byte order of the status blocks;
 * the telemetry entry hands out what the host read from the gauge: the pack values rounded to the units of the
   registers, limited to their range, and kept over a tick without a measurement;
+* the host listens to the system the pack is built into (the command entry): it opens both FETs while the system
+  wants no output and while the system controller is not heard, and after a shutdown request it opens both FETs and
+  then lets its supply go. In every poll it sends a report (the report entry): what it asks of a charger, the
+  current limits it grants, an alive counter, its fault output and its power mode. With the defaults of a pack that
+  runs on its own none of this changes a judged output;
 * a C unit test (tests/unit/test_gauge_host_smbus.c) looks at the registers, the traffic and the state of the host;
 * the firmware part does not know the simulation, and the contract entries hold no protection logic.
 
@@ -39,7 +44,8 @@ import pytest
 from bms_core import dut_build as db
 from bms_core.dut_build import build_and_run_unit_test, build_dut, describe_folder
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
-from bms_core.harness_a.dll_runner import DEFAULT_DLL_V2, TELEMETRY_COLUMNS, StateV2
+from bms_core.harness_a.dll_runner import (COMMAND_COLUMNS, COMMAND_DEFAULTS, DEFAULT_DLL_V2, REPORT_COLUMNS,
+                                           TELEMETRY_COLUMNS, StateV2)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "dut" / "examples" / "gauge_host_smbus"
@@ -49,13 +55,18 @@ DESCRIPTOR = ROOT / "dut" / "dut_gauge_host_smbus_example.json"
 SCENARIO = EXAMPLE / "scenarios" / "SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml"
 UNIT_TEST = ROOT / "tests" / "unit" / "test_gauge_host_smbus.c"
 FIRMWARE_SOURCES = ("firmware/gauge_drv.c", "firmware/host_app.c")
-SIM_SOURCES = ("sim/sim_board.c", "sim/sim_entry.c", "sim/sim_telemetry.c", "sim/virtual_gauge.c")
+SIM_SOURCES = ("sim/sim_board.c", "sim/sim_command.c", "sim/sim_entry.c", "sim/sim_report.c", "sim/sim_telemetry.c",
+               "sim/virtual_gauge.c")
 SOURCES = FIRMWARE_SOURCES + SIM_SOURCES
+# the closed loop does not call the command and report entries yet, so its descriptor leaves their two files out
+CLOSED_LOOP_SOURCES = tuple(s for s in SOURCES if s not in ("sim/sim_command.c", "sim/sim_report.c"))
+ENTRIES = ["bms_dut_command_v2", "bms_dut_report_v2", "bms_dut_reset_v2", "bms_dut_step_v2", "bms_dut_telemetry_v2"]
 HEADERS = ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h", "sim/sim_board.h", "sim/virtual_gauge.h")
 INCLUDES = ("firmware", "sim")
 FIRMWARE_STATE = {"s_bus_errors": "gauge_drv.c", "s_status": "host_app.c"}
 SIM_STATE = {"s_now_ms": "sim_board.c", "s_supply_hold": "sim_board.c", "s_transfers": "sim_board.c",
-             "s_failed_transfers": "sim_board.c", "s_powered": "sim_entry.c", "s_gauge": "virtual_gauge.c"}
+             "s_failed_transfers": "sim_board.c", "s_inputs": "sim_board.c", "s_report": "sim_board.c",
+             "s_report_sent": "sim_board.c", "s_powered": "sim_entry.c", "s_gauge": "virtual_gauge.c"}
 TEMPERATURE_REQS = {"REQ-OT-TRIP-01", "REQ-UT-TRIP-01"}
 FAIL_SAFE_MASK = 0x8000003F
 HAVE_MSVC = db.find_vcvars()[0] is not None
@@ -104,8 +115,9 @@ def m50t():
 
 
 def _same_logs(a: dict, b: dict, what) -> None:
-    """Every column of the native example ``b`` is equal in ``a``; ``a`` has the telemetry columns besides."""
-    assert set(a) - set(b) == set(TELEMETRY_COLUMNS) and set(b) <= set(a), what
+    """Every column of the native example ``b`` is equal in ``a``; ``a`` has the columns of its optional entries
+    besides (telemetry, commands, report)."""
+    assert set(a) - set(b) == set(TELEMETRY_COLUMNS + COMMAND_COLUMNS + REPORT_COLUMNS) and set(b) <= set(a), what
     for col in b:
         assert np.array_equal(np.asarray(a[col]), np.asarray(b[col]), equal_nan=True), (what, col)
 
@@ -140,20 +152,21 @@ def _includes(path: Path) -> set[str]:
 
 
 # ----------------------------------------------------------------------------- the folder and the build
-def test_the_platform_describes_the_folder_as_six_sources_and_two_include_folders():
+def test_the_platform_describes_the_folder_as_eight_sources_and_two_include_folders():
     d = describe_folder(EXAMPLE)
     assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["sources"]] == list(SOURCES)
     assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["include_dirs"]] == list(INCLUDES)
     assert d["entry"] == "bms_dut_step_v2" and d["entry_defined"] and d["notes"] == []
     assert [Path(e["path"]).name for e in d["entry_definitions"]] == ["sim_entry.c"]
     files = {p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if p.is_file()}
-    assert files == set(SOURCES + HEADERS) | {"README.md", SCENARIO.relative_to(EXAMPLE).as_posix()}
+    assert files == set(SOURCES + HEADERS) | {"README.md", SCENARIO.relative_to(EXAMPLE).as_posix(),
+                                              SCENARIO_SHUTDOWN.relative_to(EXAMPLE).as_posix()}
 
 
 def test_the_descriptor_for_the_closed_loop_names_the_example():
     d = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))
     assert d["entry"] == "bms_dut_step_v2"
-    assert d["sources"] == [f"dut/examples/gauge_host_smbus/{s}" for s in SOURCES]
+    assert d["sources"] == [f"dut/examples/gauge_host_smbus/{s}" for s in CLOSED_LOOP_SOURCES]
     assert d["include_dirs"] == [f"dut/examples/gauge_host_smbus/{i}" for i in INCLUDES] + ["dut/interface"]
     for rel in d["sources"] + d["include_dirs"]:
         assert (ROOT / rel).exists(), rel
@@ -165,9 +178,11 @@ def test_the_example_and_its_defective_copies_build_under_the_platform_rules(bui
         assert r.status == "ok" and r.ok, (name, r.reason)
         dll = DutDll(r.dll)
         assert dll.interface == "v2" and dll.record_status == "ok", name
-        assert sorted(db.pe_info(r.dll)[1]) == ["bms_dut_reset_v2", "bms_dut_step_v2", "bms_dut_telemetry_v2"], name
+        assert sorted(db.pe_info(r.dll)[1]) == ENTRIES, name
         assert dll.has_telemetry and r.record["telemetry"]["entry"] == "bms_dut_telemetry_v2", name
-        assert r.record["def_file"]["path"].endswith("tools/bms_dut_v2_reset_telemetry.def"), name
+        assert dll.has_command and r.record["command"] == {"entry": "bms_dut_command_v2", "values": list(db.COMMAND_NAMES)}, name
+        assert dll.has_report and r.record["report"] == {"entry": "bms_dut_report_v2", "values": list(db.REPORT_NAMES)}, name
+        assert r.record["def_file"]["generated"] is True, name       # the export file written for this build
 
 
 @needs_msvc
@@ -177,7 +192,7 @@ def test_the_build_record_lists_the_state_of_the_firmware_and_of_the_simulation_
     found = {o["name"]: o["source"] for o in state["objects"]}
     assert found == {**FIRMWARE_STATE, **SIM_STATE}            # the constant tables are not listed
     note = db.internal_state_note(state, where="host")
-    assert "8 static or global variables" in note and "reset entry bms_dut_reset_v2" in note
+    assert "11 static or global variables" in note and "reset entry bms_dut_reset_v2" in note
 
 
 # ----------------------------------------------------------------------------- behaviour of the example
@@ -403,7 +418,9 @@ def test_a_host_run_of_that_scenario_passes_and_its_telemetry_shows_the_cut(buil
     (run,) = [p for p in out.iterdir() if p.is_dir()]
     rec = json.loads((run / "run_record.json").read_text(encoding="utf-8"))
     assert rec["results"]["verdict"] == "PASS" and rec["scenario"]["ticks"] == 1400
-    assert rec["artifacts"] == {"signals_csv": "signals.csv", "telemetry_csv": "telemetry.csv"}
+    assert rec["artifacts"] == {"signals_csv": "signals.csv", "telemetry_csv": "telemetry.csv", "commands_csv": "commands.csv",
+                                "report_csv": "report.csv"}
+    assert "CHK-COMMAND-RESPONSE" not in {c["check_id"] for c in rec["results"]["checks"]}     # the scenario sets no command
     with open(run / "telemetry.csv", encoding="utf-8", newline="") as fh:
         rows = list(csv.DictReader(fh))
     low = [float(r["t"]) for r in rows if float(r["fw_supply_hold"]) == 0.0]
@@ -429,6 +446,207 @@ def test_the_days_of_the_readme_follow_from_the_table_and_the_capacity_of_the_ga
     readme = (EXAMPLE / "README.md").read_text(encoding="utf-8")
     assert f"{soc_pct:.2f} %" in readme and f"{days:.1f} days" in readme and f"{mv_per_minute:.1f} mV per minute" in readme
     assert (f"{soc_pct:.2f}", f"{days:.1f}", f"{mv_per_minute:.1f}") == ("1.05", "9.9", "0.5")
+
+
+# ----------------------------------------------------------------------------- the system: commands and reports
+FLAG_OUTPUT_NOT_WANTED = _define("firmware/host_app.h", "HOST_FLAG_OUTPUT_NOT_WANTED")
+FLAG_SYSTEM_LOST = _define("firmware/host_app.h", "HOST_FLAG_SYSTEM_LOST")
+FLAG_SHUTDOWN_REQUEST = _define("firmware/host_app.h", "HOST_FLAG_SHUTDOWN_REQUEST")
+SYSTEM_LOST_TICKS = _define("firmware/host_app.h", "HOST_SYSTEM_LOST_MS") // POLL_MS                     # 20
+SHUTDOWN_POLLS = _define("firmware/host_app.h", "HOST_SHUTDOWN_REQUEST_POLLS")                           # 3
+CHARGER_V = _define("firmware/host_app.h", "HOST_CHARGE_VOLTAGE_MV") / 1000.0                            # 12.6
+CHARGER_A = _define("firmware/host_app.h", "HOST_CHARGE_CURRENT_MA") / 1000.0                            # 3.888
+CHARGE_LIMIT_A = _define("firmware/host_app.h", "HOST_CHARGE_LIMIT_MA") / 1000.0                         # 9.72
+DISCHARGE_LIMIT_A = _define("firmware/host_app.h", "HOST_DISCHARGE_LIMIT_MA") / 1000.0                   # 19.44
+SCENARIO_SHUTDOWN = EXAMPLE / "scenarios" / "SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml"
+
+
+def _normal(n: int) -> np.ndarray:
+    return np.tile(np.array([4.0, 3.9, 0.0, 25.0]), (n, 1))
+
+
+def _commands(n: int, **changes) -> np.ndarray:
+    """The (n, 16) command table of a pack that runs on its own, with name=(first tick, tick after the last, value)."""
+    table = np.tile(np.asarray(COMMAND_DEFAULTS, dtype=np.float64), (n, 1))
+    for name, (k0, k1, value) in changes.items():
+        table[k0:k1, COMMAND_COLUMNS.index("cmd_" + name)] = value
+    return table
+
+
+def _report(log: dict, name: str) -> np.ndarray:
+    return np.asarray(log["rpt_" + name], dtype=np.float64)
+
+
+def _levels(values, on, off, k0: int, k1: int, n: int) -> bool:
+    """``values`` is ``on`` on every tick but k0 .. k1 - 1, where it is ``off``."""
+    expected = np.full(n, on, dtype=np.float64)
+    expected[k0:k1] = off
+    return bool(np.allclose(np.asarray(values, dtype=np.float64), expected, atol=1e-6, equal_nan=True))
+
+
+@needs_msvc
+def test_a_pack_that_runs_on_its_own_reports_what_it_asks_and_grants(built, reference_dll, m50t):
+    rs, cfg, _, _, _ = m50t
+    n = 300
+    log = run_sequence(DutDll(built["example"].dll), cfg, _normal(n), ts_s=rs.ts_s)
+    _same_logs(log, run_sequence(DutDll(reference_dll), cfg, _normal(n), ts_s=rs.ts_s), "defaults")
+    for column, default in zip(COMMAND_COLUMNS, COMMAND_DEFAULTS):          # the platform gave the defaults in every tick
+        assert np.array_equal(np.asarray(log[column]), np.full(n, default), equal_nan=True), column
+    assert np.allclose(_report(log, "charge_voltage_v"), CHARGER_V) and np.allclose(_report(log, "charge_current_a"), CHARGER_A)
+    assert np.allclose(_report(log, "charge_limit_a"), CHARGE_LIMIT_A)
+    assert np.allclose(_report(log, "discharge_limit_a"), DISCHARGE_LIMIT_A)
+    assert (CHARGER_V, CHARGER_A, CHARGE_LIMIT_A, DISCHARGE_LIMIT_A) == (12.6, 3.888, 9.72, 19.44)
+    assert set(_report(log, "fault_pin").tolist()) == {0.0} and set(_report(log, "power_mode").tolist()) == {0.0}
+    assert _report(log, "alive_counter").tolist() == [float((k + 1) % 256) for k in range(n)]      # one more per report, 8 bits
+    for name in ("heater_drive", "fan_drive", "balancing_active", "spare_10", "spare_15"):          # not in this example
+        assert np.all(np.isnan(_report(log, name))), name
+    assert set(log["fw_status"].tolist()) == {0.0}
+
+
+@needs_msvc
+def test_the_host_opens_both_fets_while_the_system_wants_no_output(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    n = 120
+    dll = DutDll(built["example"].dll)
+    off = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s,
+                       commands=_commands(n, charge_request=(30, 60, 0.0), discharge_request=(30, 60, 0.0)))
+    for fet in ("charge_enable", "discharge_enable"):
+        assert _levels(off[fet], 1, 0, 30, 60, n), fet                      # in the same tick, and back in the same tick
+    assert _levels(off["fw_status"], 0, FLAG_OUTPUT_NOT_WANTED, 30, 60, n)
+    assert _levels(_report(off, "charge_limit_a"), CHARGE_LIMIT_A, 0, 30, 60, n)
+    assert _levels(_report(off, "discharge_limit_a"), DISCHARGE_LIMIT_A, 0, 30, 60, n)
+    assert set(np.asarray(off["status"]).tolist()) == {0} and set(np.asarray(off["fault_mask"]).tolist()) == {0}
+    assert set(_report(off, "fault_pin").tolist()) == {0.0}                 # a request is no fault
+
+    # one direction alone: through the gauge the host can only switch both FETs, so the output stays on, and the host
+    # asks no charge of a charger and grants no charge current
+    one = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, charge_request=(30, 60, 0.0)))
+    assert set(np.asarray(one["charge_enable"]).tolist()) == {1} and set(np.asarray(one["discharge_enable"]).tolist()) == {1}
+    assert _levels(_report(one, "charge_voltage_v"), CHARGER_V, 0, 30, 60, n)
+    assert _levels(_report(one, "charge_current_a"), CHARGER_A, 0, 30, 60, n)
+    assert _levels(_report(one, "charge_limit_a"), CHARGE_LIMIT_A, 0, 30, 60, n)
+    assert np.allclose(_report(one, "discharge_limit_a"), DISCHARGE_LIMIT_A) and set(one["fw_status"].tolist()) == {0.0}
+
+
+@needs_msvc
+def test_a_system_controller_that_is_not_heard_for_two_seconds_makes_the_host_open_both_fets(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    n = 120
+    dll = DutDll(built["example"].dll)
+    short = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, heartbeat=(30, 30 + SYSTEM_LOST_TICKS - 1, 0.0)))
+    assert set(np.asarray(short["charge_enable"]).tolist()) == {1} and set(short["fw_status"].tolist()) == {0.0}   # 1.9 s
+
+    lost = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, heartbeat=(30, 80, 0.0)))
+    first = 30 + SYSTEM_LOST_TICKS - 1          # last heard in tick 29; 2.0 s later is tick 49
+    for fet in ("charge_enable", "discharge_enable"):
+        assert _levels(lost[fet], 1, 0, first, 80, n), fet                  # and on again in the tick it is heard
+    assert _levels(lost["fw_status"], 0, FLAG_SYSTEM_LOST, first, 80, n)
+    assert _levels(_report(lost, "fault_pin"), 0, 1, first, 80, n)
+    assert _levels(_report(lost, "discharge_limit_a"), DISCHARGE_LIMIT_A, 0, first, 80, n)
+    assert _report(lost, "alive_counter").tolist() == [float(k + 1) for k in range(n)]      # the host itself goes on
+
+
+@needs_msvc
+def test_a_shutdown_request_opens_both_fets_and_then_lets_the_supply_go(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    n = 120
+    dll = DutDll(built["example"].dll)
+    bounce = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, shutdown_request=(30, 30 + SHUTDOWN_POLLS - 1, 1.0)))
+    assert set(np.asarray(bounce["charge_enable"]).tolist()) == {1} and set(bounce["fw_supply_hold"].tolist()) == {1.0}
+
+    log = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, shutdown_request=(30, n, 1.0)))
+    decided = 30 + SHUTDOWN_POLLS - 1           # the third poll with the request: both FETs off through the gauge
+    for fet in ("charge_enable", "discharge_enable"):
+        assert _levels(log[fet], 1, 0, decided, n, n), fet
+    assert _levels(log["fw_status"], 0, FLAG_SHUTDOWN_REQUEST, decided, n, n)                    # latched
+    assert _levels(log["fw_supply_hold"], 1, 0, decided + 1, n, n)          # one poll later the gauge has confirmed
+    power = _report(log, "power_mode")
+    assert power.tolist() == [0.0] * decided + [2.0] * (n - decided)        # sent twice, then the board is off
+    for name in ("charge_voltage_v", "charge_current_a", "charge_limit_a", "discharge_limit_a", "alive_counter", "fault_pin"):
+        values = _report(log, name)
+        assert not np.isnan(values[:decided + 2]).any() and np.isnan(values[decided + 2:]).all(), name   # nothing is sent any more
+    assert _report(log, "charge_limit_a")[decided:decided + 2].tolist() == [0.0, 0.0]
+    assert _report(log, "alive_counter")[decided + 1] == decided + 2
+    assert set(np.asarray(log["status"]).tolist()) == {0} and set(np.asarray(log["fault_mask"]).tolist()) == {0}
+
+    # the request can go again after the third poll: the shutdown is latched
+    brief = run_sequence(dll, cfg, _normal(n), ts_s=rs.ts_s, commands=_commands(n, shutdown_request=(30, 30 + SHUTDOWN_POLLS, 1.0)))
+    assert np.array_equal(brief["fw_supply_hold"], log["fw_supply_hold"]) and np.array_equal(brief["charge_enable"], log["charge_enable"])
+
+
+@needs_msvc
+def test_a_fault_of_the_gauge_shows_in_the_report(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    n = 120
+    dll = DutDll(built["example"].dll)
+    hot = run_sequence(dll, cfg, np.tile(np.array([4.0, 3.9, 0.0, 60.0]), (n, 1)), ts_s=rs.ts_s)       # over-temperature at tick 49
+    assert _levels(_report(hot, "fault_pin"), 0, 1, 49, n, n)
+    assert _levels(_report(hot, "charge_limit_a"), CHARGE_LIMIT_A, 0, 49, n, n)
+    assert _levels(_report(hot, "discharge_limit_a"), DISCHARGE_LIMIT_A, 0, 49, n, n)
+    full = run_sequence(dll, cfg, np.tile(np.array([4.25, 4.2, 0.0, 25.0]), (n, 1)), ts_s=rs.ts_s)     # over-voltage at tick 49
+    assert _levels(_report(full, "fault_pin"), 0, 1, 49, n, n) and _levels(_report(full, "charge_voltage_v"), CHARGER_V, 0, 49, n, n)
+    assert _levels(_report(full, "charge_limit_a"), CHARGE_LIMIT_A, 0, 49, n, n)
+    assert np.allclose(_report(full, "discharge_limit_a"), DISCHARGE_LIMIT_A)                         # discharging stays open
+    silent = _normal(n)
+    silent[30:40, 0] = np.nan                                                                         # 1 s without the gauge
+    gone = run_sequence(dll, cfg, silent, ts_s=rs.ts_s)
+    assert _report(gone, "fault_pin")[28:42].tolist() == [0.0, 0.0] + [1.0] * 10 + [1.0, 1.0]         # and the tick after it
+    assert _report(gone, "charge_limit_a")[30:40].tolist() == [0.0] * 10
+
+
+@needs_msvc
+def test_the_missing_command_word_keeps_a_requested_shutdown_from_happening(built, m50t):
+    """The defective copy sends the word that switches the FETs off without the word before it. The gauge ignores it,
+    so the host never reads the confirmation it waits for: the FETs stay on and the board stays powered."""
+    rs, cfg, _, _, _ = m50t
+    n = 120
+    log = run_sequence(DutDll(built["mfc_enable_missing"].dll), cfg, _normal(n), ts_s=rs.ts_s,
+                       commands=_commands(n, shutdown_request=(30, n, 1.0)))
+    assert set(np.asarray(log["charge_enable"]).tolist()) == {1} and set(np.asarray(log["discharge_enable"]).tolist()) == {1}
+    assert set(log["fw_supply_hold"].tolist()) == {1.0}
+    assert _levels(log["fw_status"], 0, FLAG_SHUTDOWN_REQUEST, 30 + SHUTDOWN_POLLS - 1, n, n)     # the host did decide
+    assert _levels(_report(log, "power_mode"), 0, 2, 30 + SHUTDOWN_POLLS - 1, n, n)               # and says so
+
+
+def test_the_scenario_of_the_shutdown_request_is_a_tier_a_scenario_with_commands(m50t):
+    import jsonschema
+    import yaml
+    from bms_core.harness_a.dll_runner import commands_from_segments
+    from bms_core.scenarios import ScenarioSpec, realise_tier_a
+    schema = json.loads((ROOT / "contracts" / "scenario" / "1" / "scenario.schema.json").read_text(encoding="utf-8"))
+    jsonschema.validators.validator_for(schema)(schema).validate(yaml.safe_load(SCENARIO_SHUTDOWN.read_text(encoding="utf-8")))
+    spec = ScenarioSpec.load(SCENARIO_SHUTDOWN)
+    assert (spec.id, spec.tier, spec.expect, spec.verifies) == (SCENARIO_SHUTDOWN.stem, "A", "no_trip", ["REQ-COV-TRIP-01"])
+    assert realise_tier_a(spec, m50t[2]).shape == (120, 4)
+    table = commands_from_segments(spec.segments)
+    assert np.array_equal(table, _commands(120, shutdown_request=(30, 120, 1.0)), equal_nan=True)
+    files = {q.name for q in (EXAMPLE / "scenarios").iterdir()}
+    assert files == {SCENARIO.name, SCENARIO_SHUTDOWN.name}
+
+
+@needs_msvc
+def test_a_host_run_of_that_scenario_records_the_request_and_the_answer_and_does_not_judge_them(built, tmp_path):
+    from bms_core.cli import main
+    out = tmp_path / "runs"
+    main(["run", str(SCENARIO_SHUTDOWN), "--reqset", str(ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml"),
+          "--dut-params", str(ROOT / "dut" / "dut_params_v2.json"), "--dll", str(built["example"].dll), "--out", str(out)])
+    (run,) = [q for q in out.iterdir() if q.is_dir()]
+    rec = json.loads((run / "run_record.json").read_text(encoding="utf-8"))
+    assert rec["artifacts"] == {"signals_csv": "signals.csv", "telemetry_csv": "telemetry.csv", "commands_csv": "commands.csv",
+                                "report_csv": "report.csv"}
+    checks = {c["check_id"]: c for c in rec["results"]["checks"]}
+    assert rec["results"]["verdict"] == "INCONCLUSIVE"
+    assert checks["CHK-TRACE-REFMODEL"]["verdict"] == "PASS"                    # the 30 ticks before the request
+    answer = checks["CHK-COMMAND-RESPONSE"]
+    assert (answer["verdict"], answer["reason_code"]) == ("INCONCLUSIVE", "REQ_UNDEFINED")
+    assert answer["measured"] == {"first_command_tick": 30, "ticks_judged": 30, "ticks_recorded_only": 90,
+                                  "commands": ["shutdown_request"]}
+    with open(run / "commands.csv", encoding="utf-8", newline="") as fh:
+        given = list(csv.DictReader(fh))
+    with open(run / "report.csv", encoding="utf-8", newline="") as fh:
+        sent = list(csv.DictReader(fh))
+    assert [float(r["cmd_shutdown_request"]) for r in given] == [0.0] * 30 + [1.0] * 90
+    assert [float(r["rpt_power_mode"]) for r in sent] == [0.0] * 32 + [2.0] * 88
 
 
 # ----------------------------------------------------------------------------- what the host has (telemetry)
@@ -568,7 +786,7 @@ def test_the_firmware_part_does_not_know_the_simulation():
     board = _code(EXAMPLE / "firmware" / "board.h")
     services = set(re.findall(r"\b(Board_\w+)\s*\(", board))
     assert services == {"Board_SmbusReadWord", "Board_SmbusWriteWord", "Board_SmbusReadBlock", "Board_Millis",
-                        "Board_SetSupplyHold"}
+                        "Board_SetSupplyHold", "Board_ReadInputs", "Board_SendReport"}
     used = set()
     for rel in FIRMWARE_SOURCES:
         used |= set(re.findall(r"\b(Board_\w+)\s*\(", _code(EXAMPLE / rel)))
@@ -583,7 +801,11 @@ def test_the_virtual_gauge_does_not_know_the_firmware():
     firmware is not hidden by a shared header."""
     for rel in ("sim/virtual_gauge.c", "sim/virtual_gauge.h"):
         assert _includes(EXAMPLE / rel) <= STANDARD_HEADERS | {"virtual_gauge.h"}, rel
-    assert _includes(EXAMPLE / "sim" / "sim_board.c") == {"sim_board.h", "board.h", "virtual_gauge.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_board.c") == {"sim_board.h", "stddef.h", "board.h", "virtual_gauge.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_board.h") == {"stdint.h", "board.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_command.c") == {"bms_dut_v2_command.h", "stddef.h", "board.h", "sim_board.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_report.c") == {"bms_dut_v2_report.h", "stddef.h", "stdint.h", "board.h",
+                                                          "sim_board.h"}
     assert _includes(EXAMPLE / "sim" / "sim_entry.c") == {"bms_dut_v2.h", "bms_dut_v2_reset.h", "stddef.h", "host_app.h",
                                                          "sim_board.h", "virtual_gauge.h"}
     assert _includes(EXAMPLE / "sim" / "sim_telemetry.c") == {"bms_dut_v2_telemetry.h", "stddef.h", "stdint.h", "host_app.h",
@@ -606,6 +828,17 @@ def test_the_contract_entries_hold_no_protection_logic():
             if word in line and "float" not in line:
                 assert re.search(rf"=\s*{word}\s*;", line), line
     assert re.search(r"void\s+bms_dut_reset_v2\s*\(\s*void\s*\)\s*\{", body)
+
+
+def test_the_command_and_report_entries_reach_only_the_board():
+    """sim_command.c puts the values of the scenario onto the inputs of the simulated board, and sim_report.c hands
+    out the report the host sent. Neither knows the gauge or the host application: what the firmware does with an
+    input, and what it reports, is decided in firmware/ alone."""
+    for rel in ("sim/sim_command.c", "sim/sim_report.c"):
+        code = _code(EXAMPLE / rel)
+        assert not re.search(r"\b(VGauge_|VGAUGE_|Host_|HOST_|GaugeDrv_|GAUGE_)\w*", code), rel
+        assert set(re.findall(r"\b(SimBoard_\w+)\s*\(", code)) <= {"SimBoard_SetInputs", "SimBoard_LastReport",
+                                                                    "SimBoard_ReportSentInThisPeriod", "SimBoard_SupplyHold"}, rel
 
 
 def test_the_virtual_gauge_uses_the_limits_of_the_contract_and_the_numbers_of_the_driver():

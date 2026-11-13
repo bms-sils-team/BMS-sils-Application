@@ -1,0 +1,40 @@
+# Column rules of commands.csv: contract C14, bms-sils/signals-csv/1, part 1.2 (spec: README.md next to this file).
+# Machine-readable; tests/python/test_dut_commands.py checks the file the Tier A writer writes against it.
+schema: bms-sils/signals-csv/1
+part: "1.2"
+status: in force
+file: commands.csv
+optional: true   # written only for a DUT that exports the command entry bms_dut_command_v2
+entry: dut/interface/bms_dut_v2_command.h
+format:
+  delimiter: ","
+  header: the first line names the columns; no quoting; ASCII text
+  line_end: LF from the Tier A writer
+  numbers: decimal text; a slot without a value is written nan
+grid: one row per row of the signals.csv of the same run, with the same t
+kinds:
+  float: a decimal number
+  float_or_nan: a decimal number, or nan (the slot has no value, BMS_DUT_V2_CMD_NONE)
+columns:   # in the order the writer writes them; index = position in the array of the command entry
+  - {name: t, kind: float, unit: s, what: "tick time, equal to t of signals.csv"}
+  - {name: cmd_charge_request, kind: float_or_nan, index: 0, default: 1, what: "1: the system asks the pack to allow charging, 0: to block it"}
+  - {name: cmd_discharge_request, kind: float_or_nan, index: 1, default: 1, what: "1: the system asks the pack to allow discharging, 0: to block it"}
+  - {name: cmd_shutdown_request, kind: float_or_nan, index: 2, default: 0, what: "1: the system asks the pack to shut down"}
+  - {name: cmd_charger_present, kind: float_or_nan, index: 3, default: 0, what: "1: a charger is connected"}
+  - {name: cmd_button, kind: float_or_nan, index: 4, default: 0, what: "1: the button of the pack is pressed"}
+  - {name: cmd_fault_reset, kind: float_or_nan, index: 5, default: 0, what: "1: the system asks the pack to clear its latched faults"}
+  - {name: cmd_heartbeat, kind: float_or_nan, index: 6, default: 1, what: "1: the system controller is heard, 0: its messages have stopped"}
+  - {name: cmd_heater_request, kind: float_or_nan, index: 7, default: 0, what: "1: the system asks for the heater (reserved: the virtual pack has no thermal model)"}
+  - {name: cmd_fan_request, kind: float_or_nan, index: 8, default: 0, what: "1: the system asks for the fan (reserved: the virtual pack has no thermal model)"}
+  - {name: cmd_balancing_request, kind: float_or_nan, index: 9, default: 0, what: "1: the system allows cell balancing (reserved: the virtual pack has no balancing)"}
+  - {name: cmd_spare_10, kind: float_or_nan, index: 10, what: "free for the firmware and its scenarios"}
+  - {name: cmd_spare_11, kind: float_or_nan, index: 11, what: "free for the firmware and its scenarios"}
+  - {name: cmd_spare_12, kind: float_or_nan, index: 12, what: "free for the firmware and its scenarios"}
+  - {name: cmd_spare_13, kind: float_or_nan, index: 13, what: "free for the firmware and its scenarios"}
+  - {name: cmd_spare_14, kind: float_or_nan, index: 14, what: "free for the firmware and its scenarios"}
+  - {name: cmd_spare_15, kind: float_or_nan, index: 15, what: "free for the firmware and its scenarios"}
+layouts:
+  tier_a:
+    writer: bms_core/cli.py:_write_telemetry_csv with COMMAND_COLUMNS (from bms_core/harness_a/dll_runner.py:run_sequence with a DUT that has the command entry)
+    columns: [t, cmd_charge_request, cmd_discharge_request, cmd_shutdown_request, cmd_charger_present, cmd_button, cmd_fault_reset, cmd_heartbeat, cmd_heater_request, cmd_fan_request, cmd_balancing_request, cmd_spare_10, cmd_spare_11, cmd_spare_12, cmd_spare_13, cmd_spare_14, cmd_spare_15]
+reader: bms_core/report/render.py:plot_run reads by column name and draws the values; no check reads this file and it never changes a verdict
