@@ -6,6 +6,15 @@ requirement set**, with a Simscape Battery plant identified from public LG
 INR21700-M50T measurements. Verdicts are PASS / FAIL / INCONCLUSIVE and every run
 leaves a reproducible evidence record (versions, hashes, signals, checks).
 
+**Project focus (decided 2026-11-11): a firmware verification platform.** A virtual
+LG M50T battery pack and BMS protection firmware (C code) run in a closed loop on a
+PC, and the firmware is verified automatically against requirements.
+
+- What BMS SILS is, what is verified and what is not, the definition of done:
+  [`docs/project_focus.md`](docs/project_focus.md)
+- How well the platform works, with the evidence behind every number:
+  [`docs/performance_validation.md`](docs/performance_validation.md)
+
 > Scope and principles: [`PROJECT_DIRECTION.md`](PROJECT_DIRECTION.md). This is a
 > verification platform that applies selected ISO 26262 / Automotive SPICE
 > verification principles. It issues no certification or capability-level claims.
@@ -68,10 +77,10 @@ leaves a reproducible evidence record (versions, hashes, signals, checks).
 
 ## Quick start (Windows, team laptop)
 
-Team repository: `https://github.com/hyunsue010381-rgb/BMS-sils-Application` (private; ask the owner for access).
+Team repository: `https://github.com/bms-sils-team/BMS-sils-Application` (private; the team lead gives access).
 
 ```powershell
-git clone https://github.com/hyunsue010381-rgb/BMS-sils-Application.git
+git clone https://github.com/bms-sils-team/BMS-sils-Application.git
 cd BMS-sils-Application
 ```
 
