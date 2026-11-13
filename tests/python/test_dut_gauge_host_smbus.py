@@ -1,0 +1,422 @@
+"""The gauge IC + host MCU example with a simulated SMBus (dut/examples/gauge_host_smbus) and its defective copies.
+
+The example has two parts. ``firmware/`` is the host MCU firmware, the code under test: a driver for the gauge and
+the host application, written like firmware for an MCU, with its state in static variables and with the board
+behind ``board.h``. ``sim/`` stands for the board on the PC: a virtual gauge with registers in the units of the
+gauge, a simulated SMBus, and the entries of the platform contract (bms_dut_step_v2 and the reset entry).
+Decisions of the team lead of 2026-11-13: the SMBus traffic is simulated, not replaced; firmware with internal
+state is run as it is. Expectations:
+
+* the folder is found by the platform's own description of a firmware folder and builds under the platform rules;
+  the build record lists the variables that keep state and the reset entry;
+* host and virtual gauge together behave exactly like the shipped native v2 example on every generated M50T
+  scenario and on long random sequences with invalid samples;
+* a gauge that stays lost for 3 s makes the host let its supply go; the board then gives no report until the next
+  reset, which is why the reset entry matters;
+* the copies in tests/fixtures/gauge_host_smbus_fw differ only in the driver of the gauge, and the oracle FAILs
+  them: a missing first word of the FET command, and a wrong byte order of the status blocks;
+* a C unit test (tests/unit/test_gauge_host_smbus.c) looks at the registers, the traffic and the state of the host;
+* the firmware part does not know the simulation, and the contract entries hold no protection logic.
+
+Builds need MSVC x64 (found with vswhere or BMS_VCVARS64); without it those tests are skipped, the others run.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from bms_core import dut_build as db
+from bms_core.dut_build import build_and_run_unit_test, build_dut, describe_folder
+from bms_core.harness_a import DutConfig, DutDll, run_sequence
+from bms_core.harness_a.dll_runner import DEFAULT_DLL_V2, StateV2
+
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / "dut" / "examples" / "gauge_host_smbus"
+FIXTURES = ROOT / "tests" / "fixtures" / "gauge_host_smbus_fw"
+DEFECTS = ("mfc_enable_missing", "status_byte_order")
+DESCRIPTOR = ROOT / "dut" / "dut_gauge_host_smbus_example.json"
+UNIT_TEST = ROOT / "tests" / "unit" / "test_gauge_host_smbus.c"
+FIRMWARE_SOURCES = ("firmware/gauge_drv.c", "firmware/host_app.c")
+SIM_SOURCES = ("sim/sim_board.c", "sim/sim_entry.c", "sim/virtual_gauge.c")
+SOURCES = FIRMWARE_SOURCES + SIM_SOURCES
+HEADERS = ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h", "sim/sim_board.h", "sim/virtual_gauge.h")
+INCLUDES = ("firmware", "sim")
+FIRMWARE_STATE = {"s_bus_errors": "gauge_drv.c", "s_status": "host_app.c"}
+SIM_STATE = {"s_now_ms": "sim_board.c", "s_supply_hold": "sim_board.c", "s_transfers": "sim_board.c",
+             "s_failed_transfers": "sim_board.c", "s_powered": "sim_entry.c", "s_gauge": "virtual_gauge.c"}
+TEMPERATURE_REQS = {"REQ-OT-TRIP-01", "REQ-UT-TRIP-01"}
+FAIL_SAFE_MASK = 0x8000003F
+HAVE_MSVC = db.find_vcvars()[0] is not None
+needs_msvc = pytest.mark.skipif(not HAVE_MSVC, reason="MSVC x64 not found (vswhere / BMS_VCVARS64)")
+
+
+def _build(folder: Path, out: Path):
+    return build_dut([folder / s for s in SOURCES], [folder / d for d in INCLUDES], out)
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory):
+    if not HAVE_MSVC:
+        pytest.skip("MSVC x64 not found (vswhere / BMS_VCVARS64)")
+    root = tmp_path_factory.mktemp("gauge_host_smbus")
+    out = {"example": _build(EXAMPLE, root / "example")}
+    out.update({name: _build(FIXTURES / name, root / name) for name in DEFECTS})
+    return out
+
+
+@pytest.fixture(scope="module")
+def reference_dll(tmp_path_factory) -> Path:
+    """The shipped v2 example DLL when it is built, else the example built from dut/examples/protection_v2."""
+    if DEFAULT_DLL_V2.exists():
+        return DEFAULT_DLL_V2
+    r = build_dut([ROOT / "dut" / "examples" / "protection_v2" / "bms_protection_v2.c"], [ROOT / "dut" / "interface"],
+                  tmp_path_factory.mktemp("example_v2"))
+    assert r.ok, r.reason
+    return r.dll
+
+
+@pytest.fixture(scope="module")
+def m50t():
+    """Requirement set, the DUT configuration derived from it, and all generated Tier A scenarios (3S4P, 25 degC)."""
+    from bms_core.dut_config import derive_dut_config
+    from bms_core.generator import generate
+    from bms_core.requirements import load_requirement_set, oracle_view
+    rs = load_requirement_set(ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
+    cfg_dict = derive_dut_config(rs, temperature_c=25.0, np_cells=4)
+    cfg = DutConfig.from_flat(cfg_dict["thresholds"], cfg_dict["delays"])
+    reqs = [oracle_view(r) for r in rs.applicable_trips(temperature_c=25.0, np_cells=4, tier="A")]
+    reqs += [oracle_view(rs.by_id("REQ-FS-INPUT-01"))]
+    specs = generate(reqs)
+    assert len(specs) == 174
+    return rs, cfg, {r.id: oracle_view(r) for r in rs.requirements}, specs, cfg_dict["thresholds"]
+
+
+def _same_logs(a: dict, b: dict, what) -> None:
+    assert set(a) == set(b), what
+    for col in b:
+        assert np.array_equal(np.asarray(a[col]), np.asarray(b[col]), equal_nan=True), (what, col)
+
+
+def _code(path: Path) -> str:
+    return db.strip_c_comments(path.read_text(encoding="utf-8"))
+
+
+def _includes(path: Path) -> set[str]:
+    """The headers a file includes. The quoted names must survive, so the string literals are kept."""
+    code = db.strip_c_comments(path.read_text(encoding="utf-8"), keep_literals=True)
+    found = set(re.findall(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"]+)[>"]', code, flags=re.M))
+    assert found, path                                       # every file of the example includes something
+    return found
+
+
+# ----------------------------------------------------------------------------- the folder and the build
+def test_the_platform_describes_the_folder_as_five_sources_and_two_include_folders():
+    d = describe_folder(EXAMPLE)
+    assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["sources"]] == list(SOURCES)
+    assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["include_dirs"]] == list(INCLUDES)
+    assert d["entry"] == "bms_dut_step_v2" and d["entry_defined"] and d["notes"] == []
+    assert [Path(e["path"]).name for e in d["entry_definitions"]] == ["sim_entry.c"]
+    files = {p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if p.is_file()}
+    assert files == set(SOURCES + HEADERS) | {"README.md"}
+
+
+def test_the_descriptor_for_the_closed_loop_names_the_example():
+    d = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))
+    assert d["entry"] == "bms_dut_step_v2"
+    assert d["sources"] == [f"dut/examples/gauge_host_smbus/{s}" for s in SOURCES]
+    assert d["include_dirs"] == [f"dut/examples/gauge_host_smbus/{i}" for i in INCLUDES] + ["dut/interface"]
+    for rel in d["sources"] + d["include_dirs"]:
+        assert (ROOT / rel).exists(), rel
+
+
+@needs_msvc
+def test_the_example_and_its_defective_copies_build_under_the_platform_rules(built):
+    for name, r in built.items():
+        assert r.status == "ok" and r.ok, (name, r.reason)
+        dll = DutDll(r.dll)
+        assert dll.interface == "v2" and dll.record_status == "ok", name
+        assert sorted(db.pe_info(r.dll)[1]) == ["bms_dut_reset_v2", "bms_dut_step_v2"], name
+
+
+@needs_msvc
+def test_the_build_record_lists_the_state_of_the_firmware_and_of_the_simulation_and_the_reset_entry(built):
+    state = DutDll(built["example"].dll).internal_state
+    assert state["analysed"] is True and state["reset_entry"] == "bms_dut_reset_v2"
+    found = {o["name"]: o["source"] for o in state["objects"]}
+    assert found == {**FIRMWARE_STATE, **SIM_STATE}            # the constant tables are not listed
+    note = db.internal_state_note(state, where="host")
+    assert "8 static or global variables" in note and "reset entry bms_dut_reset_v2" in note
+
+
+# ----------------------------------------------------------------------------- behaviour of the example
+@needs_msvc
+def test_the_example_behaves_like_the_native_v2_example_on_every_generated_scenario(built, reference_dll, m50t):
+    from bms_core.scenarios import realise_tier_a
+    rs, cfg, req_by_id, specs, _ = m50t
+    example, native = DutDll(built["example"].dll), DutDll(reference_dll)
+    for spec in specs:
+        stim = realise_tier_a(spec, req_by_id)
+        _same_logs(run_sequence(example, cfg, stim, ts_s=rs.ts_s), run_sequence(native, cfg, stim, ts_s=rs.ts_s), spec.id)
+
+
+@needs_msvc
+def test_the_suite_judges_the_example_like_the_native_v2_example(built, m50t):
+    from bms_core.evidence import run_suite
+    rs, cfg, _, specs, _ = m50t
+    verdicts = [r.verdict for r in run_suite(specs, rs, cfg, built["example"].dll).results]
+    assert (verdicts.count("PASS"), verdicts.count("INCONCLUSIVE"), verdicts.count("FAIL")) == (167, 7, 0)
+
+
+def _random_sequence(rng: np.random.Generator, cfg_flat: list, n: int) -> np.ndarray:
+    """Dwell segments that sit around the trip and recovery thresholds, with invalid samples in between. A segment
+    of invalid samples lasts less than 2.5 s and is followed by a valid one, so the gauge is never lost for the 3 s
+    after which the host lets its supply go (that case has its own test)."""
+    thr = np.asarray(cfg_flat, dtype=np.float64).reshape(6, 2)          # [channel][trip, recovery]
+    levels_vmax = [thr[0, 0] - 0.15, thr[0, 1], thr[0, 0] - 1e-4, thr[0, 0], thr[0, 0] + 0.02]
+    levels_vmin = [thr[1, 0] + 0.6, thr[1, 1], thr[1, 0] + 1e-4, thr[1, 0], thr[1, 0] - 0.05]
+    levels_i = [0.0, thr[2, 1], thr[2, 0], thr[2, 0] + 1.0, thr[3, 1], thr[3, 0], thr[3, 0] - 1.0, 0.5, -0.5]
+    levels_t = [25.0, thr[4, 1], thr[4, 0], thr[4, 0] + 2.0, thr[5, 1], thr[5, 0], thr[5, 0] - 2.0]
+    rows: list = []
+    last_was_invalid = False
+    while len(rows) < n:
+        row = [rng.choice(levels_vmax), rng.choice(levels_vmin), rng.choice(levels_i), rng.choice(levels_t)]
+        kind = int(rng.integers(0, 40))
+        invalid = kind <= 4 and not last_was_invalid
+        if invalid:
+            if kind == 0:
+                row[int(rng.integers(0, 4))] = np.nan                   # no measurement
+            elif kind == 1:
+                row[0], row[1] = row[1] - 0.5, row[0]                   # max below min
+            elif kind == 2:
+                row[3] = float(rng.choice([-150.0, 250.0]))             # temperature out of range
+            elif kind == 3:
+                row[int(rng.integers(0, 2))] = -0.1                     # negative voltage
+            else:
+                row[int(rng.integers(0, 4))] = float(rng.choice([np.inf, -np.inf]))
+        rows += [row] * int(rng.integers(1, 25 if invalid else 90))
+        last_was_invalid = invalid
+    return np.asarray(rows[:n], dtype=np.float64)
+
+
+@needs_msvc
+def test_the_example_matches_the_native_v2_example_on_random_sequences(built, reference_dll, m50t):
+    rs, cfg, _, _, flat = m50t
+    example, native = DutDll(built["example"].dll), DutDll(reference_dll)
+    seen = {"trip": 0, "invalid": 0}
+    for seed in range(8):
+        stim = _random_sequence(np.random.default_rng(2000 + seed), flat, 4000)
+        a = run_sequence(example, cfg, stim, ts_s=rs.ts_s)
+        _same_logs(a, run_sequence(native, cfg, stim, ts_s=rs.ts_s), f"seed {seed}")
+        seen["trip"] += int(np.count_nonzero(np.asarray(a["fault_mask"]) & 0x3F))
+        seen["invalid"] += int(np.count_nonzero(np.asarray(a["status"]) < 0))
+    assert seen["trip"] > 1000 and seen["invalid"] > 100, seen       # the sequences do reach trips and invalid ticks
+
+
+def _with_a_lost_gauge(n_lost: int) -> np.ndarray:
+    """20 normal ticks, n_lost ticks without a measurement, 60 normal ticks."""
+    stim = np.tile(np.array([4.0, 3.9, 0.0, 25.0]), (20 + n_lost + 60, 1))
+    stim[20:20 + n_lost, 0] = np.nan
+    return stim
+
+
+@needs_msvc
+def test_a_gauge_lost_for_three_seconds_stops_the_host_until_the_next_reset(built, reference_dll, m50t):
+    rs, cfg, _, _, _ = m50t
+    example, native = DutDll(built["example"].dll), DutDll(reference_dll)
+
+    short = _with_a_lost_gauge(29)                         # 2.9 s: the host goes on, as the native example does
+    _same_logs(run_sequence(example, cfg, short, ts_s=rs.ts_s), run_sequence(native, cfg, short, ts_s=rs.ts_s), "2.9 s")
+
+    long = _with_a_lost_gauge(30)                          # 3.0 s: the host lets its supply go
+    a, b = run_sequence(example, cfg, long, ts_s=rs.ts_s), run_sequence(native, cfg, long, ts_s=rs.ts_s)
+    assert np.array_equal(a["status"][:50], b["status"][:50])
+    assert set(np.asarray(b["status"][50:]).tolist()) == {0}                    # the native example goes on
+    assert set(np.asarray(a["status"][50:]).tolist()) == {-1}                   # the board gives no report any more
+    assert set(np.asarray(a["fault_mask"][50:]).tolist()) == {FAIL_SAFE_MASK}
+
+    normal = np.tile(np.array([4.0, 3.9, 0.0, 25.0]), (30, 1))
+    # the next run of the platform starts with the reset entry: the board runs again
+    _same_logs(run_sequence(example, cfg, normal, ts_s=rs.ts_s), run_sequence(native, cfg, normal, ts_s=rs.ts_s), "after reset")
+    # the same run without the reset entry carries the state of the run before it
+    run_sequence(example, cfg, long, ts_s=rs.ts_s)
+    stale = run_sequence(example, cfg, normal, ts_s=rs.ts_s, initial_state=StateV2())
+    assert set(np.asarray(stale["status"]).tolist()) == {-1}
+
+
+# ----------------------------------------------------------------------------- the C unit test
+@needs_msvc
+def test_the_c_unit_test_of_the_example_passes(built):
+    info = build_and_run_unit_test(built["example"], UNIT_TEST, "unit_tests.exe")
+    assert info["status"] == "passed", info
+    assert re.search(r"gauge_host_smbus unit test: \d+ checks passed", info["output_tail"]), info["output_tail"]
+
+
+@needs_msvc
+@pytest.mark.parametrize("name", DEFECTS)
+def test_the_c_unit_test_fails_on_a_defective_copy(built, name):
+    info = build_and_run_unit_test(built[name], UNIT_TEST, "unit_tests.exe")
+    assert info["status"] == "failed" and "FAIL: " in info["output_tail"], info
+
+
+# ----------------------------------------------------------------------------- the defective copies
+@pytest.mark.parametrize("name", DEFECTS)
+def test_a_defective_copy_differs_from_the_example_only_in_the_driver_of_the_gauge(name):
+    folder = FIXTURES / name
+    for rel in SOURCES + HEADERS:
+        same = (EXAMPLE / rel).read_bytes() == (folder / rel).read_bytes()
+        assert same == (rel != "firmware/gauge_drv.c"), rel
+    good = (EXAMPLE / "firmware" / "gauge_drv.c").read_text(encoding="utf-8").splitlines()
+    bad = (folder / "firmware" / "gauge_drv.c").read_text(encoding="utf-8").splitlines()
+    changed = sorted(set(good) ^ set(bad))
+    assert 0 < len(changed) <= 10, changed
+    assert any("DEFECT of this fixture" in line for line in changed)
+    assert {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()} == set(SOURCES + HEADERS)
+
+
+def _judged(dll: Path, m50t) -> dict:
+    from bms_core.evidence import run_suite
+    rs, cfg, _, specs, _ = m50t
+    return {r.scenario_id: r for r in run_suite(specs, rs, cfg, dll).results}
+
+
+@needs_msvc
+def test_the_oracle_fails_the_missing_command_word_exactly_where_a_temperature_protection_trips(built, m50t):
+    """The driver sends the word that switches the FETs off without the word that enables the manual FET control.
+    The virtual gauge ignores it, as the IC would: a temperature fault then opens only the direction in use."""
+    specs = {s.id: s for s in m50t[3]}
+    good, bad = _judged(built["example"].dll, m50t), _judged(built["mfc_enable_missing"].dll, m50t)
+    fails = {s for s, r in bad.items() if r.verdict == "FAIL"}
+    assert len(fails) == 38
+    for sid in fails:
+        assert TEMPERATURE_REQS & set(specs[sid].verifies), sid
+        assert "FET_MISMATCH" in bad[sid].reason_codes, (sid, bad[sid].reason_codes)
+    for sid, r in bad.items():
+        if sid not in fails:
+            assert (r.verdict, list(r.reason_codes)) == (good[sid].verdict, list(good[sid].reason_codes)), sid
+    # the gauge still trips in time and the host still reports the fault; only the other FET is wrong
+    checks = {c["check_id"]: c["verdict"] for c in bad["SCN-OT-THR-AT-01"].checks}
+    assert checks["CHK-TRIP-LATENCY"] == "PASS" and checks["CHK-FAULTMASK"] == "PASS"
+    assert sorted(v for k, v in checks.items() if k.startswith("CHK-FET-")) == ["FAIL", "PASS"]
+
+
+@needs_msvc
+def test_the_oracle_fails_the_wrong_byte_order_wherever_a_protection_trips(built, m50t):
+    """The driver puts the four bytes of a status block together in the wrong order, so the host reports other
+    protections than the gauge has tripped."""
+    good, bad = _judged(built["example"].dll, m50t), _judged(built["status_byte_order"].dll, m50t)
+    fails = {s for s, r in bad.items() if r.verdict == "FAIL"}
+    assert len(fails) == 113
+    for sid in fails:
+        assert "FAULTMASK_BIT_MISSING" in bad[sid].reason_codes, (sid, bad[sid].reason_codes)
+    assert {s.split("-")[1] for s in fails} == {"COV", "CUV", "OCC", "OCD", "OT", "UT", "COMB"}
+    for sid, r in bad.items():
+        if sid not in fails:
+            assert (r.verdict, list(r.reason_codes)) == (good[sid].verdict, list(good[sid].reason_codes)), sid
+
+
+# ----------------------------------------------------------------------------- structure of the sources
+STANDARD_HEADERS = {"stdint.h", "stddef.h", "float.h"}
+
+
+def test_the_firmware_part_does_not_know_the_simulation():
+    """The firmware under test reaches its board only through board.h, as it would on the MCU."""
+    for rel in FIRMWARE_SOURCES + ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h"):
+        assert _includes(EXAMPLE / rel) <= STANDARD_HEADERS | {"board.h", "gauge_drv.h", "host_app.h"}, rel
+        code = _code(EXAMPLE / rel)
+        assert not re.search(r"\b(VGauge_|SimBoard_|VGAUGE_|bms_dut_)\w*", code), rel
+    board = _code(EXAMPLE / "firmware" / "board.h")
+    services = set(re.findall(r"\b(Board_\w+)\s*\(", board))
+    assert services == {"Board_SmbusReadWord", "Board_SmbusWriteWord", "Board_SmbusReadBlock", "Board_Millis",
+                        "Board_SetSupplyHold"}
+    used = set()
+    for rel in FIRMWARE_SOURCES:
+        used |= set(re.findall(r"\b(Board_\w+)\s*\(", _code(EXAMPLE / rel)))
+    assert used == services                                  # every service of the board is used by the firmware
+    sim_board = _code(EXAMPLE / "sim" / "sim_board.c")
+    for name in services:                                    # and provided by the simulation
+        assert re.search(rf"^\w[\w \t\*]*\b{name}\s*\([^;{{]*\)\s*\{{", sim_board, flags=re.M), name
+
+
+def test_the_virtual_gauge_does_not_know_the_firmware():
+    """The model of the IC carries its own command codes and bit positions, so a wrong number in the driver of the
+    firmware is not hidden by a shared header."""
+    for rel in ("sim/virtual_gauge.c", "sim/virtual_gauge.h"):
+        assert _includes(EXAMPLE / rel) <= STANDARD_HEADERS | {"virtual_gauge.h"}, rel
+    assert _includes(EXAMPLE / "sim" / "sim_board.c") == {"sim_board.h", "board.h", "virtual_gauge.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_entry.c") == {"bms_dut_v2.h", "bms_dut_v2_reset.h", "stddef.h", "host_app.h",
+                                                         "sim_board.h", "virtual_gauge.h"}
+
+
+def test_the_contract_entries_hold_no_protection_logic():
+    """sim_entry.c wires: it compares no measured value and no threshold. Its only comparisons are the null checks,
+    the loop bound and tests of flags."""
+    code = _code(EXAMPLE / "sim" / "sim_entry.c")
+    body = "\n".join(line for line in code.splitlines() if not line.lstrip().startswith("#"))
+    assert not re.search(r"<=|>=", body)
+    relational = [m.group(0) for m in re.finditer(r"[^-<>=!]\s*[<>]\s*[^<>=]", body.replace("->", "."))]
+    assert all("BMS_DUT_V2_CHANNELS" in body[body.find(r) - 40: body.find(r) + 40] for r in relational), relational
+    for name in ("thresholds", "delays"):
+        uses = re.findall(rf"[^\n]*\b{name}\[[^\n]*", body)
+        assert uses and all(re.search(rf"=\s*{name}\[", u) for u in uses if "const" not in u), uses
+    for word in ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"):
+        for line in body.splitlines():
+            if word in line and "float" not in line:
+                assert re.search(rf"=\s*{word}\s*;", line), line
+    assert re.search(r"void\s+bms_dut_reset_v2\s*\(\s*void\s*\)\s*\{", body)
+
+
+def test_the_virtual_gauge_uses_the_limits_of_the_contract_and_the_numbers_of_the_driver():
+    contract = (ROOT / "dut" / "interface" / "bms_dut_v2.h").read_text(encoding="utf-8")
+    gauge_h = (EXAMPLE / "sim" / "virtual_gauge.h").read_text(encoding="utf-8")
+    for ours, theirs in (("VGAUGE_TEMP_MIN_C", "BMS_DUT_V2_TEMP_MIN_C"), ("VGAUGE_TEMP_MAX_C", "BMS_DUT_V2_TEMP_MAX_C")):
+        a = re.search(rf"#define\s+{ours}\s+\(([^)]+)\)", gauge_h)
+        b = re.search(rf"#define\s+{theirs}\s+\(([^)]+)\)", contract)
+        assert a and b and a.group(1) == b.group(1), (ours, theirs)
+
+    def defines(path: Path) -> dict:
+        return {m.group(1): m.group(2).replace(" ", "") for m in
+                re.finditer(r"^[ \t]*#define[ \t]+(\w+)[ \t]+(\(1UL << \d+\)|0x[0-9A-Fa-f]+U)", _code(path), flags=re.M)}
+
+    model, driver = defines(EXAMPLE / "sim" / "virtual_gauge.c"), defines(EXAMPLE / "firmware" / "gauge_drv.h")
+    pairs = {"CMD_MANUFACTURER_ACCESS": "GAUGE_CMD_MANUFACTURER_ACCESS", "CMD_TEMPERATURE": "GAUGE_CMD_TEMPERATURE",
+             "CMD_CURRENT": "GAUGE_CMD_CURRENT", "CMD_RELATIVE_SOC": "GAUGE_CMD_RELATIVE_SOC",
+             "CMD_SAFETY_STATUS": "GAUGE_CMD_SAFETY_STATUS", "CMD_OPERATION_STATUS": "GAUGE_CMD_OPERATION_STATUS",
+             "CMD_DA_STATUS_1": "GAUGE_CMD_DA_STATUS_1", "MAC_MFC_ENABLE": "GAUGE_MAC_MFC_ENABLE",
+             "MAC_MFC_FETS_OFF": "GAUGE_MAC_MFC_FETS_OFF", "MAC_EMSHUT_EXIT": "GAUGE_MAC_EMSHUT_EXIT",
+             "SAFETY_CUV": "GAUGE_SAFETY_CUV", "SAFETY_COV": "GAUGE_SAFETY_COV", "SAFETY_OCC1": "GAUGE_SAFETY_OCC1",
+             "SAFETY_OCD1": "GAUGE_SAFETY_OCD1", "SAFETY_OTC": "GAUGE_SAFETY_OTC", "SAFETY_OTD": "GAUGE_SAFETY_OTD",
+             "SAFETY_UTC": "GAUGE_SAFETY_UTC", "SAFETY_UTD": "GAUGE_SAFETY_UTD", "OP_DSG": "GAUGE_OP_DSG",
+             "OP_CHG": "GAUGE_OP_CHG", "OP_EMSHUT": "GAUGE_OP_EMSHUT", "OP_XDSG": "GAUGE_OP_XDSG", "OP_XCHG": "GAUGE_OP_XCHG"}
+    for ours, theirs in pairs.items():
+        assert ours in model and theirs in driver and model[ours] == driver[theirs], (ours, theirs)
+    assert defines(EXAMPLE / "sim" / "virtual_gauge.h")["VGAUGE_SMBUS_ADDRESS"] == driver["GAUGE_SMBUS_ADDRESS"]
+
+
+def test_the_control_period_of_the_host_is_the_tick_of_the_requirement_set(m50t):
+    rs = m50t[0]
+    period = re.search(r"#define\s+HOST_POLL_PERIOD_MS\s+(\d+)U", (EXAMPLE / "firmware" / "host_app.h").read_text(encoding="utf-8"))
+    assert period and int(period.group(1)) == round(rs.ts_s * 1000)
+
+
+def test_the_data_flash_of_the_virtual_gauge_is_the_shipped_cell():
+    """The open-circuit-voltage table and the design capacity of the virtual gauge describe the pack the platform
+    ships (engine/plant). When that pack changes, these numbers of the gauge must follow, as its data flash would."""
+    stage = json.loads((ROOT / "engine" / "plant" / "shipped_stage.json").read_text(encoding="utf-8"))["stage"]
+    cell = json.loads((ROOT / "engine" / "plant" / f"m50t_{stage.lower()}.json").read_text(encoding="utf-8"))
+    code = _code(EXAMPLE / "sim" / "virtual_gauge.c")
+
+    def table(name: str) -> list[int]:
+        m = re.search(rf"{name}\[OCV_POINTS\]\s*=\s*\{{([^}}]*)\}}", code)
+        assert m, name
+        return [int(x.strip().rstrip("U")) for x in m.group(1).split(",")]
+
+    at_25_degc = cell["temp_bp_k"].index(298.15)
+    assert table("OCV_SOC_PERMILLE") == [round(1000 * s) for s in cell["soc_bp"]]
+    assert table("OCV_MV") == [round(1000 * row[at_25_degc]) for row in cell["ocv_v"]]
+    capacity = re.search(r"#define\s+VGAUGE_DESIGN_CAPACITY_MAH\s+(\d+)L", (EXAMPLE / "sim" / "virtual_gauge.h").read_text(encoding="utf-8"))
+    assert capacity and int(capacity.group(1)) == round(4 * cell["capacity_ah"] * 1000)          # 3S4P: four cells in parallel

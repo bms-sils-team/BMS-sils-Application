@@ -234,10 +234,11 @@ Not implemented:
   scenario proposals, failure explanation).
 - Adapter kits for vendor libraries, a charger model, and the verification of
   an RSOC algorithm (`docs/project_focus.md`, sections 3 and 5). For packs of
-  the type gauge IC + host MCU a first example exists since 2026-11-13
-  (`dut/examples/gauge_host`); the SMBus traffic, host commands, a self power
-  cut, a state of charge and firmware with internal state are not implemented
-  yet (`docs/project_focus.md`, section 8).
+  the type gauge IC + host MCU two examples exist since 2026-11-13
+  (`dut/examples/gauge_host`, and `dut/examples/gauge_host_smbus` with a
+  simulated SMBus and host firmware that keeps internal state); host commands,
+  the reset of such firmware in the closed loop, and plots of the values the
+  firmware sees are not implemented yet (`docs/project_focus.md`, section 8).
 - A thermal model of the pack, and the comparison with a measured 1S4P module.
 - A managed Simulink Test suite and automated fault search.
 

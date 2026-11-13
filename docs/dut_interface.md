@@ -54,6 +54,7 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | v1 through the v2 adapter | `dut/Core` + `dut/adapters/v1_to_v2.c` | `build/dut_v1_as_v2/bms_dut_v2.dll` | OT/UT never trip -> OT/UT requirements FAIL (honest); temperature validity and fail-safe representation handled by the adapter |
 | v2 example (native) | `dut/examples/protection_v2` | `build/dut_v2/bms_dut_v2.dll` | 6 channels, used for the M50T demo |
 | gauge IC + host MCU example | `dut/examples/gauge_host` (descriptor `dut/dut_gauge_host_example.json`) | built on demand: UI page ② as team firmware, or `bms_core.dut_build build` | a model of the gauge IC, the host application (the firmware under test) and a bridge to the v2 entry; same verdicts as the v2 example; README in the folder |
+| gauge IC + host MCU example with SMBus | `dut/examples/gauge_host_smbus` (descriptor `dut/dut_gauge_host_smbus_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test) and a simulated board: virtual gauge with registers, simulated SMBus, step and reset entry; same verdicts as the v2 example; README in the folder |
 
 Build all three with `tools\build_dut_dll.ps1`. Since 2026-11-06 every target goes
 through `bms_core/dut_build.py`, the same builder team firmware uses (rules below), and
@@ -119,6 +120,10 @@ run as it is, and its results say so.
 Fixtures: `tests/fixtures/team_fw/static_state` (with the reset entry: the same verdicts as the
 copy without internal state) and `static_state_noreset` (3 FAILs on the 174 M50T scenarios that
 come from state left by an earlier scenario).
+
+Example: `dut/examples/gauge_host_smbus`. Its host firmware keeps a static status block, its
+simulated board keeps the registers of a virtual gauge, and its reset entry is a power-on reset of
+the whole board.
 
 ### How it is built (`bms_core/dut_build.py`)
 
