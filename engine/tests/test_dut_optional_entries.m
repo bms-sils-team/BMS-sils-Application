@@ -141,6 +141,9 @@ try
             assert(max(abs(T.fw_temperature_c - S.temperature_c)) <= 0.05 + 1e-4, "B%d: temperature off by more than 0.05 K", k);
         end
         fprintf("B%d (%s): %s, harness %s (%s), %d ticks\n", k, kinds(k), r.engine_status, r.model, r.harness.status, r.ticks);
+        if mod(k, 2) == 0 && bdIsLoaded(mdl)
+            close_system(mdl, 0);   % both runs of this harness are done: one harness in memory at a time
+        end
     end
 
     n = runs{1}.r.ticks;
