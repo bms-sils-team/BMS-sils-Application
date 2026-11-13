@@ -29,6 +29,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 기능안전과 가상 팩의 시연 범위, 1S4P 모듈 실측 비교, 어댑터의 시연 포함 여부는 2026-11-18에 정합니다.
   새 기능은 시연 뒤로 미룹니다. 예외로, 게이지 IC + 호스트 MCU 방식 지원은 2026-11-13 결정에 따라 지금
   진행합니다(8절).
+- 2026-11-13 추가 결정: 핵심은 C 코드로 쓴 펌웨어의 검증입니다. SOC 정확도의 판정은 우선순위가 낮아 그래프로만
+  보여 줍니다. 열 모델은 가상 팩 쪽의 몫이고, 플랫폼은 그 자리를 마련해 둡니다. 실행 그래프에 온도 패널이 항상
+  나오며, 지금은 팩의 고정 온도 하나를 그립니다(8절).
 
 ## 1. What BMS SILS is
 
@@ -209,6 +212,13 @@ into the demo would need S3 earlier.
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
   profiles, a thermal model, the remaining UI items.
+- A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
+  attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
+  assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
+  Three conditions: every number is shown with the page it comes from, it is shown as a note only after a
+  person has confirmed it, and it never enters a verdict. The confirmed numbers then feed the fault
+  injection (offset, delay), so that the SILS can run the question "does the protection still act within
+  this error" instead of only stating the error.
 
 ## 6. Presentation outline (10 slides)
 
@@ -278,3 +288,12 @@ State on 2026-11-13:
   the difference. The second example reports the values its host read from the gauge. The closed loop calls
   the entry too: a closed-loop run has the same file, and its plot draws the state of charge the firmware has
   next to the one derived for the virtual pack. No check judges these values.
+
+Decided by the team lead later on 2026-11-13:
+
+- The point of the platform stays the verification of firmware written in C. Judging how accurate a state
+  of charge is has low priority: the plots show it, and no check judges it.
+- A thermal model belongs to the virtual pack (the teammate's side). The platform keeps the place for it:
+  the run plot always has a temperature panel, which today draws the one fixed temperature of the pack next
+  to the temperature the DUT saw, and which draws the temperatures a pack logs once a pack has a thermal
+  model (the column names reserved in `contracts/plant_csv/1`).

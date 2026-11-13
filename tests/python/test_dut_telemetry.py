@@ -11,7 +11,7 @@ pack with the value the firmware sees. A DUT hands such values out through the o
 * a host run of such a DUT writes telemetry.csv next to signals.csv (contracts/signals_csv/1, part 1.1) and names it
   in the run record; signals.csv keeps its layout;
 * the run plot draws the values over the DUT inputs, with a temperature panel and a panel of the difference, and in a
-  closed-loop run the state of charge the firmware has; a run without telemetry.csv is drawn as before;
+  closed-loop run the state of charge the firmware has; a run without telemetry.csv has none of these lines;
 * header, builder, loader and contract name the same eight values in the same order.
 
 Builds need MSVC x64 (found with vswhere or BMS_VCVARS64); without it those tests are skipped, the others run.
@@ -318,13 +318,15 @@ def test_the_run_plot_of_a_closed_loop_run_draws_the_state_of_charge_the_firmwar
 
 
 @pytest.mark.parametrize("plant", [False, True], ids=["host run", "closed loop"])
-def test_a_run_without_telemetry_csv_is_drawn_as_before(tmp_path, figures, plant):
+def test_a_run_without_telemetry_csv_has_no_firmware_line(tmp_path, figures, plant):
     from bms_core.report.render import plot_run
     run, rec = _write_run(tmp_path / "RUN-C", telemetry=False, plant=plant)
     assert plot_run(run, rec, None)
     (fig,) = figures
-    assert [a["ylabel"] for a in fig] == (["V", "A", "SOC", "trip", "FET"] if plant else ["V", "A", "trip", "FET"])
+    assert [a["ylabel"] for a in fig] == (["V", "A", "degC", "SOC", "trip", "FET"] if plant else ["V", "A", "degC", "trip", "FET"])
     assert not [label for label in _labels(fig) if "firmware" in label]
+    assert list(fig[2]["lines"]) == (["pack temperature (fixed: no thermal model)", "temperature seen by DUT"] if plant
+                                     else ["temperature seen by DUT"])
 
 
 def test_a_telemetry_column_without_a_value_is_not_drawn(tmp_path, figures):
@@ -336,5 +338,20 @@ def test_a_telemetry_column_without_a_value_is_not_drawn(tmp_path, figures):
                                        encoding="utf-8", newline="\n")
     assert plot_run(run, rec, None)
     (fig,) = figures
-    assert [a["ylabel"] for a in fig] == ["V", "A", "trip", "FET"]
+    assert [a["ylabel"] for a in fig] == ["V", "A", "degC", "trip", "FET"]
     assert not [label for label in _labels(fig) if "firmware" in label]
+
+
+def test_the_temperature_panel_draws_the_columns_of_a_pack_with_a_thermal_model(tmp_path, figures):
+    """plant.csv of today's pack has no temperature column, so the panel draws the one fixed temperature of the job. A
+    pack that logs temperatures under the names reserved by contracts/plant_csv/1 gets them drawn instead."""
+    from bms_core.report.render import plot_run
+    run, rec = _write_run(tmp_path / "RUN-E", telemetry=False, plant=True)
+    lines = (run / "plant.csv").read_text(encoding="utf-8").split("\n")
+    rows = [lines[0] + ",temp_cell_1_1_c,temp_amb_c"] + [f"{line},{25.0 + 0.1 * k},20.0" for k, line in enumerate(lines[1:-1])]
+    (run / "plant.csv").write_text("\n".join(rows) + "\n", encoding="utf-8", newline="\n")
+    assert plot_run(run, rec, None)
+    (fig,) = figures
+    temperature = fig[2]["lines"]
+    assert list(temperature) == ["temp_amb_c", "temp_cell_1_1_c", "temperature seen by DUT"]
+    assert temperature["temp_cell_1_1_c"][:2] == pytest.approx([25.0, 25.1]) and set(temperature["temp_amb_c"]) == {20.0}

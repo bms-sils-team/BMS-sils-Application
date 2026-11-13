@@ -265,7 +265,10 @@ def test_plot_run_draws_the_group_soc_derived_with_the_gate_rule(tmp_path, figur
     rec = json.loads((run / "run_record.json").read_text(encoding="utf-8"))
     assert plot_run(run, rec, None)
     fig = figures[-1]
-    assert len(fig) == 5 and [a["ylabel"] for a in fig] == ["V", "A", "SOC", "trip", "FET"]
+    assert len(fig) == 6 and [a["ylabel"] for a in fig] == ["V", "A", "degC", "SOC", "trip", "FET"]
+    temperature = {label: values for label, _, values in fig[2]["lines"]}
+    assert set(temperature["temperature seen by DUT"]) == {25.0}
+    assert temperature["pack temperature (fixed: no thermal model)"] == [25.0, 25.0]      # the job's pack.temperature_c
     soc = _soc_axes(fig)
     assert "stage capacity 5.000 Ah x Np 2" in soc["title"]
     lines = {label: (x, y) for label, x, y in soc["lines"]}
@@ -313,7 +316,9 @@ def test_plot_run_marks_unequal_cells_and_skips_runs_without_a_plant(tmp_path, f
                                                        "group 2 (cells from SOC 0.5)"}
     tier_a = _write_run(tmp_path / "RUN-TIER-A", plant=False, tier="A")
     assert plot_run(tier_a, json.loads((tier_a / "run_record.json").read_text()), None)
-    assert len(figures[-1]) == 4 and not [a for a in figures[-1] if SOC_LABEL in a["title"]]
+    assert [a["ylabel"] for a in figures[-1]] == ["V", "A", "degC", "trip", "FET"]
+    assert not [a for a in figures[-1] if SOC_LABEL in a["title"]]
+    assert [label for label, _, _ in figures[-1][2]["lines"]] == ["temperature seen by DUT"]   # a host run has no pack
 
 
 def test_plot_run_lists_groups_in_numeric_order(tmp_path, figures):

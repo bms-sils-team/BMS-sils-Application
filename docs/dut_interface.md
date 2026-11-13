@@ -167,7 +167,7 @@ a DUT hands out the rest through a second optional entry.
   gets the file `telemetry.csv` next to `signals.csv` (`contracts/signals_csv/1`, part 1.1; named
   in the run record as `artifacts.telemetry_csv`). `signals.csv` itself is unchanged.
 - **The plots.** The run plot of the report and of the UI draws these values over the DUT inputs
-  ("as the firmware has it" against "seen by DUT"), adds a temperature panel and a panel of the
+  ("as the firmware has it" against "seen by DUT", also in the temperature panel), adds a panel of the
   difference between both in mV, mA and mK, and in a closed-loop run draws the state of charge the
   firmware has in the SOC panel.
 - **Never judged.** The values are run information. No check reads them and they never change a

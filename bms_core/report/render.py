@@ -109,15 +109,21 @@ def _thresholds_for(rs_ctx: Optional[dict], req_ids: Iterable[str]) -> dict:
 
 # ----------------------------------------------------------------------------- plots
 def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[str]:
-    """Run plot (base64 PNG): group voltages and what the DUT saw, current, trips, FET permissions, and for a closed-loop
-    run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged pack current
-    with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the job's initial
-    SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says so.
+    """Run plot (base64 PNG): group voltages and what the DUT saw, current, temperature, trips, FET permissions, and for a
+    closed-loop run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged
+    pack current with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the
+    job's initial SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says
+    so.
+
+    The temperature panel (for every log with a temperature column) draws the temperature the DUT saw and, in a
+    closed-loop run, the temperature of the virtual pack: the columns a pack with a thermal model logs (plant.csv,
+    ``temp_cell_<k>_<j>_c`` and ``temp_amb_c``, the names reserved by contracts/plant_csv/1), or without such columns the
+    one fixed temperature of the job, labelled as fixed. Today's pack has no thermal model.
 
     A run of a DUT with the optional telemetry entry has a telemetry.csv (what the firmware itself has, for example the
-    registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a temperature panel and a
-    panel of the difference between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC
-    panel. These lines are run information: no check reads them."""
+    registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a panel of the difference
+    between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC panel. These lines are
+    run information: no check reads them."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -138,6 +144,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         if not values or "t" not in fw or all(v != v for v in values):
             return None
         return values
+
+    def _pack_temperature() -> Optional[float]:
+        """The fixed temperature of the virtual pack of a closed-loop run (job.pack.temperature_c); None for a host run."""
+        if not plant:
+            return None
+        try:
+            job = _load_json(run_dir / "job.json") if (run_dir / "job.json").exists() else {}
+        except (OSError, ValueError):
+            job = {}
+        pack = job.get("pack") or (record.get("scenario") or {}).get("pack") or {}
+        try:
+            return float(pack.get("temperature_c"))
+        except (TypeError, ValueError):
+            return None
 
     thr = _thresholds_for(rs_ctx, record.get("scenario", {}).get("verifies", []))
     faults = record.get("scenario", {}).get("faults", []) or []
@@ -175,14 +195,15 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
 
     soc = _derived_group_soc()
     fw_vmax, fw_vmin, fw_i = _fw("fw_max_group_voltage_v"), _fw("fw_min_group_voltage_v"), _fw("fw_pack_current_a")
-    fw_temp = _fw("fw_temperature_c") if "temperature_c" in sig else None
+    has_temp = "temperature_c" in sig
+    fw_temp = _fw("fw_temperature_c") if has_temp else None
     fw_soc = _fw("fw_soc_pct") if soc else None
     # firmware value minus DUT input, in mV, mA and mK: the firmware's own measurement path (rounding, range, stale values)
     fw_diff = [(label, [1000.0 * (a - b) for a, b in zip(values, sig[col])])
                for label, values, col in (("vmax [mV]", fw_vmax, "max_group_voltage_v"), ("vmin [mV]", fw_vmin, "min_group_voltage_v"),
                                           ("current [mA]", fw_i, "pack_current_a"), ("temperature [mK]", fw_temp, "temperature_c"))
                if values is not None and col in sig and len(values) == len(sig[col])]
-    n_ax = 4 + bool(soc) + bool(fw_temp) + bool(fw_diff)
+    n_ax = 4 + bool(has_temp) + bool(soc) + bool(fw_diff)
     fig, axes = plt.subplots(n_ax, 1, figsize=(9.5, 8.2 + 1.9 * (n_ax - 4)), sharex=True, constrained_layout=True)
     t = sig["t"]
     ax = axes[0]
@@ -215,11 +236,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax.legend(fontsize=7, ncol=3, loc="best")
     ax.grid(alpha=0.3)
     k_ax = 2
-    if fw_temp is not None:
+    if has_temp:
         ax = axes[k_ax]
         k_ax += 1
+        # the pack itself: what a pack with a thermal model logs, else the one fixed temperature of the job
+        pack_columns = sorted(k for k in plant if k.startswith("temp_cell_") or k == "temp_amb_c")
+        for column in pack_columns:
+            ax.plot(plant["t"], plant[column], lw=1.0, alpha=0.8, label=column)
+        pack_temperature = None if pack_columns else _pack_temperature()
+        if pack_temperature is not None:
+            ax.plot([t[0], t[-1]], [pack_temperature, pack_temperature], lw=1.0, color="tab:blue",
+                    label="pack temperature (fixed: no thermal model)")
         ax.step(t, sig["temperature_c"], where="post", lw=1.2, color="k", label="temperature seen by DUT")
-        ax.step(fw["t"], fw_temp, where="post", lw=1.0, color="tab:green", ls=":", label="temperature as the firmware has it")
+        if fw_temp is not None:
+            ax.step(fw["t"], fw_temp, where="post", lw=1.0, color="tab:green", ls=":", label="temperature as the firmware has it")
         for label, v in thr.get("temperature_c", []):
             ax.axhline(v, color="r" if "trip" in label else "orange", ls=":", lw=1, label=label)
         ax.set_ylabel("degC")
