@@ -562,6 +562,114 @@ def _unpack(rc: int, st: _State, out: _Outputs) -> TickResult:
     )
 
 
+class TickStepper:
+    """A v2 DUT stepped tick by tick with buffers that are allocated once, for runs of millions of ticks
+    (bms_core/long_run.py). One call of ``step`` is one tick of the platform, the calls and their order as in
+    run_sequence: the command values are given first (a DUT with the command entry), then the step runs with the
+    protection state of the tick before, then telemetry and report are asked (a DUT with these entries). As there, the
+    DUT finds zeros in its outputs and "no value" in every telemetry and report slot before it writes them, and the
+    command values of the tick in a buffer that is filled again before every call.
+
+    After a step the outputs of the tick are the attributes ``status``, ``charge_enable``, ``discharge_enable`` and
+    ``fault_mask``. ``telemetry_values()`` and ``report_values()`` give what the firmware has and what it sent, with NaN
+    for a missing value, or None for a DUT without that entry; ``raw_telemetry()`` and ``raw_report()`` give the same
+    as the DUT wrote it. ``commands`` is the list of the sixteen command values the next steps give (NaN: the slot has
+    no value); change it with ``set_commands``."""
+
+    def __init__(self, dll: "DutDll", config: DutConfig, *, reset: bool = True):
+        if dll.interface != "v2":
+            raise ValueError("the tick stepper needs a DUT with the v2 interface")
+        self._step = dll._v2
+        self._command = dll._command_v2
+        self._telemetry = dll._telemetry_v2
+        self._report = dll._report_v2
+        self._thresholds, self._delays = dll.prepare_config(config)
+        if reset:
+            dll.reset_state()                                # the reset entry of a DUT with internal state
+        self._count_in, self._count_out = (C.c_uint32 * 6)(), (C.c_uint32 * 6)()
+        self._tripped_in, self._tripped_out = (C.c_int32 * 6)(), (C.c_int32 * 6)()
+        self._state_size = C.sizeof(self._count_in)
+        self._ce, self._de, self._mask = C.c_int32(), C.c_int32(), C.c_uint32()
+        self._refs = (C.byref(self._ce), C.byref(self._de), C.byref(self._mask))
+        nan = float("nan")
+        self._command_buffer, self._command_values = (C.c_float * len(COMMAND_NAMES))(), (C.c_float * len(COMMAND_NAMES))()
+        self._telemetry_buffer = (C.c_float * len(TELEMETRY_COLUMNS))()
+        self._telemetry_none = (C.c_float * len(TELEMETRY_COLUMNS))(*([nan] * len(TELEMETRY_COLUMNS)))
+        self._report_buffer = (C.c_float * len(REPORT_COLUMNS))()
+        self._report_none = (C.c_float * len(REPORT_COLUMNS))(*([nan] * len(REPORT_COLUMNS)))
+        self._sizes = (C.sizeof(self._command_buffer), C.sizeof(self._telemetry_buffer), C.sizeof(self._report_buffer))
+        self.has_command, self.has_telemetry, self.has_report = (self._command is not None, self._telemetry is not None,
+                                                                 self._report is not None)
+        self.commands: list = []
+        self.set_commands(COMMAND_DEFAULTS)
+        self.status, self.charge_enable, self.discharge_enable, self.fault_mask = 0, 1, 1, 0
+        self.ticks = 0
+
+    def set_commands(self, values) -> None:
+        """The command values of the steps that follow: sixteen numbers in the order of COMMAND_NAMES, NaN for a slot
+        without a value."""
+        values = [float(v) for v in values]
+        if len(values) != len(COMMAND_NAMES):
+            raise ValueError(f"a command needs {len(COMMAND_NAMES)} values, got {len(values)}")
+        for i, v in enumerate(values):
+            self._command_values[i] = VALUE_NONE if v != v else v
+        self.commands = values
+
+    def step(self, max_group_voltage_v: float, min_group_voltage_v: float, pack_current_a: float, temperature_c: float) -> int:
+        """One tick; returns the status of the step (0, or -1 for a fail-safe tick)."""
+        command_size, telemetry_size, report_size = self._sizes
+        if self._command is not None:
+            C.memmove(self._command_buffer, self._command_values, command_size)
+            self._command(self._command_buffer)
+        C.memset(self._count_out, 0, self._state_size)
+        C.memset(self._tripped_out, 0, self._state_size)
+        self._ce.value = self._de.value = 0
+        self._mask.value = 0
+        status = self._step(max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c, self._thresholds,
+                            self._delays, self._count_in, self._tripped_in, self._count_out, self._tripped_out, *self._refs)
+        if self._telemetry is not None:
+            C.memmove(self._telemetry_buffer, self._telemetry_none, telemetry_size)
+            self._telemetry(self._telemetry_buffer)
+        if self._report is not None:
+            C.memmove(self._report_buffer, self._report_none, report_size)
+            self._report(self._report_buffer)
+        self._count_in, self._count_out = self._count_out, self._count_in          # the state of this tick feeds the next
+        self._tripped_in, self._tripped_out = self._tripped_out, self._tripped_in
+        self.status, self.charge_enable, self.discharge_enable = int(status), self._ce.value, self._de.value
+        self.fault_mask = self._mask.value
+        self.ticks += 1
+        return self.status
+
+    def telemetry_values(self) -> Optional[list]:
+        """What the firmware has after the last tick, as DutDll.telemetry gives it. None without the entry."""
+        if self._telemetry is None:
+            return None
+        return [v if v > TELEMETRY_NONE_BELOW else float("nan") for v in self._telemetry_buffer]
+
+    def report_values(self) -> Optional[list]:
+        """What the firmware sent after the last tick, as DutDll.report gives it. None without the entry."""
+        if self._report is None:
+            return None
+        return [v if v > TELEMETRY_NONE_BELOW else float("nan") for v in self._report_buffer]
+
+    def raw_telemetry(self) -> Optional[tuple]:
+        """The telemetry values of the last tick as the DUT wrote them: a value that is not above TELEMETRY_NONE_BELOW
+        (NaN included) is a missing one. None without the entry. Cheaper than telemetry_values() in a long loop."""
+        return tuple(self._telemetry_buffer) if self._telemetry is not None else None
+
+    def raw_report(self) -> Optional[tuple]:
+        """The report values of the last tick as the DUT wrote them (see raw_telemetry)."""
+        return tuple(self._report_buffer) if self._report is not None else None
+
+    def tripped(self) -> list:
+        """The trip states of the last tick, in slot order (COV CUV OCC OCD OT UT)."""
+        return [int(v) for v in self._tripped_in]
+
+    def counts(self) -> list:
+        """The delay counters of the last tick, in slot order."""
+        return [int(v) for v in self._count_in]
+
+
 def command_array(commands, n: int) -> np.ndarray:
     """The (n, 16) command values of a run: ``commands`` (None, or an (n, 16) array in the order of COMMAND_NAMES)
     with the defaults of a pack that runs on its own where it is None."""
