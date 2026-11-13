@@ -12,6 +12,8 @@ signals.csv 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을
   `bms_dut_telemetry_v2`: what the firmware has, tick by tick. Column rules in `telemetry_columns.yaml`.
 - `signals.csv` is unchanged: the same columns and the same four layouts, and every recorded file keeps its bytes.
 - Writer: Tier A (`bms_core/cli.py:_write_telemetry_csv`). Reader: the run plot. No check reads the file.
+- Closed-loop change of 2026-11-13: Tier B writes the file too (`engine/+bms_engine/run_job.m`), for a job that
+  names the telemetry entry.
 
 ## 1 (2026-11-11, step S1)
 

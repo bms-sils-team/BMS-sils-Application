@@ -13,8 +13,8 @@
  *   back to its start value, as a power-on reset of the MCU would.
  * - It must be defined in this form, with external linkage. The platform builder exports it next to
  *   bms_dut_step_v2 (tools/bms_dut_v2_reset.def) and records it in build_record.json.
- * - The host runner (Tier A) calls it before every scenario. The closed loop (Tier B) does not call it
- *   yet: there a run starts from a fresh state only when it starts its own MATLAB (batch adapter).
+ * - The host runner (Tier A) calls it before every scenario. The closed loop (Tier B) calls it when the
+ *   simulation starts.
  *
  * The build record lists the variables that keep state (build_record.json, "internal_state"), and every
  * result of such firmware carries a note (docs/dut_interface.md, "Firmware with internal state").

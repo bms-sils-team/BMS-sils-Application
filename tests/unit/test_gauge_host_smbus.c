@@ -404,8 +404,8 @@ static void test_the_telemetry_entry_hands_out_what_the_host_has(void)
     bms_dut_telemetry_v2(v);
     require_true(v[BMS_DUT_V2_TLM_MAX_VOLTAGE_V] == BMS_DUT_V2_TLM_NONE && v[BMS_DUT_V2_TLM_SOC_PCT] == BMS_DUT_V2_TLM_NONE,
                  "before the first poll the host has no measured value");
-    require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 1.0f) && is_near(v[BMS_DUT_V2_TLM_STATUS], 0.0f),
-                 "but it holds its supply and has no flag set");
+    require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 1.0f) && is_near(v[BMS_DUT_V2_TLM_STATUS], 0.0f) &&
+                 is_near(v[BMS_DUT_V2_TLM_SPARE], 0.0f), "but it holds its supply, has no flag set and has not polled");
 
     (void)tick(4.1234f, 3.9876f, -12.3456f, 25.0f);
     polls_before = Host_GetStatus()->polls;
@@ -416,7 +416,7 @@ static void test_the_telemetry_entry_hands_out_what_the_host_has(void)
     require_true(is_near(v[BMS_DUT_V2_TLM_CURRENT_A], -12.346f), "the current the host read, in A");
     require_true(is_near(v[BMS_DUT_V2_TLM_TEMPERATURE_C], 25.05f), "the temperature the host read: 298.2 K is 25.05 degC");
     require_true(is_near(v[BMS_DUT_V2_TLM_SOC_PCT], 77.0f), "the state of charge the host read");
-    require_true(v[BMS_DUT_V2_TLM_SPARE] == BMS_DUT_V2_TLM_NONE, "the spare value is not used");
+    require_true(is_near(v[BMS_DUT_V2_TLM_SPARE], 1.0f), "the spare value is the number of polls since power-on");
     require_true(Host_GetStatus()->polls == polls_before && SimBoard_Transfers() == transfers_before,
                  "asking for the telemetry is no poll and no transfer");
 
@@ -428,6 +428,9 @@ static void test_the_telemetry_entry_hands_out_what_the_host_has(void)
     (void)ticks(30U, quiet_nan(), 3.9f, 0.0f, 25.0f);
     bms_dut_telemetry_v2(v);
     require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 0.0f), "after 3 s without the gauge the supply-hold pin is reported low");
+    (void)ticks(5U, 4.0f, 3.9f, 0.0f, 25.0f);
+    bms_dut_telemetry_v2(v);
+    require_true(is_near(v[BMS_DUT_V2_TLM_SPARE], 31.0f), "and the poll counter stands still: the host no longer runs");
     bms_dut_telemetry_v2(NULL);
 }
 

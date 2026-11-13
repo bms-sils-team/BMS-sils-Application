@@ -27,7 +27,9 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
 - 호스트가 읽은 값(전압·전류·온도·RSOC)과 호스트 출력(상태 플래그, 전원 유지 핀)은 텔레메트리 진입점으로
   플랫폼에 전달됩니다. 호스트 실행(Tier A)에서는 `telemetry.csv`에 기록되고, 결과 그래프에 "DUT가 본 값"과
   겹쳐 그려집니다.
-- 아직 없는 것: 폐루프에서의 텔레메트리 기록과 초기화 호출, 상위 제어기의 충·방전 명령. 다음 단계입니다.
+- 폐루프(Tier B)에서도 같은 값이 `telemetry.csv`에 기록되고, 시뮬레이션을 시작할 때 초기화 함수가 불립니다.
+  폐루프 그래프의 SOC 패널에는 호스트가 읽은 RSOC가 가상 팩의 SOC와 함께 그려집니다.
+- 아직 없는 것: 상위 제어기의 충·방전 명령, RSOC 오차를 판정하는 검사.
 
 ## The two parts
 
@@ -115,16 +117,20 @@ its flags, the protections it reports and its counters in one static status bloc
 ([`docs/dut_interface.md`](../../../docs/dut_interface.md), "Telemetry"). After every tick it hands the
 platform what the host firmware has after its poll: the two cell voltages, the current, the temperature and
 the state of charge it read from the gauge, converted from the units of the gauge to V, A, degC and percent,
-its flags (`HOST_FLAG_*`) and the level of its supply-hold pin. Before the first poll that worked the
-measured values are reported as missing. The entry reads the state of the host and changes nothing.
+its flags (`HOST_FLAG_*`), the level of its supply-hold pin and, as the spare value, the number of its polls
+since power-on. Before the first poll that worked the measured values are reported as missing. The entry
+reads the state of the host and changes nothing.
 
-In a host run (Tier A) the values are written to `telemetry.csv` next to `signals.csv`, and the run plot
-draws them over the DUT inputs. What then shows:
+In a host run (Tier A) and in a closed-loop run (Tier B) the values are written to `telemetry.csv` next to
+`signals.csv`, and the run plot draws them over the DUT inputs. In a closed-loop run the state of charge the
+host read is drawn in the SOC panel, next to the state of charge derived for the virtual pack. What then
+shows:
 
 - the rounding of the registers: 25.00 degC is read as 298.2 K, that is 25.05 degC; a voltage is off by up
   to 0.5 mV;
 - the range of the Current register: a pack current of -38.5 A is read as -32.768 A;
-- a tick without a measurement: the DUT input is missing, and the host keeps the last value it could read.
+- a tick without a measurement: the DUT input is missing, and the host keeps the last value it could read;
+- the reset: the poll counter starts at 1 in every run in which the platform called the reset entry.
 
 These values are run information. No check reads them, and they never change a verdict.
 
@@ -136,9 +142,8 @@ firmware with internal state ([`docs/dut_interface.md`](../../../docs/dut_interf
 internal state").
 
 `sim_entry.c` defines the optional reset entry `void bms_dut_reset_v2(void)` as a power-on reset of the
-whole board. The host runner (Tier A) calls it before every scenario. The closed loop (Tier B) does not call
-it yet: there the board powers on once, on its first tick, and a run starts from a fresh state only when it
-starts its own MATLAB (`--adapter batch`).
+whole board. The host runner (Tier A) calls it before every scenario, and the closed loop (Tier B) calls it
+when the simulation starts. Where nothing calls it, the board powers on once, on its first tick.
 
 ## Using it
 
@@ -179,7 +184,7 @@ py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset re
 
 ## Not in this example
 
-- The closed loop does not call the telemetry entry and the reset entry yet: a closed-loop run has no
-  `telemetry.csv`. That needs a change of the engine and is the next step.
+- A comparison of the state of charge with the virtual pack as a check. The run plot of a closed-loop run draws
+  the state of charge the host read next to the one derived for the pack; nothing judges the difference.
 - Commands of a system controller (charge, discharge), a shutdown at boot, a manual shutdown and the report
   of the host to a system bus.

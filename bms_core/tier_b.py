@@ -122,6 +122,25 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     }
 
 
+def optional_dut_entries(host_build: Optional[dict]) -> dict:
+    """The optional entries of the DUT interface that the sources define, as the job names them to the engine:
+    ``reset_entry`` (dut/interface/bms_dut_v2_reset.h) and ``telemetry_entry`` (bms_dut_v2_telemetry.h), each only when
+    it exists. They are read from the record of the host compile check (the builder reads them from the object files).
+    Without an ok host build the job names none, and the closed loop runs the DUT as it did before: no reset when the
+    simulation starts, no telemetry.csv."""
+    if not isinstance(host_build, dict) or host_build.get("status") != "ok" or not isinstance(host_build.get("record"), dict):
+        return {}
+    rec = host_build["record"]
+    out = {}
+    reset = (rec.get("internal_state") or {}).get("reset_entry")
+    if isinstance(reset, str) and reset:
+        out["reset_entry"] = reset
+    telemetry = (rec.get("telemetry") or {}).get("entry")
+    if isinstance(telemetry, str) and telemetry:
+        out["telemetry_entry"] = telemetry
+    return out
+
+
 def scenario_conditions(spec: ScenarioSpec) -> RunConditions:
     """Run conditions of a Tier B scenario as its job will declare them (pack defaults of scenario_to_job applied),
     for a note before MATLAB starts; judging reads them from the run's job.json."""
@@ -606,6 +625,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     except (ValueError, KeyError, TypeError) as e:
         scenario_error = f"{type(e).__name__}: {e}" if not isinstance(e, ValueError) else str(e)
     if job is not None:
+        job["dut"].update(optional_dut_entries(pf.host_build))      # only the entries the sources define
         (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
     cond = (tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json") if job is not None
             else scenario_conditions(spec))
@@ -657,6 +677,10 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         record_results["hazard_limit_checks"] = [c.to_dict() for c in hazard_limit_checks(
             rs, out_dir, envelope=envelope, conditions=cond, not_run=not_run)]
     sources = list(desc.get("sources") or []) if isinstance(desc.get("sources"), (list, tuple)) else []
+    artifacts = {"job": "job.json", "signals_csv": "signals.csv", "plant_csv": "plant.csv", "engine_result": "result.json"}
+    engine_artifacts = engine.get("artifacts") if isinstance(engine.get("artifacts"), dict) else {}
+    if engine_artifacts.get("telemetry_csv") and (out_dir / "telemetry.csv").is_file():
+        artifacts["telemetry_csv"] = "telemetry.csv"            # what the firmware has; run information, never judged
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -682,7 +706,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                     "designed_outcome_met": designed_outcome_met(spec.expect, checks),
                     # run information: which verified requirements apply to this run's conditions (NOT_APPLICABLE checks)
                     "applicability": applicability},
-        "artifacts": {"job": "job.json", "signals_csv": "signals.csv", "plant_csv": "plant.csv", "engine_result": "result.json"},
+        "artifacts": artifacts,
     }
     record["results"].update(record_results)      # safety layer, only when given: setting_checks, hazard_limit_checks
     record.update(record_top)                     # safety layer, only when given or found: profile, settings, provenance

@@ -104,7 +104,9 @@
             "thresholds": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "number"}, "description": "12 thresholds in DUT slot order (cast to float32 by run_job.m)."},
             "delays": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "integer", "minimum": 0}, "description": "12 delays in ticks, DUT slot order (cast to uint32 by run_job.m)."}
           }
-        }
+        },
+        "reset_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13). The reset entry the sources define (bms_dut_reset_v2, dut/interface/bms_dut_v2_reset.h): the engine calls it when the simulation starts. Absent for a DUT without it; such a job keeps the bytes it had before."},
+        "telemetry_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13). The telemetry entry the sources define (bms_dut_telemetry_v2, dut/interface/bms_dut_v2_telemetry.h): the engine calls it after every step and writes telemetry.csv. Absent for a DUT without it."}
       }
     },
     "stimulus": {

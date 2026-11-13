@@ -16,6 +16,9 @@ function result = run_job(job_file, out_dir)
 %       rc_pct applies to every RC resistance (R1 and R2), tau_pct to every RC time
 %       constant (Tau1 and Tau2) of the cell, in percent of the stage value.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
+%       optional: reset_entry, telemetry_entry (the optional entries the sources define; with
+%       reset_entry the DUT is reset when the simulation starts, with telemetry_entry what the
+%       firmware has is written to telemetry.csv; see bms_engine.build_harness),
 %     stimulus{ts_s, stop_time_s, mode "plant"|"synthetic",
 %              request{t[], i_a[]} (plant mode, +charge),
 %              synthetic{t[], vmax[], vmin[], i[], temp[]} (synthetic mode)},
@@ -74,10 +77,22 @@ try
     dut.entry = string(job.dut.entry);
     dut.sources = abs_paths(repo, job.dut.sources);
     dut.include_dirs = abs_paths(repo, job.dut.include_dirs);
+    % optional entries of the DUT interface, named by the job only when the sources define them
+    optional = ["reset_entry", "telemetry_entry"];
+    for k = 1:numel(optional)
+        if isfield(job.dut, optional(k)) && ~isempty(job.dut.(optional(k))) && strlength(string(job.dut.(optional(k)))) > 0
+            dut.(optional(k)) = string(job.dut.(optional(k)));
+        end
+    end
     hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true);   % checks the DUT files, names the harness
     result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
         "include_dirs", {cellstr(hk.include_dirs)}, "dut_key", hk.dut_key, "dut_key_sha256", hk.dut_key_sha256, ...
         "source_files", {hk.source_files}, "headers", {hk.headers});
+    for k = 1:numel(optional)
+        if isfield(dut, optional(k))
+            result.dut.(optional(k)) = dut.(optional(k));   % the model calls it (build_harness)
+        end
+    end
     result.harness = harness_info(hk, "failed");   % replaced once the harness is in place
     % the lock file keeps the cache bound of every MATLAB session from removing this harness while the job runs; it
     % is deleted when run_job ends (also after an error), and the sidecar is touched then as the harness's last use
@@ -259,6 +274,22 @@ try
     end
     writetable(T, fullfile(out_dir, "signals.csv"));
 
+    % ---- export: what the firmware has (only for a DUT with the telemetry entry; never judged)
+    has_telemetry = isfield(dut, "telemetry_entry");
+    if has_telemetry
+        tl = out.get("log_telemetry");
+        tdata = channels(tl.Data, 8);
+        tdata(tdata < -1.0e29) = NaN;   % BMS_DUT_V2_TLM_NONE: a value the firmware does not have
+        F = table(tl.Time(:), 'VariableNames', {'t'});
+        tname = ["fw_max_group_voltage_v", "fw_min_group_voltage_v", "fw_pack_current_a", "fw_temperature_c", ...
+            "fw_soc_pct", "fw_status", "fw_supply_hold", "fw_spare"];
+        for k = 1:8
+            F.(tname(k)) = tdata(:, k);
+        end
+        assert(height(F) == height(T), "the telemetry log has %d rows, the tick log %d", height(F), height(T));
+        writetable(F, fullfile(out_dir, "telemetry.csv"));
+    end
+
     % ---- export: continuous plant signals
     vg = out.get("log_v_group");
     P = table(vg.Time(:), 'VariableNames', {'t'});
@@ -308,6 +339,9 @@ try
     result.wall_s = toc(t_wall);
     result.env = bms_engine.env_info();
     result.artifacts = struct("signals_csv", "signals.csv", "plant_csv", "plant.csv");
+    if has_telemetry
+        result.artifacts.telemetry_csv = "telemetry.csv";
+    end
 catch err
     result.engine_status = "error";
     result.error = strip_links(string(err.message));

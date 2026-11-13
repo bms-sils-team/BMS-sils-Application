@@ -12,7 +12,7 @@
 1.1(2026-11-13, 추가 사항): DUT가 텔레메트리 진입점을 가지면 같은 실행 폴더에 `telemetry.csv`가 함께 생깁니다.
 펌웨어가 가진 값(전압, 전류, 온도, SOC, 상태, 전원 유지)을 틱마다 적은 파일이고, 열 규칙은
 [`telemetry_columns.yaml`](telemetry_columns.yaml)에 있습니다. 판정기는 이 파일을 읽지 않으며, `signals.csv`는
-그대로입니다. 지금은 Tier A만 씁니다.
+그대로입니다. Tier A와 Tier B(폐루프)가 모두 씁니다.
 
 ## Status and identity
 
@@ -68,8 +68,9 @@ A DUT can export the optional telemetry entry `bms_dut_telemetry_v2` (`dut/inter
 - A run of a DUT without the entry has no such file. `signals.csv` itself is unchanged by this part: the same
   columns, the same four layouts.
 - The run record names the file in `artifacts.telemetry_csv`.
-- Producer today: Tier A only (`bms_core/cli.py:_write_telemetry_csv`). The closed loop does not call the entry
-  yet, so a Tier B run folder has no `telemetry.csv`.
+- Producers: Tier A (`bms_core/cli.py:_write_telemetry_csv`) and, since the closed-loop change of 2026-11-13,
+  Tier B (`engine/+bms_engine/run_job.m`, MATLAB `writetable`, line ends CRLF on Windows, a missing value written
+  `NaN`) for a job that names the telemetry entry (`job.dut.telemetry_entry`).
 
 ## Tests
 

@@ -858,19 +858,21 @@ def internal_state_note(state: Optional[dict], *, where: str = "host") -> Option
     """The note every result of firmware with internal state carries, or None when the build record lists no such
     variable (also for a record of an older builder, which has no "internal_state" block).
 
-    ``where`` words the reset part: "build" for the build record, "host" for a Tier A result, "closed_loop" for a
-    Tier B result. The platform does not check MISRA C: the note only points at the two advisory rules on the scope
-    and linkage of objects."""
-    if where not in ("build", "host", "closed_loop"):
-        raise ValueError(f"where must be 'build', 'host' or 'closed_loop', got {where!r}")
+    ``where`` words the reset part: "build" for the build record, "host" for a Tier A result, "closed_loop_reset"
+    for a Tier B result whose engine called the reset entry when the simulation started, "closed_loop" for a Tier B
+    result without that call (:func:`closed_loop_note_where` picks between the two from a run record). The platform
+    does not check MISRA C: the note only points at the two advisory rules on the scope and linkage of objects."""
+    if where not in ("build", "host", "closed_loop", "closed_loop_reset"):
+        raise ValueError(f"where must be 'build', 'host', 'closed_loop' or 'closed_loop_reset', got {where!r}")
     objs = list((state or {}).get("objects") or [])
     if not objs:
         return None
     n = len(objs)
     reset = (state or {}).get("reset_entry")
-    if where == "closed_loop":
-        how = ("The closed loop does not call a reset entry yet: the run starts from a fresh state only when it "
-               "starts its own MATLAB (batch adapter).")
+    if where == "closed_loop_reset" and reset:
+        how = f"The closed loop called its reset entry {reset} when the simulation started."
+    elif where in ("closed_loop", "closed_loop_reset"):
+        how = "The closed loop called no reset entry in this run, so the start state of the firmware was left to Simulink."
     elif not reset:
         how = f"It defines no reset entry ({RESET_ENTRY}), so a result can depend on the runs before it."
     elif where == "build":
@@ -880,6 +882,14 @@ def internal_state_note(state: Optional[dict], *, where: str = "host") -> Option
     return (f"Note: this firmware keeps internal state in {n} static or global variable{'s' if n != 1 else ''} "
             f"({internal_state_names(state)}). {how} The platform does not check MISRA C; a review of these "
             f"variables against {MISRA_SCOPE_RULES} is recommended.")
+
+
+def closed_loop_note_where(record: Optional[dict]) -> str:
+    """The ``where`` of :func:`internal_state_note` for a Tier B run record: "closed_loop_reset" when the engine of
+    that run named the reset entry it called (result.json ``dut.reset_entry``), else "closed_loop"."""
+    engine = (record or {}).get("engine") if isinstance(record, dict) else None
+    dut = engine.get("dut") if isinstance(engine, dict) else None
+    return "closed_loop_reset" if isinstance(dut, dict) and dut.get("reset_entry") else "closed_loop"
 
 
 # ---------------------------------------------------------------------------------------------- interface probe

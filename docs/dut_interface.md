@@ -109,10 +109,18 @@ run as it is, and its results say so.
   `interface_failed`.
 - **Without a reset entry** the firmware is still judged, but a run starts with whatever the run
   before it left behind, so a result can depend on the order of the runs.
-- **The closed loop (Tier B)** does not call the reset entry yet. There a run starts from a fresh
-  state only when it starts its own MATLAB (batch adapter).
+- **The closed loop (Tier B)** calls the reset entry when the simulation starts, so every run starts
+  from the start state of the firmware, also the second run in the same MATLAB session. The job names
+  the entry to the engine (`job.dut.reset_entry`, written from the record of the host compile check).
+  Without an ok host compile check, and for firmware without a reset entry, nothing is called, and the
+  start state of the firmware is left to Simulink. In a check on MATLAB R2026a (2026-11-13: two
+  simulations in one session, firmware without the reset call) the second simulation also started with
+  the static variables at their initial values. The platform does not rely on that behaviour of
+  Simulink; where a reset entry exists it calls it. `engine/tests/test_dut_optional_entries.m` records
+  what it observes.
 - **The note.** The build, every Tier A result and every closed-loop result of such firmware carry
-  a note with the number and the names of the variables and what was done about the reset. The
+  a note with the number and the names of the variables and what was done about the reset (for a
+  closed-loop result: whether the engine called the reset entry in that run). The
   platform does not check MISRA C: the note recommends a review of these variables against MISRA
   C:2012 Rules 8.7 and 8.9 (advisory), which concern the linkage and the scope of objects. The
   note is run information and never changes a verdict.
@@ -164,8 +172,11 @@ a DUT hands out the rest through a second optional entry.
   firmware has in the SOC panel.
 - **Never judged.** The values are run information. No check reads them and they never change a
   verdict; the oracle keeps judging the FET permissions, the fault mask and the trip states.
-- **The closed loop (Tier B)** does not call the entry yet, so a closed-loop run has no
-  `telemetry.csv`.
+- **The closed loop (Tier B)** calls the entry after every step through a second C Caller block of
+  the harness and writes the same `telemetry.csv` into the run folder (`job.dut.telemetry_entry`,
+  `artifacts.telemetry_csv` in result.json and in the run record). The harness of a DUT with an
+  optional entry has its own DUT key; a DUT without one gets the harness model, the job and the result
+  it had before.
 
 Example: `dut/examples/gauge_host_smbus/sim/sim_telemetry.c` hands out the values the host read
 from the virtual gauge over the simulated SMBus. They show the rounding of the registers (25.00

@@ -1186,7 +1186,8 @@ def _builtin_firmware(choice: str) -> None:
 
 def _internal_state_note(build_record: dict | None, where: str) -> str | None:
     """The note for firmware that keeps state in static or global variables (bms_core.dut_build.internal_state_note),
-    or None. ``where``: "build", "host" (a Tier A result) or "closed_loop"."""
+    or None. ``where``: "build", "host" (a Tier A result), "closed_loop" or "closed_loop_reset" (a Tier B result
+    without and with the reset call of the engine; bms_core.dut_build.closed_loop_note_where)."""
     from bms_core.dut_build import internal_state_note
     return internal_state_note((build_record or {}).get("internal_state"), where=where)
 
@@ -1734,8 +1735,9 @@ def page_run() -> None:
             rows.append({"job": j["id"], "status": j["status"], "verdict": BADGE.get(v, v), "reasons": ", ".join(reasons),
                          "run": j["out_dir"].name if j["out_dir"] else "", "error": _job_error(j)})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        from bms_core.dut_build import closed_loop_note_where
         notes = {_internal_state_note((((j["record"] or {}).get("dut") or {}).get("host_build") or {}).get("record"),
-                                      "closed_loop") for j in runner.jobs}
+                                      closed_loop_note_where(j["record"])) for j in runner.jobs}
         for note in sorted(n for n in notes if n):
             st.warning(note)
         active = [j for j in runner.jobs if j["status"] in ("QUEUED", "RUNNING")]

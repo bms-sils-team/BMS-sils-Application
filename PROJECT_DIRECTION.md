@@ -236,10 +236,10 @@ Not implemented:
   an RSOC algorithm (`docs/project_focus.md`, sections 3 and 5). For packs of
   the type gauge IC + host MCU two examples exist since 2026-11-13
   (`dut/examples/gauge_host`, and `dut/examples/gauge_host_smbus` with a
-  simulated SMBus and host firmware that keeps internal state), and the host
-  runner logs and plots the values the firmware has; host commands, and the
-  reset of such firmware and these values in the closed loop, are not
-  implemented yet (`docs/project_focus.md`, section 8).
+  simulated SMBus and host firmware that keeps internal state), and both tiers
+  reset such firmware and log and plot the values it has; host commands and a
+  check of the state of charge are not implemented (`docs/project_focus.md`,
+  section 8).
 - A thermal model of the pack, and the comparison with a measured 1S4P module.
 - A managed Simulink Test suite and automated fault search.
 

@@ -3,7 +3,17 @@
 ## 한국어 요약
 
 job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰고 읽는 형식을 처음 문서와 스키마로 적었고, 코드와
-파일은 바뀌지 않았습니다.
+파일은 바뀌지 않았습니다. 2026-11-13에 `dut`의 선택 키 두 개(`reset_entry`, `telemetry_entry`)를 더했습니다. 이 키가
+없는 job은 전과 같습니다.
+
+## 1, addition of 2026-11-13 (additive)
+
+- Two optional keys in `dut`: `reset_entry` and `telemetry_entry`, the optional entries of the DUT interface that the
+  sources define. `run_tier_b` writes them from the record of the host compile check; `run_job.m` hands them to
+  `build_harness.m`, which calls the reset entry when the simulation starts and the telemetry entry after every step.
+- A job of a DUT without these entries has no such key and keeps its bytes; every recorded job is unchanged.
+- This is not the planned minor version 1.1 of the README (the `schema` key and the pack plugin keys), which stays a
+  draft.
 
 ## 1 (2026-11-11, step S1)
 

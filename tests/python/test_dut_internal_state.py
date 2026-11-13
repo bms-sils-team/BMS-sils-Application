@@ -27,7 +27,7 @@ import pytest
 
 from bms_core import dut_build as db
 from bms_core.dut_build import (MISRA_SCOPE_RULES, RESET_DEF_FILE, RESET_ENTRY, RESET_HEADER, build_dut,
-                                internal_state_names, internal_state_note)
+                                closed_loop_note_where, internal_state_names, internal_state_note)
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
 from bms_core.safety_vocab import find_forbidden
 
@@ -119,14 +119,14 @@ STATE_2 = {"analysed": True, "reset_entry": None, "objects": [
 def test_no_note_without_internal_state():
     for state in (None, {}, {"analysed": True, "objects": [], "reset_entry": None},
                   {"analysed": True, "objects": [], "reset_entry": RESET_ENTRY}):
-        for where in ("build", "host", "closed_loop"):
+        for where in ("build", "host", "closed_loop", "closed_loop_reset"):
             assert internal_state_note(state, where=where) is None
 
 
 def test_the_note_names_the_variables_the_reset_and_the_two_advisory_rules():
     with_reset = dict(STATE_2, reset_entry=RESET_ENTRY)
     texts = {(w, r): internal_state_note(with_reset if r else STATE_2, where=w)
-             for w in ("build", "host", "closed_loop") for r in (False, True)}
+             for w in ("build", "host", "closed_loop", "closed_loop_reset") for r in (False, True)}
     for (where, reset), text in texts.items():
         assert text.startswith("Note: this firmware keeps internal state in 2 static or global variables "
                                "(s_count, calls (in helper)). "), text
@@ -137,8 +137,14 @@ def test_the_note_names_the_variables_the_reset_and_the_two_advisory_rules():
     assert texts["build", False] == texts["host", False]
     assert "defines the reset entry bms_dut_reset_v2, which the host runner calls before every scenario" in texts["build", True]
     assert "The platform called its reset entry bms_dut_reset_v2 before the run." in texts["host", True]
-    for reset in (False, True):
-        assert "The closed loop does not call a reset entry yet" in texts["closed_loop", reset]
+    # a closed-loop result says what the engine did: it called the reset entry when the simulation started, or not
+    assert "The closed loop called its reset entry bms_dut_reset_v2 when the simulation started." in texts["closed_loop_reset", True]
+    for key in (("closed_loop", False), ("closed_loop", True), ("closed_loop_reset", False)):
+        assert ("The closed loop called no reset entry in this run, so the start state of the firmware was left to "
+                "Simulink.") in texts[key], key
+    assert closed_loop_note_where({"engine": {"dut": {"entry": "bms_dut_step_v2", "reset_entry": RESET_ENTRY}}}) == "closed_loop_reset"
+    for record in (None, {}, {"engine": None}, {"engine": {"engine_status": "not_run"}}, {"engine": {"dut": {"entry": "bms_dut_step_v2"}}}):
+        assert closed_loop_note_where(record) == "closed_loop", record
     one = dict(STATE_2, objects=STATE_2["objects"][:1])
     assert "in 1 static or global variable (s_count). " in internal_state_note(one)
     assert MISRA_SCOPE_RULES == "MISRA C:2012 Rules 8.7 and 8.9 (advisory)"

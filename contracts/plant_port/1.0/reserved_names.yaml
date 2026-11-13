@@ -25,13 +25,15 @@ reserved_prefixes: [syn_, inj_, dut_, log_]
 
 # Signals the harness logs today (To Workspace names); a plugin creates no logged signal of these names.
 logged_signals: [log_vmax, log_vmin, log_i, log_temp, log_status, log_tripped, log_count, log_ce, log_de, log_mask,
-                 log_v_group, log_i_pack, log_i_cmd]
+                 log_v_group, log_i_pack, log_i_cmd,
+                 log_telemetry]   # only in the harness of a DUT with the telemetry entry (2026-11-13)
 
 # Model-level settings belong to the kernel (build_harness.m:build_model l.210-216 and run_job.m coverage settings);
 # a plugin may only declare needs in its manifest.
 model_settings: [SolverType, Solver, MaxStep, StopTime, SignalLogging, ZeroCrossControl, SimAnalyzeCustomCode,
                  SimCustomHeaderCode, SimUserSources, CovEnable, CovMetricSettings, CovScope, CovSaveSingleToWorkspaceVar,
-                 CovSaveName]
+                 CovSaveName,
+                 SimCustomInitializer, SimCustomSourceCode]   # only for a DUT with an optional entry (2026-11-13)
 
 # The reference plugin m50t_rc2h 1.0.0 keeps today's pack variables as an explicit name list (instead of a prefix
 # namespace). <k> = 1..Ns. build_harness.m:assign_defaults l.727-741 and l.743-751; run_job.m l.104-154.

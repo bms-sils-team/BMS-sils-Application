@@ -274,7 +274,7 @@ def test_the_telemetry_is_the_pack_value_in_the_units_of_the_gauge(built, m50t):
         assert np.max(np.abs(counts - np.round(counts))) < 1e-2, col              # whole counts of the register
     assert np.all((log["fw_soc_pct"] >= 0) & (log["fw_soc_pct"] <= 100)) and np.all(log["fw_soc_pct"] == np.round(log["fw_soc_pct"]))
     assert set(np.asarray(log["fw_supply_hold"]).tolist()) == {1.0} and set(np.asarray(log["fw_status"]).tolist()) == {0.0}
-    assert np.all(np.isnan(log["fw_spare"]))
+    assert np.array_equal(log["fw_spare"], np.arange(1, n + 1))                  # the poll counter of the host
 
 
 @needs_msvc
@@ -286,6 +286,10 @@ def test_the_telemetry_shows_the_range_of_the_current_register_and_a_tick_withou
     assert np.allclose(log["fw_temperature_c"], 25.05, atol=1e-4)                # 25.00 degC is 298.2 K in the register
     assert log["status"].tolist() == [0, 0, 0, -1, -1, 0]
     assert log["fw_status"].tolist()[3:5] == [1.0, 1.0]                          # HOST_FLAG_NO_GAUGE_DATA
+    assert log["fw_spare"].tolist() == [1.0, 2.0, 3.0, 4.0, 5.0, 6.0]            # the host polls in every tick
+
+    # the reset entry of the host runner puts the counter back: the next run starts at 1 again
+    assert run_sequence(DutDll(built["example"].dll), cfg, stim[:2], ts_s=rs.ts_s)["fw_spare"].tolist() == [1.0, 2.0]
 
 
 @needs_msvc

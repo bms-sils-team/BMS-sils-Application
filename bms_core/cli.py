@@ -573,7 +573,8 @@ def cmd_run_b(args) -> int:
     if dut_rec.get("interface_verified") is False and not dut_rec.get("problem"):
         print(f"  WARNING: the DUT's entry signature was not verified on the host ({dut_rec.get('interface_note')}); "
               f"Simulink's own build only warns on a mismatching signature", flush=True)
-    _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), "closed_loop")
+    from bms_core.dut_build import closed_loop_note_where
+    _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), closed_loop_note_where(record))
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
