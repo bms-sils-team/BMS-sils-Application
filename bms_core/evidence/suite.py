@@ -800,6 +800,21 @@ def trace_checks(trip_reqs: list[dict], slog, *, out_of_scope: Iterable[str] = (
                             reason_code="REQ_AMBIGUOUS", reason=str(e))]
 
 
+def command_response_check(verifies, first: int, names, ticks: int) -> CheckResult:
+    """CHK-COMMAND-RESPONSE: from tick ``first`` on a run gave its DUT commands from outside the pack (``names``, the
+    commands that leave their default). The requirement set does not describe how the pack answers them, so the checks
+    of the run judge the ticks before ``first`` only, and this check says that the other ``ticks - first`` ticks are
+    recorded and not judged. Always INCONCLUSIVE with REQ_UNDEFINED, in both tiers."""
+    recorded = int(ticks) - int(first)
+    return CheckResult(
+        "CHK-COMMAND-RESPONSE", ",".join(verifies), INCONCLUSIVE, reason_code="REQ_UNDEFINED",
+        expected="a requirement that describes how the pack answers a command from outside",
+        measured={"first_command_tick": int(first), "ticks_judged": int(first), "ticks_recorded_only": recorded,
+                  "commands": list(names)},
+        reason=f"from tick {int(first)} on the DUT is given commands from outside the pack ({', '.join(names)}); the "
+               f"requirement set does not describe the answer to them, so these {recorded} ticks are recorded, not judged")
+
+
 def run_sequence(dll, cfg: DutConfig, stim, **kw) -> dict:
     """One tick sequence through the DUT: in its worker process when open_dut loaded it isolated, else in this process
     (bms_core.harness_a.run_sequence)."""
@@ -866,14 +881,7 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
                                       reason=f"kind '{r['kind']}' has no Tier A check yet", basis=lr.effective_status))
     checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope)
     if command is not None:
-        first, names = command
-        recorded = len(log["t"]) - first
-        checks.append(CheckResult(
-            "CHK-COMMAND-RESPONSE", ",".join(spec.verifies), INCONCLUSIVE, reason_code="REQ_UNDEFINED",
-            expected="a requirement that describes how the pack answers a command from outside",
-            measured={"first_command_tick": first, "ticks_judged": first, "ticks_recorded_only": recorded, "commands": names},
-            reason=f"from tick {first} on the DUT is given commands from outside the pack ({', '.join(names)}); the "
-                   f"requirement set does not describe the answer to them, so these {recorded} ticks are recorded, not judged"))
+        checks.append(command_response_check(spec.verifies, command[0], command[1], len(log["t"])))
     checks = reconcile(checks, spec.expect)
     return aggregate(checks), checks, log
 

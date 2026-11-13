@@ -17,7 +17,7 @@
 1.2(2026-11-14, 추가 사항): DUT가 명령 진입점이나 보고 진입점을 가지면 호스트 실행(Tier A) 폴더에
 `commands.csv`(플랫폼이 틱마다 준 명령 16칸)와 `report.csv`(펌웨어가 틱마다 내보낸 보고 16칸)가 생깁니다. 열 규칙은
 [`commands_columns.yaml`](commands_columns.yaml)과 [`report_columns.yaml`](report_columns.yaml)에 있습니다. 판정기는
-이 파일들을 읽지 않습니다. 폐루프(Tier B)는 아직 쓰지 않습니다.
+이 파일들의 값을 판정하지 않습니다. 폐루프(Tier B)도 같은 파일을 씁니다(2026-11-14).
 
 ## Status and identity
 
@@ -91,11 +91,15 @@ next to `signals.csv`:
 - `report.csv`: one row per row of `signals.csv`, with the same `t`, and the sixteen values the firmware sent out
   after that tick. Columns in [`report_columns.yaml`](report_columns.yaml), `rpt_charge_voltage_v` to `rpt_spare_15`.
 - A slot without a value, and a value the firmware does not have, is written `nan`.
-- Both files are run information. The oracle does not read them, no check depends on them, and they never change a
-  verdict. The run plot draws them.
+- Both files are run information: no check judges their values. The run plot draws them.
 - A run of a DUT without the entry has no such file. `signals.csv` and `telemetry.csv` are unchanged by this part.
 - The run record names the files in `artifacts.commands_csv` and `artifacts.report_csv`.
-- Producer: Tier A (`bms_core/cli.py`). Tier B does not call these entries yet.
+- Producers: Tier A (`bms_core/cli.py`) and, since the closed-loop change of 2026-11-14, Tier B
+  (`engine/+bms_engine/run_job.m`, MATLAB `writetable`, line ends CRLF on Windows, a missing value written `NaN`)
+  for a job that names the entry (`job.dut.command_entry`, `job.dut.report_entry`). In Tier B the commands come from
+  the schedule `job.stimulus.commands`.
+- One reader besides the plot: the judging of a run looks into `commands.csv` for the first tick at which a command
+  leaves its default, because it judges the ticks before it only (`CHK-COMMAND-RESPONSE`). It reads no other value.
 
 ## Tests
 

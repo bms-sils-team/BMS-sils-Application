@@ -6,7 +6,9 @@
     "dut/examples/gauge_host_smbus/firmware/gauge_drv.c",
     "dut/examples/gauge_host_smbus/firmware/host_app.c",
     "dut/examples/gauge_host_smbus/sim/sim_board.c",
+    "dut/examples/gauge_host_smbus/sim/sim_command.c",
     "dut/examples/gauge_host_smbus/sim/sim_entry.c",
+    "dut/examples/gauge_host_smbus/sim/sim_report.c",
     "dut/examples/gauge_host_smbus/sim/sim_telemetry.c",
     "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"
   ],

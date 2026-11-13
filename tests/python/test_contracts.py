@@ -978,7 +978,11 @@ def test_plant_port_reserved_names_equal_todays_loop_and_pack_variables():
     names = _yaml(CONTRACTS / "plant_port" / "1.0" / "reserved_names.yaml")
     defaults = _assignin_names(_matlab_function(BUILD_HARNESS_M, "assign_defaults"), "assignin")
     overrides = _assignin_names(_matlab_function(RUN_JOB_M, "run_job"), "sv")
-    assert defaults == overrides, sorted(defaults ^ overrides)      # every default is set per job, and nothing else
+    # a variable only the harness of a DUT with the command entry has: its default is set where that harness is built
+    conditional = {v for group in names["conditional_variables"].values() for v in group}
+    assert conditional == _assignin_names(_matlab_function(BUILD_HARNESS_M, "build_model"), "assignin") == {"dut_commands_ts"}
+    assert not conditional & defaults and all(v.startswith(tuple(names["reserved_prefixes"])) for v in conditional)
+    assert defaults | conditional == overrides, sorted((defaults | conditional) ^ overrides)   # every default is set per job, and nothing else
     ref = names["reference_plugin_variables"]
     pack = set(ref["names"]) | set(ref["per_group"])
     loop = {v for group in names["loop_variables"].values() for v in group}

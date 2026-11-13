@@ -12,6 +12,9 @@
 2026-11-13 추가: job이 선택 진입점을 지정하면 `dut`에 `reset_entry`, `telemetry_entry`가, 텔레메트리 파일을 쓰면
 `artifacts`에 `telemetry_csv`가 들어갑니다. 그렇지 않은 실행의 결과는 전과 같습니다.
 
+2026-11-14 추가: 같은 방식으로 `dut`에 `command_entry`, `report_entry`가, `artifacts`에 `commands_csv`, `report_csv`가
+들어갑니다.
+
 ## Status and identity
 
 | item | value |
@@ -31,7 +34,8 @@ run record), `error` (`""` when ok), `wall_s`; from commit `90ef9a5` (2026-11-09
 
 DUT and harness identity, written as soon as they are known (so also on a later error): `dut` {`entry`, `sources`,
 `sources_sha256`, and from `90ef9a5` `include_dirs`, `dut_key`, `dut_key_sha256`, `source_files`, `headers`; since
-2026-11-13, only when the job names them, `reset_entry` and `telemetry_entry`, the optional entries the harness calls};
+2026-11-13, only when the job names them, `reset_entry` and `telemetry_entry`, and since 2026-11-14 `command_entry` and
+`report_entry`, the optional entries the harness calls};
 `harness` {`model`, `file`, `sidecar`, `dut_key`, `dut_key_sha256`, `status` built | cached | failed, `built`,
 `file_sha256`, `build_s` (when built), `cache_dir`, `cache_limit`, `evicted`, `lock_file`} (from `90ef9a5`).
 

@@ -125,6 +125,11 @@ The same keys and meanings as the pack section (C06 configuration, C07 initial s
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys
 through (DEBT-14). An empty `pack` or `stimulus` is left out of the evidence key, so Tier A keys stay as they were.
 
+A Tier B scenario gives commands through `stimulus.commands` (addition of 2026-11-14): `{t: [...], values: {<command
+name>: [...]}}`, a schedule held from each breakpoint to the next, with the names of the command entry (the same
+sixteen as in a Tier A segment). `scenario_to_job` checks it and writes it into the job; the closed loop gives it to a
+DUT with the command entry.
+
 ## The evidence key
 
 (requirement set id, scenario id, scenario SHA-256), where the SHA-256 is

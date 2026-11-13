@@ -37,7 +37,7 @@ How well the platform does its job is in [`performance_validation.md`](performan
   결과 그래프의 FET 패널에 전원 유지 핀이 나옵니다. 이 동작을 판정하는 검사는 아직 없습니다(8절).
 - 같은 날 추가: 펌웨어가 받는 명령(충·방전 요청, 셧다운 요청, 하트비트 등)과 내보내는 보고(충전 요청, 전류 한도,
   고장 출력, 전원 모드)를 두 단계로 넣습니다. 1단계는 명령 주기·기록·그래프, 2단계는 판정입니다. 1단계의 호스트
-  실행(Tier A) 부분이 들어갔고, 명령이 들어간 뒤의 구간은 기록만 하고 판정하지 않습니다(8절).
+  실행(Tier A)과 폐루프(Tier B) 부분이 들어갔고, 명령이 들어간 뒤의 구간은 기록만 하고 판정하지 않습니다(8절).
 
 ## 1. What BMS SILS is
 
@@ -306,7 +306,9 @@ State on 2026-11-13:
   second example answers the requests of a system (output wanted, heartbeat, shutdown) and reports what it
   asks of a charger and what it grants. A run with a command is judged on the ticks before the first command
   and is INCONCLUSIVE for the rest: no requirement describes the answer to a command yet. The closed loop
-  does not call the two entries yet.
+  does the same since 2026-11-14: a Tier B scenario carries a command schedule in its stimulus, the harness
+  hands the DUT its commands before every step and asks for its report after it, and the run folder gets the
+  same two files.
 
 Decided by the team lead later on 2026-11-13:
 
