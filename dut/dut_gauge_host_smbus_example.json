@@ -7,6 +7,7 @@
     "dut/examples/gauge_host_smbus/firmware/host_app.c",
     "dut/examples/gauge_host_smbus/sim/sim_board.c",
     "dut/examples/gauge_host_smbus/sim/sim_entry.c",
+    "dut/examples/gauge_host_smbus/sim/sim_telemetry.c",
     "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"
   ],
   "include_dirs": ["dut/examples/gauge_host_smbus/firmware", "dut/examples/gauge_host_smbus/sim", "dut/interface"]

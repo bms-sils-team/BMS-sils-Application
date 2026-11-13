@@ -179,7 +179,8 @@ def test_firmware_without_internal_state_has_an_empty_list_and_the_same_dll_as_b
     for name in ("ok", "native"):
         rec = built[name].record
         assert rec["internal_state"] == {"analysed": True, "objects": [], "reset_entry": None}, name
-        assert rec["builder"]["version"] == db.BUILDER_VERSION == "1.3.0"
+        assert rec["builder"]["version"] == db.BUILDER_VERSION
+        assert tuple(int(x) for x in db.BUILDER_VERSION.split(".")) >= (1, 3, 0)     # the block exists since 1.3.0
         assert rec["dll"]["exports"] == ["bms_dut_step_v2"] and rec["def_file"]["path"].endswith("tools/bms_dut_v2.def")
         assert not [n for n in rec["notes"] if "internal state" in n]
     assert built["ok"].record["dll"]["sha256"] == built["native"].record["dll"]["sha256"]

@@ -53,6 +53,7 @@ void Host_Init(void)
     s_status.flags = 0UL;
     s_status.protections = 0UL;
     s_status.polls = 0U;
+    s_status.valid_polls = 0U;
     s_status.failed_reads = 0U;
     s_status.failed_polls_in_a_row = 0U;
     s_status.last_valid_poll_ms = Board_Millis();
@@ -88,6 +89,7 @@ void Host_Poll(void)
         want_shutdown = 1;
     } else {
         s_status.failed_polls_in_a_row = 0U;
+        s_status.valid_polls += 1U;
         s_status.last_valid_poll_ms = now_ms;
         tripped = tripped_protections(s_status.gauge.safety_status);
         risen = tripped & ~s_status.protections;

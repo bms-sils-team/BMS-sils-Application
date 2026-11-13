@@ -8,6 +8,7 @@
 
 #include "bms_dut_v2.h"
 #include "bms_dut_v2_reset.h"
+#include "bms_dut_v2_telemetry.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -39,6 +40,13 @@ static void require_true(int condition, const char *message)
         fprintf(stderr, "FAIL: %s\n", message);
         exit(EXIT_FAILURE);
     }
+}
+
+static int is_near(float value, float expected)
+{
+    float difference = value - expected;
+
+    return difference > -1.0e-4f && difference < 1.0e-4f;
 }
 
 static float quiet_nan(void)
@@ -386,6 +394,43 @@ static void test_without_the_reset_entry_the_board_keeps_its_state(void)
     require_true(g_charge_enable == 1 && g_discharge_enable == 1, "it releases the shutdown that run left in the gauge");
 }
 
+static void test_the_telemetry_entry_hands_out_what_the_host_has(void)
+{
+    float v[BMS_DUT_V2_TELEMETRY_VALUES];
+    uint32_t polls_before;
+    uint32_t transfers_before;
+
+    new_run();
+    bms_dut_telemetry_v2(v);
+    require_true(v[BMS_DUT_V2_TLM_MAX_VOLTAGE_V] == BMS_DUT_V2_TLM_NONE && v[BMS_DUT_V2_TLM_SOC_PCT] == BMS_DUT_V2_TLM_NONE,
+                 "before the first poll the host has no measured value");
+    require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 1.0f) && is_near(v[BMS_DUT_V2_TLM_STATUS], 0.0f),
+                 "but it holds its supply and has no flag set");
+
+    (void)tick(4.1234f, 3.9876f, -12.3456f, 25.0f);
+    polls_before = Host_GetStatus()->polls;
+    transfers_before = SimBoard_Transfers();
+    bms_dut_telemetry_v2(v);
+    require_true(is_near(v[BMS_DUT_V2_TLM_MAX_VOLTAGE_V], 4.123f) && is_near(v[BMS_DUT_V2_TLM_MIN_VOLTAGE_V], 3.988f),
+                 "the cell voltages the host read, in V");
+    require_true(is_near(v[BMS_DUT_V2_TLM_CURRENT_A], -12.346f), "the current the host read, in A");
+    require_true(is_near(v[BMS_DUT_V2_TLM_TEMPERATURE_C], 25.05f), "the temperature the host read: 298.2 K is 25.05 degC");
+    require_true(is_near(v[BMS_DUT_V2_TLM_SOC_PCT], 77.0f), "the state of charge the host read");
+    require_true(v[BMS_DUT_V2_TLM_SPARE] == BMS_DUT_V2_TLM_NONE, "the spare value is not used");
+    require_true(Host_GetStatus()->polls == polls_before && SimBoard_Transfers() == transfers_before,
+                 "asking for the telemetry is no poll and no transfer");
+
+    (void)tick(quiet_nan(), 3.9f, 0.0f, 25.0f);
+    bms_dut_telemetry_v2(v);
+    require_true(is_near(v[BMS_DUT_V2_TLM_MAX_VOLTAGE_V], 4.123f), "without a measurement the host keeps its last value");
+    require_true(is_near(v[BMS_DUT_V2_TLM_STATUS], (float)HOST_FLAG_NO_GAUGE_DATA), "and its flags say that it has no gauge data");
+
+    (void)ticks(30U, quiet_nan(), 3.9f, 0.0f, 25.0f);
+    bms_dut_telemetry_v2(v);
+    require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 0.0f), "after 3 s without the gauge the supply-hold pin is reported low");
+    bms_dut_telemetry_v2(NULL);
+}
+
 int main(void)
 {
     test_registers_carry_the_pack_values_in_the_units_of_the_gauge();
@@ -399,6 +444,7 @@ int main(void)
     test_without_a_measurement_the_gauge_is_silent_and_the_host_reports_it();
     test_a_gauge_lost_for_three_seconds_makes_the_host_let_its_supply_go();
     test_without_the_reset_entry_the_board_keeps_its_state();
+    test_the_telemetry_entry_hands_out_what_the_host_has();
     printf("gauge_host_smbus unit test: %d checks passed\n", g_checks);
     return EXIT_SUCCESS;
 }

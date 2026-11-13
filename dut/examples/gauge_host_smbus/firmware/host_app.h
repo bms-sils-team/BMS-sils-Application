@@ -48,6 +48,7 @@ typedef struct {
     uint32_t flags;                     /* HOST_FLAG_* */
     uint32_t protections;               /* HOST_PROT_* of the last valid poll */
     uint32_t polls;                     /* polls since Host_Init */
+    uint32_t valid_polls;               /* polls without a failed transfer */
     uint32_t failed_reads;              /* failed transfers in the last poll */
     uint32_t failed_polls_in_a_row;
     uint32_t last_valid_poll_ms;        /* board time of the last poll without a failed transfer */

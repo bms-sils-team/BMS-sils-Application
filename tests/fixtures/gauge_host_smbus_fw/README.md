@@ -1,7 +1,7 @@
 # Fixtures: defective copies of the gauge IC + host MCU example with SMBus
 
 `tests/python/test_dut_gauge_host_smbus.py` builds these folders with the platform builder and judges them
-with the generated M50T suite. Each folder is a full copy of `dut/examples/gauge_host_smbus` (five sources,
+with the generated M50T suite. Each folder is a full copy of `dut/examples/gauge_host_smbus` (six sources,
 five headers) with one change in the driver of the gauge, so it can also be attached on UI page ② as team
 firmware.
 
