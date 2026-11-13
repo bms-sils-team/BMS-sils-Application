@@ -1,0 +1,11 @@
+{
+  "_comment": "DUT descriptor for Tier B: the gauge IC + host MCU example (dut/examples/gauge_host/README.md). Paths are relative to the repo root.",
+  "name": "gauge IC + host MCU example DUT",
+  "entry": "bms_dut_step_v2",
+  "sources": [
+    "dut/examples/gauge_host/bridge/bridge_v2.c",
+    "dut/examples/gauge_host/gauge/gauge_ic_model.c",
+    "dut/examples/gauge_host/host/host_app.c"
+  ],
+  "include_dirs": ["dut/examples/gauge_host/gauge", "dut/examples/gauge_host/host", "dut/interface"]
+}

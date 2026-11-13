@@ -27,7 +27,8 @@ How well the platform does its job is in [`performance_validation.md`](performan
   그래프·리포트)를 한 자리에서 마치고, 결함 있는 펌웨어를 잡아내는 것입니다. 이 흐름은 이미 동작하므로
   남은 일은 증명과 발표입니다.
 - 기능안전과 가상 팩의 시연 범위, 1S4P 모듈 실측 비교, 어댑터의 시연 포함 여부는 2026-11-18에 정합니다.
-  새 기능은 시연 뒤로 미룹니다.
+  새 기능은 시연 뒤로 미룹니다. 예외로, 게이지 IC + 호스트 MCU 방식 지원은 2026-11-13 결정에 따라 지금
+  진행합니다(8절).
 
 ## 1. What BMS SILS is
 
@@ -121,7 +122,7 @@ Parts that are not under test (the pack, a sensor IC, a charger) may be models.
 | pack configuration | real code the user has | does SILS hold? | this application |
 |---|---|---|---|
 | AFE (monitor) IC + host MCU | MCU firmware: protection decisions, FET policy | yes | today's scope |
-| gauge IC + host MCU | MCU firmware: system logic on the values the gauge reports, charge requests | yes; the gauge is not under test, so a model stands in for it | an extension: a model of the gauge values, a charger model (CC-CV), a wider contract |
+| gauge IC + host MCU | MCU firmware: system logic on the values the gauge reports, charge requests | yes; the gauge is not under test, so a model stands in for it | started on 2026-11-13 (section 8): a first example runs in today's contract ([`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md)); host commands, a self power cut, a state of charge and the SMBus traffic need more than that contract carries |
 | gauge IC alone (a single-chip pack manager, for example TI bq41z50 or bq41z90) | none; only settings (data flash) | **no**: the user has no code for conditions 1 and 2. Running a model that imitates the chip would be MIL | not applicable: there is nothing to run. Such settings are checked against the requirements by comparing the values, or on the real pack |
 
 "No" is the view of the person who designs the pack. The chip vendor has the firmware source of the
@@ -193,8 +194,8 @@ into the demo would need S3 earlier.
 - Tier-1 adapter kits in the app (a mapping screen), and the kits for TI and Infineon libraries.
 - The tier-2 AI adapter in the app: Claude API, an approval screen for the mapping, a compile loop,
   sanity checks, records.
-- Gauge-IC configurations: a model of the gauge values (SOC, status flags), a charger model (CC-CV that
-  follows the charge request), a wider contract.
+- Gauge-IC configurations: a charger model (CC-CV that follows the charge request). The rest of this item
+  was moved before the demo on 2026-11-13 (section 8).
 - Verification of an RSOC estimation algorithm: a wider contract through which the firmware reports its
   RSOC (with the voltage of every cell as an input), the true SOC of the virtual pack in the log, and
   checks for the error limit, convergence and jumps. The criterion is an error limit written as a
@@ -241,3 +242,23 @@ Decided by the team lead on 2026-11-11:
 8. An RSOC algorithm is not written by the team. After the demo an open-source algorithm is taken and the
    platform judges it against the true SOC of the virtual pack.
 9. Until the demo no new function is added. The work is to tidy, to prove and to present.
+
+## 8. Decisions of 2026-11-13: packs of the type gauge IC + host MCU
+
+Decided by the team lead on 2026-11-13. They change item 9 above for this one topic.
+
+1. Support for packs of the type gauge IC + host MCU starts now, not after the demo.
+2. The values the gauge reports are the values of the virtual pack. A measurement model of the gauge is not
+   a condition for starting.
+3. Firmware that keeps internal state in static or global variables is run as it is. The result says so
+   with a note. A second example without such variables is kept for comparison.
+4. The SMBus traffic between the host and the gauge is simulated, not replaced.
+5. The result plots compare, per battery quantity, the true value of the virtual pack with the value the
+   firmware sees.
+6. Firmware written elsewhere serves as a reference only and is never put into this repository. Examples
+   are written new, for a single stand-alone pack.
+
+State on 2026-11-13: the example without internal state exists
+([`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md)). It gives the same verdicts as the native
+v2 example, and its defective copy is caught in the scenarios in which a temperature protection trips. Items
+3 to 5 are the next steps.

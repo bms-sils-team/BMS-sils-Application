@@ -29,6 +29,9 @@ verdict; neither is a topic of its own. Until the demo no new function is
 added: the work is to tidy, to prove and to present. How much of the safety
 concept and of the virtual pack the demo shows is decided on 2026-11-18.
 
+One exception was decided on 2026-11-13: support for packs of the type gauge
+IC + host MCU starts before the demo (`docs/project_focus.md`, section 8).
+
 - [`docs/project_focus.md`](docs/project_focus.md): what BMS SILS is, the
   project in one sentence, what is verified and what is not (chip types, pack
   configurations, vendor libraries), the definition of done, what is on hold
@@ -229,9 +232,12 @@ Not implemented:
 
 - AI assistance of any kind (requirement structuring, adapter suggestions,
   scenario proposals, failure explanation).
-- Adapter kits for vendor libraries, a gauge-IC model, a charger model, and
-  the verification of an RSOC algorithm (`docs/project_focus.md`, sections 3
-  and 5).
+- Adapter kits for vendor libraries, a charger model, and the verification of
+  an RSOC algorithm (`docs/project_focus.md`, sections 3 and 5). For packs of
+  the type gauge IC + host MCU a first example exists since 2026-11-13
+  (`dut/examples/gauge_host`); the SMBus traffic, host commands, a self power
+  cut, a state of charge and firmware with internal state are not implemented
+  yet (`docs/project_focus.md`, section 8).
 - A thermal model of the pack, and the comparison with a measured 1S4P module.
 - A managed Simulink Test suite and automated fault search.
 
