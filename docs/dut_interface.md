@@ -54,6 +54,7 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | v1 through the v2 adapter | `dut/Core` + `dut/adapters/v1_to_v2.c` | `build/dut_v1_as_v2/bms_dut_v2.dll` | OT/UT never trip -> OT/UT requirements FAIL (honest); temperature validity and fail-safe representation handled by the adapter |
 | v2 example (native) | `dut/examples/protection_v2` | `build/dut_v2/bms_dut_v2.dll` | 6 channels, used for the M50T demo |
 | gauge IC + host MCU example | `dut/examples/gauge_host` (descriptor `dut/dut_gauge_host_example.json`) | built on demand: UI page ② as team firmware, or `bms_core.dut_build build` | a model of the gauge IC, the host application (the firmware under test) and a bridge to the v2 entry; same verdicts as the v2 example; README in the folder |
+| gauge IC + host MCU example with SMBus | `dut/examples/gauge_host_smbus` (descriptor `dut/dut_gauge_host_smbus_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test) and a simulated board: virtual gauge with registers, simulated SMBus, step, reset and telemetry entry; same verdicts as the v2 example; README in the folder |
 
 Build all three with `tools\build_dut_dll.ps1`. Since 2026-11-06 every target goes
 through `bms_core/dut_build.py`, the same builder team firmware uses (rules below), and
@@ -119,6 +120,57 @@ run as it is, and its results say so.
 Fixtures: `tests/fixtures/team_fw/static_state` (with the reset entry: the same verdicts as the
 copy without internal state) and `static_state_noreset` (3 FAILs on the 174 M50T scenarios that
 come from state left by an earlier scenario).
+
+Example: `dut/examples/gauge_host_smbus`. Its host firmware keeps a static status block, its
+simulated board keeps the registers of a virtual gauge, and its reset entry is a power-on reset of
+the whole board.
+
+### Telemetry: what the firmware has
+
+Decided by the team lead on 2026-11-13: the result plots compare, per battery quantity, the value of
+the virtual pack with the value the firmware sees. The v2 contract carries only what is judged, so
+a DUT hands out the rest through a second optional entry.
+
+- **The optional telemetry entry.** `void bms_dut_telemetry_v2(float values[8])`
+  (`dut/interface/bms_dut_v2_telemetry.h`). The platform calls it once after every call of the
+  step entry. The DUT writes all eight values; a value it does not have is written as
+  `BMS_DUT_V2_TLM_NONE`. The entry must not change the state of the firmware.
+
+  | index | value | unit |
+  |---|---|---|
+  | 0 | highest series-group voltage as the firmware has it | V |
+  | 1 | lowest series-group voltage as the firmware has it | V |
+  | 2 | pack current as the firmware has it, + charge | A |
+  | 3 | cell temperature as the firmware has it | degC |
+  | 4 | state of charge the firmware reads or estimates | % |
+  | 5 | a status word of the firmware (0 .. 16777215); its bits are the firmware's own | |
+  | 6 | 1 while the firmware holds its own supply, 0 when it has let it go | |
+  | 7 | free for the firmware | |
+
+- **What the builder does** (DUT builder 1.4.0 or later). When the sources define the entry, the DLL
+  exports it and `build_record.json` names it in the block `telemetry`. The export file follows the
+  optional entries the sources define: `tools/bms_dut_v2_telemetry.def` (telemetry),
+  `tools/bms_dut_v2_reset.def` (reset) or `tools/bms_dut_v2_reset_telemetry.def` (both). The
+  parameter is one array or pointer of `float` and there is no return value; another form is
+  `interface_failed`.
+- **Where the values go.** The host runner (Tier A) asks after every tick. The run log then has the
+  columns `fw_max_group_voltage_v`, `fw_min_group_voltage_v`, `fw_pack_current_a`,
+  `fw_temperature_c`, `fw_soc_pct`, `fw_status`, `fw_supply_hold` and `fw_spare`, and a run folder
+  gets the file `telemetry.csv` next to `signals.csv` (`contracts/signals_csv/1`, part 1.1; named
+  in the run record as `artifacts.telemetry_csv`). `signals.csv` itself is unchanged.
+- **The plots.** The run plot of the report and of the UI draws these values over the DUT inputs
+  ("as the firmware has it" against "seen by DUT"), adds a temperature panel and a panel of the
+  difference between both in mV, mA and mK, and in a closed-loop run draws the state of charge the
+  firmware has in the SOC panel.
+- **Never judged.** The values are run information. No check reads them and they never change a
+  verdict; the oracle keeps judging the FET permissions, the fault mask and the trip states.
+- **The closed loop (Tier B)** does not call the entry yet, so a closed-loop run has no
+  `telemetry.csv`.
+
+Example: `dut/examples/gauge_host_smbus/sim/sim_telemetry.c` hands out the values the host read
+from the virtual gauge over the simulated SMBus. They show the rounding of the registers (25.00
+degC is read as 25.05 degC), the range of the Current register (-38.5 A is read as -32.768 A) and
+the last value the host keeps over a tick without a measurement.
 
 ### How it is built (`bms_core/dut_build.py`)
 

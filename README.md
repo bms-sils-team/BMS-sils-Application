@@ -260,6 +260,8 @@ member has looked at.**
 ```
 dut/            interface/ (v2 contract header), Core/ (v1 example, unchanged), examples/protection_v2/ (native v2),
                 examples/gauge_host/ (gauge IC + host MCU example: gauge model, host application, bridge),
+                examples/gauge_host_smbus/ (the same pack type with a simulated SMBus: host firmware with internal
+                state, virtual gauge, simulated board),
                 adapters/v1_to_v2.c, dut_params.json / dut_params_v2.json (DUT config; the oracle never reads it)
 requirements/   REQSET-*.yaml, schema/requirement_set.schema.json
 bms_core/       requirements.py (loader/validator), recommend.py (M50T datasheet-derived defaults),

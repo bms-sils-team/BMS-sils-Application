@@ -9,6 +9,11 @@
 (Tier B는 float32 변환 전의 값, Tier A는 float32로 반올림한 값, v1 DUT는 열이 적음)는 계속 받아들여야 합니다. 팩
 플러그인은 이 파일을 바꾸지 않습니다.
 
+1.1(2026-11-13, 추가 사항): DUT가 텔레메트리 진입점을 가지면 같은 실행 폴더에 `telemetry.csv`가 함께 생깁니다.
+펌웨어가 가진 값(전압, 전류, 온도, SOC, 상태, 전원 유지)을 틱마다 적은 파일이고, 열 규칙은
+[`telemetry_columns.yaml`](telemetry_columns.yaml)에 있습니다. 판정기는 이 파일을 읽지 않으며, `signals.csv`는
+그대로입니다. 지금은 Tier A만 씁니다.
+
 ## Status and identity
 
 | item | value |
@@ -48,9 +53,30 @@ columns; the reader still accepts it. `columns.yaml` lists the four exact header
 
 No pack plugin changes this file: the platform's sensing port (SENSE) and the DUT port write it.
 
+## Part 1.1 (additive): `telemetry.csv`, what the firmware has
+
+A DUT can export the optional telemetry entry `bms_dut_telemetry_v2` (`dut/interface/bms_dut_v2_telemetry.h`,
+`docs/dut_interface.md`). A run of such a DUT has a second file next to `signals.csv`:
+
+- `telemetry.csv`: one row per row of `signals.csv`, with the same `t`, and the eight values the firmware hands
+  out after that tick. The columns, in the order of the entry, are in
+  [`telemetry_columns.yaml`](telemetry_columns.yaml): `fw_max_group_voltage_v`, `fw_min_group_voltage_v`,
+  `fw_pack_current_a`, `fw_temperature_c`, `fw_soc_pct`, `fw_status`, `fw_supply_hold`, `fw_spare`.
+- A value the firmware does not have is written `nan`.
+- The file is run information. The oracle does not read it, no check depends on it, and it never changes a
+  verdict. The run plot draws its values over the DUT inputs of `signals.csv`.
+- A run of a DUT without the entry has no such file. `signals.csv` itself is unchanged by this part: the same
+  columns, the same four layouts.
+- The run record names the file in `artifacts.telemetry_csv`.
+- Producer today: Tier A only (`bms_core/cli.py:_write_telemetry_csv`). The closed loop does not call the entry
+  yet, so a Tier B run folder has no `telemetry.csv`.
+
 ## Tests
 
 `tests/python/test_contracts.py` checks every `signals.csv` next to a recorded job (`tests/fixtures/rejudge`, the
 closed-loop baseline, `evidence/2026-11-06`) and the replay fixtures: the header is one of the four layouts, every row
 has every column, `t` is on the grid of the job's `ts_s`, every value has its kind, the Tier B row count equals the
 `ticks` of result.json, and `SignalLog.from_csv` needs exactly the required columns.
+
+`tests/python/test_dut_telemetry.py` checks part 1.1: the header the Tier A writer writes is the layout of
+`telemetry_columns.yaml`, the rows follow the grid of `signals.csv`, and a DUT without the entry gets no file.

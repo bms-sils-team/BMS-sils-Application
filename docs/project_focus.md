@@ -122,7 +122,7 @@ Parts that are not under test (the pack, a sensor IC, a charger) may be models.
 | pack configuration | real code the user has | does SILS hold? | this application |
 |---|---|---|---|
 | AFE (monitor) IC + host MCU | MCU firmware: protection decisions, FET policy | yes | today's scope |
-| gauge IC + host MCU | MCU firmware: system logic on the values the gauge reports, charge requests | yes; the gauge is not under test, so a model stands in for it | started on 2026-11-13 (section 8): a first example runs in today's contract ([`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md)); host commands, a self power cut, a state of charge and the SMBus traffic need more than that contract carries |
+| gauge IC + host MCU | MCU firmware: system logic on the values the gauge reports, charge requests | yes; the gauge is not under test, so a model stands in for it | started on 2026-11-13 (section 8): two examples run in today's contract, [`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md) and, with a simulated SMBus and host firmware that keeps internal state, [`dut/examples/gauge_host_smbus`](../dut/examples/gauge_host_smbus/README.md), whose values are drawn in the run plots of the host runner; host commands need more than that contract carries |
 | gauge IC alone (a single-chip pack manager, for example TI bq41z50 or bq41z90) | none; only settings (data flash) | **no**: the user has no code for conditions 1 and 2. Running a model that imitates the chip would be MIL | not applicable: there is nothing to run. Such settings are checked against the requirements by comparing the values, or on the real pack |
 
 "No" is the view of the person who designs the pack. The chip vendor has the firmware source of the
@@ -258,7 +258,24 @@ Decided by the team lead on 2026-11-13. They change item 9 above for this one to
 6. Firmware written elsewhere serves as a reference only and is never put into this repository. Examples
    are written new, for a single stand-alone pack.
 
-State on 2026-11-13: the example without internal state exists
-([`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md)). It gives the same verdicts as the native
-v2 example, and its defective copy is caught in the scenarios in which a temperature protection trips. Items
-3 to 5 are the next steps.
+State on 2026-11-13:
+
+- The example without internal state exists
+  ([`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md)). It gives the same verdicts as the
+  native v2 example, and its defective copy is caught in the scenarios in which a temperature protection
+  trips.
+- Item 3: the builder lists the variables that keep state, an optional reset entry puts them back before
+  every scenario of the host runner, and every result of such firmware carries a note
+  ([`docs/dut_interface.md`](dut_interface.md), "Firmware with internal state"). The closed loop does not
+  call the reset entry yet.
+- Item 4: the second example
+  ([`dut/examples/gauge_host_smbus`](../dut/examples/gauge_host_smbus/README.md)) is host firmware with
+  internal state that reads a virtual gauge over a simulated SMBus. It gives the same verdicts as the native
+  v2 example, in the host runner and in the closed loop. Two defects in the traffic between host and gauge
+  (a missing command word, a wrong byte order) are caught.
+- Item 5: a DUT hands out the values it has through an optional telemetry entry
+  ([`docs/dut_interface.md`](dut_interface.md), "Telemetry"). In the host runner they are logged in
+  `telemetry.csv`, and the run plot draws them over the DUT inputs, with a temperature panel and a panel of
+  the difference. The second example reports the values its host read from the gauge. The closed loop does
+  not call the entry yet; that, and the comparison of the state of charge with the virtual pack, is the next
+  step.

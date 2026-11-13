@@ -112,7 +112,12 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     """Run plot (base64 PNG): group voltages and what the DUT saw, current, trips, FET permissions, and for a closed-loop
     run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged pack current
     with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the job's initial
-    SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says so."""
+    SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says so.
+
+    A run of a DUT with the optional telemetry entry has a telemetry.csv (what the firmware itself has, for example the
+    registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a temperature panel and a
+    panel of the difference between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC
+    panel. These lines are run information: no check reads them."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -125,6 +130,15 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         return None
     sig = _read_csv_columns(sig_path)
     plant = _read_csv_columns(run_dir / "plant.csv") if (run_dir / "plant.csv").exists() else {}
+    fw = _read_csv_columns(run_dir / "telemetry.csv") if (run_dir / "telemetry.csv").exists() else {}
+
+    def _fw(name: str) -> Optional[list]:
+        """A telemetry column, or None when the run has none or the firmware reported no value in it."""
+        values = fw.get(name)
+        if not values or "t" not in fw or all(v != v for v in values):
+            return None
+        return values
+
     thr = _thresholds_for(rs_ctx, record.get("scenario", {}).get("verifies", []))
     faults = record.get("scenario", {}).get("faults", []) or []
     ts = record.get("harness", {}).get("ts_s", 0.1)
@@ -160,8 +174,16 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
                 "several_per_group": any(len(socs) > 1 for _, socs in groups)}
 
     soc = _derived_group_soc()
-    n_ax = 5 if soc else 4
-    fig, axes = plt.subplots(n_ax, 1, figsize=(9.5, 8.2 + (1.9 if soc else 0.0)), sharex=True, constrained_layout=True)
+    fw_vmax, fw_vmin, fw_i = _fw("fw_max_group_voltage_v"), _fw("fw_min_group_voltage_v"), _fw("fw_pack_current_a")
+    fw_temp = _fw("fw_temperature_c") if "temperature_c" in sig else None
+    fw_soc = _fw("fw_soc_pct") if soc else None
+    # firmware value minus DUT input, in mV, mA and mK: the firmware's own measurement path (rounding, range, stale values)
+    fw_diff = [(label, [1000.0 * (a - b) for a, b in zip(values, sig[col])])
+               for label, values, col in (("vmax [mV]", fw_vmax, "max_group_voltage_v"), ("vmin [mV]", fw_vmin, "min_group_voltage_v"),
+                                          ("current [mA]", fw_i, "pack_current_a"), ("temperature [mK]", fw_temp, "temperature_c"))
+               if values is not None and col in sig and len(values) == len(sig[col])]
+    n_ax = 4 + bool(soc) + bool(fw_temp) + bool(fw_diff)
+    fig, axes = plt.subplots(n_ax, 1, figsize=(9.5, 8.2 + 1.9 * (n_ax - 4)), sharex=True, constrained_layout=True)
     t = sig["t"]
     ax = axes[0]
     groups = sorted((k for k in plant if k.startswith("v_group_")),
@@ -170,6 +192,10 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         ax.plot(plant["t"], plant[g], lw=1.0, alpha=0.8, label=g.replace("v_group_", "group "))
     ax.step(t, sig["max_group_voltage_v"], where="post", lw=1.2, color="k", label="vmax seen by DUT")
     ax.step(t, sig["min_group_voltage_v"], where="post", lw=1.2, color="0.45", ls="--", label="vmin seen by DUT")
+    if fw_vmax is not None:
+        ax.step(fw["t"], fw_vmax, where="post", lw=1.0, color="tab:green", ls=":", label="vmax as the firmware has it")
+    if fw_vmin is not None:
+        ax.step(fw["t"], fw_vmin, where="post", lw=1.0, color="tab:olive", ls=":", label="vmin as the firmware has it")
     for label, v in thr.get("max_group_voltage_v", []) + thr.get("min_group_voltage_v", []):
         ax.axhline(v, color="r" if "trip" in label or "bound" in label else "orange", ls=":", lw=1, label=label)
     ax.set_ylabel("V")
@@ -181,18 +207,33 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     if "i_cmd_a" in plant:
         ax.step(plant["t"], plant["i_cmd_a"], where="post", lw=0.8, ls="--", label="applied command")
     ax.step(t, sig["pack_current_a"], where="post", lw=1.2, color="k", label="current seen by DUT")
+    if fw_i is not None:
+        ax.step(fw["t"], fw_i, where="post", lw=1.0, color="tab:green", ls=":", label="current as the firmware has it")
     for label, v in thr.get("pack_current_a", []):
         ax.axhline(v, color="r" if "trip" in label else "orange", ls=":", lw=1, label=label)
     ax.set_ylabel("A")
     ax.legend(fontsize=7, ncol=3, loc="best")
     ax.grid(alpha=0.3)
     k_ax = 2
+    if fw_temp is not None:
+        ax = axes[k_ax]
+        k_ax += 1
+        ax.step(t, sig["temperature_c"], where="post", lw=1.2, color="k", label="temperature seen by DUT")
+        ax.step(fw["t"], fw_temp, where="post", lw=1.0, color="tab:green", ls=":", label="temperature as the firmware has it")
+        for label, v in thr.get("temperature_c", []):
+            ax.axhline(v, color="r" if "trip" in label else "orange", ls=":", lw=1, label=label)
+        ax.set_ylabel("degC")
+        ax.legend(fontsize=7, ncol=3, loc="best")
+        ax.grid(alpha=0.3)
     if soc:
         ax = axes[k_ax]
         k_ax += 1
         for group, s0, values in soc["lines"]:
             ax.plot(plant["t"], values, lw=1.0,
                     label=f"group {group}" + (f" (cells from SOC {s0:g})" if soc["several_per_group"] else ""))
+        if fw_soc is not None:
+            ax.step(fw["t"], [v / 100.0 for v in fw_soc], where="post", lw=1.2, color="k", ls=":",
+                    label="state of charge as the firmware has it")
         note = (f"group SOC: derived (equal current sharing), not logged by the plant; "
                 f"stage capacity {soc['capacity_ah']:.3f} Ah x Np {soc['np']}")
         if soc["circulating"]:
@@ -202,6 +243,15 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         ax.set_title(note, fontsize=7, loc="left")
         ax.set_ylabel("SOC")
         ax.legend(fontsize=7, ncol=min(6, max(1, len(soc["lines"]))), loc="best")
+        ax.grid(alpha=0.3)
+    if fw_diff:
+        ax = axes[k_ax]
+        k_ax += 1
+        for label, values in fw_diff:
+            ax.step(fw["t"], values, where="post", lw=1.0, label=label)
+        ax.set_title("value the firmware has minus the DUT input", fontsize=7, loc="left")
+        ax.set_ylabel("mV, mA, mK")
+        ax.legend(fontsize=7, ncol=4, loc="best")
         ax.grid(alpha=0.3)
     ax = axes[k_ax]
     chans = [c for c in ("cov", "cuv", "occ", "ocd", "ot", "ut") if f"trip_{c}" in sig]

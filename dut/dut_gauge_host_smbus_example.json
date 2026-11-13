@@ -1,0 +1,14 @@
+{
+  "_comment": "DUT descriptor for Tier B: the gauge IC + host MCU example with a simulated SMBus (dut/examples/gauge_host_smbus/README.md). The host firmware keeps internal state. Paths are relative to the repo root.",
+  "name": "gauge IC + host MCU example DUT with SMBus",
+  "entry": "bms_dut_step_v2",
+  "sources": [
+    "dut/examples/gauge_host_smbus/firmware/gauge_drv.c",
+    "dut/examples/gauge_host_smbus/firmware/host_app.c",
+    "dut/examples/gauge_host_smbus/sim/sim_board.c",
+    "dut/examples/gauge_host_smbus/sim/sim_entry.c",
+    "dut/examples/gauge_host_smbus/sim/sim_telemetry.c",
+    "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"
+  ],
+  "include_dirs": ["dut/examples/gauge_host_smbus/firmware", "dut/examples/gauge_host_smbus/sim", "dut/interface"]
+}

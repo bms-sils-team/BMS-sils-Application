@@ -136,6 +136,20 @@ def _write_signals_csv(path: Path, log: dict) -> None:
             fh.write(",".join(repr(float(log[c][k])) if c in floats else str(int(log[c][k])) for c in cols) + "\n")
 
 
+def _write_telemetry_csv(path: Path, log: dict) -> bool:
+    """telemetry.csv: what the firmware has, tick by tick (the columns of the optional telemetry entry of the DUT,
+    contracts/signals_csv/1, part 1.1). Written only for a DUT with that entry; returns whether it was written."""
+    from bms_core.harness_a.dll_runner import TELEMETRY_COLUMNS
+    cols = [c for c in TELEMETRY_COLUMNS if c in log]
+    if not cols:
+        return False
+    with path.open("w", encoding="utf-8", newline="") as fh:
+        fh.write(",".join(["t"] + cols) + "\n")
+        for k in range(len(log["t"])):
+            fh.write(",".join(repr(float(log[c][k])) for c in ["t"] + cols) + "\n")
+    return True
+
+
 def _dut(args):
     """DUT configuration + DLL path from the CLI arguments (DUT data: the oracle never sees it). A params file that is
     missing or malformed is a usage error; whether the DLL can be judged is decided by open_dut (DUT_* reason codes)."""
@@ -234,8 +248,12 @@ def cmd_run(args) -> int:
         dut.close()                                   # the DUT's worker process
     if problem is not None:
         verdict, checks = INCONCLUSIVE, [dut_problem_check(spec.verifies, problem)]
+    artifacts = {}
     if log is not None:
         _write_signals_csv(out_dir / "signals.csv", log)
+        artifacts["signals_csv"] = "signals.csv"
+        if _write_telemetry_csv(out_dir / "telemetry.csv", log):
+            artifacts["telemetry_csv"] = "telemetry.csv"
     record = {
         "run_id": run_id,
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -259,7 +277,7 @@ def cmd_run(args) -> int:
                     "checks": [c.to_dict() for c in checks],
                     # run information: which verified requirements apply to the declared conditions (NOT_APPLICABLE checks)
                     "applicability": applicability_record(assess([req_by_id[rid] for rid in spec.verifies], cond), cond)},
-        "artifacts": {"signals_csv": "signals.csv"} if log is not None else {},
+        "artifacts": artifacts,
     }
     (out_dir / "run_record.json").write_text(json.dumps(record, indent=2, default=str), encoding="utf-8")
     print(f"{run_id}  {spec.id}  {verdict}")
