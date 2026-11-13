@@ -71,8 +71,9 @@ Notes for the main path:
 
 - **No MATLAB is needed.** The closed loop is shown from a stored run. Whether one closed-loop run is started
   live on ⑤ is decided at rehearsal 1. It needs a scenario whose result with the pack of page ① was rehearsed
-  (a queued example takes the pack of page ①, appendix step 5), a warm shared MATLAB session (pre-flight
-  step 3) and the fix of the job queue, which is planned as a separate change.
+  (a queued example takes the pack of page ①, appendix step 5) and a warm shared MATLAB session (pre-flight
+  step 3). The job queue starts a worker for every queued run, also for one that is queued in the moment the
+  previous run ends (`tests/python/test_app_job_runner.py`).
 - **If there is time, or if asked:** firmware that cannot be built (appendix step 3b; with the selection of
   step 4 the screen says "108 INCONCLUSIVE: the DUT could not be judged (DUT_BUILD_FAILED: ...)"), and the old
   firmware without a temperature channel (appendix step 7; with the selection of step 4 it is "18 of 108
