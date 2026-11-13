@@ -72,9 +72,10 @@ command line) and gives identical logs on all 174 M50T scenarios.
   fine, see `dut/adapters/v1_to_v2.c`; the wrapper holds no protection logic of its own).
 - One call = one 0.1 s tick; slot order COV CUV OCC OCD OT UT; thresholds and delays come in
   through the arrays, never compiled in.
-- All state through the caller-owned `count_*` / `tripped_*` arrays: no static or global state
-  (v2 has no reset entry; a variant with static state gave 3 FAILs that depend on the run order
-  in the capability check, gap G18).
+- All state through the caller-owned `count_*` / `tripped_*` arrays. Firmware that keeps state of
+  its own, in static or global variables, is still built and run since 2026-11-13: see "Firmware
+  with internal state" below (a variant with static state and no reset gave 3 FAILs that depend
+  on the run order in the capability check, gap G18).
 - Comparisons in float32 on the float inputs: `threshold_abs_tierA = 0` in
   `requirements/REQSET-M50T-3S4P-V0.yaml` makes integer-mV code FAIL 10 one-ulp boundary
   scenarios unless the team agrees a tolerance (gap G11, a team decision).
@@ -88,6 +89,36 @@ DUT configuration (`dut_params*.json`: thresholds, delays) is DUT data. The harn
 the code; the oracle never reads it. The UI's "apply recommended values" writes it from the
 requirement set; on the command line:
 `python -m bms_core dut-config --reqset requirements/REQSET-M50T-3S4P-V0.yaml --temperature 25 --np 4 --out dut/dut_params_v2.json`.
+
+### Firmware with internal state
+
+Decided by the team lead on 2026-11-13: firmware that keeps state in static or global variables is
+run as it is, and its results say so.
+
+- **What the builder records.** After compiling, the builder reads the object files and lists every
+  variable that lies in writable memory: variables at file scope (external or `static`) and
+  `static` variables inside a function. A `const` table is not listed. The list is the block
+  `internal_state` of `build_record.json` (name, scope, function, linkage, source file), written
+  by DUT builder 1.3.0 or later. It comes from what the compiler made, so comments, macros and
+  conditional compilation cannot hide a variable.
+- **The optional reset entry.** Such firmware can define `void bms_dut_reset_v2(void)`
+  (`dut/interface/bms_dut_v2_reset.h`), which puts its variables back to their start values. The
+  builder then exports it next to the step entry (`tools/bms_dut_v2_reset.def`), and the host
+  runner (Tier A) calls it before every scenario. Another form of the definition is
+  `interface_failed`.
+- **Without a reset entry** the firmware is still judged, but a run starts with whatever the run
+  before it left behind, so a result can depend on the order of the runs.
+- **The closed loop (Tier B)** does not call the reset entry yet. There a run starts from a fresh
+  state only when it starts its own MATLAB (batch adapter).
+- **The note.** The build, every Tier A result and every closed-loop result of such firmware carry
+  a note with the number and the names of the variables and what was done about the reset. The
+  platform does not check MISRA C: the note recommends a review of these variables against MISRA
+  C:2012 Rules 8.7 and 8.9 (advisory), which concern the linkage and the scope of objects. The
+  note is run information and never changes a verdict.
+
+Fixtures: `tests/fixtures/team_fw/static_state` (with the reset entry: the same verdicts as the
+copy without internal state) and `static_state_noreset` (3 FAILs on the 174 M50T scenarios that
+come from state left by an earlier scenario).
 
 ### How it is built (`bms_core/dut_build.py`)
 

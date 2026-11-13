@@ -160,6 +160,14 @@ def _print_dut_problem(problem: dict | None, indent: str = "  ") -> None:
         print(f"{indent}(not a FAIL of the DUT's logic: every affected scenario is INCONCLUSIVE; exit code {EXIT_DUT})", flush=True)
 
 
+def _print_internal_state_note(build_record: dict | None, where: str, indent: str = "  ") -> None:
+    """The note for firmware that keeps state in static or global variables (run information, never a verdict)."""
+    from bms_core.dut_build import internal_state_note
+    note = internal_state_note((build_record or {}).get("internal_state"), where=where)
+    if note:
+        print(f"{indent}{note}", flush=True)
+
+
 def _load_specs(paths) -> list[ScenarioSpec]:
     specs: list[ScenarioSpec] = []
     for p in paths:
@@ -257,6 +265,7 @@ def cmd_run(args) -> int:
     print(f"{run_id}  {spec.id}  {verdict}")
     _print_checks(checks)
     _print_dut_problem(problem.to_dict() if problem is not None else None)
+    _print_internal_state_note(dut.info().get("build_record"), "host")
     print(f"  -> {out_dir / 'run_record.json'}")
     _shutdown_private_engine()
     return exit_code([verdict], checks)
@@ -340,6 +349,7 @@ def cmd_suite(args) -> int:
                                  "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
     print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
     _print_dut_problem(sr.dut_problem)
+    _print_internal_state_note((sr.dut_check or {}).get("build_record"), "host")
     na = (sr.applicability or {}).get("not_applicable") or []
     if na:
         print(f"  not applicable to the declared conditions (NOT_APPLICABLE, judged for nothing): {', '.join(na)}")
@@ -545,6 +555,7 @@ def cmd_run_b(args) -> int:
     if dut_rec.get("interface_verified") is False and not dut_rec.get("problem"):
         print(f"  WARNING: the DUT's entry signature was not verified on the host ({dut_rec.get('interface_note')}); "
               f"Simulink's own build only warns on a mismatching signature", flush=True)
+    _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), "closed_loop")
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
