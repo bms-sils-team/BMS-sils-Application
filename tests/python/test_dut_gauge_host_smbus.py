@@ -58,8 +58,6 @@ FIRMWARE_SOURCES = ("firmware/gauge_drv.c", "firmware/host_app.c")
 SIM_SOURCES = ("sim/sim_board.c", "sim/sim_command.c", "sim/sim_entry.c", "sim/sim_report.c", "sim/sim_telemetry.c",
                "sim/virtual_gauge.c")
 SOURCES = FIRMWARE_SOURCES + SIM_SOURCES
-# the closed loop does not call the command and report entries yet, so its descriptor leaves their two files out
-CLOSED_LOOP_SOURCES = tuple(s for s in SOURCES if s not in ("sim/sim_command.c", "sim/sim_report.c"))
 ENTRIES = ["bms_dut_command_v2", "bms_dut_report_v2", "bms_dut_reset_v2", "bms_dut_step_v2", "bms_dut_telemetry_v2"]
 HEADERS = ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h", "sim/sim_board.h", "sim/virtual_gauge.h")
 INCLUDES = ("firmware", "sim")
@@ -159,14 +157,14 @@ def test_the_platform_describes_the_folder_as_eight_sources_and_two_include_fold
     assert d["entry"] == "bms_dut_step_v2" and d["entry_defined"] and d["notes"] == []
     assert [Path(e["path"]).name for e in d["entry_definitions"]] == ["sim_entry.c"]
     files = {p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if p.is_file()}
-    assert files == set(SOURCES + HEADERS) | {"README.md", SCENARIO.relative_to(EXAMPLE).as_posix(),
-                                              SCENARIO_SHUTDOWN.relative_to(EXAMPLE).as_posix()}
+    assert files == set(SOURCES + HEADERS) | {"README.md"} | {s.relative_to(EXAMPLE).as_posix() for s in
+                                                             (SCENARIO, SCENARIO_SHUTDOWN, SCENARIO_CLOSED_LOOP)}
 
 
 def test_the_descriptor_for_the_closed_loop_names_the_example():
     d = json.loads(DESCRIPTOR.read_text(encoding="utf-8"))
     assert d["entry"] == "bms_dut_step_v2"
-    assert d["sources"] == [f"dut/examples/gauge_host_smbus/{s}" for s in CLOSED_LOOP_SOURCES]
+    assert d["sources"] == [f"dut/examples/gauge_host_smbus/{s}" for s in SOURCES]
     assert d["include_dirs"] == [f"dut/examples/gauge_host_smbus/{i}" for i in INCLUDES] + ["dut/interface"]
     for rel in d["sources"] + d["include_dirs"]:
         assert (ROOT / rel).exists(), rel
@@ -459,6 +457,7 @@ CHARGER_A = _define("firmware/host_app.h", "HOST_CHARGE_CURRENT_MA") / 1000.0   
 CHARGE_LIMIT_A = _define("firmware/host_app.h", "HOST_CHARGE_LIMIT_MA") / 1000.0                         # 9.72
 DISCHARGE_LIMIT_A = _define("firmware/host_app.h", "HOST_DISCHARGE_LIMIT_MA") / 1000.0                   # 19.44
 SCENARIO_SHUTDOWN = EXAMPLE / "scenarios" / "SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml"
+SCENARIO_CLOSED_LOOP = EXAMPLE / "scenarios" / "SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml"      # tests/python/test_tier_b_commands.py
 
 
 def _normal(n: int) -> np.ndarray:
@@ -621,7 +620,7 @@ def test_the_scenario_of_the_shutdown_request_is_a_tier_a_scenario_with_commands
     table = commands_from_segments(spec.segments)
     assert np.array_equal(table, _commands(120, shutdown_request=(30, 120, 1.0)), equal_nan=True)
     files = {q.name for q in (EXAMPLE / "scenarios").iterdir()}
-    assert files == {SCENARIO.name, SCENARIO_SHUTDOWN.name}
+    assert files == {SCENARIO.name, SCENARIO_SHUTDOWN.name, SCENARIO_CLOSED_LOOP.name}
 
 
 @needs_msvc

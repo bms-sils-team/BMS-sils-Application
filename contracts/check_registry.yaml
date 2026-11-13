@@ -16,8 +16,8 @@
 # A new check id, reason code or verdict of an id needs an entry here in the same change (rule 9.2-2: contracts/**).
 #
 # Changes after the reference commit:
-# - 2026-11-14 (additive): CHK-COMMAND-RESPONSE, for a host run whose scenario gives the DUT commands from outside the
-#   pack. No recorded run holds it, and no other id, reason code or verdict changes.
+# - 2026-11-14 (additive): CHK-COMMAND-RESPONSE, for a run whose scenario gives the DUT commands from outside the
+#   pack (host runner and closed loop). No recorded run holds it, and no other id, reason code or verdict changes.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -153,12 +153,12 @@ checks:
     sources: ["bms_core/oracle/reference_model.py:compare_trace"]
     what: ticks after an invalid input are undefined for the trace (REQ-FS-AFTER-01); the observation is recorded
     reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
-  # ------------------------------------------------------------------ commands from outside the pack (Tier A)
+  # ------------------------------------------------------------------ commands from outside the pack
   CHK-COMMAND-RESPONSE:
     status: in force
-    producers: [RUN]
-    tiers: [A]
-    sources: ["bms_core/evidence/suite.py:evaluate_scenario"]
+    producers: [RUN, JDG]
+    tiers: [A, B]
+    sources: ["bms_core/evidence/suite.py:command_response_check"]
     what: the scenario gives the DUT commands from outside the pack; no requirement describes the answer to them, so the ticks from the first such command on are recorded and not judged
     reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ plant-side checks (Tier B, plant.csv)

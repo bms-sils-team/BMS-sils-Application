@@ -9,8 +9,8 @@ entry: dut/interface/bms_dut_v2_command.h
 format:
   delimiter: ","
   header: the first line names the columns; no quoting; ASCII text
-  line_end: LF from the Tier A writer
-  numbers: decimal text; a slot without a value is written nan
+  line_end: LF from the Tier A writer, CRLF from MATLAB writetable on Windows; readers accept both
+  numbers: decimal text; a slot without a value is written nan (Python) or NaN (MATLAB)
 grid: one row per row of the signals.csv of the same run, with the same t
 kinds:
   float: a decimal number
@@ -37,4 +37,7 @@ layouts:
   tier_a:
     writer: bms_core/cli.py:_write_telemetry_csv with COMMAND_COLUMNS (from bms_core/harness_a/dll_runner.py:run_sequence with a DUT that has the command entry)
     columns: [t, cmd_charge_request, cmd_discharge_request, cmd_shutdown_request, cmd_charger_present, cmd_button, cmd_fault_reset, cmd_heartbeat, cmd_heater_request, cmd_fan_request, cmd_balancing_request, cmd_spare_10, cmd_spare_11, cmd_spare_12, cmd_spare_13, cmd_spare_14, cmd_spare_15]
-reader: bms_core/report/render.py:plot_run reads by column name and draws the values; no check reads this file and it never changes a verdict
+  tier_b:
+    writer: engine/+bms_engine/run_job.m (writetable; only for a job that names the command entry)
+    columns: [t, cmd_charge_request, cmd_discharge_request, cmd_shutdown_request, cmd_charger_present, cmd_button, cmd_fault_reset, cmd_heartbeat, cmd_heater_request, cmd_fan_request, cmd_balancing_request, cmd_spare_10, cmd_spare_11, cmd_spare_12, cmd_spare_13, cmd_spare_14, cmd_spare_15]
+reader: bms_core/report/render.py:plot_run reads by column name and draws the values; bms_core/tier_b.py:run_command_onset reads it to find the first command of a run. No check judges its values

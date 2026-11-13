@@ -53,7 +53,10 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
   - 명령이 들어간 뒤의 구간은 **기록만 하고 판정하지 않습니다**. 요구사항 세트에 명령에 대한 요구사항이 없기
     때문이며, 그런 실행의 결과는 INCONCLUSIVE(검사 `CHK-COMMAND-RESPONSE`)입니다. 판정은 다음 단계입니다.
   - 명령을 주지 않으면(기본값) 판정 결과는 전과 같습니다(174개: 167 PASS, 7 INCONCLUSIVE, 0 FAIL).
-- 아직 없는 것: 폐루프(Tier B)에서의 명령·보고, 명령에 대한 반응을 판정하는 검사, RSOC 오차를 판정하는 검사.
+- **폐루프(Tier B)에서도 같은 명령·보고가 동작합니다**(2026-11-14). 예제 시나리오
+  `scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml`: 팩이 5 A로 방전하는 중 3.0초에 셧다운 요청, 3.2초에 양쪽 FET
+  차단, 3.3초에 팩 전류가 0이 되고 전원 유지 핀이 내려갑니다. 결과 그래프에 명령, 보고, 팩 전류, FET가 함께 나옵니다.
+- 아직 없는 것: 명령에 대한 반응을 판정하는 검사, RSOC 오차를 판정하는 검사.
 
 ## The two parts
 
@@ -241,6 +244,13 @@ so the ticks from the request on are recorded and not judged (`CHK-COMMAND-RESPO
 The defective copy `mfc_enable_missing` shows in such a run too: the gauge ignores its shutdown command, so
 the host never reads the confirmation it waits for, the FETs stay on and the board stays powered.
 
+The closed loop (Tier B) gives the same commands and records the same report. The scenario
+[`scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml`](scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml) lets
+the 3S4P pack discharge with 5 A and asks for the shutdown at t = 3.0 s: both FETs are off at t = 3.2 s, the
+pack current is zero at t = 3.3 s (one tick later, the actuator delay of the loop), and the supply-hold pin
+goes low at t = 3.3 s. The run plot draws the request, the report, the pack current and the FETs. This run
+is INCONCLUSIVE for the same reason: it is judged on the 3 s before the request.
+
 ## What the host has: the telemetry entry
 
 `sim_telemetry.c` defines the optional telemetry entry `bms_dut_telemetry_v2`
@@ -294,15 +304,15 @@ py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset re
 py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 py -3.12 -P -m bms_core report --reqset requirements\REQSET-M50T-3S4P-V0.yaml --run runs\RUN-20261114-0001 --out reports\example_run.html
+py -3.12 -P -m bms_core run-b $e\scenarios\SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_gauge_host_smbus_example.json --adapter batch
 ```
 
 The fourth command is the self power cut of an idle pack: its run folder gets `telemetry.csv`, in which
 `fw_supply_hold` goes from 1 to 0 at t = 132.0 s. The fifth is the shutdown request: its run folder also gets
-`commands.csv` and `report.csv`. The last one writes the HTML report of a run folder, with the run plot; put
-the name of the run folder that `run` printed in place of `RUN-20261114-0001`.
-
-The closed-loop descriptor `dut/dut_gauge_host_smbus_example.json` leaves `sim_command.c` and `sim_report.c`
-out: the closed loop does not call these two entries yet.
+`commands.csv` and `report.csv`. The sixth writes the HTML report of a run folder, with the run plot; put
+the name of the run folder that `run` printed in place of `RUN-20261114-0001`. The last one is the shutdown
+request in the closed loop (MATLAB R2026a). Page ④ of the app lists the scenarios of `scenarios/examples`
+only, so this scenario is run from the command line; its run folder under `runs` shows on the result page.
 
 ## What to expect
 
@@ -339,6 +349,5 @@ out: the closed loop does not call these two entries yet.
   (here only the next reset powers it on again).
 - A check that judges the answer to a command (a shutdown that comes in time, a report that fits the state
   of the pack). The platform records commands and reports and judges the run up to the first command.
-- Commands and reports in the closed loop (Tier B).
 - Switching one FET alone on a request for one direction, a shutdown at boot, and the messages of a real
   system bus: the inputs and the report are levels and numbers, not frames.

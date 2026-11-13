@@ -14,7 +14,9 @@ signals.csv 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을
   `report.csv` (the sixteen values the firmware sent out after each tick). Column rules in `commands_columns.yaml`
   and `report_columns.yaml`.
 - `signals.csv` and `telemetry.csv` are unchanged, and every recorded file keeps its bytes.
-- Writer: Tier A (`bms_core/cli.py`). Reader: the run plot. No check reads the files. Tier B does not write them yet.
+- Writer: Tier A (`bms_core/cli.py`). Reader: the run plot. No check judges their values.
+- Closed-loop change of 2026-11-14: Tier B writes both files too (`engine/+bms_engine/run_job.m`), for a job that
+  names the entry. The judging reads `commands.csv` for the first tick at which a command leaves its default.
 
 ## 1.1 (2026-11-13, additive)
 

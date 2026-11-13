@@ -247,24 +247,39 @@ draws them. Step two, not built yet: checks that judge how the firmware answers 
   ```
 
   A command a segment leaves out has its default in that segment. A scenario without commands
-  keeps the evidence key it had.
+  keeps the evidence key it had. A closed-loop (Tier B) scenario gives a schedule in its stimulus,
+  held from each breakpoint to the next like the current request:
+
+  ```yaml
+  stimulus:
+    mode: plant
+    stop_time_s: 6.0
+    request: {t: [0.0], i_a: [-5.0]}
+    commands: {t: [0.0, 3.0], values: {shutdown_request: [0, 1]}}
+  ```
 - **Where the values go.** The run log of the host runner (Tier A) gets the columns `cmd_<name>` and
-  `rpt_<name>`, and a run folder gets `commands.csv` and `report.csv` next to `signals.csv`
-  (`contracts/signals_csv/1`, part 1.2; `artifacts.commands_csv` and `artifacts.report_csv` in the
-  run record). `signals.csv` and `telemetry.csv` are unchanged.
+  `rpt_<name>`, and a run folder of either tier gets `commands.csv` and `report.csv` next to
+  `signals.csv` (`contracts/signals_csv/1`, part 1.2; `artifacts.commands_csv` and
+  `artifacts.report_csv` in the run record). `signals.csv` and `telemetry.csv` are unchanged.
 - **The plots.** The run plot draws the commands that leave their default as rows, the requests and
   limits of the report as lines, and its flags as rows, with a row that shows whether the alive
   counter moves.
 - **How such a run is judged.** The requirement set describes the protections of the pack. It does
   not describe how the pack answers a command, so the reference model of the requirements cannot
-  tell whether FETs that open after a shutdown request are right. A host run of a DUT with the
-  command entry is therefore judged on the ticks before the first command that leaves its default.
-  One check, `CHK-COMMAND-RESPONSE` INCONCLUSIVE with the reason code `REQ_UNDEFINED`, says from
-  which tick on the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A
-  scenario whose commands stay at their defaults is judged as before, and so is every run of a DUT
-  without the command entry, which is never given a command.
-- **The closed loop (Tier B)** does not call these entries yet: there a DUT that defines them is never
-  given a command and is not asked for its report.
+  tell whether FETs that open after a shutdown request are right. A run of a DUT with the command
+  entry, in either tier, is therefore judged on the part before the first command that leaves its
+  default; in the closed loop the plant log is cut at the same time as the DUT log. One check,
+  `CHK-COMMAND-RESPONSE` INCONCLUSIVE with the reason code `REQ_UNDEFINED`, says from which tick on
+  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A scenario whose
+  commands stay at their defaults is judged as before, and so is every run of a DUT without the
+  command entry, which is never given a command.
+- **The closed loop (Tier B)**, since 2026-11-14. The job names the entries the sources define
+  (`job.dut.command_entry`, `job.dut.report_entry`) and carries the schedule (`job.stimulus.commands`).
+  The harness of such a DUT has two more C Caller blocks: "DUT command" hands the DUT the sixteen
+  command values of the tick, and the first DUT input passes through it, so Simulink runs it before
+  the step; "DUT report" asks the DUT after the step. `run_job.m` writes `commands.csv` and
+  `report.csv`. The harness of a DUT with these entries has its own DUT key; a DUT without them gets
+  the harness model, the job and the result it had before.
 
 Example: `dut/examples/gauge_host_smbus`. Its host opens both FETs while the system wants no output
 and while the system controller is not heard, shuts the pack down on request, and reports what it
