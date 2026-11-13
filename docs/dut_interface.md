@@ -53,6 +53,7 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | v1 example (unchanged PoC) | `dut/Core` | `build/dut/bms_protection.dll` | 4 channels, entry `bms_protection_caller_step` |
 | v1 through the v2 adapter | `dut/Core` + `dut/adapters/v1_to_v2.c` | `build/dut_v1_as_v2/bms_dut_v2.dll` | OT/UT never trip -> OT/UT requirements FAIL (honest); temperature validity and fail-safe representation handled by the adapter |
 | v2 example (native) | `dut/examples/protection_v2` | `build/dut_v2/bms_dut_v2.dll` | 6 channels, used for the M50T demo |
+| gauge IC + host MCU example | `dut/examples/gauge_host` (descriptor `dut/dut_gauge_host_example.json`) | built on demand: UI page ② as team firmware, or `bms_core.dut_build build` | a model of the gauge IC, the host application (the firmware under test) and a bridge to the v2 entry; same verdicts as the v2 example; README in the folder |
 
 Build all three with `tools\build_dut_dll.ps1`. Since 2026-11-06 every target goes
 through `bms_core/dut_build.py`, the same builder team firmware uses (rules below), and
