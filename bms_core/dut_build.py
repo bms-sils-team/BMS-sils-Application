@@ -44,6 +44,12 @@ Rules
   the include folders and of every non-system header the compiler opened, of the interface header, the .def
   file and the DLL, the log tail, a one-line English reason and the suggested verdict reason code. After a
   successful build the record is written first and the DLL is then moved into place.
+* Firmware that keeps state of its own is built and run too (decision of the team lead, 2026-11-13). The block
+  ``internal_state`` of the record lists every variable the objects keep in writable memory (file scope and
+  block-scope static; read from the COFF section flags, see :func:`mutable_objects`). When the sources define
+  the optional reset entry ``void bms_dut_reset_v2(void)`` (``dut/interface/bms_dut_v2_reset.h``), the DLL is
+  linked with ``tools/bms_dut_v2_reset.def`` and exports it; a reset entry in another form is
+  ``interface_failed``. :func:`internal_state_note` words the note that every result of such firmware carries.
 
 MSVC on this laptop prints Korean messages (no English language pack), so the one-line reason is rebuilt in
 English from the diagnostic code (``C1083``, ``C4028``, ``LNK2019`` ...); ``build.log`` keeps the compiler's own
@@ -98,8 +104,13 @@ PLATFORM_FLAGS = ("/W4", "/WX", "/TC")
 RECORD_NAME = "build_record.json"
 LOG_NAME = "build.log"
 RECORD_SCHEMA = "bms_sils.dut_build_record/1"
-BUILDER_VERSION = "1.2.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
-#                                     1.2.0 (2026-11-09): an old-style (K&R) definition of the entry is interface_failed
+BUILDER_VERSION = "1.3.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
+#                                     1.2.0 (2026-11-09): an old-style (K&R) definition of the entry is interface_failed;
+#                                     1.3.0 (2026-11-13): record "internal_state" (the variables that keep state between
+#                                     calls, read from the object files) and the optional reset entry bms_dut_reset_v2
+RESET_ENTRY = "bms_dut_reset_v2"    # optional: firmware with internal state defines it (dut/interface/bms_dut_v2_reset.h)
+RESET_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_reset.h"
+RESET_DEF_FILE = ROOT / "tools" / "bms_dut_v2_reset.def"
 ENV_VCVARS = "BMS_VCVARS64"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 TOOL_TIMEOUT_S = 300
@@ -761,6 +772,101 @@ def coff_symbols(path: Union[str, Path]) -> Optional[tuple[set, set, set]]:
         return None
 
 
+# ---------------------------------------------------------------------------------------------- internal state
+# The v2 contract hands all state to the DUT through the caller-owned arrays. Firmware that keeps state of its own
+# (static or global variables) is still built and run (decision of the team lead, 2026-11-13): the builder lists
+# those variables from the object files, and every result of such firmware carries a note.
+_IMAGE_SCN_CNT_CODE = 0x00000020
+_IMAGE_SCN_MEM_WRITE = 0x80000000
+_BLOCK_STATIC_RE = re.compile(r"^\?([A-Za-z_]\w*)@\?[0-9A-Z]+\?\?([A-Za-z_]\w*)@@9@9$")     # 'static int n;' inside f()
+_COMPILER_OBJECT_PREFIXES = ("$", ".", "__real@", "__xmm@", "__ymm@", "??_C@")                # literals, section names
+MISRA_SCOPE_RULES = "MISRA C:2012 Rules 8.7 and 8.9 (advisory)"
+
+
+def mutable_objects(path: Union[str, Path]) -> Optional[list[dict]]:
+    """The variables a COFF object file keeps in writable memory: [{'name', 'scope': 'file' | 'function',
+    'function', 'linkage': 'external' | 'internal', 'section'}], in symbol-table order, or None for formats this
+    reader does not know (/GL or /bigobj objects). A 'const' object lies in read-only memory and is not listed; a
+    block-scope 'static' variable is listed with the function that declares it. This reads what the compiler made,
+    so comments, macros and conditional compilation cannot hide a variable."""
+    try:
+        data = Path(path).read_bytes()
+        machine, nsec, _ts, symptr, nsyms, opt_size, _chars = struct.unpack_from("<HHIIIHH", data, 0)
+        if machine == 0 and nsec == 0xFFFF:
+            return None
+        sections = []
+        for k in range(nsec):
+            o = 20 + opt_size + 40 * k
+            sections.append((data[o:o + 8].rstrip(b"\0").decode("ascii", errors="replace"),
+                             struct.unpack_from("<I", data, o + 36)[0]))
+        strtab = symptr + 18 * nsyms
+        out: list[dict] = []
+        i = 0
+        while i < nsyms:
+            o = symptr + 18 * i
+            raw = data[o:o + 8]
+            if raw[:4] == b"\0\0\0\0":
+                so = strtab + struct.unpack_from("<I", data, o + 4)[0]
+                name = data[so:data.index(b"\0", so)].decode("ascii", errors="replace")
+            else:
+                name = raw.rstrip(b"\0").decode("ascii", errors="replace")
+            value, secnum, _typ, sclass, naux = struct.unpack_from("<IhHBB", data, o + 8)
+            i += 1 + naux
+            if sclass not in (2, 3) or name.startswith(_COMPILER_OBJECT_PREFIXES):
+                continue
+            if secnum > 0:
+                section, flags = sections[secnum - 1]
+                if not flags & _IMAGE_SCN_MEM_WRITE or flags & _IMAGE_SCN_CNT_CODE:
+                    continue
+            elif secnum == 0 and sclass == 2 and value > 0:
+                section = "common"                    # 'int g;' at file scope without an initialiser
+            else:
+                continue
+            m = _BLOCK_STATIC_RE.match(name)
+            out.append({"name": m.group(1) if m else name, "scope": "function" if m else "file",
+                        "function": m.group(2) if m else None,
+                        "linkage": "external" if sclass == 2 else "internal", "section": section})
+        return out
+    except (OSError, struct.error, ValueError, IndexError):
+        return None
+
+
+def internal_state_names(state: Optional[dict], limit: int = 6) -> str:
+    """'s_tick, g_mode, calls (in helper) and 2 more' for the objects of a record's "internal_state" block."""
+    objs = list((state or {}).get("objects") or [])
+    names = [o["name"] + (f" (in {o['function']})" if o.get("function") else "") for o in objs[:limit]]
+    more = len(objs) - len(names)
+    return ", ".join(names) + (f" and {more} more" if more > 0 else "")
+
+
+def internal_state_note(state: Optional[dict], *, where: str = "host") -> Optional[str]:
+    """The note every result of firmware with internal state carries, or None when the build record lists no such
+    variable (also for a record of an older builder, which has no "internal_state" block).
+
+    ``where`` words the reset part: "build" for the build record, "host" for a Tier A result, "closed_loop" for a
+    Tier B result. The platform does not check MISRA C: the note only points at the two advisory rules on the scope
+    and linkage of objects."""
+    if where not in ("build", "host", "closed_loop"):
+        raise ValueError(f"where must be 'build', 'host' or 'closed_loop', got {where!r}")
+    objs = list((state or {}).get("objects") or [])
+    if not objs:
+        return None
+    n = len(objs)
+    reset = (state or {}).get("reset_entry")
+    if where == "closed_loop":
+        how = ("The closed loop does not call a reset entry yet: the run starts from a fresh state only when it "
+               "starts its own MATLAB (batch adapter).")
+    elif not reset:
+        how = f"It defines no reset entry ({RESET_ENTRY}), so a result can depend on the runs before it."
+    elif where == "build":
+        how = f"It defines the reset entry {reset}, which the host runner calls before every scenario."
+    else:
+        how = f"The platform called its reset entry {reset} before the run."
+    return (f"Note: this firmware keeps internal state in {n} static or global variable{'s' if n != 1 else ''} "
+            f"({internal_state_names(state)}). {how} The platform does not check MISRA C; a review of these "
+            f"variables against {MISRA_SCOPE_RULES} is recommended.")
+
+
 # ---------------------------------------------------------------------------------------------- interface probe
 # The warnings the probe turns into errors (/we): a definition that contradicts a declaration of the same function in
 # parameter types, count, return type, linkage or storage class, and an old-style (K&R) definition (C4131).
@@ -928,6 +1034,7 @@ class _Builder:
             "link_flags": " ".join(self.link_flags),
             "def_file": {"path": _posix(self.df), "sha256": None} if self.df else None,
             "dll": None, "log": LOG_NAME, "log_tail": "", "reason": "", "reason_code": None,
+            "internal_state": None,
             "descriptor": descriptor, "descriptor_sha256": descriptor_sha256(descriptor), "inputs_sha256": None,
             "notes": [], "builder": {"module": "bms_core.dut_build", "version": BUILDER_VERSION},
         }
@@ -1162,6 +1269,45 @@ class _Builder:
                    f"another name is not a definition of the entry)")
         return STATUS_INTERFACE_FAILED, f"interface check failed: {why}", DUT_INTERFACE
 
+    def find_internal_state(self, objs: list[Path]) -> dict:
+        """The record block "internal_state": the variables that keep state between calls, per source, and the reset
+        entry when the sources define one."""
+        objects, analysed = [], True
+        for src, obj in zip(self.sources, objs):
+            found = mutable_objects(obj)
+            if found is None:
+                analysed = False
+                continue
+            objects += [{**o, "source": src.name} for o in found]
+        reset = self.symbols is not None and RESET_ENTRY in self.symbols[0]
+        return {"analysed": analysed, "objects": objects, "reset_entry": RESET_ENTRY if reset else None}
+
+    def check_reset_entry(self) -> Optional[tuple]:
+        """The optional reset entry: defined in the form of bms_dut_v2_reset.h, and exported with the platform's
+        second export file when the build uses the platform's own."""
+        if self.symbols is None:
+            return None
+        defined, static, _ = self.symbols
+        if RESET_ENTRY in static and RESET_ENTRY not in defined:
+            return (STATUS_INTERFACE_FAILED, f"interface check failed: {RESET_ENTRY} is defined static (file scope "
+                    f"only), so the platform cannot call it", DUT_INTERFACE)
+        if RESET_ENTRY not in defined:
+            return None
+        form = re.compile(rf"(?<![A-Za-z0-9_])void\s+{RESET_ENTRY}\s*\(\s*void\s*\)\s*\{{")
+        texts = [strip_c_comments(s.read_text(encoding="utf-8", errors="replace")) for s in self.sources]
+        if not any(form.search(t) for t in texts):
+            return (STATUS_INTERFACE_FAILED, f"interface check failed: the reset entry must be defined as "
+                    f"'void {RESET_ENTRY}(void)' ({RESET_HEADER.name})", DUT_INTERFACE)
+        if self.df is not None and _same_file(self.df, DEFAULT_DEF_FILE):
+            if not RESET_DEF_FILE.is_file():
+                return (STATUS_BUILD_FAILED, f"build failed: the export file {_posix(RESET_DEF_FILE)} does not exist",
+                        DUT_BUILD_FAILED)
+            self.df = RESET_DEF_FILE
+            self.link_flags = ["/LD", "/link", f"/DEF:{self.df}", "/Brepro"]
+            self.rec["link_flags"] = " ".join(self.link_flags)
+            self.rec["def_file"] = {"path": _posix(self.df), "sha256": _sha256_file(self.df)}
+        return None
+
     def interface_probe(self) -> Optional[tuple]:
         """Signature check that a warning pragma cannot switch off (module docstring): every source is preprocessed
         with the interface header force-included and its warning pragmas removed. An old-style (K&R) definition of the
@@ -1301,6 +1447,10 @@ class _Builder:
             problem = self.check_entry_defined(objs)
             if problem:
                 return self.finish(*problem)
+            self.rec["internal_state"] = self.find_internal_state(objs)
+            problem = self.check_reset_entry()
+            if problem:
+                return self.finish(*problem)
             if self.ih is not None:
                 problem = self.interface_probe()
                 if problem:
@@ -1314,6 +1464,15 @@ class _Builder:
             problem = self.check_dll(tmp_dll)
             if problem:
                 return self.finish(*problem)
+            state = self.rec["internal_state"] or {}
+            if state.get("reset_entry") and state["reset_entry"] not in self.exports:
+                hint = f"; list it in the export file {self.df.name}" if self.df else ""
+                return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the reset "
+                                   f"entry {state['reset_entry']} (exports: {', '.join(self.exports) or 'none'}){hint}",
+                                   DUT_INTERFACE)
+            note = internal_state_note(state, where="build")
+            if note:
+                self.notes.append(note)
             data = tmp_dll.read_bytes()
             self.rec["dll"] = {"path": _posix(self.dll_path), "sha256": _sha256_bytes(data), "size": len(data),
                                "machine": PE_MACHINES.get(self.machine, hex(self.machine)), "exports": self.exports}
@@ -1690,6 +1849,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     rc = 0 if res.ok else 3
     if res.ok:
         print(f"  dll:    {res.dll}  sha256 {res.record['dll']['sha256']}")
+        note = internal_state_note(res.record.get("internal_state"), where="build")
+        if note:
+            print(f"  {note}")
     elif res.log_tail:
         print("  log tail:\n    " + "\n    ".join(res.log_tail.splitlines()[-12:]))
     if args.unit_test:

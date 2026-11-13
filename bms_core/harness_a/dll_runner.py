@@ -73,6 +73,7 @@ DEFAULT_DLL_V2 = _ROOT / "build" / "dut_v2" / "bms_dut_v2.dll"
 DEFAULT_DLL_V1_AS_V2 = _ROOT / "build" / "dut_v1_as_v2" / "bms_dut_v2.dll"
 
 ENTRY_V2 = "bms_dut_step_v2"
+RESET_ENTRY_V2 = "bms_dut_reset_v2"     # optional, see bms_core.dut_build.RESET_ENTRY
 ENTRY_V1_CALLER = "bms_protection_caller_step"
 SHADOW_DIR = Path(tempfile.gettempdir()) / "bms_sils_dut_cache"
 SHADOW_KEEP_DAYS = 14
@@ -321,8 +322,15 @@ class DutDll:
                                  C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
                                  C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
                                  C.POINTER(C.c_int32), C.POINTER(C.c_int32), C.POINTER(C.c_uint32)]
+            # optional: firmware with internal state exports a reset entry (dut/interface/bms_dut_v2_reset.h)
+            self._reset_v2 = None
+            if RESET_ENTRY_V2 in self.exports:
+                self._reset_v2 = self._function(RESET_ENTRY_V2)
+                self._reset_v2.restype = None
+                self._reset_v2.argtypes = []
             return
         self._v2 = None
+        self._reset_v2 = None
         self.interface, self.entry = "v1", entry
         self.channels, self.signals = CHANNELS_V1, SIGNALS_V1
         self._caller = self._function("bms_protection_caller_step")
@@ -407,8 +415,17 @@ class DutDll:
         except AttributeError:
             raise DutLoadError(DUT_INTERFACE, f"{self.path.name} does not provide {name}", self.path) from None
 
+    @property
+    def internal_state(self) -> Optional[dict]:
+        """The "internal_state" block of the checked build record (the variables that keep state between calls and
+        the reset entry), or None when there is no record or an older builder wrote it."""
+        return (self.build_record or {}).get("internal_state")
+
     def reset_state(self):
+        """The state at the start of a run. A v2 DUT with internal state is put back to its start values first."""
         if self.interface == "v2":
+            if self._reset_v2 is not None:
+                self._reset_v2()
             return StateV2()
         s = _State()
         self._reset(C.byref(s))

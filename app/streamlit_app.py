@@ -1184,6 +1184,13 @@ def _builtin_firmware(choice: str) -> None:
         st.success("built") if r.returncode == 0 else st.error(f"build failed (exit {r.returncode})")
 
 
+def _internal_state_note(build_record: dict | None, where: str) -> str | None:
+    """The note for firmware that keeps state in static or global variables (bms_core.dut_build.internal_state_note),
+    or None. ``where``: "build", "host" (a Tier A result) or "closed_loop"."""
+    from bms_core.dut_build import internal_state_note
+    return internal_state_note((build_record or {}).get("internal_state"), where=where)
+
+
 def _show_build(b: dict) -> None:
     status = b["status"]
     code = b.get("reason_code") or DUT_REASON.get(status, "DUT_BUILD_FAILED")
@@ -1191,6 +1198,9 @@ def _show_build(b: dict) -> None:
         st.success(f"Build ok: compiled with the contract header forced in (/FI {INTERFACE_HEADER}, /W4 /WX) and `{ENTRY}` "
                    f"exported. Tier A runs use {_rel(b['dll']) if b.get('dll') else '(no DLL path)'}; closed-loop runs use "
                    "this descriptor (Simulink compiles the same sources with its own settings).")
+        note = _internal_state_note(b.get("record"), "build")
+        if note:
+            st.warning(note)
     else:
         title, reason, advice, _tier_b = _build_failure(b)
         st.error(f"{title}: {reason}. Runs of this firmware are INCONCLUSIVE ({code}), never PASS or FAIL, until it builds: "
@@ -1647,6 +1657,9 @@ def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
         st.success(f"All {n} scenarios PASS. Suite: {where}")
     else:
         st.info(f"No scenario was run. Suite: {where}")
+    note = _internal_state_note((getattr(sr, "dut_check", None) or {}).get("build_record"), "host")
+    if note:
+        st.warning(note)
 
 
 def page_run() -> None:
@@ -1721,6 +1734,10 @@ def page_run() -> None:
             rows.append({"job": j["id"], "status": j["status"], "verdict": BADGE.get(v, v), "reasons": ", ".join(reasons),
                          "run": j["out_dir"].name if j["out_dir"] else "", "error": _job_error(j)})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+        notes = {_internal_state_note((((j["record"] or {}).get("dut") or {}).get("host_build") or {}).get("record"),
+                                      "closed_loop") for j in runner.jobs}
+        for note in sorted(n for n in notes if n):
+            st.warning(note)
         active = [j for j in runner.jobs if j["status"] in ("QUEUED", "RUNNING")]
         if active and st.button("Cancel active jobs"):
             for j in active:
