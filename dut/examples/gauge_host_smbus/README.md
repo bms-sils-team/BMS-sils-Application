@@ -24,15 +24,17 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
 - 결함본 두 개(`tests/fixtures/gauge_host_smbus_fw`)는 드라이버만 다릅니다. 차단 명령의 첫 단어를 빼면
   38건, 상태 워드의 바이트 순서를 뒤집으면 113건이 FAIL로 나옵니다. SMBus를 시뮬레이션하기 때문에 잡히는
   결함입니다.
-- 아직 없는 것: 호스트가 읽은 값(전압·전류·온도·RSOC)과 호스트 출력을 결과 그래프에 올리는 기능, 폐루프에서의
-  초기화 호출, 상위 제어기의 충·방전 명령. 다음 단계입니다.
+- 호스트가 읽은 값(전압·전류·온도·RSOC)과 호스트 출력(상태 플래그, 전원 유지 핀)은 텔레메트리 진입점으로
+  플랫폼에 전달됩니다. 호스트 실행(Tier A)에서는 `telemetry.csv`에 기록되고, 결과 그래프에 "DUT가 본 값"과
+  겹쳐 그려집니다.
+- 아직 없는 것: 폐루프에서의 텔레메트리 기록과 초기화 호출, 상위 제어기의 충·방전 명령. 다음 단계입니다.
 
 ## The two parts
 
 | folder | what it is | under test |
 |---|---|---|
 | `firmware/` (`board.h`, `gauge_drv.h/.c`, `host_app.h/.c`) | the host MCU firmware: the services it asks of its board, a driver for the gauge, the host application | **yes** |
-| `sim/` (`virtual_gauge.h/.c`, `sim_board.h/.c`, `sim_entry.c`) | the board on the PC: a virtual gauge, the simulated SMBus, time and the supply-hold pin, and the entries of the platform contract | no |
+| `sim/` (`virtual_gauge.h/.c`, `sim_board.h/.c`, `sim_entry.c`, `sim_telemetry.c`) | the board on the PC: a virtual gauge, the simulated SMBus, time and the supply-hold pin, and the entries of the platform contract | no |
 
 The firmware does not know the simulation: it includes `board.h` and its own headers only. On the real MCU
 `board.h` would be implemented with the HAL of the MCU vendor; here `sim/sim_board.c` implements it.
@@ -107,6 +109,25 @@ Simplifications:
 The host changes the FETs only by commands to the gauge. It keeps the values of its last successful reads,
 its flags, the protections it reports and its counters in one static status block.
 
+## What the host has: the telemetry entry
+
+`sim_telemetry.c` defines the optional telemetry entry `bms_dut_telemetry_v2`
+([`docs/dut_interface.md`](../../../docs/dut_interface.md), "Telemetry"). After every tick it hands the
+platform what the host firmware has after its poll: the two cell voltages, the current, the temperature and
+the state of charge it read from the gauge, converted from the units of the gauge to V, A, degC and percent,
+its flags (`HOST_FLAG_*`) and the level of its supply-hold pin. Before the first poll that worked the
+measured values are reported as missing. The entry reads the state of the host and changes nothing.
+
+In a host run (Tier A) the values are written to `telemetry.csv` next to `signals.csv`, and the run plot
+draws them over the DUT inputs. What then shows:
+
+- the rounding of the registers: 25.00 degC is read as 298.2 K, that is 25.05 degC; a voltage is off by up
+  to 0.5 mV;
+- the range of the Current register: a pack current of -38.5 A is read as -32.768 A;
+- a tick without a measurement: the DUT input is missing, and the host keeps the last value it could read.
+
+These values are run information. No check reads them, and they never change a verdict.
+
 ## Internal state and the reset entry
 
 The build record lists eight variables that keep state: two of the firmware (`s_status` in `host_app.c`,
@@ -122,7 +143,7 @@ starts its own MATLAB (`--adapter batch`).
 ## Using it
 
 In the app: page ② Firmware (DUT) → "team firmware" → folder `dut\examples\gauge_host_smbus` → "Copy the
-.c and .h files of this folder" → "Build for Tier A (MSVC)". The platform finds the five sources and the two
+.c and .h files of this folder" → "Build for Tier A (MSVC)". The platform finds the six sources and the two
 include folders by itself. Then set the pack, the scenarios and run as for any firmware.
 
 On the command line, from the clone root:
@@ -130,7 +151,7 @@ On the command line, from the clone root:
 ```powershell
 $env:PYTHONPATH = (Get-Location).Path
 $e = "dut\examples\gauge_host_smbus"
-py -3.12 -P -m bms_core.dut_build build --source $e\firmware\gauge_drv.c --source $e\firmware\host_app.c --source $e\sim\sim_board.c --source $e\sim\sim_entry.c --source $e\sim\virtual_gauge.c --include $e\firmware --include $e\sim --out build\gauge_host_smbus --unit-test tests\unit\test_gauge_host_smbus.c
+py -3.12 -P -m bms_core.dut_build build --source $e\firmware\gauge_drv.c --source $e\firmware\host_app.c --source $e\sim\sim_board.c --source $e\sim\sim_entry.c --source $e\sim\sim_telemetry.c --source $e\sim\virtual_gauge.c --include $e\firmware --include $e\sim --out build\gauge_host_smbus --unit-test tests\unit\test_gauge_host_smbus.c
 py -3.12 -P -m bms_core suite scenarios\generated\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_gauge_host_smbus_example.json --adapter batch
 ```
@@ -158,9 +179,7 @@ py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset re
 
 ## Not in this example
 
-- The values the host reads (voltages, current, temperature, state of charge) and the outputs of the host
-  besides the FETs (flags, supply hold) are not yet in the logs and plots of the platform. That needs an
-  entry through which the DUT hands them out, and it is the next step.
-- The closed loop does not call the reset entry yet.
+- The closed loop does not call the telemetry entry and the reset entry yet: a closed-loop run has no
+  `telemetry.csv`. That needs a change of the engine and is the next step.
 - Commands of a system controller (charge, discharge), a shutdown at boot, a manual shutdown and the report
   of the host to a system bus.

@@ -3,7 +3,8 @@
 The example has two parts. ``firmware/`` is the host MCU firmware, the code under test: a driver for the gauge and
 the host application, written like firmware for an MCU, with its state in static variables and with the board
 behind ``board.h``. ``sim/`` stands for the board on the PC: a virtual gauge with registers in the units of the
-gauge, a simulated SMBus, and the entries of the platform contract (bms_dut_step_v2 and the reset entry).
+gauge, a simulated SMBus, and the entries of the platform contract (bms_dut_step_v2, the reset entry and the
+telemetry entry).
 Decisions of the team lead of 2026-11-13: the SMBus traffic is simulated, not replaced; firmware with internal
 state is run as it is. Expectations:
 
@@ -15,6 +16,8 @@ state is run as it is. Expectations:
   reset, which is why the reset entry matters;
 * the copies in tests/fixtures/gauge_host_smbus_fw differ only in the driver of the gauge, and the oracle FAILs
   them: a missing first word of the FET command, and a wrong byte order of the status blocks;
+* the telemetry entry hands out what the host read from the gauge: the pack values rounded to the units of the
+  registers, limited to their range, and kept over a tick without a measurement;
 * a C unit test (tests/unit/test_gauge_host_smbus.c) looks at the registers, the traffic and the state of the host;
 * the firmware part does not know the simulation, and the contract entries hold no protection logic.
 
@@ -33,7 +36,7 @@ import pytest
 from bms_core import dut_build as db
 from bms_core.dut_build import build_and_run_unit_test, build_dut, describe_folder
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
-from bms_core.harness_a.dll_runner import DEFAULT_DLL_V2, StateV2
+from bms_core.harness_a.dll_runner import DEFAULT_DLL_V2, TELEMETRY_COLUMNS, StateV2
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "dut" / "examples" / "gauge_host_smbus"
@@ -42,7 +45,7 @@ DEFECTS = ("mfc_enable_missing", "status_byte_order")
 DESCRIPTOR = ROOT / "dut" / "dut_gauge_host_smbus_example.json"
 UNIT_TEST = ROOT / "tests" / "unit" / "test_gauge_host_smbus.c"
 FIRMWARE_SOURCES = ("firmware/gauge_drv.c", "firmware/host_app.c")
-SIM_SOURCES = ("sim/sim_board.c", "sim/sim_entry.c", "sim/virtual_gauge.c")
+SIM_SOURCES = ("sim/sim_board.c", "sim/sim_entry.c", "sim/sim_telemetry.c", "sim/virtual_gauge.c")
 SOURCES = FIRMWARE_SOURCES + SIM_SOURCES
 HEADERS = ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h", "sim/sim_board.h", "sim/virtual_gauge.h")
 INCLUDES = ("firmware", "sim")
@@ -97,7 +100,8 @@ def m50t():
 
 
 def _same_logs(a: dict, b: dict, what) -> None:
-    assert set(a) == set(b), what
+    """Every column of the native example ``b`` is equal in ``a``; ``a`` has the telemetry columns besides."""
+    assert set(a) - set(b) == set(TELEMETRY_COLUMNS) and set(b) <= set(a), what
     for col in b:
         assert np.array_equal(np.asarray(a[col]), np.asarray(b[col]), equal_nan=True), (what, col)
 
@@ -115,7 +119,7 @@ def _includes(path: Path) -> set[str]:
 
 
 # ----------------------------------------------------------------------------- the folder and the build
-def test_the_platform_describes_the_folder_as_five_sources_and_two_include_folders():
+def test_the_platform_describes_the_folder_as_six_sources_and_two_include_folders():
     d = describe_folder(EXAMPLE)
     assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["sources"]] == list(SOURCES)
     assert [Path(s).relative_to(EXAMPLE).as_posix() for s in d["include_dirs"]] == list(INCLUDES)
@@ -140,7 +144,9 @@ def test_the_example_and_its_defective_copies_build_under_the_platform_rules(bui
         assert r.status == "ok" and r.ok, (name, r.reason)
         dll = DutDll(r.dll)
         assert dll.interface == "v2" and dll.record_status == "ok", name
-        assert sorted(db.pe_info(r.dll)[1]) == ["bms_dut_reset_v2", "bms_dut_step_v2"], name
+        assert sorted(db.pe_info(r.dll)[1]) == ["bms_dut_reset_v2", "bms_dut_step_v2", "bms_dut_telemetry_v2"], name
+        assert dll.has_telemetry and r.record["telemetry"]["entry"] == "bms_dut_telemetry_v2", name
+        assert r.record["def_file"]["path"].endswith("tools/bms_dut_v2_reset_telemetry.def"), name
 
 
 @needs_msvc
@@ -248,6 +254,55 @@ def test_a_gauge_lost_for_three_seconds_stops_the_host_until_the_next_reset(buil
     assert set(np.asarray(stale["status"]).tolist()) == {-1}
 
 
+# ----------------------------------------------------------------------------- what the host has (telemetry)
+@needs_msvc
+def test_the_telemetry_is_the_pack_value_in_the_units_of_the_gauge(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    rng = np.random.default_rng(7)
+    n = 400
+    stim = np.column_stack([rng.uniform(3.2, 4.1, n), rng.uniform(2.9, 3.2, n), rng.uniform(-11.0, 11.0, n),
+                            rng.uniform(-10.0, 45.0, n)])
+    log = run_sequence(DutDll(built["example"].dll), cfg, stim, ts_s=rs.ts_s)
+    assert set(np.asarray(log["status"]).tolist()) == {0}
+    # a register holds the value rounded to its unit: 1 mV, 1 mA, 0.1 K (the inputs themselves are float32)
+    assert np.max(np.abs(log["fw_max_group_voltage_v"] - log["max_group_voltage_v"])) <= 0.5e-3 + 1e-6
+    assert np.max(np.abs(log["fw_min_group_voltage_v"] - log["min_group_voltage_v"])) <= 0.5e-3 + 1e-6
+    assert np.max(np.abs(log["fw_pack_current_a"] - log["pack_current_a"])) <= 0.5e-3 + 1e-6
+    assert np.max(np.abs(log["fw_temperature_c"] - log["temperature_c"])) <= 0.05 + 1e-4
+    for col, unit in (("fw_max_group_voltage_v", 1e-3), ("fw_min_group_voltage_v", 1e-3), ("fw_pack_current_a", 1e-3)):
+        counts = np.asarray(log[col], dtype=np.float64) / unit
+        assert np.max(np.abs(counts - np.round(counts))) < 1e-2, col              # whole counts of the register
+    assert np.all((log["fw_soc_pct"] >= 0) & (log["fw_soc_pct"] <= 100)) and np.all(log["fw_soc_pct"] == np.round(log["fw_soc_pct"]))
+    assert set(np.asarray(log["fw_supply_hold"]).tolist()) == {1.0} and set(np.asarray(log["fw_status"]).tolist()) == {0.0}
+    assert np.all(np.isnan(log["fw_spare"]))
+
+
+@needs_msvc
+def test_the_telemetry_shows_the_range_of_the_current_register_and_a_tick_without_a_measurement(built, m50t):
+    rs, cfg, _, _, _ = m50t
+    stim = np.array([[4.0, 3.9, -38.5, 25.0]] * 2 + [[4.0, 3.9, 17.8, 25.0]] + [[np.nan, 3.9, 0.0, 25.0]] * 2 + [[4.0, 3.9, 1.5, 25.0]])
+    log = run_sequence(DutDll(built["example"].dll), cfg, stim, ts_s=rs.ts_s)
+    assert np.allclose(log["fw_pack_current_a"], [-32.768, -32.768, 17.8, 17.8, 17.8, 1.5], atol=1e-6)   # limit, then stale
+    assert np.allclose(log["fw_temperature_c"], 25.05, atol=1e-4)                # 25.00 degC is 298.2 K in the register
+    assert log["status"].tolist() == [0, 0, 0, -1, -1, 0]
+    assert log["fw_status"].tolist()[3:5] == [1.0, 1.0]                          # HOST_FLAG_NO_GAUGE_DATA
+
+
+@needs_msvc
+def test_asking_for_the_telemetry_changes_nothing(built, m50t):
+    """The judged outputs are the same whether the platform asks for the telemetry after a tick or not."""
+    rs, cfg, _, _, flat = m50t
+    dll = DutDll(built["example"].dll)
+    stim = _random_sequence(np.random.default_rng(5), flat, 1500)
+    with_telemetry = run_sequence(dll, cfg, stim, ts_s=rs.ts_s)
+    prepared, state, outputs = dll.prepare_config(cfg), dll.reset_state(), []
+    for row in stim:
+        r, state = dll.step(tuple(row), prepared, state)
+        outputs.append((r.status, r.charge_enable, r.discharge_enable, r.fault_mask))
+    for k, col in enumerate(("status", "charge_enable", "discharge_enable", "fault_mask")):
+        assert np.asarray(with_telemetry[col]).tolist() == [o[k] for o in outputs], col
+
+
 # ----------------------------------------------------------------------------- the C unit test
 @needs_msvc
 def test_the_c_unit_test_of_the_example_passes(built):
@@ -350,6 +405,8 @@ def test_the_virtual_gauge_does_not_know_the_firmware():
     assert _includes(EXAMPLE / "sim" / "sim_board.c") == {"sim_board.h", "board.h", "virtual_gauge.h"}
     assert _includes(EXAMPLE / "sim" / "sim_entry.c") == {"bms_dut_v2.h", "bms_dut_v2_reset.h", "stddef.h", "host_app.h",
                                                          "sim_board.h", "virtual_gauge.h"}
+    assert _includes(EXAMPLE / "sim" / "sim_telemetry.c") == {"bms_dut_v2_telemetry.h", "stddef.h", "stdint.h", "host_app.h",
+                                                             "sim_board.h"}
 
 
 def test_the_contract_entries_hold_no_protection_logic():

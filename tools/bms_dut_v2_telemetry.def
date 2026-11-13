@@ -1,0 +1,7 @@
+; Export list for v2 DUTs that also define the optional telemetry entry (dut/interface/bms_dut_v2_telemetry.h).
+; bms_core/dut_build.py uses it in place of bms_dut_v2.def when a source defines bms_dut_telemetry_v2 and no
+; reset entry, so that the Tier A harness can read what the firmware has after every tick.
+LIBRARY bms_dut_v2
+EXPORTS
+    bms_dut_step_v2
+    bms_dut_telemetry_v2

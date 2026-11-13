@@ -74,6 +74,11 @@ DEFAULT_DLL_V1_AS_V2 = _ROOT / "build" / "dut_v1_as_v2" / "bms_dut_v2.dll"
 
 ENTRY_V2 = "bms_dut_step_v2"
 RESET_ENTRY_V2 = "bms_dut_reset_v2"     # optional, see bms_core.dut_build.RESET_ENTRY
+TELEMETRY_ENTRY_V2 = "bms_dut_telemetry_v2"     # optional, see bms_core.dut_build.TELEMETRY_ENTRY
+#: log columns of the eight telemetry values, in the order of the entry (dut/interface/bms_dut_v2_telemetry.h)
+TELEMETRY_COLUMNS = ("fw_max_group_voltage_v", "fw_min_group_voltage_v", "fw_pack_current_a", "fw_temperature_c",
+                     "fw_soc_pct", "fw_status", "fw_supply_hold", "fw_spare")
+TELEMETRY_NONE_BELOW = -1.0e29          # BMS_DUT_V2_TLM_NONE is -1.0e30f: a value the firmware does not have
 ENTRY_V1_CALLER = "bms_protection_caller_step"
 SHADOW_DIR = Path(tempfile.gettempdir()) / "bms_sils_dut_cache"
 SHADOW_KEEP_DAYS = 14
@@ -328,9 +333,15 @@ class DutDll:
                 self._reset_v2 = self._function(RESET_ENTRY_V2)
                 self._reset_v2.restype = None
                 self._reset_v2.argtypes = []
+            self._telemetry_v2 = None
+            if TELEMETRY_ENTRY_V2 in self.exports:
+                self._telemetry_v2 = self._function(TELEMETRY_ENTRY_V2)
+                self._telemetry_v2.restype = None
+                self._telemetry_v2.argtypes = [C.POINTER(C.c_float)]
             return
         self._v2 = None
         self._reset_v2 = None
+        self._telemetry_v2 = None
         self.interface, self.entry = "v1", entry
         self.channels, self.signals = CHANNELS_V1, SIGNALS_V1
         self._caller = self._function("bms_protection_caller_step")
@@ -421,6 +432,21 @@ class DutDll:
         the reset entry), or None when there is no record or an older builder wrote it."""
         return (self.build_record or {}).get("internal_state")
 
+    @property
+    def has_telemetry(self) -> bool:
+        """True when the DUT exports the optional telemetry entry."""
+        return self._telemetry_v2 is not None
+
+    def telemetry(self) -> Optional[list]:
+        """What the firmware has after the last tick: the eight values of the optional telemetry entry, in the order
+        of TELEMETRY_COLUMNS, with NaN for a value the firmware does not have. None when the DUT has no such entry."""
+        if self._telemetry_v2 is None:
+            return None
+        n = len(TELEMETRY_COLUMNS)
+        buf = (C.c_float * n)(*([float("nan")] * n))
+        self._telemetry_v2(buf)
+        return [float(v) if v > TELEMETRY_NONE_BELOW else float("nan") for v in buf]
+
     def reset_state(self):
         """The state at the start of a run. A v2 DUT with internal state is put back to its start values first."""
         if self.interface == "v2":
@@ -493,7 +519,9 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     pack_current_a[, temperature_c]] per tick (NaN allowed to inject invalid samples). A v2 DUT
     given 3 columns sees the nominal temperature; a v1 DUT given 4 columns ignores the 4th and
     the log then carries only the signals the DUT actually saw. Returns columns compatible with
-    bms_core.oracle.SignalLog.from_csv plus per-channel counters.
+    bms_core.oracle.SignalLog.from_csv plus per-channel counters. A DUT with the optional telemetry entry is
+    asked after every tick, and the log then also carries the columns TELEMETRY_COLUMNS (what the firmware has;
+    run information that no check reads).
     """
     inputs = np.asarray(inputs, dtype=np.float64)
     assert inputs.ndim == 2 and inputs.shape[1] in (3, 4)
@@ -508,8 +536,11 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     cols = {k: np.zeros(n, dtype=np.int64) for k in ("status", "charge_enable", "discharge_enable", "fault_mask")}
     trip = {ch: np.zeros(n, dtype=np.int64) for ch in dll.channels}
     count = {ch: np.zeros(n, dtype=np.int64) for ch in dll.channels}
+    telemetry = np.full((n, len(TELEMETRY_COLUMNS)), np.nan) if getattr(dll, "has_telemetry", False) else None
     for k in range(n):
         r, state = dll.step(tuple(inputs[k]), cfg, state)
+        if telemetry is not None:
+            telemetry[k] = dll.telemetry()
         cols["status"][k] = r.status
         cols["charge_enable"][k] = r.charge_enable
         cols["discharge_enable"][k] = r.discharge_enable
@@ -524,6 +555,9 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     for ch in dll.channels:
         log[f"trip_{ch.lower()}"] = trip[ch]
         log[f"count_{ch.lower()}"] = count[ch]
+    if telemetry is not None:
+        for j, name in enumerate(TELEMETRY_COLUMNS):
+            log[name] = telemetry[:, j]
     return log
 
 

@@ -20,7 +20,7 @@ job/1과 JSON 스키마(팩 구성·초기 상태 구획 포함), 시나리오 �
 | [`scenario/1/`](scenario/1/README.md) | C04 scenario record (ScenarioSpec YAML) and evidence key, with the scenario part of C08: README, `scenario.schema.json`, CHANGELOG | in force (today's format) |
 | [`plant_file/1/`](plant_file/1/README.md) | C03 plant files of the identified M50T cell and the MATLAB cell struct: README, `plant_file.schema.json`, CHANGELOG | in force (today's format) |
 | [`testvectors/initial_state_shapes.json`](testvectors/initial_state_shapes.json) | C07 shape rule: cases with what each of today's readers does and the planned INIT decision | in force for today's readers; the INIT decision is a draft |
-| [`signals_csv/1/`](signals_csv/1/README.md) | C14 signals.csv: README, `columns.yaml`, CHANGELOG | in force |
+| [`signals_csv/1/`](signals_csv/1/README.md) | C14 signals.csv: README, `columns.yaml`, CHANGELOG; part 1.1 `telemetry.csv`: `telemetry_columns.yaml` | in force |
 | [`plant_csv/1/`](plant_csv/1/README.md) | C15 plant.csv: README, `columns.yaml`, CHANGELOG | in force (1.1 columns reserved, draft) |
 | [`result_json/1/`](result_json/1/README.md) | C16 result.json: README, `result.schema.json`, CHANGELOG | in force (1.1 blocks draft) |
 | [`check_registry.yaml`](check_registry.yaml) | C17 check ids, reason codes and verdicts | in force; CHK-PACK reserved |
@@ -70,7 +70,7 @@ folder a later step writes.
 | C11 | DUT descriptor | 1 | DUT (`describe_folder`), UI | DUT, LOOP | reused | in force | today `bms_core/dut_build.py`, `bms_core/tier_b.py:preflight_dut`; folder `dut_descriptor/1/` planned |
 | C12 | DUT parameters | 1 | DCFG, SAF (`settings.dut_configs`) | DUT (Tier A), LOOP (`job.dut.params`); never ORC | reused | in force | today `bms_core/dut_config.py`; folder `dut_params/1/` planned |
 | C13 | DUT build record | `bms_sils.dut_build_record/1` | DUT | DUT, EVD, UI | reused | in force | `bms_core/dut_build.py` |
-| C14 | signals.csv | 1 | LOOP (Tier B), DUT Tier A runner (Tier A) | ORC (`SignalLog.from_csv`), RPT, compare tools | reused, unchanged | in force | [`signals_csv/1/`](signals_csv/1/README.md) |
+| C14 | signals.csv | 1 (+1.1 additive: the optional file telemetry.csv, Tier A) | LOOP (Tier B), DUT Tier A runner (Tier A) | ORC (`SignalLog.from_csv`), RPT, compare tools; telemetry.csv: RPT only | reused, unchanged | in force | [`signals_csv/1/`](signals_csv/1/README.md) |
 | C15 | plant.csv | 1 (+1.1 columns, draft) | LOOP | ORC (`physical`, `plant_validity`, `safety_checks`), JDG, RPT | reused + additive | in force | [`plant_csv/1/`](plant_csv/1/README.md) |
 | C16 | result.json | 1 (+1.1 blocks, draft) | LOOP (every key, the cell facts included); from S3 also the plugin's `plant` block | JDG, EVD, RPT, UI, `adapters.normalise_engine_notes`, `classify_engine_error` | reused + additive | in force | [`result_json/1/`](result_json/1/README.md) |
 | C17 | CheckResult, check ids, reason codes | 1 | ORC, JDG, RUN, SAF | EVD, RPT, SAF, compare tools | reused | in force | `bms_core/oracle/checks.py:CheckResult`, [`check_registry.yaml`](check_registry.yaml) |
