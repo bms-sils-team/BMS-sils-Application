@@ -1,6 +1,23 @@
-# Demo script (final presentation, ~10 min)
+# Demo script (final presentation)
 
-Pre-flight (the day before, online):
+The demo follows the six steps of the definition of done ([`project_focus.md`](project_focus.md) section 4)
+and then shows that firmware with a defect is caught: the **main path**, about 8 minutes. The detailed steps
+of the earlier script are kept in the appendix, for questions.
+
+## 한국어 요약
+
+- 시연은 **주 경로 6단계 + 결함 펌웨어 검출**로 약 8분입니다: ① 팩 설정 → ② 펌웨어 첨부(빌드·인터페이스
+  확인) → ③ 판정 기준 확인 → ④ 시나리오 생성과 결함 주입 → ⑤ 실행 → ⑥ 판정·그래프·리포트, 그다음 결함
+  있는 펌웨어를 넣어 FAIL이 나오는 것을 보입니다.
+- 주 경로의 숫자와 화면 문구는 2026-11-12에 앱을 실제로 구동해 확인했습니다: 시나리오 108개, 정상 펌웨어
+  101 PASS · 7 INCONCLUSIVE · 0 FAIL, COV를 한 틱 일찍 차단하는 결함본은 10건 FAIL(전부 COV 시나리오).
+- 시간 배분은 계획값입니다. 사람이 시계를 재며 통과시킨 적은 아직 없고, 2026-11-18 리허설에서 확정합니다.
+- 주 경로는 MATLAB 없이 진행됩니다. 폐루프는 저장된 실행 기록으로 보이고, 현장에서 폐루프를 직접 돌릴지는
+  리허설에서 정합니다.
+- 예전 10단계 대본은 번호를 그대로 둔 채 부록(질문 대비)으로 옮겼습니다. 사전 점검 절차는 그대로입니다.
+
+## Pre-flight (the day before, online)
+
 1. `.\tools\build_dut_dll.ps1` (all three DUT targets build through `bms_core.dut_build`, unit test PASS, exit code 0),
    then `py -3.12 -m bms_core healthcheck`: the three DLL rows say "build record verified", the MSVC row is OK and the
    harness cache lists `bms_harness_3s4p_<key>.slx`.
@@ -24,14 +41,50 @@ Pre-flight (the day before, online):
 
 On a machine that has not run the closed-loop suite (a fresh clone: `runs/` and `reports/*.html` are not
 in git), run README steps 9a (`generate-b`, then `suite-b` with the three examples), 9b (`coverage`) and 10
-with `--out reports\report_demo.html` before the demo. The run ids below are those of the Tier B suite
-named in step 8, on the demo laptop; a new `RUN-<date>-<n>` is one more than the highest number of
+with `--out reports\report_demo.html` before the demo. The run ids in this script are those of the Tier B suite
+named in appendix step 8, on the demo laptop; a new `RUN-<date>-<n>` is one more than the highest number of
 that day in `runs/` and `runs/_obsolete*/` (never reused), so after any rerun look each scenario up
 by its id in the report's run table. The rerun of the same 14 scenarios on 2026-11-06 after the P0 changes
 (`runs/SUITE-B-20261106-191029`, runs `RUN-20261106-0001..0014` in the same order) gave identical verdicts, checks and
-logs, so either run of a scenario can be shown. Demo step 9a below needs
+logs, so either run of a scenario can be shown. Appendix step 9a needs
 `runs/ident_m50t_cellD/`, which only the real-data identification writes (README step 9a', about 13 GB
 of data).
+
+## Main path (about 8 minutes)
+
+The numbers and the quoted messages of steps 2, 4, 5 and 7 were produced by the app itself on 2026-11-12, in a
+scripted run of these steps with the fixtures named here. Step 6 shows a stored run; its numbers were read
+from the run record again on 2026-11-13. The times are a plan: nobody has walked the path against a clock yet,
+and rehearsal 1 (2026-11-18) fixes them.
+
+| step | page | what to do | what the screen shows | what to say | time |
+|---|---|---|---|---|---|
+| 1 Pack | ① Pack & cell | 3S4P, 25 °C, cell stage S5 (the shipped stage); point at the group SOCs and the deviation inputs | the caption with the validity map of the stage | "The virtual pack is the test partner. LG M50T cells, identified from public measurements; the series and parallel counts are set here. The model is validated in one SOC range only, and the platform says so." | 0:45 |
+| 2 Firmware | ② Firmware (DUT) | "team firmware"; folder `tests\fixtures\team_fw\ok`; "Copy the .c and .h files of this folder"; "Build for Tier A (MSVC)" | the file list with SHA-256, then "Build ok: compiled with the contract header forced in (/FI dut/interface/bms_dut_v2.h, /W4 /WX) and `bms_dut_step_v2` exported." | "This is how a team attaches its own C sources. Only .c and .h files are copied and hashed. The platform compiles them with our contract header forced in, so an entry with the wrong signature cannot build. What we verify is the application layer behind this one function: the protection decisions and the FET policy. Drivers and hardware are outside." | 1:15 |
+| 3 Criteria | ③ Requirements & thresholds | scroll the requirement table (status `assumed`; `undefined` for REQ-FS-AFTER-01); the thresholds are pre-filled; "Save as DUT configuration" | the message that names the saved file | "The oracle judges only against this requirement set. It never reads the configuration of the firmware: a threshold in the C code is a property of the firmware, not the correct answer. Empty fields get the value derived from the M50T product specification." | 0:45 |
+| 4 Scenarios and fault injection | ④ Scenarios, tab "Generated families (Tier A)" | add SENS to the families (THR, TIM and FS are preselected); "Generate from the requirement set" | "108 scenarios generated and selected" | "Scenarios are generated from the requirements, not written by hand: boundary values one float step around each threshold, timing one tick before, at and after the delay, invalid inputs, and sensor faults: an offset, a frozen value, noise, a coarse resolution, an invalid value." | 0:45 |
+| 5 Run | ⑤ Run | "Run Tier A selection" | after about a second: "101 PASS, 7 INCONCLUSIVE: no FAIL; 7 of 108 scenarios are INCONCLUSIVE (reasons in the table below)." | "108 scenarios on the PC in about a second, and no FAIL. The 7 INCONCLUSIVE all come from one requirement the team has not defined yet: what the firmware must do after an invalid input ends. The platform does not guess a verdict." | 1:00 |
+| 6 Verdicts, plots, report | ⑥ Results, then ⑦ Report | ⑥: the suite of step 5 (verdict and reason codes per scenario); then open the stored closed-loop run `runs\RUN-20261103-0012` (`SCN-COV-CL-301`): plots and check table. ⑦ or the pre-built `reports\report_demo.html`: traceability, kill matrix, coverage, limitations | group voltages, pack current and FET commands with the trip on tick 49 (4.9 s); a check table with the 7 DUT-behaviour checks PASS, and the outcome bound and the plant validity check INCONCLUSIVE (PLANT_UNVALIDATED) | "Now the closed loop with the virtual pack. Charging at 8 A, the top group starts above the 4.20 V threshold. COV trips on tick 49, the charge FET opens, and the current is zero from 5.0 s: what the firmware decided changed what the pack did. One check is INCONCLUSIVE: the bound on the pack voltage depends on the cell model, and the model stage this example pins has no validated range. The platform says what it cannot judge, and the report keeps the basis of every verdict." | 2:00 |
+| 7 Defective firmware | ② then ⑤ | ②: folder `tests\fixtures\team_fw\bad`, copy, build ("Build ok": it is well-formed code); ⑤: "Run Tier A selection" | the red box "10 of 108 scenarios FAIL: team firmware a5f4de0dde4e does not meet the requirements they verify (reason codes in the table below). 91 PASS, 10 FAIL, 7 INCONCLUSIVE."; in the table all ten are COV scenarios, with EARLY_TRIP or FALSE_TRIP | "The same sources with one change: the team 'compensated' the FET delay and trips COV one tick early. It compiles without a warning. The platform finds it: 10 FAILs, all in COV scenarios, a trip one tick, 0.1 s, before the requirement allows. No other channel fails." | 1:30 |
+
+Notes for the main path:
+
+- **No MATLAB is needed.** The closed loop is shown from a stored run. Whether one closed-loop run is started
+  live on ⑤ is decided at rehearsal 1. It needs a scenario whose result with the pack of page ① was rehearsed
+  (a queued example takes the pack of page ①, appendix step 5), a warm shared MATLAB session (pre-flight
+  step 3) and the fix of the job queue, which is planned as a separate change.
+- **If there is time, or if asked:** firmware that cannot be built (appendix step 3b; with the selection of
+  step 4 the screen says "108 INCONCLUSIVE: the DUT could not be judged (DUT_BUILD_FAILED: ...)"), and the old
+  firmware without a temperature channel (appendix step 7; with the selection of step 4 it is "18 of 108
+  scenarios FAIL", every one an OT or UT scenario).
+- **If something fails:** the pre-built `reports\report_demo.html`, then the pre-recorded video.
+- The label "team firmware a5f4de0dde4e" is the hash of the copied files. It changes only when the fixture
+  changes.
+
+## Appendix: detailed steps, for questions
+
+The earlier script with its numbering. Steps 6 and 7 select the families THR and TIM only (60 scenarios); the
+selector starts with THR, TIM and FS.
 
 | step | what to show | what to say |
 |---|---|---|
@@ -51,5 +104,5 @@ of data).
 | 9a | Plant credibility: report section "Identification" (built with `--identification runs\ident_m50t_cellD\study.json`), or `runs\ident_m50t_cellD\README.md` + `study_overlay.png`: stage table S0..S6, per-hold-out table (27 hold-outs), per-bin table, validity maps, shipped-stage decision | "The cell is identified on public Imperial M50T data (Kirkaldy et al., Zenodo 7235858 and 10637534, CC BY 4.0, cell D) and checked on 27 records the fit never saw, 15 of them from Oxford Brookes (Mori et al., Zenodo 23627601, CC BY 4.0); only one Oxford cell is counted as M50T by a rule written before any model saw the data. On the primary GITT hold-out S3 has RMSE 14.37 mV, max 30.71 mV; S5, with a second RC pair, 19.18 / 47.11 mV. The strict rule validates an SOC bin only when every counted hold-out passes there: S0 to S4 validate nothing, S5 validates SOC 0.3..0.4, S6 SOC 0.2..0.3, and S5 is shipped on coverage. That is a small validated region, shown as it is. S5 follows from counting that one Oxford cell: with no Oxford cell counted S6 would ship with three validated bins, with all three counted no stage would validate any bin; the rule was fixed before any model result, so we keep it and show the sensitivity next to it. The plant files are deterministic: a test regenerates them from code and data and finds the committed files byte for byte. The Simscape plant reproduces the identified S5 model to 0.0004 mV, and a parallel group of four different cells matches an independent group solver to 0.0003 mV." |
 | 10 | Q&A | fallback: `reports\report_demo.html`, pre-recorded video |
 
-Timing budget: steps 1–4 with 3a and 3b four to five minutes, steps 5–8 four minutes, step 9 two minutes.
-If MATLAB is slow: show the pre-computed RUN folders in ⑥ Results instead of re-running.
+Timing of this full version: steps 1–4 with 3a and 3b four to five minutes, steps 5–8 four minutes, step 9 two
+minutes. If MATLAB is slow: show the pre-computed RUN folders in ⑥ Results instead of re-running.

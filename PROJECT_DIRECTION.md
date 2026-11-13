@@ -20,6 +20,26 @@ In one sentence:
 This principle is the baseline for future design decisions, implementation,
 documentation, and explanations of the project.
 
+## Project focus (decision of 2026-11-11)
+
+On 2026-11-11 the team lead fixed the focus of the remaining work and of the
+final demo (2026-11-25): the **firmware verification platform**. The virtual
+battery pack is the test partner and the requirement set is the basis of every
+verdict; neither is a topic of its own. Until the demo no new function is
+added: the work is to tidy, to prove and to present. How much of the safety
+concept and of the virtual pack the demo shows is decided on 2026-11-18.
+
+- [`docs/project_focus.md`](docs/project_focus.md): what BMS SILS is, the
+  project in one sentence, what is verified and what is not (chip types, pack
+  configurations, vendor libraries), the definition of done, what is on hold
+  and what follows after the demo.
+- [`docs/performance_validation.md`](docs/performance_validation.md): the
+  measured performance of the platform, with the target, the evidence and the
+  command behind every number, and the limits.
+
+This decision changes no rule of this page. It brings the work back to the
+objective above.
+
 ## Verification target
 
 The initial device under test is a hardware-independent Pure-C BMS protection
@@ -167,15 +187,55 @@ Simulation, assertions, timing calculations, coverage, and PASS/FAIL decisions
 must be performed by deterministic and reproducible verification logic using
 human-approved requirements.
 
-## Current implementation status
+## Current implementation status (2026-11-12)
 
-The current proof of concept contains independent COV, CUV, OCC, and OCD Pure-C
-functions, C unit tests, Simulink C Caller smoke tests, and separate generic
-1S4P closed-loop Simscape demonstrations. This proves the basic software/plant
-connection.
+The flow of the definition of done (`docs/project_focus.md`, section 4) works
+from the pack setup to the report. The details, with the run folders behind
+every statement, are in the status table of `README.md` and in
+`docs/capability_status.md`.
 
-The current 1S4P model is not yet a calibrated and independently validated LG
-INR21700-M50T model. A combined Protection Manager, independent requirement
-schema, traceability database, managed Simulink Test suite, coverage,
-fault-search automation, Web UI, and AI assistance remain future work.
+Implemented:
+
+- DUT contract v2 (`dut/interface/bms_dut_v2.h`): one step function with a
+  temperature input and six protection channels (COV, CUV, OCC, OCD, OT, UT);
+  two example DUTs and one adapter example. Team firmware is attached as a
+  folder or a zip and built with an interface check; a build or interface
+  problem is INCONCLUSIVE, never PASS or FAIL.
+- Independent requirement sets with a schema (`requirements/`):
+  `REQSET-M50T-3S4P-V0`, derived from the LG M50T product specification (every
+  value still `assumed`), and the illustrative set of the first proof of
+  concept. The oracle reads no DUT configuration.
+- Scenario generators (eight host families and the closed-loop scenarios),
+  sensor-fault injection, and deterministic verdicts PASS / FAIL /
+  INCONCLUSIVE with the requirement applicability check and the plant validity
+  gate.
+- Two ways to run: Tier A on the host (milliseconds per scenario) and Tier B
+  in the closed loop with an Ns x Np Simscape pack. Its cell parameters were
+  identified from public LG M50T measurements; the validated range is stated
+  in `docs/plant_model_accuracy.md`.
+- Evidence: run and suite records with versions and hashes, traceability per
+  requirement, a mutation kill matrix, structural coverage of the DUT source,
+  a self-contained HTML report, and a web UI of seven pages.
+- A team-authored DRAFT safety concept as traceability metadata (the amendment
+  of 2026-11-06 above): the loader with hash-bound approvals, the static rules
+  and the evidence roll-up (`docs/safety/README.md`). Its report, CLI and UI
+  parts are not built, and the scope shown at the demo is on hold.
+- The module architecture (`docs/architecture_modules.md`): written contracts
+  (`contracts/`), the module map, and a separate pack repository for the
+  teammate. Taking the pack code out of the harness (step S3) follows after
+  the demo.
+
+Not implemented:
+
+- AI assistance of any kind (requirement structuring, adapter suggestions,
+  scenario proposals, failure explanation).
+- Adapter kits for vendor libraries, a gauge-IC model, a charger model, and
+  the verification of an RSOC algorithm (`docs/project_focus.md`, sections 3
+  and 5).
+- A thermal model of the pack, and the comparison with a measured 1S4P module.
+- A managed Simulink Test suite and automated fault search.
+
+The first proof of concept (separate COV, CUV, OCC and OCD functions with
+generic 1S4P Simscape demonstrations) is kept unchanged as the frozen legacy
+loop (`legacy/`, `run_bms_scenario.m`).
 
