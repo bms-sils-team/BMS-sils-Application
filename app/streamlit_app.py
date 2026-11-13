@@ -278,6 +278,9 @@ class JobRunner:
             with self.lock:
                 job = next((j for j in self.jobs if j["status"] == "QUEUED"), None)
                 if job is None:
+                    # Give up the place under the lock: a thread that has decided to end is still alive for a moment,
+                    # and submit() would start no new worker for a job that arrives in that moment.
+                    self.thread = None
                     return
                 job["status"] = "RUNNING"
             try:
