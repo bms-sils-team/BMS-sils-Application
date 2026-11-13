@@ -215,7 +215,10 @@ Implemented:
 - Two ways to run: Tier A on the host (milliseconds per scenario) and Tier B
   in the closed loop with an Ns x Np Simscape pack. Its cell parameters were
   identified from public LG M50T measurements; the validated range is stated
-  in `docs/plant_model_accuracy.md`.
+  in `docs/plant_model_accuracy.md`. Since 2026-11-14 the host runner also
+  makes long runs (`docs/long_run.md`): hours or days of simulated time with
+  the firmware executed in every tick against a quasi-static pack, recorded
+  with a sparse log and an event list, and not judged.
 - Evidence: run and suite records with versions and hashes, traceability per
   requirement, a mutation kill matrix, structural coverage of the DUT source,
   a self-contained HTML report, and a web UI of seven pages.

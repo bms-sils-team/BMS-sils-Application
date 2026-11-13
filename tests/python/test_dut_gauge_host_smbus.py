@@ -157,8 +157,8 @@ def test_the_platform_describes_the_folder_as_eight_sources_and_two_include_fold
     assert d["entry"] == "bms_dut_step_v2" and d["entry_defined"] and d["notes"] == []
     assert [Path(e["path"]).name for e in d["entry_definitions"]] == ["sim_entry.c"]
     files = {p.relative_to(EXAMPLE).as_posix() for p in EXAMPLE.rglob("*") if p.is_file()}
-    assert files == set(SOURCES + HEADERS) | {"README.md"} | {s.relative_to(EXAMPLE).as_posix() for s in
-                                                             (SCENARIO, SCENARIO_SHUTDOWN, SCENARIO_CLOSED_LOOP)}
+    assert files == set(SOURCES + HEADERS) | {"README.md", "long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml"} | {
+        s.relative_to(EXAMPLE).as_posix() for s in (SCENARIO, SCENARIO_SHUTDOWN, SCENARIO_CLOSED_LOOP)}
 
 
 def test_the_descriptor_for_the_closed_loop_names_the_example():

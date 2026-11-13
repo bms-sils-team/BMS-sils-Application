@@ -38,6 +38,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 같은 날 추가: 펌웨어가 받는 명령(충·방전 요청, 셧다운 요청, 하트비트 등)과 내보내는 보고(충전 요청, 전류 한도,
   고장 출력, 전원 모드)를 두 단계로 넣습니다. 1단계는 명령 주기·기록·그래프, 2단계는 판정입니다. 1단계의 호스트
   실행(Tier A)과 폐루프(Tier B) 부분이 들어갔고, 명령이 들어간 뒤의 구간은 기록만 하고 판정하지 않습니다(8절).
+- 그다음 단계인 호스트 실행기의 장시간 실행 모드가 2026-11-14에 들어갔습니다. 며칠 분량의 시뮬레이션 시간을 모든
+  틱에서 펌웨어를 실행하며 돌리고, 듬성듬성한 로그와 이벤트 목록을 남깁니다. 팩은 준정적 계산이고 판정은 하지
+  않습니다([`docs/long_run.md`](long_run.md)).
 
 ## 1. What BMS SILS is
 
@@ -309,6 +312,13 @@ State on 2026-11-13:
   does the same since 2026-11-14: a Tier B scenario carries a command schedule in its stimulus, the harness
   hands the DUT its commands before every step and asks for its report after it, and the run folder gets the
   same two files.
+- Long runs of the host runner, since 2026-11-14 (the decision below; [`docs/long_run.md`](long_run.md)).
+  `python -m bms_core long-run <profile>` steps the firmware through hours or days of simulated time, every
+  tick executed, against a quasi-static pack (open-circuit voltage and ohmic resistance from the cell
+  tables, the charge counted; not the Simscape pack). It writes a record, an event list, a sparse log and a
+  plot, and judges nothing. The loop runs in a process of its own: firmware that does not return from a call
+  or ends its process ends the run with a DUT problem that names the tick and its inputs. The second example
+  lets its supply go 19 h 10 min after a start at 5 %, and 9 d 21 h 52 min after a start at 50 %.
 
 Decided by the team lead later on 2026-11-13:
 

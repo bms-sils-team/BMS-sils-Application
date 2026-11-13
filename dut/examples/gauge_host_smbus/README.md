@@ -27,7 +27,11 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
 - 예제 시나리오 `scenarios/SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml`: 130초 동안 2.75 V, 그 뒤 2.69 V.
   132.0초에 전원 유지 핀이 내려가는 것이 `telemetry.csv`와 결과 그래프의 FET 패널에 나옵니다. 판정은 기존
   보호 요구사항으로만 하며(저전압 보호가 걸리지 않아야 함), 자기 차단 자체를 판정하는 검사는 아직 없습니다.
-- SOC 50 %에서 여기까지 걸리는 시간은 계산값으로 약 9.9일입니다(실행으로 얻은 값이 아님).
+- SOC 50 %에서 여기까지 걸리는 시간은 계산값으로 약 9.9일입니다.
+- **장시간 실행**(2026-11-14 추가)으로 이 과정을 틱마다 펌웨어를 실행하며 돌려 볼 수 있습니다. 프로필
+  `long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml`은 SOC 5 %에서 시작해 19시간 10분 36.7초 뒤에 전원 유지 핀이 내려가는
+  것을 보여 줍니다(계산 약 12초). SOC 50 %에서 시작하면 9일 21시간 52분 41.1초입니다(계산 약 2분 반). 팩은 Simscape 가상
+  팩이 아니라 준정적 계산이고, 판정은 하지 않습니다([`docs/long_run.md`](../../../docs/long_run.md)).
 - 내부 상태가 있으므로 빌드와 결과에 주의 문구가 붙습니다. 초기화 함수가 있어 호스트 실행(Tier A)은
   시나리오마다 보드를 새로 켠 상태에서 시작합니다.
 - 판정 결과는 기존 v2 예제와 같습니다(174개 시나리오: 167 PASS, 7 INCONCLUSIVE, 0 FAIL). 폐루프 기록도
@@ -183,17 +187,35 @@ shows it in a host run (Tier A): 130 s at 2.75 V on the lowest cell, then 2.69 V
 pin goes low at t = 132.0 s. The verdict is PASS: it comes from the under-voltage requirement, which must not
 trip at 2.69 V.
 
-How long a pack takes to get there is a calculation, not a run. With the open-circuit-voltage table and the
+How long a pack takes to get there can be calculated. With the open-circuit-voltage table and the
 design capacity of the virtual gauge, 2700 mV is a state of charge of 1.05 %. From 50 % that is
 (0.50 - 0.0105) x 19.44 Ah / 0.040 A = 238 h, about 9.9 days. Near that point the voltage of a cell falls by
 about 0.5 mV per minute, so a Tier A scenario steps the voltage instead of waiting.
 
+A long run of the host runner ([`docs/long_run.md`](../../../docs/long_run.md)) runs the way there with the
+firmware in every tick. The profile
+[`long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml`](long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml) starts a 3S4P pack at 5 %
+with the 40 mA of the board as the only current:
+
+| start | the supply-hold pin goes low after | lowest group then | ticks run |
+|---|---|---|---|
+| 5 % (the profile) | 19:10:36.7 | 2.699 V at 1.05 % | 726 368 |
+| 50 % (`initial_soc: 0.50`, `duration_s: 1036800`) | 9 d 21:52:41.1 | 2.699 V at 1.05 % | 8 599 612 |
+
+From then on the board draws nothing and the state of charge stays. The pack of a long run is a quasi-static
+calculation (open-circuit voltage and ohmic resistance from the cell tables, the charge counted), not the
+Simscape pack, and a long run is not judged: it gives a record, an event list, a sparse log and a plot. The
+states of charge of this run (5 % down to 1 %) lie outside the bin the validity map of the cell stage
+validates (0.30 to 0.40); the record of the run says so.
+
 Limits:
 
-- The virtual pack does not model the current of the board. The scenario gives it as pack current, and it
-  does not stop when the pin goes low.
+- The virtual pack does not model the current of the board. A Tier A scenario gives it as pack current, and
+  there it does not stop when the pin goes low. In a long run the profile gives it (`board_current_a`), and
+  it stops with the pin.
 - A closed-loop run (Tier B) from a usual state of charge down to this voltage would take days of simulated
-  time; the example has no closed-loop scenario for the cut.
+  time; the example has no closed-loop scenario for the cut. The long run covers that time with its simpler
+  pack.
 - On the real IC the gauge would go on to its own shutdown; that part is not modelled (see above).
 
 ## The system: commands and reports
@@ -305,14 +327,18 @@ py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml --
 py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 py -3.12 -P -m bms_core report --reqset requirements\REQSET-M50T-3S4P-V0.yaml --run runs\RUN-20261114-0001 --out reports\example_run.html
 py -3.12 -P -m bms_core run-b $e\scenarios\SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_gauge_host_smbus_example.json --adapter batch
+py -3.12 -P -m bms_core long-run $e\long_runs\LONG-EXAMPLE-IDLE-PACK-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 ```
 
 The fourth command is the self power cut of an idle pack: its run folder gets `telemetry.csv`, in which
 `fw_supply_hold` goes from 1 to 0 at t = 132.0 s. The fifth is the shutdown request: its run folder also gets
 `commands.csv` and `report.csv`. The sixth writes the HTML report of a run folder, with the run plot; put
-the name of the run folder that `run` printed in place of `RUN-20261114-0001`. The last one is the shutdown
+the name of the run folder that `run` printed in place of `RUN-20261114-0001`. The seventh is the shutdown
 request in the closed loop (MATLAB R2026a). Page ④ of the app lists the scenarios of `scenarios/examples`
 only, so this scenario is run from the command line; its run folder under `runs` shows on the result page.
+The last one is the long run of the idle pack (about 12 s): it writes `runs\LONG-<day>-<n>` with
+`long_run.json`, `events.csv`, `signals_sparse.csv` and `long_run.png`. It is not judged and is not a `RUN-*`
+folder, so the result page and the report do not list it.
 
 ## What to expect
 
