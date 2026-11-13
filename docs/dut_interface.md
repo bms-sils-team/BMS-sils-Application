@@ -169,7 +169,8 @@ a DUT hands out the rest through a second optional entry.
 - **The plots.** The run plot of the report and of the UI draws these values over the DUT inputs
   ("as the firmware has it" against "seen by DUT", also in the temperature panel), adds a panel of the
   difference between both in mV, mA and mK, and in a closed-loop run draws the state of charge the
-  firmware has in the SOC panel.
+  firmware has in the SOC panel. The level of the supply-hold pin (value 6) is drawn in the FET panel,
+  below the FET permissions; when it changes, the title of that panel names the change and its time.
 - **Never judged.** The values are run information. No check reads them and they never change a
   verdict; the oracle keeps judging the FET permissions, the fault mask and the trip states.
 - **The closed loop (Tier B)** calls the entry after every step through a second C Caller block of

@@ -110,6 +110,32 @@ static uint32_t read_status_word(uint8_t command)
     return (uint32_t)data[0] | ((uint32_t)data[1] << 8) | ((uint32_t)data[2] << 16) | ((uint32_t)data[3] << 24);
 }
 
+/* The fault mask that carries exactly the trip states the DUT handed out in the last tick. */
+static uint32_t fault_mask_of_the_trip_states(void)
+{
+    uint32_t mask = 0UL;
+    uint32_t i;
+
+    for (i = 0U; i < BMS_DUT_V2_CHANNELS; ++i) {
+        if (g_tripped[i] != 0) {
+            mask |= (1UL << i);
+        }
+    }
+    return mask;
+}
+
+/*
+ * A new run of a pack nobody uses: 119.9 s at 2.75 V on the lowest cell, then `polls` polls at 2.69 V,
+ * below the shutdown voltage of the gauge. The pack current is the 40 mA the board itself draws. The first
+ * poll at 2.69 V is the first after the 120 s in which the host does not cut its supply.
+ */
+static void idle_at_low_voltage_after_the_boot_grace(uint32_t polls)
+{
+    new_run();
+    (void)ticks(1199U, 3.0f, 2.75f, -0.04f, 25.0f);
+    (void)ticks(polls, 3.0f, 2.69f, -0.04f, 25.0f);
+}
+
 /* ------------------------------------------------------------------------------------------------ */
 static void test_registers_carry_the_pack_values_in_the_units_of_the_gauge(void)
 {
@@ -365,15 +391,163 @@ static void test_a_gauge_lost_for_three_seconds_makes_the_host_let_its_supply_go
     require_true(SimBoard_SupplyHold() == 0 && host->supply_hold == 0, "3.0 s without the gauge: the supply-hold pin is low");
     require_true((host->flags & HOST_FLAG_GAUGE_LOST) != 0UL, "and the loss is latched");
     polls = host->polls;
-    require_true(ticks(20U, 4.0f, 4.0f, 0.0f, 25.0f) == -1, "without its supply the host gives no report: -1");
+    require_true(ticks(20U, 4.0f, 4.0f, 0.0f, 25.0f) == 0,
+                 "the gauge measures again and the pack goes on with the gauge alone: 0");
     require_true(host->polls == polls, "the host firmware no longer runs");
-    require_true(g_fault_mask == (BMS_DUT_V2_FAULT_ALL_CHANNELS | BMS_DUT_V2_FAULT_INVALID),
-                 "the fault mask stays the fail-safe one");
+    require_true(g_fault_mask == fault_mask_of_the_trip_states(), "the fault mask is the trip states of the gauge");
+    require_true(g_fault_mask == (BMS_DUT_V2_FAULT_OT | BMS_DUT_V2_FAULT_UT),
+                 "20 ticks after its safe state the voltage and current protections have recovered, the temperature ones not yet");
+    require_true((read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_EMSHUT) != 0UL &&
+                 g_charge_enable == 0 && g_discharge_enable == 0,
+                 "the shutdown the host asked for when the gauge came back stays: nobody is left to release it");
 
     new_run();
     require_true(tick(4.0f, 4.0f, 0.0f, 25.0f) == 0, "after the reset entry the board runs again");
     require_true(SimBoard_SupplyHold() == 1 && host->flags == 0UL && host->polls == 1U && host->trip_events == 0U,
                  "with the state of a power-on");
+}
+
+static void test_the_gauge_reports_a_lowest_cell_below_its_shutdown_voltage(void)
+{
+    const HostStatus *host = Host_GetStatus();
+
+    new_run();
+    (void)tick(3.0f, 2.7f, 0.0f, 25.0f);
+    require_true((read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_SDV) == 0UL &&
+                 (host->gauge.operation_status & GAUGE_OP_SDV) == 0UL,
+                 "a lowest cell at 2700 mV: the gauge does not report [SDV]");
+    (void)tick(3.0f, 2.699f, 0.0f, 25.0f);
+    require_true(host->gauge.cell_voltage_2_mv == 2699U &&
+                 (read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_SDV) != 0UL,
+                 "a lowest cell at 2699 mV: the gauge reports [SDV]");
+    require_true((host->gauge.operation_status & GAUGE_OP_SDV) != 0UL, "and the host has read it");
+    require_true(g_charge_enable == 1 && g_discharge_enable == 1 && g_fault_mask == 0UL,
+                 "[SDV] alone is no protection: both FETs stay on and the fault mask is empty");
+    (void)tick(3.0f, 2.7f, 0.0f, 25.0f);
+    require_true((read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_SDV) == 0UL,
+                 "back at 2700 mV the bit is gone: it follows the register, without a latch");
+}
+
+static void test_an_idle_pack_at_low_voltage_makes_the_host_let_its_supply_go(void)
+{
+    const HostStatus *host = Host_GetStatus();
+    float v[BMS_DUT_V2_TELEMETRY_VALUES];
+
+    /* below the shutdown voltage of the gauge from power-on */
+    new_run();
+    (void)ticks(1199U, 3.0f, 2.69f, -0.04f, 25.0f);
+    require_true(host->low_voltage_polls == 0U && SimBoard_SupplyHold() == 1,
+                 "in the first 120 s after power-on the host does not count");
+    (void)ticks(20U, 3.0f, 2.69f, -0.04f, 25.0f);
+    require_true(host->low_voltage_polls == HOST_LOW_VOLTAGE_CONFIRM_POLLS && SimBoard_SupplyHold() == 1 &&
+                 (host->flags & HOST_FLAG_LOW_VOLTAGE_CUT) == 0UL,
+                 "20 polls and 1.9 s after that time it still holds its supply");
+    require_true(tick(3.0f, 2.69f, -0.04f, 25.0f) == 0, "the poll that cuts the supply still gives its report: 0");
+    require_true(SimBoard_SupplyHold() == 0 && host->supply_hold == 0,
+                 "2.0 s at low voltage without a load: the supply-hold pin is low");
+    require_true(host->flags == HOST_FLAG_LOW_VOLTAGE_CUT && host->polls == 1220U,
+                 "the cut is latched, it is the only flag, and it came with the 1220th poll");
+    require_true(g_charge_enable == 1 && g_discharge_enable == 1 && g_fault_mask == 0UL,
+                 "the cut is no protection: the FETs stay as the gauge has them and the fault mask is empty");
+
+    (void)ticks(30U, 3.3f, 3.2f, 0.0f, 25.0f);
+    bms_dut_telemetry_v2(v);
+    require_true(host->polls == 1220U && is_near(v[BMS_DUT_V2_TLM_SPARE], 1220.0f),
+                 "the host firmware no longer runs: its poll counter stands still");
+    require_true(is_near(v[BMS_DUT_V2_TLM_SUPPLY_HOLD], 0.0f) &&
+                 is_near(v[BMS_DUT_V2_TLM_STATUS], (float)HOST_FLAG_LOW_VOLTAGE_CUT),
+                 "the telemetry reports the pin low and the latched cut");
+    require_true(is_near(v[BMS_DUT_V2_TLM_MIN_VOLTAGE_V], 2.69f),
+                 "and the values of the host stay those of its last poll, whatever the pack does now");
+
+    new_run();
+    require_true(tick(3.0f, 2.69f, -0.04f, 25.0f) == 0 && SimBoard_SupplyHold() == 1 && host->flags == 0UL,
+                 "the reset entry powers the board on again, with a new 120 s");
+}
+
+/* A poll that is not one of an idle pack at low voltage, and whether the host must start counting again. */
+typedef struct {
+    float min_cell_voltage_v;
+    float current_a;
+    int restarts;
+    const char *what;
+} OtherPoll;
+
+static void test_a_load_a_charge_current_or_a_higher_voltage_restarts_the_count(void)
+{
+    static const OtherPoll OTHER_POLLS[] = {
+        {2.69f, -0.5f, 1, "a load of 500 mA restarts the count"},
+        {2.69f, -0.499f, 0, "a load of 499 mA counts as no load"},
+        {2.69f, 0.5f, 1, "a charge current of 500 mA restarts the count"},
+        {2.69f, 0.2f, 1, "a charge current of 200 mA restarts the count: the pack is being charged"},
+        {2.69f, 0.199f, 0, "a charge current of 199 mA does not count as charging"},
+        {2.7f, -0.04f, 1, "a lowest cell back at 2700 mV restarts the count"}};
+    const HostStatus *host = Host_GetStatus();
+    uint32_t k;
+
+    for (k = 0U; k < (uint32_t)(sizeof OTHER_POLLS / sizeof OTHER_POLLS[0]); ++k) {
+        const OtherPoll *other = &OTHER_POLLS[k];
+
+        idle_at_low_voltage_after_the_boot_grace(20U);
+        require_true(SimBoard_SupplyHold() == 1 && host->low_voltage_polls == HOST_LOW_VOLTAGE_CONFIRM_POLLS,
+                     "20 polls at low voltage: one more would cut the supply");
+        (void)tick(3.0f, other->min_cell_voltage_v, other->current_a, 25.0f);
+        if (other->restarts == 0) {
+            require_true(SimBoard_SupplyHold() == 0, other->what);
+        } else {
+            require_true(SimBoard_SupplyHold() == 1 && host->low_voltage_polls == 0U, other->what);
+            (void)ticks(20U, 3.0f, 2.69f, -0.04f, 25.0f);
+            require_true(SimBoard_SupplyHold() == 1, "20 polls after the restart the host still holds its supply");
+            (void)tick(3.0f, 2.69f, -0.04f, 25.0f);
+            require_true(SimBoard_SupplyHold() == 0 && (host->flags & HOST_FLAG_LOW_VOLTAGE_CUT) != 0UL,
+                         "the 21st poll after the restart cuts it");
+        }
+    }
+
+    /* a poll without data */
+    idle_at_low_voltage_after_the_boot_grace(20U);
+    (void)tick(quiet_nan(), 2.69f, -0.04f, 25.0f);
+    require_true(SimBoard_SupplyHold() == 1 && host->low_voltage_polls == 0U, "a poll without data restarts the count");
+    (void)ticks(20U, 3.0f, 2.69f, -0.04f, 25.0f);
+    require_true(SimBoard_SupplyHold() == 1, "20 polls with data later the host still holds its supply");
+    (void)tick(3.0f, 2.69f, -0.04f, 25.0f);
+    require_true(SimBoard_SupplyHold() == 0, "the 21st cuts it");
+}
+
+static void test_with_the_host_off_the_pack_goes_on_with_the_gauge_alone(void)
+{
+    const HostStatus *host = Host_GetStatus();
+    uint32_t polls;
+
+    idle_at_low_voltage_after_the_boot_grace(21U);
+    require_true(SimBoard_SupplyHold() == 0, "the host has let its supply go");
+    polls = host->polls;
+
+    /* a temperature fault: the gauge alone disables only the direction in use */
+    (void)ticks(49U, 3.0f, 2.69f, 0.0f, 60.0f);
+    require_true(g_fault_mask == 0UL, "49 ticks above the over-temperature threshold: no trip yet");
+    require_true(tick(3.0f, 2.69f, 0.0f, 60.0f) == 0 && g_fault_mask == BMS_DUT_V2_FAULT_OT,
+                 "the 50th tick: the gauge trips over-temperature, and the call still returns 0");
+    require_true(g_charge_enable == 1 && g_discharge_enable == 0,
+                 "without charge current the gauge blocks discharging; the charge FET stays on");
+    require_true((read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_EMSHUT) == 0UL,
+                 "nobody commands the emergency shutdown any more");
+    (void)tick(3.0f, 2.69f, 1.0f, 60.0f);
+    require_true(g_charge_enable == 0 && g_discharge_enable == 1,
+                 "with charge current it blocks charging and the discharge FET is on again");
+
+    /* an under-voltage fault is the gauge's own in either case */
+    (void)ticks(50U, 3.0f, 2.45f, 0.0f, 25.0f);
+    require_true((g_fault_mask & BMS_DUT_V2_FAULT_CUV) != 0UL && g_discharge_enable == 0,
+                 "50 ticks below the under-voltage threshold: the gauge trips and blocks discharging");
+    require_true(g_fault_mask == fault_mask_of_the_trip_states(), "the fault mask is the trip states of the gauge");
+    require_true(host->polls == polls, "the host firmware has not run in all these ticks");
+
+    require_true(tick(quiet_nan(), 2.45f, 0.0f, 25.0f) == -1 &&
+                 g_fault_mask == (BMS_DUT_V2_FAULT_ALL_CHANNELS | BMS_DUT_V2_FAULT_INVALID) &&
+                 g_charge_enable == 0 && g_discharge_enable == 0,
+                 "a tick without a measurement is the safe state of the gauge: -1, the fail-safe mask, both FETs off");
+    require_true(tick(3.0f, 2.45f, 0.0f, 25.0f) == 0, "and the next tick with a measurement returns 0 again");
 }
 
 static void test_without_the_reset_entry_the_board_keeps_its_state(void)
@@ -446,6 +620,10 @@ int main(void)
     test_the_fet_command_needs_both_words_within_four_seconds();
     test_without_a_measurement_the_gauge_is_silent_and_the_host_reports_it();
     test_a_gauge_lost_for_three_seconds_makes_the_host_let_its_supply_go();
+    test_the_gauge_reports_a_lowest_cell_below_its_shutdown_voltage();
+    test_an_idle_pack_at_low_voltage_makes_the_host_let_its_supply_go();
+    test_a_load_a_charge_current_or_a_higher_voltage_restarts_the_count();
+    test_with_the_host_off_the_pack_goes_on_with_the_gauge_alone();
     test_without_the_reset_entry_the_board_keeps_its_state();
     test_the_telemetry_entry_hands_out_what_the_host_has();
     printf("gauge_host_smbus unit test: %d checks passed\n", g_checks);

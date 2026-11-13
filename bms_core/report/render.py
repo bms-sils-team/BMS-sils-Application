@@ -122,8 +122,9 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
 
     A run of a DUT with the optional telemetry entry has a telemetry.csv (what the firmware itself has, for example the
     registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a panel of the difference
-    between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC panel. These lines are
-    run information: no check reads them."""
+    between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC panel. The level of the
+    supply-hold pin the firmware reports is drawn in the FET panel, whose title then names the first times at which it
+    changes. These lines are run information: no check reads them."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -294,8 +295,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax = axes[k_ax + 1]
     ax.step(t, sig["charge_enable"], where="post", lw=1.2, label="charge_enable")
     ax.step(t, [v - 1.2 for v in sig["discharge_enable"]], where="post", lw=1.2, label="discharge_enable")
-    ax.set_yticks([-0.7, 0.5])
-    ax.set_yticklabels(["discharge", "charge"], fontsize=7)
+    fet_ticks, fet_labels = [-0.7, 0.5], ["discharge", "charge"]
+    fw_hold = _fw("fw_supply_hold")
+    if fw_hold is not None:
+        # the level of the supply-hold pin as the firmware reports it: 0 once a board has let its own supply go
+        ax.step(fw["t"], [v - 2.4 for v in fw_hold], where="post", lw=1.2, color="tab:green", ls=":",
+                label="supply hold as the firmware has it")
+        fet_ticks, fet_labels = [-1.9] + fet_ticks, ["supply hold"] + fet_labels
+        changes = [f"{a:g} -> {b:g} at t = {tk:g} s" for a, b, tk in zip(fw_hold, fw_hold[1:], fw["t"][1:])
+                   if a == a and b == b and a != b]
+        if changes:
+            ax.set_title("supply hold as the firmware has it: " + ", ".join(changes[:3]) + (", ..." if len(changes) > 3 else ""),
+                         fontsize=7, loc="left")
+    ax.set_yticks(fet_ticks)
+    ax.set_yticklabels(fet_labels, fontsize=7)
     ax.set_ylabel("FET")
     ax.set_xlabel("time [s]")
     ax.grid(alpha=0.3)

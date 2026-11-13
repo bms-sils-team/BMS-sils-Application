@@ -32,6 +32,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 2026-11-13 추가 결정: 핵심은 C 코드로 쓴 펌웨어의 검증입니다. SOC 정확도의 판정은 우선순위가 낮아 그래프로만
   보여 줍니다. 열 모델은 가상 팩 쪽의 몫이고, 플랫폼은 그 자리를 마련해 둡니다. 실행 그래프에 온도 패널이 항상
   나오며, 지금은 팩의 고정 온도 하나를 그립니다(8절).
+- 같은 날 추가: 보여 줄 "저전력" 동작은 MCU 절전 모드가 아니라 과방전 자기 차단입니다. 쓰지 않는 팩의 최저 셀이
+  2700 mV에 닿으면 호스트가 전원 유지 핀을 내립니다. 게이지 IC + 호스트 MCU(SMBus) 예제가 이 동작을 하고,
+  결과 그래프의 FET 패널에 전원 유지 핀이 나옵니다. 이 동작을 판정하는 검사는 아직 없습니다(8절).
 
 ## 1. What BMS SILS is
 
@@ -288,6 +291,11 @@ State on 2026-11-13:
   the difference. The second example reports the values its host read from the gauge. The closed loop calls
   the entry too: a closed-loop run has the same file, and its plot draws the state of charge the firmware has
   next to the one derived for the virtual pack. No check judges these values.
+- The second example cuts its own supply for an idle pack at low voltage (the decision below). The virtual
+  gauge reports [SDV] while its lowest cell is below 2700 mV; when that holds for 2 s without a load and
+  without a charge current, and not in the first 120 s after power-on, the host lets the supply of its
+  board go. The pack then goes on with the gauge alone. The telemetry and the FET panel of the run plot
+  show the supply-hold pin; no check judges the cut, because no requirement describes it yet.
 
 Decided by the team lead later on 2026-11-13:
 
@@ -297,3 +305,7 @@ Decided by the team lead later on 2026-11-13:
   the run plot always has a temperature panel, which today draws the one fixed temperature of the pack next
   to the temperature the DUT saw, and which draws the temperatures a pack logs once a pack has a thermal
   model (the column names reserved in `contracts/plant_csv/1`).
+- The "low power" behaviour to show is not a sleep mode of the MCU. It is the self power cut of a pack that
+  nobody uses and that its own board drains: when the lowest cell reaches 2700 mV, the host pulls its
+  supply-hold pin low. The example of the type gauge IC + host MCU with SMBus shows it. How many days a
+  pack takes to get there is given as a calculation; the last minutes are run tick by tick.

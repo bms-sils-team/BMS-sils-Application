@@ -342,6 +342,25 @@ def test_a_telemetry_column_without_a_value_is_not_drawn(tmp_path, figures):
     assert not [label for label in _labels(fig) if "firmware" in label]
 
 
+def test_the_fet_panel_draws_the_supply_hold_pin_and_names_the_time_it_changes(tmp_path, figures):
+    """A firmware that reports the level of its supply-hold pin gets it drawn below the FET permissions. When the level
+    changes, the title of the panel says from what to what and when."""
+    from bms_core.report.render import plot_run
+    label = "supply hold as the firmware has it"
+    held, rec_held = _write_run(tmp_path / "RUN-F", telemetry=True, plant=False)
+    cut, rec_cut = _write_run(tmp_path / "RUN-G", telemetry=True, plant=False)
+    lines = (cut / "telemetry.csv").read_text(encoding="utf-8").split("\n")
+    rows = [f"{k},3.7,3.7,-10.0,25.05,60.0,{0.0 if k < 25 else 32.0},{1.0 if k < 25 else 0.0},nan" for k in range(40)]
+    (cut / "telemetry.csv").write_text("\n".join([lines[0]] + rows) + "\n", encoding="utf-8", newline="\n")
+    assert plot_run(held, rec_held, None) and plot_run(cut, rec_cut, None)
+    fet_held, fet_cut = figures[0][-1], figures[1][-1]
+    for fet in (fet_held, fet_cut):
+        assert fet["ylabel"] == "FET" and list(fet["lines"]) == ["charge_enable", "discharge_enable", label]
+    assert fet_held["lines"][label] == pytest.approx([-1.4] * 40) and fet_held["title"] == ""      # held throughout
+    assert fet_cut["lines"][label] == pytest.approx([-1.4] * 25 + [-2.4] * 15)
+    assert fet_cut["title"] == "supply hold as the firmware has it: 1 -> 0 at t = 25 s"
+
+
 def test_the_temperature_panel_draws_the_columns_of_a_pack_with_a_thermal_model(tmp_path, figures):
     """plant.csv of today's pack has no temperature column, so the panel draws the one fixed temperature of the job. A
     pack that logs temperatures under the names reserved by contracts/plant_csv/1 gets them drawn instead."""

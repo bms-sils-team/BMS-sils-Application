@@ -45,6 +45,7 @@
 #define OP_DSG          (1UL << 1)
 #define OP_CHG          (1UL << 2)
 #define OP_EMSHUT       (1UL << 6)
+#define OP_SDV          (1UL << 10)
 #define OP_XDSG         (1UL << 13)
 #define OP_XCHG         (1UL << 14)
 
@@ -273,6 +274,9 @@ static uint32_t operation_status(void)
     if (s_gauge.emergency_shutdown != 0) {
         op |= OP_EMSHUT;
     }
+    if (s_gauge.cell_voltage_low_mv < VGAUGE_SHUTDOWN_VOLTAGE_MV) {
+        op |= OP_SDV;
+    }
     if (VGauge_ChargeFetOn() != 0) {
         op |= OP_CHG;
     }
@@ -407,6 +411,11 @@ void VGauge_Step(const VGaugeSettings *settings,
     s_gauge.discharging_disabled =
         ((safety & (SAFETY_CUV | SAFETY_OCD1)) != 0UL || (temperature_fault != 0 && charging == 0)) ? 1 : 0;
     s_gauge.data_valid = 1;
+}
+
+int VGauge_HasValidData(void)
+{
+    return (s_gauge.data_valid != 0) ? 1 : 0;
 }
 
 int VGauge_ChargeFetOn(void)

@@ -1,0 +1,22 @@
+# Example Tier A scenario of the gauge IC + host MCU example with SMBus: a pack nobody uses, drained by the
+# 40 mA its own board draws, reaches the shutdown voltage of the gauge (2700 mV on the lowest cell).
+# Expected of the host firmware (see ../README.md, "Self power cut of an idle pack"): 2.0 s after the lowest
+# cell went below 2700 mV it lets the supply of the board go, at t = 132.0 s. telemetry.csv shows it:
+# fw_supply_hold goes from 1 to 0 and fw_status carries the latched cut (32).
+# The verdict comes from the protection requirement alone: 2.69 V is above the under-voltage threshold, so no
+# protection may trip. The self power cut is run information; no check reads it.
+id: SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01
+title: Idle pack at low voltage, the host lets the supply of its board go
+tier: A
+verifies: [REQ-CUV-TRIP-01]
+expect: no_trip
+version: 1.0.0
+segments:
+  - {ticks: 1300, values: {max_group_voltage_v: 2.80, min_group_voltage_v: 2.75, pack_current_a: -0.04}}
+  - {ticks: 100,  values: {max_group_voltage_v: 2.80, min_group_voltage_v: 2.69, pack_current_a: -0.04}}
+faults: []
+notes: >
+  130 s at 2.75 V, longer than the 120 s after power-on in which the host does not cut its supply, then
+  2.69 V. A Tier A stimulus is scripted, so the voltage steps; on a real pack it falls by about 0.5 mV per
+  minute at this point. How long a pack takes to get here is a calculation, not part of this run: from 50 %
+  state of charge about 9.9 days at 40 mA (README of the example).

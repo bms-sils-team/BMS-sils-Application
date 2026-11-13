@@ -37,6 +37,10 @@
  *    the DUT these two values); the other fields are 0;
  *  - the state of charge follows the lowest cell voltage and the design capacity below. No temperature
  *    or load correction, no learning;
+ *  - of the voltage-based shutdown (SLUUCP8A, section 5.4.1) only the first step is modelled: while the
+ *    register of the lowest cell is below the shutdown voltage, OperationStatus carries [SDV], without a
+ *    delay and without a latch. The gauge does not switch its discharge FET off after the shutdown time
+ *    and never enters its own shutdown mode;
  *  - no second protection level, no latches, no permanent failure.
  *
  * The delay counters and trip states of the protections are handed in and out by the caller (they are
@@ -70,6 +74,9 @@
 
 /* Data flash: design capacity of the 3S4P M50T pack (4 cells of 4860 mAh in parallel). */
 #define VGAUGE_DESIGN_CAPACITY_MAH  19440L
+
+/* Data flash: shutdown voltage of a cell. Below it the gauge reports [SDV] in its operation status. */
+#define VGAUGE_SHUTDOWN_VOLTAGE_MV  2700U
 
 /* Manual FET control: the second word must come within this time after the first. */
 #define VGAUGE_MFC_WINDOW_MS    4000U
@@ -118,6 +125,9 @@ void VGauge_Step(const VGaugeSettings *settings,
 int VGauge_ReadWord(uint8_t command, uint16_t *value);
 int VGauge_WriteWord(uint8_t command, uint16_t value);
 int VGauge_ReadBlock(uint8_t command, uint8_t *data, uint8_t capacity, uint8_t *length);
+
+/* 1 when the gauge had a valid measurement, valid settings and a valid protection state in the last tick. */
+int VGauge_HasValidData(void);
 
 /* The FET drive pins of the gauge: 1 = the FET is on. */
 int VGauge_ChargeFetOn(void);

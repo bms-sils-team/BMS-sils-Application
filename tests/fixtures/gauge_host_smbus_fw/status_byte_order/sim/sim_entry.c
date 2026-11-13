@@ -11,8 +11,12 @@
  *        fault mask       = the protections the host reports,
  *        count / tripped  = the delay counters and trip states of the gauge.
  *
- * When the host reports that it has no gauge data, or has let its supply go, the call writes the
- * fail-safe fault mask of the contract and returns -1.
+ * When the host reports that it has no gauge data, the call writes the fail-safe fault mask of the
+ * contract and returns -1.
+ *
+ * When the host has let its supply go, the host MCU no longer runs and the pack goes on with the gauge
+ * alone: the fault mask is then the trip states of the gauge, and the call returns -1 only in a tick in
+ * which the gauge has no valid measurement.
  *
  * bms_dut_reset_v2 (dut/interface/bms_dut_v2_reset.h) is a power-on reset of the whole board. Without it
  * the board powers on once, on the first tick, and keeps its state from run to run.
@@ -132,14 +136,24 @@ int bms_dut_step_v2(float max_group_voltage_v,
     *charge_enable_out = VGauge_ChargeFetOn();
     *discharge_enable_out = VGauge_DischargeFetOn();
 
-    no_report = (host_runs == 0 || (host->flags & HOST_FLAG_NO_GAUGE_DATA) != 0UL) ? 1 : 0;
+    if (host_runs != 0) {
+        no_report = ((host->flags & HOST_FLAG_NO_GAUGE_DATA) != 0UL) ? 1 : 0;
+    } else {
+        no_report = (VGauge_HasValidData() == 0) ? 1 : 0;
+    }
     if (no_report != 0) {
         *fault_mask_out = BMS_DUT_V2_FAULT_ALL_CHANNELS | BMS_DUT_V2_FAULT_INVALID;
         return -1;
     }
     for (i = 0U; i < BMS_DUT_V2_CHANNELS; ++i) {
-        if ((host->protections & REPORT_BITS[i].host_report) != 0UL) {
-            mask |= REPORT_BITS[i].contract_fault;
+        if (host_runs != 0) {
+            if ((host->protections & REPORT_BITS[i].host_report) != 0UL) {
+                mask |= REPORT_BITS[i].contract_fault;
+            }
+        } else if (state_out.tripped[i] != 0) {
+            mask |= REPORT_BITS[i].contract_fault;      /* no host: the trip states of the gauge */
+        } else {
+            /* this protection is not tripped */
         }
     }
     *fault_mask_out = mask;
