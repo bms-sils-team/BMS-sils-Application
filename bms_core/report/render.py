@@ -56,6 +56,46 @@ def _read_csv_columns(path: Path) -> dict:
     return {k: [float(r[k]) for r in rows] for k in rows[0].keys()}
 
 
+COMMAND_RULES = ROOT / "contracts" / "signals_csv" / "1" / "commands_columns.yaml"
+#: the report values the run plot draws as lines (column of report.csv, label) and as rows (column, label, top level)
+REPORT_LINES = (("rpt_charge_voltage_v", "charge voltage asked of a charger [V]"),
+                ("rpt_charge_current_a", "charge current asked of a charger [A]"),
+                ("rpt_charge_limit_a", "charge limit [A]"), ("rpt_discharge_limit_a", "discharge limit [A]"))
+REPORT_ROWS = (("rpt_fault_pin", "fault pin", 1.0), ("rpt_power_mode", "power mode", 2.0),
+               ("rpt_heater_drive", "heater", 1.0), ("rpt_fan_drive", "fan", 1.0), ("rpt_balancing_active", "balancing", 1.0))
+ROW_PITCH = 1.6     # a row is 1 high; the gap keeps a level of 1 apart from the 0 of the row above it
+
+
+def command_defaults() -> dict:
+    """The default of each command column, from the column rules of commands.csv (contract C14, part 1.2). Empty when
+    the rules cannot be read; the run plot then draws every command that has a value."""
+    try:
+        rules = yaml.safe_load(COMMAND_RULES.read_text(encoding="utf-8"))
+        return {c["name"]: float(c["default"]) for c in rules["columns"] if "default" in c}
+    except (OSError, ValueError, KeyError, TypeError, yaml.YAMLError):
+        return {}
+
+
+def _draw_rows(ax, x, rows) -> None:
+    """Stacked rows, one per (label, values, top): a level between 0 and ``top`` gets a row of its own. With ``top``
+    None a row whose values leave 0 .. 1 is scaled to its own range, and its label then names that range."""
+    ticks, labels = [], []
+    for j, (label, values, top) in enumerate(rows):
+        low, high = 0.0, float(top or 1.0)
+        finite = [v for v in values if v == v]
+        if top is None and finite and (min(finite) < 0.0 or max(finite) > 1.0):
+            low, high = min(finite), max(finite)
+            label = f"{label} ({low:g} .. {high:g})"
+        span = (high - low) or 1.0
+        ax.step(x, [(v - low) / span + ROW_PITCH * j for v in values], where="post", lw=1.2, label=label)
+        ticks.append(ROW_PITCH * j + 0.5)
+        labels.append(label)
+    ax.set_yticks(ticks)
+    ax.set_yticklabels(labels, fontsize=7)
+    ax.set_ylim(-0.2, ROW_PITCH * (len(ticks) - 1) + 1.2)       # every row shows its whole band, also at a constant level
+    ax.grid(alpha=0.3)
+
+
 # ----------------------------------------------------------------------------- requirement set
 def reqset_context(reqset_path: Optional[Path]) -> Optional[dict]:
     if not reqset_path:
@@ -109,15 +149,27 @@ def _thresholds_for(rs_ctx: Optional[dict], req_ids: Iterable[str]) -> dict:
 
 # ----------------------------------------------------------------------------- plots
 def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[str]:
-    """Run plot (base64 PNG): group voltages and what the DUT saw, current, trips, FET permissions, and for a closed-loop
-    run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged pack current
-    with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the job's initial
-    SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says so.
+    """Run plot (base64 PNG): group voltages and what the DUT saw, current, temperature, trips, FET permissions, and for a
+    closed-loop run with a plant log a group-SOC panel. The SOC is not logged by the plant: it is derived from the logged
+    pack current with the rule the plant validity gate uses (bms_core/oracle/plant_validity.py: Coulomb counting from the
+    job's initial SOCs, pack current shared equally by the Np cells, stage capacity from result.json), and the panel says
+    so.
+
+    The temperature panel (for every log with a temperature column) draws the temperature the DUT saw and, in a
+    closed-loop run, the temperature of the virtual pack: the columns a pack with a thermal model logs (plant.csv,
+    ``temp_cell_<k>_<j>_c`` and ``temp_amb_c``, the names reserved by contracts/plant_csv/1), or without such columns the
+    one fixed temperature of the job, labelled as fixed. Today's pack has no thermal model.
 
     A run of a DUT with the optional telemetry entry has a telemetry.csv (what the firmware itself has, for example the
-    registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a temperature panel and a
-    panel of the difference between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC
-    panel. These lines are run information: no check reads them."""
+    registers of a gauge IC it read over a bus). Its values are drawn over the DUT inputs, with a panel of the difference
+    between both; in a closed-loop run the state of charge the firmware has is drawn in the SOC panel. The level of the
+    supply-hold pin the firmware reports is drawn in the FET panel, whose title then names the first times at which it
+    changes. These lines are run information: no check reads them.
+
+    A run of a DUT with the optional command entry has a commands.csv (what reached the pack from outside), and a run of
+    a DUT with the optional report entry a report.csv (what the firmware sent out). The commands that leave their default
+    at some tick are drawn as rows; of the report, the requests and limits are drawn as lines and the flags as rows, with
+    a row that shows whether the alive counter moves. No check reads these either."""
     try:
         import matplotlib
         matplotlib.use("Agg")
@@ -138,6 +190,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         if not values or "t" not in fw or all(v != v for v in values):
             return None
         return values
+
+    def _pack_temperature() -> Optional[float]:
+        """The fixed temperature of the virtual pack of a closed-loop run (job.pack.temperature_c); None for a host run."""
+        if not plant:
+            return None
+        try:
+            job = _load_json(run_dir / "job.json") if (run_dir / "job.json").exists() else {}
+        except (OSError, ValueError):
+            job = {}
+        pack = job.get("pack") or (record.get("scenario") or {}).get("pack") or {}
+        try:
+            return float(pack.get("temperature_c"))
+        except (TypeError, ValueError):
+            return None
 
     thr = _thresholds_for(rs_ctx, record.get("scenario", {}).get("verifies", []))
     faults = record.get("scenario", {}).get("faults", []) or []
@@ -175,14 +241,35 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
 
     soc = _derived_group_soc()
     fw_vmax, fw_vmin, fw_i = _fw("fw_max_group_voltage_v"), _fw("fw_min_group_voltage_v"), _fw("fw_pack_current_a")
-    fw_temp = _fw("fw_temperature_c") if "temperature_c" in sig else None
+    has_temp = "temperature_c" in sig
+    fw_temp = _fw("fw_temperature_c") if has_temp else None
     fw_soc = _fw("fw_soc_pct") if soc else None
     # firmware value minus DUT input, in mV, mA and mK: the firmware's own measurement path (rounding, range, stale values)
     fw_diff = [(label, [1000.0 * (a - b) for a, b in zip(values, sig[col])])
                for label, values, col in (("vmax [mV]", fw_vmax, "max_group_voltage_v"), ("vmin [mV]", fw_vmin, "min_group_voltage_v"),
                                           ("current [mA]", fw_i, "pack_current_a"), ("temperature [mK]", fw_temp, "temperature_c"))
                if values is not None and col in sig and len(values) == len(sig[col])]
-    n_ax = 4 + bool(soc) + bool(fw_temp) + bool(fw_diff)
+
+    def _valued(table: dict, name: str) -> bool:
+        return "t" in table and any(v == v for v in table.get(name) or [])
+
+    # what reached the pack from outside: the commands that leave their default at some tick
+    cmd = _read_csv_columns(run_dir / "commands.csv") if (run_dir / "commands.csv").exists() else {}
+    defaults = command_defaults()
+    cmd_rows = [(name[4:], cmd[name], None) for name in cmd
+                if name.startswith("cmd_") and _valued(cmd, name)
+                and (name not in defaults or any(v == v and v != defaults[name] for v in cmd[name]))]
+    # what the firmware sent out: requests and limits as lines, flags as rows
+    rpt = _read_csv_columns(run_dir / "report.csv") if (run_dir / "report.csv").exists() else {}
+    rpt_lines = [(label, rpt[col]) for col, label in REPORT_LINES if _valued(rpt, col)]
+    rpt_rows = [(label, rpt[col], top) for col, label, top in REPORT_ROWS if _valued(rpt, col)]
+    if _valued(rpt, "rpt_alive_counter"):
+        counter = rpt["rpt_alive_counter"]
+        moves = [1.0 if counter[0] == counter[0] else float("nan")]
+        moves += [float("nan") if b != b else (1.0 if a != b else 0.0) for a, b in zip(counter, counter[1:])]
+        rpt_rows.insert(0, ("alive", moves, 1.0))
+    rpt_rows += [(name[4:].replace("_", " "), rpt[name], None) for name in rpt if name.startswith("rpt_spare_") and _valued(rpt, name)]
+    n_ax = 4 + bool(has_temp) + bool(soc) + bool(fw_diff) + bool(cmd_rows) + bool(rpt_lines) + bool(rpt_rows)
     fig, axes = plt.subplots(n_ax, 1, figsize=(9.5, 8.2 + 1.9 * (n_ax - 4)), sharex=True, constrained_layout=True)
     t = sig["t"]
     ax = axes[0]
@@ -215,11 +302,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax.legend(fontsize=7, ncol=3, loc="best")
     ax.grid(alpha=0.3)
     k_ax = 2
-    if fw_temp is not None:
+    if has_temp:
         ax = axes[k_ax]
         k_ax += 1
+        # the pack itself: what a pack with a thermal model logs, else the one fixed temperature of the job
+        pack_columns = sorted(k for k in plant if k.startswith("temp_cell_") or k == "temp_amb_c")
+        for column in pack_columns:
+            ax.plot(plant["t"], plant[column], lw=1.0, alpha=0.8, label=column)
+        pack_temperature = None if pack_columns else _pack_temperature()
+        if pack_temperature is not None:
+            ax.plot([t[0], t[-1]], [pack_temperature, pack_temperature], lw=1.0, color="tab:blue",
+                    label="pack temperature (fixed: no thermal model)")
         ax.step(t, sig["temperature_c"], where="post", lw=1.2, color="k", label="temperature seen by DUT")
-        ax.step(fw["t"], fw_temp, where="post", lw=1.0, color="tab:green", ls=":", label="temperature as the firmware has it")
+        if fw_temp is not None:
+            ax.step(fw["t"], fw_temp, where="post", lw=1.0, color="tab:green", ls=":", label="temperature as the firmware has it")
         for label, v in thr.get("temperature_c", []):
             ax.axhline(v, color="r" if "trip" in label else "orange", ls=":", lw=1, label=label)
         ax.set_ylabel("degC")
@@ -253,6 +349,28 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         ax.set_ylabel("mV, mA, mK")
         ax.legend(fontsize=7, ncol=4, loc="best")
         ax.grid(alpha=0.3)
+    if cmd_rows:
+        ax = axes[k_ax]
+        k_ax += 1
+        _draw_rows(ax, cmd["t"], cmd_rows)
+        ax.set_title("what reached the pack from outside (the commands that leave their default)", fontsize=7, loc="left")
+        ax.set_ylabel("command")
+    if rpt_lines:
+        ax = axes[k_ax]
+        k_ax += 1
+        for label, values in rpt_lines:
+            ax.step(rpt["t"], values, where="post", lw=1.2, label=label)
+        ax.set_title("what the firmware sent out: requests and limits", fontsize=7, loc="left")
+        ax.set_ylabel("V, A")
+        ax.legend(fontsize=7, ncol=2, loc="best")
+        ax.grid(alpha=0.3)
+    if rpt_rows:
+        ax = axes[k_ax]
+        k_ax += 1
+        _draw_rows(ax, rpt["t"], rpt_rows)
+        ax.set_title("what the firmware sent out: flags (alive: the alive counter moves; power mode: 0 run, 1 low power, 2 shut down)",
+                     fontsize=7, loc="left")
+        ax.set_ylabel("report")
     ax = axes[k_ax]
     chans = [c for c in ("cov", "cuv", "occ", "ocd", "ot", "ut") if f"trip_{c}" in sig]
     for j, c in enumerate(chans):
@@ -264,8 +382,20 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     ax = axes[k_ax + 1]
     ax.step(t, sig["charge_enable"], where="post", lw=1.2, label="charge_enable")
     ax.step(t, [v - 1.2 for v in sig["discharge_enable"]], where="post", lw=1.2, label="discharge_enable")
-    ax.set_yticks([-0.7, 0.5])
-    ax.set_yticklabels(["discharge", "charge"], fontsize=7)
+    fet_ticks, fet_labels = [-0.7, 0.5], ["discharge", "charge"]
+    fw_hold = _fw("fw_supply_hold")
+    if fw_hold is not None:
+        # the level of the supply-hold pin as the firmware reports it: 0 once a board has let its own supply go
+        ax.step(fw["t"], [v - 2.4 for v in fw_hold], where="post", lw=1.2, color="tab:green", ls=":",
+                label="supply hold as the firmware has it")
+        fet_ticks, fet_labels = [-1.9] + fet_ticks, ["supply hold"] + fet_labels
+        changes = [f"{a:g} -> {b:g} at t = {tk:g} s" for a, b, tk in zip(fw_hold, fw_hold[1:], fw["t"][1:])
+                   if a == a and b == b and a != b]
+        if changes:
+            ax.set_title("supply hold as the firmware has it: " + ", ".join(changes[:3]) + (", ..." if len(changes) > 3 else ""),
+                         fontsize=7, loc="left")
+    ax.set_yticks(fet_ticks)
+    ax.set_yticklabels(fet_labels, fontsize=7)
     ax.set_ylabel("FET")
     ax.set_xlabel("time [s]")
     ax.grid(alpha=0.3)

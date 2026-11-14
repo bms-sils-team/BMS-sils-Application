@@ -62,7 +62,10 @@
       "type": "object",
       "required": ["signals_csv", "plant_csv"],
       "additionalProperties": false,
-      "properties": {"signals_csv": {"const": "signals.csv"}, "plant_csv": {"const": "plant.csv"}}
+      "properties": {"signals_csv": {"const": "signals.csv"}, "plant_csv": {"const": "plant.csv"},
+                     "telemetry_csv": {"const": "telemetry.csv", "description": "Optional (addition of 2026-11-13): written only for a job whose DUT has the telemetry entry."},
+                     "commands_csv": {"const": "commands.csv", "description": "Optional (addition of 2026-11-14): written only for a job whose DUT has the command entry."},
+                     "report_csv": {"const": "report.csv", "description": "Optional (addition of 2026-11-14): written only for a job whose DUT has the report entry."}}
     },
     "warnings": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Only when there is one: sentences of run information (a JSON array also for one sentence)."},
     "pack_initial_hysteresis_state_ignored": {"const": true, "description": "Only when pack.initial_hysteresis_state was given for a stage without a hysteresis model."}
@@ -104,7 +107,11 @@
         "dut_key": {"type": "string", "pattern": "^[0-9a-f]{8}$"},
         "dut_key_sha256": {"$ref": "#/$defs/sha256"},
         "source_files": {"anyOf": [{"$ref": "#/$defs/file_hash"}, {"type": "array", "items": {"$ref": "#/$defs/file_hash"}}]},
-        "headers": {"anyOf": [{"$ref": "#/$defs/file_hash"}, {"type": "array", "items": {"$ref": "#/$defs/file_hash"}}]}
+        "headers": {"anyOf": [{"$ref": "#/$defs/file_hash"}, {"type": "array", "items": {"$ref": "#/$defs/file_hash"}}]},
+        "reset_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13): the reset entry of the DUT that the harness calls when the simulation starts (echo of job.dut.reset_entry)."},
+        "telemetry_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13): the telemetry entry of the DUT that the harness calls after every step (echo of job.dut.telemetry_entry)."},
+        "command_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-14): the command entry of the DUT that the harness calls before every step (echo of job.dut.command_entry)."},
+        "report_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-14): the report entry of the DUT that the harness calls after every step (echo of job.dut.report_entry)."}
       }
     },
     "harness": {

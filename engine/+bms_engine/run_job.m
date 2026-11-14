@@ -16,8 +16,18 @@ function result = run_job(job_file, out_dir)
 %       rc_pct applies to every RC resistance (R1 and R2), tau_pct to every RC time
 %       constant (Tau1 and Tau2) of the cell, in percent of the stage value.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
+%       optional: reset_entry, telemetry_entry (the optional entries the sources define; with
+%       reset_entry the DUT is reset when the simulation starts, with telemetry_entry what the
+%       firmware has is written to telemetry.csv; see bms_engine.build_harness),
+%       optional: command_entry, report_entry (with command_entry the DUT is given the command
+%       values of every tick before its step and they are written to commands.csv; with
+%       report_entry what the firmware sends out is written to report.csv),
 %     stimulus{ts_s, stop_time_s, mode "plant"|"synthetic",
 %              request{t[], i_a[]} (plant mode, +charge),
+%              commands{t[], values{<name>[]}} (optional, for a DUT with the command entry: what
+%                reaches the pack from outside, held from each breakpoint to the next; a name of
+%                bms_engine.dut_command_slots, one list as long as t per name; a command the job
+%                does not name has its default),
 %              synthetic{t[], vmax[], vmin[], i[], temp[]} (synthetic mode)},
 %     faults[]{signal vmax|vmin|i|temp, type offset|frozen|nan_dropout|quantize|noise,
 %              t0_s, t1_s, value, step, sigma, seed}
@@ -74,10 +84,22 @@ try
     dut.entry = string(job.dut.entry);
     dut.sources = abs_paths(repo, job.dut.sources);
     dut.include_dirs = abs_paths(repo, job.dut.include_dirs);
+    % optional entries of the DUT interface, named by the job only when the sources define them
+    optional = ["reset_entry", "telemetry_entry", "command_entry", "report_entry"];
+    for k = 1:numel(optional)
+        if isfield(job.dut, optional(k)) && ~isempty(job.dut.(optional(k))) && strlength(string(job.dut.(optional(k)))) > 0
+            dut.(optional(k)) = string(job.dut.(optional(k)));
+        end
+    end
     hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true);   % checks the DUT files, names the harness
     result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
         "include_dirs", {cellstr(hk.include_dirs)}, "dut_key", hk.dut_key, "dut_key_sha256", hk.dut_key_sha256, ...
         "source_files", {hk.source_files}, "headers", {hk.headers});
+    for k = 1:numel(optional)
+        if isfield(dut, optional(k))
+            result.dut.(optional(k)) = dut.(optional(k));   % the model calls it (build_harness)
+        end
+    end
     result.harness = harness_info(hk, "failed");   % replaced once the harness is in place
     % the lock file keeps the cache bound of every MATLAB session from removing this harness while the job runs; it
     % is deleted when run_job ends (also after an error), and the sidecar is touched then as the harness's last use
@@ -183,6 +205,25 @@ try
         end
     end
 
+    % ---- what reaches the pack from outside (only for a DUT with the command entry)
+    has_command = isfield(dut, "command_entry");
+    if has_command
+        slots = bms_engine.dut_command_slots();
+        cmd = repmat(slots.defaults, numel(tgrid), 1);
+        if isfield(job.stimulus, "commands") && ~isempty(job.stimulus.commands)
+            sc = job.stimulus.commands;
+            assert(isfield(sc, "t") && isfield(sc, "values") && isstruct(sc.values), "bms_engine:runJob:commands", ...
+                "stimulus.commands needs t and values");
+            given = string(fieldnames(sc.values))';
+            for n = given
+                k = find(slots.names == n, 1);
+                assert(~isempty(k), "bms_engine:runJob:commands", "stimulus.commands names '%s', which is no command", n);
+                cmd(:, k) = hold_profile(sc.t, sc.values.(n), tgrid);
+            end
+        end
+        in = sv(in, "dut_commands_ts", timeseries(cmd, tgrid));
+    end
+
     % ---- fault injection (one fault per signal; later entries for the same signal win)
     types = struct("none", 0, "offset", 1, "frozen", 2, "nan_dropout", 3, "quantize", 4, "noise", 5);
     for n = ["vmax", "vmin", "i", "temp"]
@@ -259,6 +300,34 @@ try
     end
     writetable(T, fullfile(out_dir, "signals.csv"));
 
+    % ---- export: what the firmware has (only for a DUT with the telemetry entry; never judged)
+    has_telemetry = isfield(dut, "telemetry_entry");
+    if has_telemetry
+        tl = out.get("log_telemetry");
+        tdata = channels(tl.Data, 8);
+        tdata(tdata < -1.0e29) = NaN;   % BMS_DUT_V2_TLM_NONE: a value the firmware does not have
+        F = table(tl.Time(:), 'VariableNames', {'t'});
+        tname = ["fw_max_group_voltage_v", "fw_min_group_voltage_v", "fw_pack_current_a", "fw_temperature_c", ...
+            "fw_soc_pct", "fw_status", "fw_supply_hold", "fw_spare"];
+        for k = 1:8
+            F.(tname(k)) = tdata(:, k);
+        end
+        assert(height(F) == height(T), "the telemetry log has %d rows, the tick log %d", height(F), height(T));
+        writetable(F, fullfile(out_dir, "telemetry.csv"));
+    end
+
+    % ---- export: what reached the pack from outside and what the firmware sent out (never judged here)
+    if has_command
+        cl = out.get("log_commands");
+        writetable(slot_table(cl, 16, "cmd_" + slots.names, height(T)), fullfile(out_dir, "commands.csv"));
+    end
+    has_report = isfield(dut, "report_entry");
+    if has_report
+        rl = out.get("log_report");
+        names = bms_engine.dut_command_slots().report_names;
+        writetable(slot_table(rl, 16, "rpt_" + names, height(T)), fullfile(out_dir, "report.csv"));
+    end
+
     % ---- export: continuous plant signals
     vg = out.get("log_v_group");
     P = table(vg.Time(:), 'VariableNames', {'t'});
@@ -308,6 +377,15 @@ try
     result.wall_s = toc(t_wall);
     result.env = bms_engine.env_info();
     result.artifacts = struct("signals_csv", "signals.csv", "plant_csv", "plant.csv");
+    if has_telemetry
+        result.artifacts.telemetry_csv = "telemetry.csv";
+    end
+    if has_command
+        result.artifacts.commands_csv = "commands.csv";
+    end
+    if has_report
+        result.artifacts.report_csv = "report.csv";
+    end
 catch err
     result.engine_status = "error";
     result.error = strip_links(string(err.message));
@@ -344,6 +422,19 @@ else
     fprintf("[bms_engine] run_job %s ok: %d ticks, sim %.1f s, total %.1f s -> %s\n", ...
         string(job.id), result.ticks, result.sim_wall_s, result.wall_s, out_dir);
 end
+end
+
+
+function F = slot_table(logged, n, names, rows)
+% The table of a logged vector signal with n values per tick: t and one column per name. A value
+% below -1e29 is a slot without a value (BMS_DUT_V2_CMD_NONE, BMS_DUT_V2_RPT_NONE) and is written NaN.
+data = channels(logged.Data, n);
+data(data < -1.0e29) = NaN;
+F = table(logged.Time(:), 'VariableNames', {'t'});
+for k = 1:n
+    F.(names(k)) = data(:, k);
+end
+assert(height(F) == rows, "a logged signal has %d rows, the tick log %d", height(F), rows);
 end
 
 

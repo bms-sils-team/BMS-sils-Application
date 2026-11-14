@@ -29,6 +29,9 @@ SIGNALS = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temp
 class Segment:
     ticks: int
     values: dict          # signal -> number or symbolic string ("thr", "thr+1ulp", "rec-1ulp", "nan", "nominal")
+    # what reaches the pack from outside in this segment, for a DUT with the command entry: command name -> number
+    # (dut/interface/bms_dut_v2_command.h). A command left out has its default; an empty dict is not written.
+    commands: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -64,6 +67,9 @@ class ScenarioSpec:
         for key in ("pack", "stimulus"):
             if not d.get(key):
                 d.pop(key, None)
+        for seg in d.get("segments", []):       # a segment without commands keeps the form and the sha256 it had
+            if not seg.get("commands"):
+                seg.pop("commands", None)
         return d
 
     def sha256(self) -> str:

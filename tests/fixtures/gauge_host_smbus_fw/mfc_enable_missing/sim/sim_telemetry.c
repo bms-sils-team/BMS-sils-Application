@@ -4,8 +4,9 @@
  *
  * It hands the platform what the host firmware has after its last poll: the values it read from the
  * gauge over SMBus, converted from the units of the gauge (mV, mA, 0.1 K, percent) to those of the
- * platform, its flags and the level of its supply-hold pin. It reads the state of the host and changes
- * nothing.
+ * platform, its flags, the level of its supply-hold pin and, as the spare value, the number of its polls
+ * since power-on (it starts again at 1 after a reset of the board and stands still once the host has let
+ * its supply go). It reads the state of the host and changes nothing.
  */
 
 #include "bms_dut_v2_telemetry.h"
@@ -29,6 +30,7 @@ void bms_dut_telemetry_v2(float values[BMS_DUT_V2_TELEMETRY_VALUES])
     }
     values[BMS_DUT_V2_TLM_STATUS] = (float)host->flags;
     values[BMS_DUT_V2_TLM_SUPPLY_HOLD] = (float)SimBoard_SupplyHold();
+    values[BMS_DUT_V2_TLM_SPARE] = (float)host->polls;
     if (host->valid_polls == 0U) {
         return;     /* the host has not read the gauge yet */
     }

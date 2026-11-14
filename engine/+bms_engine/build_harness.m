@@ -5,6 +5,20 @@ function h = build_harness(ns, np, dut, opts)
 %
 %   dut: struct with sources (string array, absolute .c paths), include_dirs (string
 %        array, absolute), entry ("bms_dut_step_v2").
+%        Optional: reset_entry ("bms_dut_reset_v2") and telemetry_entry ("bms_dut_telemetry_v2"),
+%        the optional entries of the DUT interface that the sources define
+%        (dut/interface/bms_dut_v2_reset.h, bms_dut_v2_telemetry.h). With reset_entry the model
+%        calls it when a simulation starts, so every run starts from the DUT's start state. With
+%        telemetry_entry a second C Caller ("DUT telemetry") asks the DUT after every step for
+%        what it has; its 8 values per tick are logged as log_telemetry. Both names are part of
+%        the DUT key. A DUT without them gets the key and the model it had before.
+%        Optional as well: command_entry ("bms_dut_command_v2") and report_entry
+%        ("bms_dut_report_v2") (bms_dut_v2_command.h, bms_dut_v2_report.h). With command_entry a
+%        C Caller ("DUT command") hands the DUT the 16 command values of the tick (workspace
+%        variable dut_commands_ts, logged as log_commands) before the step: the first DUT input passes
+%        through that block, so Simulink runs it before the step block. With report_entry a C
+%        Caller ("DUT report") asks the DUT after every step for the 16 values it sends out
+%        (log_report). These names are part of the DUT key too, and only for a DUT that has them.
 %
 %   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.0):
 %   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
@@ -63,7 +77,8 @@ function h = build_harness(ns, np, dut, opts)
 %     (k = 1..ns, np x 1 vectors), temp_ts (timeseries, degC), dut_thresholds (1x12 single),
 %     dut_delays (1x12 uint32), i_request_ts (timeseries, +charge), use_plant (0/1),
 %     syn_<s>_ts (timeseries), inj_<s>_type/_t0/_t1/_value/_step, inj_<s>_noise_ts
-%     for s in {vmax, vmin, i, temp}, stop_time_s, ts_s.
+%     for s in {vmax, vmin, i, temp}, stop_time_s, ts_s; and for a DUT with the command entry
+%     dut_commands_ts (timeseries, 16 columns in the order of bms_engine.dut_command_slots).
 %   cell_ocv_v, cell_r0_ohm, cell_r1_ohm, cell_tau1_s, cell_r2_ohm, cell_tau2_s,
 %   cell_hyst_max_v, cell_hyst_inst_v, cell_hyst_rate are N x M tables over cell_soc_bp
 %   (N) and cell_temp_bp_k (M); the same SOC/temperature breakpoints serve the OCV, the
@@ -212,9 +227,25 @@ set_param(model, "SolverType", "Variable-step", "Solver", "ode23t", "MaxStep", "
 % sign()/abs() of the cell currents in the hysteresis model chatter at rest (see header)
 set_param(model, "ZeroCrossControl", "DisableAll");
 set_param(model, "SimAnalyzeCustomCode", "on");   % lets Simulink Coverage instrument the DUT source (spike S8)
-set_param(model, "SimCustomHeaderCode", "#include ""bms_dut_v2.h""", ...
+set_param(model, "SimCustomHeaderCode", custom_header(id), ...
     "SimUserSources", strjoin("""" + id.sources + """", " "), ...
     "SimUserIncludeDirs", strjoin("""" + id.include_dirs + """", " "));
+if strlength(id.reset_entry) > 0
+    % the start of a simulation is a power-on of the DUT: its own variables go back to their start values
+    set_param(model, "SimCustomInitializer", char(id.reset_entry + "();"));
+end
+has_telemetry = strlength(id.telemetry_entry) > 0;
+has_command = strlength(id.command_entry) > 0;
+has_report = strlength(id.report_entry) > 0;
+if has_telemetry || has_command || has_report
+    set_param(model, "SimCustomSourceCode", custom_source(id));
+end
+if has_command
+    % the commands of a pack that runs on its own, until a job sets its own table
+    slots = bms_engine.dut_command_slots();
+    mws = get_param(model, "ModelWorkspace");
+    assignin(mws, "dut_commands_ts", timeseries(repmat(slots.defaults, 101, 1), (0:0.1:10)'));
+end
 
 % ---- plant: ns parallel assemblies in series, a voltage sensor per group
 y0 = 100;
@@ -358,13 +389,90 @@ for k = 9:13
     ps.InputArguments(k).Scope = "Output";
     ps.InputArguments(k).Size = out_sizes(k - 8);
 end
+if has_telemetry
+    % ---- what the firmware has: a second C Caller, run after the step (its input is the status of the step)
+    tele = model + "/DUT telemetry";
+    add_block("simulink/User-Defined Functions/C Caller", tele, "Position", [1400, 960, 1650, 1040]);
+    set_param(tele, "FunctionName", char(telemetry_caller()), "SampleTime", "ts_s");
+    tps = get_param(tele, "FunctionPortSpecification");
+    if numel(tps.InputArguments) ~= 2
+        error("bms_engine:buildHarness:portLayout", ...
+            "the telemetry caller %s has %d arguments, the harness needs 2", telemetry_caller(), numel(tps.InputArguments));
+    end
+    tps.InputArguments(2).Scope = "Output";
+    tps.InputArguments(2).Size = "8";
+end
+if has_command
+    % ---- what reaches the pack from outside: a C Caller that hands the DUT the command values of the tick and
+    % passes the first DUT input through, so that the step block depends on it and runs after it
+    cmd = model + "/DUT command";
+    add_block("simulink/Sources/From Workspace", model + "/Commands", "VariableName", "dut_commands_ts", ...
+        "Interpolate", "off", "SampleTime", "ts_s", "OutputAfterFinalValue", "Holding final value", ...
+        "Position", [1060, 20, 1130, 50]);
+    add_block("simulink/Signal Attributes/Data Type Conversion", model + "/single_cmd", ...
+        "OutDataTypeStr", "single", "Position", [1200, 20, 1290, 50]);
+    add_block("simulink/User-Defined Functions/C Caller", cmd, "Position", [1400, 20, 1650, 90]);
+    set_param(cmd, "FunctionName", char(command_caller()), "SampleTime", "ts_s");
+    cps = get_param(cmd, "FunctionPortSpecification");
+    if numel(cps.InputArguments) ~= 2
+        error("bms_engine:buildHarness:portLayout", ...
+            "the command caller %s has %d arguments, the harness needs 2", command_caller(), numel(cps.InputArguments));
+    end
+    cps.InputArguments(1).Size = "16";
+end
+if has_report
+    % ---- what the firmware sends out: a C Caller, run after the step (its input is the status of the step)
+    rpt = model + "/DUT report";
+    add_block("simulink/User-Defined Functions/C Caller", rpt, "Position", [1400, 1080, 1650, 1160]);
+    set_param(rpt, "FunctionName", char(report_caller()), "SampleTime", "ts_s");
+    rps = get_param(rpt, "FunctionPortSpecification");
+    if numel(rps.InputArguments) ~= 2
+        error("bms_engine:buildHarness:portLayout", ...
+            "the report caller %s has %d arguments, the harness needs 2", report_caller(), numel(rps.InputArguments));
+    end
+    rps.InputArguments(2).Scope = "Output";
+    rps.InputArguments(2).Size = "16";
+end
 set_param(model, "SimulationCommand", "update");
 ports = get_param(caller, "Ports");
 if ~(ports(1) == 8 && ports(2) == 6)
     error("bms_engine:buildHarness:portLayout", ...
         "the C Caller of the DUT entry %s has %d inputs and %d outputs, the v2 interface needs 8 and 6", id.entry, ports(1), ports(2));
 end
+if has_telemetry
+    tports = get_param(tele, "Ports");
+    if ~(tports(1) == 1 && tports(2) == 1)
+        error("bms_engine:buildHarness:portLayout", ...
+            "the C Caller of the telemetry entry %s has %d inputs and %d outputs, the harness needs 1 and 1", ...
+            id.telemetry_entry, tports(1), tports(2));
+    end
+end
+if has_command
+    cports = get_param(cmd, "Ports");
+    if ~(cports(1) == 2 && cports(2) == 1)
+        error("bms_engine:buildHarness:portLayout", ...
+            "the C Caller of the command entry %s has %d inputs and %d outputs, the harness needs 2 and 1", ...
+            id.command_entry, cports(1), cports(2));
+    end
+end
+if has_report
+    rports = get_param(rpt, "Ports");
+    if ~(rports(1) == 1 && rports(2) == 1)
+        error("bms_engine:buildHarness:portLayout", ...
+            "the C Caller of the report entry %s has %d inputs and %d outputs, the harness needs 1 and 1", ...
+            id.report_entry, rports(1), rports(2));
+    end
+end
 for s = 1:4
+    if s == 1 && has_command
+        % the first DUT input goes through the command block: the command of a tick reaches the DUT before its step
+        add_line(model, "Commands/1", "single_cmd/1", "autorouting", "on");
+        add_line(model, "single_cmd/1", "DUT command/1", "autorouting", "on");
+        add_line(model, sprintf("single_%s/1", names(s)), "DUT command/2", "autorouting", "on");
+        add_line(model, "DUT command/1", "DUT/1", "autorouting", "on");
+        log_signal(model, "Commands/1", "log_commands", [1200, 70, 1290, 100]);
+        continue
+    end
     add_line(model, sprintf("single_%s/1", names(s)), sprintf("DUT/%d", s), "autorouting", "on");
 end
 add_block("simulink/Sources/Constant", model + "/Thresholds", "Value", "dut_thresholds", "Position", [1200, 760, 1290, 790]);
@@ -385,6 +493,14 @@ log_signal(model, "DUT/3", "log_tripped", [1720, 420, 1810, 450]);
 log_signal(model, "DUT/4", "log_ce", [1720, 470, 1810, 500]);
 log_signal(model, "DUT/5", "log_de", [1720, 520, 1810, 550]);
 log_signal(model, "DUT/6", "log_mask", [1720, 570, 1810, 600]);
+if has_telemetry
+    add_line(model, "DUT/1", "DUT telemetry/1", "autorouting", "on");
+    log_signal(model, "DUT telemetry/1", "log_telemetry", [1720, 985, 1810, 1015]);
+end
+if has_report
+    add_line(model, "DUT/1", "DUT report/1", "autorouting", "on");
+    log_signal(model, "DUT report/1", "log_report", [1720, 1105, 1810, 1135]);
+end
 
 % ---- bidirectional FET model with a one-tick actuator delay
 add_block("simulink/Discrete/Unit Delay", model + "/CE delay", "InitialCondition", "int32(1)", "SampleTime", "ts_s", ...
@@ -482,10 +598,114 @@ for k = 1:numel(hdr)
 end
 key_src = struct("entry", entry, "sources", {cellstr(sources)}, "sources_sha256", {cellstr(sha)}, ...
     "include_dirs", {cellstr(incs)});
+reset_entry = optional_entry(dut, "reset_entry");
+telemetry_entry = optional_entry(dut, "telemetry_entry");
+command_entry = optional_entry(dut, "command_entry");
+report_entry = optional_entry(dut, "report_entry");
+if strlength(reset_entry) > 0 || strlength(telemetry_entry) > 0 || strlength(command_entry) > 0 || strlength(report_entry) > 0
+    % the optional entries the model calls: a DUT with them is another harness than the same sources without
+    key_src.optional_entries = struct("reset", reset_entry, "telemetry", telemetry_entry);
+    if strlength(command_entry) > 0 || strlength(report_entry) > 0
+        % only for a DUT that has one of them: the key of a DUT with reset or telemetry alone stays as it was
+        key_src.optional_entries.command = command_entry;
+        key_src.optional_entries.report = report_entry;
+    end
+end
 key_sha = sha256_text(jsonencode(key_src));
 id = struct("entry", entry, "sources", sources, "include_dirs", incs, ...
     "source_sha256", bms_engine.sha256_files(sources), "source_files", {files}, "headers", {headers}, ...
-    "key_sha256", key_sha, "key", extractBefore(key_sha, 9));
+    "key_sha256", key_sha, "key", extractBefore(key_sha, 9), ...
+    "reset_entry", reset_entry, "telemetry_entry", telemetry_entry, ...
+    "command_entry", command_entry, "report_entry", report_entry);
+end
+
+
+function name = optional_entry(dut, field)
+% An optional entry of the DUT interface named by the DUT struct, "" when it names none.
+name = "";
+if ~isfield(dut, field) || isempty(dut.(field))
+    return
+end
+value = string(dut.(field));
+if ~isscalar(value) || strlength(value) == 0
+    return
+end
+assert(~isempty(regexp(value, "^[A-Za-z_][A-Za-z0-9_]*$", "once")), ...
+    "bms_engine:buildHarness:badEntry", "the DUT %s '%s' is not a C identifier", field, value);
+name = value;
+end
+
+
+function name = telemetry_caller()
+% The function the telemetry C Caller calls: custom code of the harness that hands the telemetry
+% entry of the DUT its array. Its first argument is the status of the step, which makes the block
+% depend on the step block, so Simulink runs it after the step in every tick.
+name = "bms_sils_telemetry_after_step";
+end
+
+
+function name = command_caller()
+% The function the command C Caller calls: custom code of the harness that hands the command entry
+% of the DUT its array and returns its second argument unchanged. The first DUT input is wired
+% through it, which makes the step block depend on it, so Simulink runs it before the step in
+% every tick.
+name = "bms_sils_command_before_step";
+end
+
+
+function name = report_caller()
+% The function the report C Caller calls (as telemetry_caller: its first argument is the status of
+% the step, so the block runs after the step).
+name = "bms_sils_report_after_step";
+end
+
+
+function code = custom_header(id)
+% Header code of the custom code: the v2 contract and the prototypes of the optional entries the
+% model calls. The prototypes are written here, so they need no further header on the include path.
+code = "#include ""bms_dut_v2.h""";
+if strlength(id.reset_entry) > 0
+    code = code + newline + "void " + id.reset_entry + "(void);";
+end
+if strlength(id.telemetry_entry) > 0
+    code = code + newline + "void " + id.telemetry_entry + "(float values[8]);" + ...
+        newline + "void " + telemetry_caller() + "(int step_status, float values[8]);";
+end
+if strlength(id.command_entry) > 0
+    code = code + newline + "void " + id.command_entry + "(const float commands[16]);" + ...
+        newline + "float " + command_caller() + "(const float commands[16], float first_input);";
+end
+if strlength(id.report_entry) > 0
+    code = code + newline + "void " + id.report_entry + "(float values[16]);" + ...
+        newline + "void " + report_caller() + "(int step_status, float values[16]);";
+end
+code = char(code);
+end
+
+
+function code = custom_source(id)
+% Source code of the custom code: the callers of the optional entries the model calls. For a DUT
+% with the telemetry entry alone this is the text it was before the command and report entries.
+parts = strings(1, 0);
+if strlength(id.telemetry_entry) > 0
+    parts(end + 1) = string(telemetry_source(id));
+end
+if strlength(id.command_entry) > 0
+    parts(end + 1) = "float " + command_caller() + "(const float commands[16], float first_input)" + newline + ...
+        "{" + newline + "    " + id.command_entry + "(commands);" + newline + "    return first_input;" + newline + "}";
+end
+if strlength(id.report_entry) > 0
+    parts(end + 1) = "void " + report_caller() + "(int step_status, float values[16])" + newline + ...
+        "{" + newline + "    (void)step_status;" + newline + "    " + id.report_entry + "(values);" + newline + "}";
+end
+code = char(strjoin(parts, newline));
+end
+
+
+function code = telemetry_source(id)
+% Source code of the custom code for a DUT with a telemetry entry (see telemetry_caller).
+code = char("void " + telemetry_caller() + "(int step_status, float values[8])" + newline + ...
+    "{" + newline + "    (void)step_status;" + newline + "    " + id.telemetry_entry + "(values);" + newline + "}");
 end
 
 

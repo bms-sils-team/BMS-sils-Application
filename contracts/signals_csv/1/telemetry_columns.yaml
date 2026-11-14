@@ -2,15 +2,15 @@
 # Machine-readable; tests/python/test_dut_telemetry.py checks the file the Tier A writer writes against it.
 schema: bms-sils/signals-csv/1
 part: "1.1"
-status: in force for Tier A; a Tier B writer is planned
+status: in force
 file: telemetry.csv
 optional: true   # written only for a DUT that exports the telemetry entry bms_dut_telemetry_v2
 entry: dut/interface/bms_dut_v2_telemetry.h
 format:
   delimiter: ","
   header: the first line names the columns; no quoting; ASCII text
-  line_end: LF from the Tier A writer; readers accept LF and CRLF
-  numbers: decimal text (Python repr of a float); a value the firmware does not have is written nan
+  line_end: LF from the Tier A writer, CRLF from MATLAB writetable on Windows; readers accept both
+  numbers: decimal text; a value the firmware does not have is written nan (Python) or NaN (MATLAB)
 grid: one row per row of the signals.csv of the same run, with the same t
 kinds:
   float: a decimal number
@@ -28,5 +28,8 @@ columns:   # in the order the writer writes them; index = position in the array 
 layouts:
   tier_a:
     writer: bms_core/cli.py:_write_telemetry_csv (from bms_core/harness_a/dll_runner.py:run_sequence with a DUT that has the telemetry entry)
+    columns: [t, fw_max_group_voltage_v, fw_min_group_voltage_v, fw_pack_current_a, fw_temperature_c, fw_soc_pct, fw_status, fw_supply_hold, fw_spare]
+  tier_b:
+    writer: engine/+bms_engine/run_job.m (writetable; only for a job that names the telemetry entry)
     columns: [t, fw_max_group_voltage_v, fw_min_group_voltage_v, fw_pack_current_a, fw_temperature_c, fw_soc_pct, fw_status, fw_supply_hold, fw_spare]
 reader: bms_core/report/render.py:plot_run reads by column name and draws the values; no check reads this file and it never changes a verdict

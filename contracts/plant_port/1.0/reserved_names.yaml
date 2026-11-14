@@ -19,19 +19,27 @@ loop_variables:
   dut_port: [dut_thresholds, dut_delays]
   kernel: [ts_s, stop_time_s, i_request_ts]
 
+# A variable only the harness of a DUT with the command entry has (2026-11-14): build_harness.m:build_model sets its
+# default and run_job.m overrides it per job. The harness of a DUT without that entry has no such variable.
+conditional_variables:
+  dut_port: [dut_commands_ts]
+
 # Prefixes reserved for the loop beyond today's names: sensing sources, injector parameters, DUT-port variables and
 # logged signals. A plugin variable never starts with one of them.
 reserved_prefixes: [syn_, inj_, dut_, log_]
 
 # Signals the harness logs today (To Workspace names); a plugin creates no logged signal of these names.
 logged_signals: [log_vmax, log_vmin, log_i, log_temp, log_status, log_tripped, log_count, log_ce, log_de, log_mask,
-                 log_v_group, log_i_pack, log_i_cmd]
+                 log_v_group, log_i_pack, log_i_cmd,
+                 log_telemetry,   # only in the harness of a DUT with the telemetry entry (2026-11-13)
+                 log_commands, log_report]   # only for a DUT with the command or the report entry (2026-11-14)
 
 # Model-level settings belong to the kernel (build_harness.m:build_model l.210-216 and run_job.m coverage settings);
 # a plugin may only declare needs in its manifest.
 model_settings: [SolverType, Solver, MaxStep, StopTime, SignalLogging, ZeroCrossControl, SimAnalyzeCustomCode,
                  SimCustomHeaderCode, SimUserSources, CovEnable, CovMetricSettings, CovScope, CovSaveSingleToWorkspaceVar,
-                 CovSaveName]
+                 CovSaveName,
+                 SimCustomInitializer, SimCustomSourceCode]   # only for a DUT with an optional entry (2026-11-13)
 
 # The reference plugin m50t_rc2h 1.0.0 keeps today's pack variables as an explicit name list (instead of a prefix
 # namespace). <k> = 1..Ns. build_harness.m:assign_defaults l.727-741 and l.743-751; run_job.m l.104-154.

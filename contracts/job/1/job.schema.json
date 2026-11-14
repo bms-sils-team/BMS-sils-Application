@@ -104,7 +104,11 @@
             "thresholds": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "number"}, "description": "12 thresholds in DUT slot order (cast to float32 by run_job.m)."},
             "delays": {"type": "array", "minItems": 12, "maxItems": 12, "items": {"type": "integer", "minimum": 0}, "description": "12 delays in ticks, DUT slot order (cast to uint32 by run_job.m)."}
           }
-        }
+        },
+        "reset_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13). The reset entry the sources define (bms_dut_reset_v2, dut/interface/bms_dut_v2_reset.h): the engine calls it when the simulation starts. Absent for a DUT without it; such a job keeps the bytes it had before."},
+        "telemetry_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-13). The telemetry entry the sources define (bms_dut_telemetry_v2, dut/interface/bms_dut_v2_telemetry.h): the engine calls it after every step and writes telemetry.csv. Absent for a DUT without it."},
+        "command_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-14). The command entry the sources define (bms_dut_command_v2, dut/interface/bms_dut_v2_command.h): the engine hands the DUT the command values of every tick before its step and writes commands.csv."},
+        "report_entry": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z0-9_]*$", "description": "Optional (addition of 2026-11-14). The report entry the sources define (bms_dut_report_v2, dut/interface/bms_dut_v2_report.h): the engine asks the DUT after every step and writes report.csv."}
       }
     },
     "stimulus": {
@@ -142,6 +146,22 @@
           "required": ["t", "c"],
           "additionalProperties": true,
           "properties": {"t": {"$ref": "#/$defs/profile_values"}, "c": {"$ref": "#/$defs/profile_values"}}
+        },
+        "commands": {
+          "type": "object",
+          "description": "Optional (addition of 2026-11-14): what reaches the pack from outside, for a DUT with the command entry. Zero-order hold from each breakpoint; a command the job does not name has its default (bms_core.dut_build.COMMAND_DEFAULTS). A DUT without the command entry is not given it.",
+          "required": ["t", "values"],
+          "additionalProperties": false,
+          "properties": {
+            "t": {"$ref": "#/$defs/profile_values"},
+            "values": {
+              "type": "object",
+              "minProperties": 1,
+              "propertyNames": {"enum": ["charge_request", "discharge_request", "shutdown_request", "charger_present", "button", "fault_reset", "heartbeat",
+                                         "heater_request", "fan_request", "balancing_request", "spare_10", "spare_11", "spare_12", "spare_13", "spare_14", "spare_15"]},
+              "additionalProperties": {"$ref": "#/$defs/profile_values"}
+            }
+          }
         }
       },
       "allOf": [

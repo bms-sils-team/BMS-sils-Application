@@ -136,11 +136,12 @@ def _write_signals_csv(path: Path, log: dict) -> None:
             fh.write(",".join(repr(float(log[c][k])) if c in floats else str(int(log[c][k])) for c in cols) + "\n")
 
 
-def _write_telemetry_csv(path: Path, log: dict) -> bool:
+def _write_telemetry_csv(path: Path, log: dict, columns=None) -> bool:
     """telemetry.csv: what the firmware has, tick by tick (the columns of the optional telemetry entry of the DUT,
-    contracts/signals_csv/1, part 1.1). Written only for a DUT with that entry; returns whether it was written."""
+    contracts/signals_csv/1, part 1.1). Written only for a DUT with that entry; returns whether it was written.
+    With ``columns`` the same writer writes commands.csv (COMMAND_COLUMNS) and report.csv (REPORT_COLUMNS)."""
     from bms_core.harness_a.dll_runner import TELEMETRY_COLUMNS
-    cols = [c for c in TELEMETRY_COLUMNS if c in log]
+    cols = [c for c in (TELEMETRY_COLUMNS if columns is None else columns) if c in log]
     if not cols:
         return False
     with path.open("w", encoding="utf-8", newline="") as fh:
@@ -254,6 +255,11 @@ def cmd_run(args) -> int:
         artifacts["signals_csv"] = "signals.csv"
         if _write_telemetry_csv(out_dir / "telemetry.csv", log):
             artifacts["telemetry_csv"] = "telemetry.csv"
+        from bms_core.harness_a.dll_runner import COMMAND_COLUMNS, REPORT_COLUMNS
+        if _write_telemetry_csv(out_dir / "commands.csv", log, COMMAND_COLUMNS):      # what the DUT was given from outside
+            artifacts["commands_csv"] = "commands.csv"
+        if _write_telemetry_csv(out_dir / "report.csv", log, REPORT_COLUMNS):         # what the firmware sent out
+            artifacts["report_csv"] = "report.csv"
     record = {
         "run_id": run_id,
         "created_utc": datetime.now(timezone.utc).isoformat(),
@@ -287,6 +293,69 @@ def cmd_run(args) -> int:
     print(f"  -> {out_dir / 'run_record.json'}")
     _shutdown_private_engine()
     return exit_code([verdict], checks)
+
+
+def cmd_long_run(args) -> int:
+    """One long run (bms_core/long_run.py): every tick executed with a quasi-static pack, a sparse log and an event
+    list, in a process of its own. Nothing is judged. Exit code 0 when the run reached its end or its stop rule, 3 for
+    a DUT problem: a DUT that cannot be loaded (no run is made), or one that ended the run (a call that raised or did
+    not return, or a DUT that ended its process); the record, the event list and the log are written in both cases."""
+    from bms_core.evidence.suite import open_dut
+    from bms_core.long_run import (END_DUT_PROBLEM, EVENTS_NAME, LOG_NAME, RECORD_NAME, STEP_TIME_LIMIT_S, load_profile,
+                                   new_long_dir, plan, run_long_isolated, span)
+    from bms_core.report.long_run import plot_long_run
+
+    rs = load_requirement_set(args.reqset)
+    try:
+        profile = load_profile(args.profile)
+        grid = plan(profile, rs.ts_s)
+    except ValueError as e:
+        raise UsageError(f"long-run profile {args.profile}: {e}") from None
+    step_time_limit = STEP_TIME_LIMIT_S if args.step_time_limit is None else args.step_time_limit
+    if not step_time_limit > 0:
+        raise UsageError("--step-time-limit must be a positive number of seconds")
+    cfg, dll_path, params_path = _dut(args)
+    dut = open_dut(dll_path, entry="caller", cfg=cfg, allow_unverified=args.allow_unverified_dll)    # checked in a worker process
+    try:
+        problem, interface, info = dut.problem, getattr(dut.dll, "interface", None), dut.info()
+    finally:
+        dut.close()
+    if problem is not None:
+        print(f"long-run {profile.id}: no run was made")
+        print(f"  DUT problem {problem.reason_code}: {problem.reason}")
+        print(f"  (exit code {EXIT_DUT})")
+        return EXIT_DUT
+    if interface != "v2":
+        raise UsageError(f"a long run needs a DUT with the v2 interface; {dll_path} has {interface}")
+    out_dir = new_long_dir(Path(args.out) if args.out else ROOT / "runs")
+    print(f"{out_dir.name}  {profile.id}: {span(profile.duration_s)} planned ({grid['ticks']} ticks of {rs.ts_s:g} s), every "
+          "tick is executed", flush=True)
+    days_shown = [0]
+
+    def progress(done_s: float, planned_s: float) -> None:
+        if int(done_s // 86400) > days_shown[0]:
+            days_shown[0] = int(done_s // 86400)
+            print(f"  {days_shown[0]} d of {planned_s / 86400:.2f} d simulated", flush=True)
+
+    record = run_long_isolated(
+        profile, dll_path, cfg, out_dir, ts_s=rs.ts_s, dll_sha256=dut.sha256, allow_unverified=args.allow_unverified_dll,
+        step_time_limit_s=step_time_limit, progress=progress,
+        dut={"dll": str(dll_path), "dll_sha256": dut.sha256, "build_record_status": dut.build.get("status"),
+             "params_path": str(params_path), "params_sha256": _sha(params_path),
+             "reqset": rs.summary() | {"path": str(rs.path)}, "git": _git_commit()})
+    plot = plot_long_run(out_dir)
+    for sentence in record["summary"]:
+        print(f"  {sentence}")
+    n_events = record["events"]["count"]
+    print(f"  {n_events} event{'' if n_events == 1 else 's'}, {record['log']['rows']} logged rows, "
+          f"{record['run']['wall_s']:.1f} s of computing")
+    print(f"  not judged: {record['note']}")
+    _print_internal_state_note(info.get("build_record"), "host")
+    print(f"  -> {out_dir / RECORD_NAME}, {EVENTS_NAME}, {LOG_NAME}" + (f", {plot.name}" if plot else ""))
+    if record["run"]["end"] == END_DUT_PROBLEM:
+        print(f"  (a DUT problem ended the run; exit code {EXIT_DUT})")
+        return EXIT_DUT
+    return EXIT_OK
 
 
 def _shutdown_private_engine() -> None:
@@ -573,7 +642,8 @@ def cmd_run_b(args) -> int:
     if dut_rec.get("interface_verified") is False and not dut_rec.get("problem"):
         print(f"  WARNING: the DUT's entry signature was not verified on the host ({dut_rec.get('interface_note')}); "
               f"Simulink's own build only warns on a mismatching signature", flush=True)
-    _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), "closed_loop")
+    from bms_core.dut_build import closed_loop_note_where
+    _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), closed_loop_note_where(record))
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
@@ -865,6 +935,19 @@ def main(argv=None) -> int:
 
     hc = sub.add_parser("healthcheck", help="demo pre-flight: DLLs, requirement sets, MATLAB, shared session, evidence")
     hc.set_defaults(fn=cmd_healthcheck)
+
+    lr = sub.add_parser("long-run", help="run a long-run profile in the host runner: every tick executed, a sparse log and "
+                        "an event list; a quasi-static pack; nothing is judged")
+    lr.add_argument("profile", help="the profile of the run (YAML): pack, duration, current, board current, commands, log, stop")
+    lr.add_argument("--reqset", required=True, help="the requirement set whose tick period the run uses")
+    lr.add_argument("--dut-params")
+    lr.add_argument("--dll")
+    lr.add_argument("--out", help="folder that gets the LONG-<day>-<n> folder of the run (default runs/)")
+    lr.add_argument("--step-time-limit", type=float, metavar="SECONDS",
+                    help="seconds the calls of one tick into the DUT may take before the run is ended with a DUT problem "
+                         "(default: bms_core.long_run.STEP_TIME_LIMIT_S, 30 s)")
+    _unverified(lr)
+    lr.set_defaults(fn=cmd_long_run)
 
     rp = sub.add_parser("replay", help="evaluate an existing tick log against one requirement")
     rp.add_argument("signals")

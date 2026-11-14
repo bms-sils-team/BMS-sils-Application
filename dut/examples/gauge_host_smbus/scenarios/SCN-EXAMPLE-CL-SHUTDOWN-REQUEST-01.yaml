@@ -1,0 +1,34 @@
+# Example closed-loop (Tier B) scenario of the gauge IC + host MCU example with SMBus, with a command from
+# outside the pack: the 3S4P pack discharges with 5 A, and after 3 s the system asks it to shut down.
+# Expected of the host firmware (see ../README.md, "The system: commands and reports"): in the third poll
+# with the request (t = 3.2 s) it opens both FETs through the gauge, one tick later the pack current is
+# cut (the actuator delay of the loop), and in the poll after its FET command (t = 3.3 s) the host lets
+# the supply of its board go. commands.csv, report.csv and telemetry.csv of the run folder show it, and
+# the run plot draws them with the pack current.
+# The verdict is INCONCLUSIVE by design of the platform: no requirement of the set describes how the pack
+# answers a command, so the run is judged on the 3 s before the request and recorded after it
+# (CHK-COMMAND-RESPONSE). Run it with the descriptor dut/dut_gauge_host_smbus_example.json.
+id: SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01
+title: 3S4P closed loop, shutdown request of the system while the pack discharges
+tier: B
+verifies: [REQ-OCD-TRIP-01]
+expect: no_trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S3
+  initial_soc: 0.60
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 6.0
+  request: {t: [0.0], i_a: [-5.0]}      # -discharge, 0.26C of the 19.44 Ah S3 pack, far from the 26.19 A OCD limit
+  commands: {t: [0.0, 3.0], values: {shutdown_request: [0, 1]}}
+segments: []
+faults: []
+notes: >
+  A command the schedule does not name has its default: the system allows charging and discharging, asks
+  for nothing else and is heard. A DUT without the command entry is not given the schedule and is judged
+  over the whole run.

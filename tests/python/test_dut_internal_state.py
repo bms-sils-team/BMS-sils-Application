@@ -26,8 +26,8 @@ import numpy as np
 import pytest
 
 from bms_core import dut_build as db
-from bms_core.dut_build import (MISRA_SCOPE_RULES, RESET_DEF_FILE, RESET_ENTRY, RESET_HEADER, build_dut,
-                                internal_state_names, internal_state_note)
+from bms_core.dut_build import (MISRA_SCOPE_RULES, RESET_ENTRY, RESET_HEADER, build_dut,
+                                closed_loop_note_where, internal_state_names, internal_state_note)
 from bms_core.harness_a import DutConfig, DutDll, run_sequence
 from bms_core.safety_vocab import find_forbidden
 
@@ -119,14 +119,14 @@ STATE_2 = {"analysed": True, "reset_entry": None, "objects": [
 def test_no_note_without_internal_state():
     for state in (None, {}, {"analysed": True, "objects": [], "reset_entry": None},
                   {"analysed": True, "objects": [], "reset_entry": RESET_ENTRY}):
-        for where in ("build", "host", "closed_loop"):
+        for where in ("build", "host", "closed_loop", "closed_loop_reset"):
             assert internal_state_note(state, where=where) is None
 
 
 def test_the_note_names_the_variables_the_reset_and_the_two_advisory_rules():
     with_reset = dict(STATE_2, reset_entry=RESET_ENTRY)
     texts = {(w, r): internal_state_note(with_reset if r else STATE_2, where=w)
-             for w in ("build", "host", "closed_loop") for r in (False, True)}
+             for w in ("build", "host", "closed_loop", "closed_loop_reset") for r in (False, True)}
     for (where, reset), text in texts.items():
         assert text.startswith("Note: this firmware keeps internal state in 2 static or global variables "
                                "(s_count, calls (in helper)). "), text
@@ -137,8 +137,14 @@ def test_the_note_names_the_variables_the_reset_and_the_two_advisory_rules():
     assert texts["build", False] == texts["host", False]
     assert "defines the reset entry bms_dut_reset_v2, which the host runner calls before every scenario" in texts["build", True]
     assert "The platform called its reset entry bms_dut_reset_v2 before the run." in texts["host", True]
-    for reset in (False, True):
-        assert "The closed loop does not call a reset entry yet" in texts["closed_loop", reset]
+    # a closed-loop result says what the engine did: it called the reset entry when the simulation started, or not
+    assert "The closed loop called its reset entry bms_dut_reset_v2 when the simulation started." in texts["closed_loop_reset", True]
+    for key in (("closed_loop", False), ("closed_loop", True), ("closed_loop_reset", False)):
+        assert ("The closed loop called no reset entry in this run, so the start state of the firmware was left to "
+                "Simulink.") in texts[key], key
+    assert closed_loop_note_where({"engine": {"dut": {"entry": "bms_dut_step_v2", "reset_entry": RESET_ENTRY}}}) == "closed_loop_reset"
+    for record in (None, {}, {"engine": None}, {"engine": {"engine_status": "not_run"}}, {"engine": {"dut": {"entry": "bms_dut_step_v2"}}}):
+        assert closed_loop_note_where(record) == "closed_loop", record
     one = dict(STATE_2, objects=STATE_2["objects"][:1])
     assert "in 1 static or global variable (s_count). " in internal_state_note(one)
     assert MISRA_SCOPE_RULES == "MISRA C:2012 Rules 8.7 and 8.9 (advisory)"
@@ -152,12 +158,9 @@ def test_long_lists_of_names_are_cut():
     assert internal_state_names(many, limit=20).count(",") == 8 and "more" not in internal_state_names(many, limit=20)
 
 
-def test_the_reset_header_and_the_export_file_name_the_entry():
-    assert RESET_ENTRY == "bms_dut_reset_v2"
+def test_the_reset_header_names_the_entry():
+    assert RESET_ENTRY == "bms_dut_reset_v2" == db.OPTIONAL_ENTRIES["reset"]["symbol"]
     assert f"void {RESET_ENTRY}(void);" in RESET_HEADER.read_text(encoding="utf-8")
-    exports = [ln.strip() for ln in RESET_DEF_FILE.read_text(encoding="utf-8").splitlines()
-               if ln.strip() and not ln.lstrip().startswith(";")]
-    assert exports == ["LIBRARY bms_dut_v2", "EXPORTS", "bms_dut_step_v2", RESET_ENTRY]
 
 
 # ----------------------------------------------------------------------------- what the builder records
@@ -194,9 +197,16 @@ def test_the_reset_entry_is_exported_only_when_the_firmware_defines_it(built):
             ("s_count", "file", "internal"), ("s_tripped", "file", "internal")]
     assert with_reset["internal_state"]["reset_entry"] == RESET_ENTRY
     assert sorted(with_reset["dll"]["exports"]) == [RESET_ENTRY, "bms_dut_step_v2"]
-    assert with_reset["def_file"]["path"].endswith("tools/bms_dut_v2_reset.def") and "bms_dut_v2_reset.def" in with_reset["link_flags"]
+    # the export file of a DUT with an optional entry is written for that build, next to the DLL (builder 1.5.0)
+    export_file = Path(with_reset["def_file"]["path"])
+    assert with_reset["def_file"]["generated"] is True and export_file.parent == Path(built["static_state"].dll).parent
+    assert f"/DEF:{export_file}" in with_reset["link_flags"]
+    listed = [ln.strip() for ln in export_file.read_text(encoding="ascii").splitlines()
+              if ln.strip() and not ln.lstrip().startswith(";")]
+    assert listed == ["LIBRARY bms_dut_v2", "EXPORTS", "bms_dut_step_v2", RESET_ENTRY]
     assert without["internal_state"]["reset_entry"] is None
     assert without["dll"]["exports"] == ["bms_dut_step_v2"]
+    assert without["def_file"]["path"].endswith("tools/bms_dut_v2.def") and "generated" not in without["def_file"]
     assert db.verify_build_record(built["static_state"].dll)[0] is True
 
 

@@ -12,6 +12,13 @@ job/1은 폐루프(Tier B) 실행 하나를 MATLAB에 넘기는 `job.json` 형�
 전에 거부하는 검사와 CHK-PACK은 S3d에서, 1.1 추가 키는 그 뒤에 들어옵니다(지금은 초안). 한 job에 결함을 여러 개, 특히 키
 구성이 다른 결함(예: offset과 noise)을 넣는 경우는 MATLAB에서 시험된 적이 없고 실패할 가능성이 큽니다(`faults` 절).
 
+2026-11-13 추가: `dut`에 선택 키 `reset_entry`, `telemetry_entry`가 생겼습니다. 펌웨어가 초기화 진입점이나 텔레메트리
+진입점을 정의할 때만 들어가며, 그렇지 않은 job은 전과 바이트가 같습니다.
+
+2026-11-14 추가: `dut`에 선택 키 `command_entry`, `report_entry`가, `stimulus`에 선택 키 `commands`(팩 바깥에서 들어오는
+명령의 시간표)가 생겼습니다. 명령 진입점이 없는 DUT에는 명령이 전달되지 않으며, 이 키들이 없는 job은 전과 바이트가
+같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -99,6 +106,15 @@ case and checks the MATLAB rule against the text of `expand_pack`.
 | `sources` | array of strings, at least one | C sources |
 | `include_dirs` | array of strings | include folders |
 | `params` | object `{thresholds[12], delays[12]}` | DUT slot order of interface v2; `run_job.m` casts thresholds to float32 and delays (ticks) to uint32 |
+| `reset_entry` | string, optional | addition of 2026-11-13: the reset entry the sources define (`bms_dut_reset_v2`, `dut/interface/bms_dut_v2_reset.h`); the engine calls it when the simulation starts |
+| `telemetry_entry` | string, optional | addition of 2026-11-13: the telemetry entry the sources define (`bms_dut_telemetry_v2`, `dut/interface/bms_dut_v2_telemetry.h`); the engine calls it after every step and writes `telemetry.csv` |
+
+| `command_entry` | string, optional | addition of 2026-11-14: the command entry the sources define (`bms_dut_command_v2`, `dut/interface/bms_dut_v2_command.h`); the engine hands the DUT the command values of every tick before its step and writes `commands.csv` |
+| `report_entry` | string, optional | addition of 2026-11-14: the report entry the sources define (`bms_dut_report_v2`, `dut/interface/bms_dut_v2_report.h`); the engine asks the DUT after every step and writes `report.csv` |
+
+The optional keys are written by `run_tier_b` from the record of the host compile check, and only when the sources
+define the entry. A job of a DUT without them has no such key and keeps the bytes it had before. They are part of the
+DUT key of the harness (`build_harness.m`), so the same sources with and without them use different harness models.
 
 `dut.params` is DUT data: MATLAB receives it as `dut_thresholds` and `dut_delays`, and the judge never reads it, except
 that `tier_b.py:run_plant_envelope` passes the whole job to the plant validity evaluation today (DEBT-04, removed in S6).
@@ -120,6 +136,8 @@ absent; it refuses a scenario without `stop_time_s` and a `temperature` without 
 | `request` | `{t[], i_a[]}` | plant mode: requested pack current in A, +charge; zero-order hold from each breakpoint, the first value before the first breakpoint (`run_job.m:hold_profile`; mirrored by `oracle/applicability.py:hold_schedule`) |
 | `synthetic` | `{t[], vmax[], vmin[], i[], temp[]}` | synthetic mode: the four DUT inputs, zero-order hold; the pack is still simulated with a zero request |
 | `temperature` | `{t[], c[]}` | optional: what the DUT's temperature sensor reports (zero-order hold); the plant stays at `pack.temperature_c` |
+
+| `commands` | `{t[], values{<name>[]}}` | optional, addition of 2026-11-14: what reaches the pack from outside (zero-order hold, as `request`). `<name>` is one of the sixteen values of the command entry (`bms_core.dut_build.COMMAND_NAMES`), with one number per breakpoint of `t`. A command the job does not name has its default. Read only for a DUT with the command entry (`dut.command_entry`); `scenario_to_job` refuses an unknown name, lists of unequal length and a `t` that is not ascending |
 
 Each profile's lists are non-empty and of equal length (`hold_profile` asserts it). A single number is read as a
 one-element list by both readers; every recorded job holds lists.

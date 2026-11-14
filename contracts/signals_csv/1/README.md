@@ -12,7 +12,12 @@
 1.1(2026-11-13, 추가 사항): DUT가 텔레메트리 진입점을 가지면 같은 실행 폴더에 `telemetry.csv`가 함께 생깁니다.
 펌웨어가 가진 값(전압, 전류, 온도, SOC, 상태, 전원 유지)을 틱마다 적은 파일이고, 열 규칙은
 [`telemetry_columns.yaml`](telemetry_columns.yaml)에 있습니다. 판정기는 이 파일을 읽지 않으며, `signals.csv`는
-그대로입니다. 지금은 Tier A만 씁니다.
+그대로입니다. Tier A와 Tier B(폐루프)가 모두 씁니다.
+
+1.2(2026-11-14, 추가 사항): DUT가 명령 진입점이나 보고 진입점을 가지면 호스트 실행(Tier A) 폴더에
+`commands.csv`(플랫폼이 틱마다 준 명령 16칸)와 `report.csv`(펌웨어가 틱마다 내보낸 보고 16칸)가 생깁니다. 열 규칙은
+[`commands_columns.yaml`](commands_columns.yaml)과 [`report_columns.yaml`](report_columns.yaml)에 있습니다. 판정기는
+이 파일들의 값을 판정하지 않습니다. 폐루프(Tier B)도 같은 파일을 씁니다(2026-11-14).
 
 ## Status and identity
 
@@ -68,8 +73,33 @@ A DUT can export the optional telemetry entry `bms_dut_telemetry_v2` (`dut/inter
 - A run of a DUT without the entry has no such file. `signals.csv` itself is unchanged by this part: the same
   columns, the same four layouts.
 - The run record names the file in `artifacts.telemetry_csv`.
-- Producer today: Tier A only (`bms_core/cli.py:_write_telemetry_csv`). The closed loop does not call the entry
-  yet, so a Tier B run folder has no `telemetry.csv`.
+- Producers: Tier A (`bms_core/cli.py:_write_telemetry_csv`) and, since the closed-loop change of 2026-11-13,
+  Tier B (`engine/+bms_engine/run_job.m`, MATLAB `writetable`, line ends CRLF on Windows, a missing value written
+  `NaN`) for a job that names the telemetry entry (`job.dut.telemetry_entry`).
+
+## Part 1.2 (additive): `commands.csv` and `report.csv`, what reaches the pack and what it sends out
+
+A DUT can export two more optional entries (`docs/dut_interface.md`, "Commands and reports"): the command entry
+`bms_dut_command_v2` (`dut/interface/bms_dut_v2_command.h`) and the report entry `bms_dut_report_v2`
+(`dut/interface/bms_dut_v2_report.h`). A host run (Tier A) of such a DUT has one file for each entry it exports,
+next to `signals.csv`:
+
+- `commands.csv`: one row per row of `signals.csv`, with the same `t`, and the sixteen values the platform gave the
+  DUT before that tick. They come from the `commands` of the scenario's segments (`contracts/scenario/1`); a value
+  no segment sets has its default. Columns in [`commands_columns.yaml`](commands_columns.yaml), `cmd_charge_request`
+  to `cmd_spare_15`.
+- `report.csv`: one row per row of `signals.csv`, with the same `t`, and the sixteen values the firmware sent out
+  after that tick. Columns in [`report_columns.yaml`](report_columns.yaml), `rpt_charge_voltage_v` to `rpt_spare_15`.
+- A slot without a value, and a value the firmware does not have, is written `nan`.
+- Both files are run information: no check judges their values. The run plot draws them.
+- A run of a DUT without the entry has no such file. `signals.csv` and `telemetry.csv` are unchanged by this part.
+- The run record names the files in `artifacts.commands_csv` and `artifacts.report_csv`.
+- Producers: Tier A (`bms_core/cli.py`) and, since the closed-loop change of 2026-11-14, Tier B
+  (`engine/+bms_engine/run_job.m`, MATLAB `writetable`, line ends CRLF on Windows, a missing value written `NaN`)
+  for a job that names the entry (`job.dut.command_entry`, `job.dut.report_entry`). In Tier B the commands come from
+  the schedule `job.stimulus.commands`.
+- One reader besides the plot: the judging of a run looks into `commands.csv` for the first tick at which a command
+  leaves its default, because it judges the ticks before it only (`CHK-COMMAND-RESPONSE`). It reads no other value.
 
 ## Tests
 
@@ -80,3 +110,6 @@ has every column, `t` is on the grid of the job's `ts_s`, every value has its ki
 
 `tests/python/test_dut_telemetry.py` checks part 1.1: the header the Tier A writer writes is the layout of
 `telemetry_columns.yaml`, the rows follow the grid of `signals.csv`, and a DUT without the entry gets no file.
+
+`tests/python/test_dut_commands.py` checks part 1.2 in the same way against `commands_columns.yaml` and
+`report_columns.yaml`.
