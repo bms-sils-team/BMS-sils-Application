@@ -30,6 +30,11 @@
   },
   "$defs": {
     "signal": {"enum": ["max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"]},
+    "command": {
+      "description": "A value of the optional command entry of the DUT (dut/interface/bms_dut_v2_command.h; bms_core.dut_build.COMMAND_NAMES).",
+      "enum": ["charge_request", "discharge_request", "shutdown_request", "charger_present", "button", "fault_reset", "heartbeat",
+               "heater_request", "fan_request", "balancing_request", "spare_10", "spare_11", "spare_12", "spare_13", "spare_14", "spare_15"]
+    },
     "value": {
       "description": "A number, or a symbol resolve_value turns into a float32-exact number against the first verified requirement.",
       "oneOf": [
@@ -48,6 +53,12 @@
           "propertyNames": {"$ref": "#/$defs/signal"},
           "additionalProperties": {"$ref": "#/$defs/value"},
           "description": "An input left out is nominal (scenarios.NOMINAL)."
+        },
+        "commands": {
+          "type": "object",
+          "propertyNames": {"$ref": "#/$defs/command"},
+          "additionalProperties": {"type": "number"},
+          "description": "Tier A: what reaches the pack from outside during this segment, for a DUT with the command entry. A command left out has its default. Empty or absent: left out of the evidence key."
         }
       }
     },

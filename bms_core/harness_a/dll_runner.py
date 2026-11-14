@@ -57,8 +57,10 @@ from typing import Iterable, Optional
 
 import numpy as np
 
-from bms_core.dut_build import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH, PE_MACHINE_X64, PE_MACHINES,
-                                check_build_record, legacy_record_sha256, pe_info, read_build_record, record_names_dll)
+from bms_core.dut_build import COMMAND_DEFAULTS as _COMMAND_DEFAULTS
+from bms_core.dut_build import (COMMAND_NAMES, DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH, PE_MACHINE_X64,
+                                PE_MACHINES, REPORT_NAMES, check_build_record, legacy_record_sha256, pe_info,
+                                read_build_record, record_names_dll)
 
 CHANNELS_V1 = ("COV", "CUV", "OCC", "OCD")
 CHANNELS_V2 = ("COV", "CUV", "OCC", "OCD", "OT", "UT")
@@ -79,6 +81,15 @@ TELEMETRY_ENTRY_V2 = "bms_dut_telemetry_v2"     # optional, see bms_core.dut_bui
 TELEMETRY_COLUMNS = ("fw_max_group_voltage_v", "fw_min_group_voltage_v", "fw_pack_current_a", "fw_temperature_c",
                      "fw_soc_pct", "fw_status", "fw_supply_hold", "fw_spare")
 TELEMETRY_NONE_BELOW = -1.0e29          # BMS_DUT_V2_TLM_NONE is -1.0e30f: a value the firmware does not have
+COMMAND_ENTRY_V2 = "bms_dut_command_v2"         # optional, see bms_core.dut_build.COMMAND_ENTRY
+REPORT_ENTRY_V2 = "bms_dut_report_v2"           # optional, see bms_core.dut_build.REPORT_ENTRY
+#: the sixteen command values (dut/interface/bms_dut_v2_command.h; names in bms_core.dut_build.COMMAND_NAMES) and what
+#: a scenario that sets none gives the DUT (NaN: the slot has no value)
+COMMAND_DEFAULTS = tuple(float("nan") if v is None else float(v) for v in _COMMAND_DEFAULTS)
+COMMAND_COLUMNS = tuple("cmd_" + name for name in COMMAND_NAMES)
+#: log columns of the sixteen report values, in the order of the entry (dut/interface/bms_dut_v2_report.h)
+REPORT_COLUMNS = tuple("rpt_" + name for name in REPORT_NAMES)
+VALUE_NONE = -1.0e30                    # BMS_DUT_V2_CMD_NONE / BMS_DUT_V2_RPT_NONE: a slot without a value
 ENTRY_V1_CALLER = "bms_protection_caller_step"
 SHADOW_DIR = Path(tempfile.gettempdir()) / "bms_sils_dut_cache"
 SHADOW_KEEP_DAYS = 14
@@ -338,10 +349,20 @@ class DutDll:
                 self._telemetry_v2 = self._function(TELEMETRY_ENTRY_V2)
                 self._telemetry_v2.restype = None
                 self._telemetry_v2.argtypes = [C.POINTER(C.c_float)]
+            self._command_v2 = self._report_v2 = None
+            if COMMAND_ENTRY_V2 in self.exports:
+                self._command_v2 = self._function(COMMAND_ENTRY_V2)
+                self._command_v2.restype = None
+                self._command_v2.argtypes = [C.POINTER(C.c_float)]
+            if REPORT_ENTRY_V2 in self.exports:
+                self._report_v2 = self._function(REPORT_ENTRY_V2)
+                self._report_v2.restype = None
+                self._report_v2.argtypes = [C.POINTER(C.c_float)]
             return
         self._v2 = None
         self._reset_v2 = None
         self._telemetry_v2 = None
+        self._command_v2 = self._report_v2 = None
         self.interface, self.entry = "v1", entry
         self.channels, self.signals = CHANNELS_V1, SIGNALS_V1
         self._caller = self._function("bms_protection_caller_step")
@@ -447,6 +468,36 @@ class DutDll:
         self._telemetry_v2(buf)
         return [float(v) if v > TELEMETRY_NONE_BELOW else float("nan") for v in buf]
 
+    @property
+    def has_command(self) -> bool:
+        """True when the DUT exports the optional command entry."""
+        return self._command_v2 is not None
+
+    def command(self, values) -> None:
+        """Hand the DUT the command values of the coming tick (sixteen, in the order of COMMAND_NAMES; NaN = the slot
+        has no value). Does nothing for a DUT without the command entry."""
+        if self._command_v2 is None:
+            return
+        n = len(COMMAND_NAMES)
+        if len(values) != n:
+            raise ValueError(f"a command needs {n} values, got {len(values)}")
+        self._command_v2((C.c_float * n)(*[VALUE_NONE if v != v else float(v) for v in values]))
+
+    @property
+    def has_report(self) -> bool:
+        """True when the DUT exports the optional report entry."""
+        return self._report_v2 is not None
+
+    def report(self) -> Optional[list]:
+        """What the firmware sends out after the last tick: the sixteen values of the optional report entry, in the
+        order of REPORT_COLUMNS, with NaN for a value the firmware does not have. None without such an entry."""
+        if self._report_v2 is None:
+            return None
+        n = len(REPORT_COLUMNS)
+        buf = (C.c_float * n)(*([float("nan")] * n))
+        self._report_v2(buf)
+        return [float(v) if v > TELEMETRY_NONE_BELOW else float("nan") for v in buf]
+
     def reset_state(self):
         """The state at the start of a run. A v2 DUT with internal state is put back to its start values first."""
         if self.interface == "v2":
@@ -511,8 +562,169 @@ def _unpack(rc: int, st: _State, out: _Outputs) -> TickResult:
     )
 
 
+class TickStepper:
+    """A v2 DUT stepped tick by tick with buffers that are allocated once, for runs of millions of ticks
+    (bms_core/long_run.py). One call of ``step`` is one tick of the platform, the calls and their order as in
+    run_sequence: the command values are given first (a DUT with the command entry), then the step runs with the
+    protection state of the tick before, then telemetry and report are asked (a DUT with these entries). As there, the
+    DUT finds zeros in its outputs and "no value" in every telemetry and report slot before it writes them, and the
+    command values of the tick in a buffer that is filled again before every call.
+
+    After a step the outputs of the tick are the attributes ``status``, ``charge_enable``, ``discharge_enable`` and
+    ``fault_mask``. ``telemetry_values()`` and ``report_values()`` give what the firmware has and what it sent, with NaN
+    for a missing value, or None for a DUT without that entry; ``raw_telemetry()`` and ``raw_report()`` give the same
+    as the DUT wrote it. ``commands`` is the list of the sixteen command values the next steps give (NaN: the slot has
+    no value); change it with ``set_commands``."""
+
+    def __init__(self, dll: "DutDll", config: DutConfig, *, reset: bool = True):
+        if dll.interface != "v2":
+            raise ValueError("the tick stepper needs a DUT with the v2 interface")
+        self._step = dll._v2
+        self._command = dll._command_v2
+        self._telemetry = dll._telemetry_v2
+        self._report = dll._report_v2
+        self._thresholds, self._delays = dll.prepare_config(config)
+        if reset:
+            dll.reset_state()                                # the reset entry of a DUT with internal state
+        self._count_in, self._count_out = (C.c_uint32 * 6)(), (C.c_uint32 * 6)()
+        self._tripped_in, self._tripped_out = (C.c_int32 * 6)(), (C.c_int32 * 6)()
+        self._state_size = C.sizeof(self._count_in)
+        self._ce, self._de, self._mask = C.c_int32(), C.c_int32(), C.c_uint32()
+        self._refs = (C.byref(self._ce), C.byref(self._de), C.byref(self._mask))
+        nan = float("nan")
+        self._command_buffer, self._command_values = (C.c_float * len(COMMAND_NAMES))(), (C.c_float * len(COMMAND_NAMES))()
+        self._telemetry_buffer = (C.c_float * len(TELEMETRY_COLUMNS))()
+        self._telemetry_none = (C.c_float * len(TELEMETRY_COLUMNS))(*([nan] * len(TELEMETRY_COLUMNS)))
+        self._report_buffer = (C.c_float * len(REPORT_COLUMNS))()
+        self._report_none = (C.c_float * len(REPORT_COLUMNS))(*([nan] * len(REPORT_COLUMNS)))
+        self._sizes = (C.sizeof(self._command_buffer), C.sizeof(self._telemetry_buffer), C.sizeof(self._report_buffer))
+        self.has_command, self.has_telemetry, self.has_report = (self._command is not None, self._telemetry is not None,
+                                                                 self._report is not None)
+        self.commands: list = []
+        self.set_commands(COMMAND_DEFAULTS)
+        self.status, self.charge_enable, self.discharge_enable, self.fault_mask = 0, 1, 1, 0
+        self.ticks = 0
+
+    def set_commands(self, values) -> None:
+        """The command values of the steps that follow: sixteen numbers in the order of COMMAND_NAMES, NaN for a slot
+        without a value."""
+        values = [float(v) for v in values]
+        if len(values) != len(COMMAND_NAMES):
+            raise ValueError(f"a command needs {len(COMMAND_NAMES)} values, got {len(values)}")
+        for i, v in enumerate(values):
+            self._command_values[i] = VALUE_NONE if v != v else v
+        self.commands = values
+
+    def step(self, max_group_voltage_v: float, min_group_voltage_v: float, pack_current_a: float, temperature_c: float) -> int:
+        """One tick; returns the status of the step (0, or -1 for a fail-safe tick)."""
+        command_size, telemetry_size, report_size = self._sizes
+        if self._command is not None:
+            C.memmove(self._command_buffer, self._command_values, command_size)
+            self._command(self._command_buffer)
+        C.memset(self._count_out, 0, self._state_size)
+        C.memset(self._tripped_out, 0, self._state_size)
+        self._ce.value = self._de.value = 0
+        self._mask.value = 0
+        status = self._step(max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c, self._thresholds,
+                            self._delays, self._count_in, self._tripped_in, self._count_out, self._tripped_out, *self._refs)
+        if self._telemetry is not None:
+            C.memmove(self._telemetry_buffer, self._telemetry_none, telemetry_size)
+            self._telemetry(self._telemetry_buffer)
+        if self._report is not None:
+            C.memmove(self._report_buffer, self._report_none, report_size)
+            self._report(self._report_buffer)
+        self._count_in, self._count_out = self._count_out, self._count_in          # the state of this tick feeds the next
+        self._tripped_in, self._tripped_out = self._tripped_out, self._tripped_in
+        self.status, self.charge_enable, self.discharge_enable = int(status), self._ce.value, self._de.value
+        self.fault_mask = self._mask.value
+        self.ticks += 1
+        return self.status
+
+    def telemetry_values(self) -> Optional[list]:
+        """What the firmware has after the last tick, as DutDll.telemetry gives it. None without the entry."""
+        if self._telemetry is None:
+            return None
+        return [v if v > TELEMETRY_NONE_BELOW else float("nan") for v in self._telemetry_buffer]
+
+    def report_values(self) -> Optional[list]:
+        """What the firmware sent after the last tick, as DutDll.report gives it. None without the entry."""
+        if self._report is None:
+            return None
+        return [v if v > TELEMETRY_NONE_BELOW else float("nan") for v in self._report_buffer]
+
+    def raw_telemetry(self) -> Optional[tuple]:
+        """The telemetry values of the last tick as the DUT wrote them: a value that is not above TELEMETRY_NONE_BELOW
+        (NaN included) is a missing one. None without the entry. Cheaper than telemetry_values() in a long loop."""
+        return tuple(self._telemetry_buffer) if self._telemetry is not None else None
+
+    def raw_report(self) -> Optional[tuple]:
+        """The report values of the last tick as the DUT wrote them (see raw_telemetry)."""
+        return tuple(self._report_buffer) if self._report is not None else None
+
+    def tripped(self) -> list:
+        """The trip states of the last tick, in slot order (COV CUV OCC OCD OT UT)."""
+        return [int(v) for v in self._tripped_in]
+
+    def counts(self) -> list:
+        """The delay counters of the last tick, in slot order."""
+        return [int(v) for v in self._count_in]
+
+
+def command_array(commands, n: int) -> np.ndarray:
+    """The (n, 16) command values of a run: ``commands`` (None, or an (n, 16) array in the order of COMMAND_NAMES)
+    with the defaults of a pack that runs on its own where it is None."""
+    if commands is None:
+        return np.tile(np.asarray(COMMAND_DEFAULTS, dtype=np.float64), (n, 1))
+    arr = np.asarray(commands, dtype=np.float64)
+    if arr.shape != (n, len(COMMAND_NAMES)):
+        raise ValueError(f"commands must have the shape ({n}, {len(COMMAND_NAMES)}), got {arr.shape}")
+    return arr
+
+
+def commands_from_segments(segments) -> Optional[np.ndarray]:
+    """The (N, 16) command values of a Tier A scenario, or None when no segment sets a command (the DUT then gets the
+    defaults in every tick). ``segments``: the segments of a ScenarioSpec, each with ``ticks`` and ``commands`` (a
+    dict from a name of COMMAND_NAMES to a number). A command a segment leaves out has its default in that segment.
+    Raises ValueError on a name that is no command."""
+    segments = list(segments)
+    if not any(getattr(seg, "commands", None) for seg in segments):
+        return None
+    rows = []
+    for seg in segments:
+        row = list(COMMAND_DEFAULTS)
+        for name, value in (getattr(seg, "commands", None) or {}).items():
+            if name not in COMMAND_NAMES:
+                raise ValueError(f"unknown command {name!r}; the commands are {', '.join(COMMAND_NAMES)}")
+            row[COMMAND_NAMES.index(name)] = float(value)
+        rows += [row] * int(seg.ticks)
+    return np.asarray(rows, dtype=np.float64)
+
+
+def command_onset(log: dict) -> Optional[tuple]:
+    """The first tick of a run log in which a command differs from its default (COMMAND_DEFAULTS), with the names of
+    the commands that differ anywhere in the run: (tick, names). None when the log has no command column (the DUT has
+    no command entry, so it was given none) or every command stayed at its default. A slot without a default counts
+    from the first tick in which it has a value."""
+    first, names = None, []
+    for column, default in zip(COMMAND_COLUMNS, COMMAND_DEFAULTS):
+        if column not in log:
+            continue
+        values = np.asarray(log[column], dtype=np.float64)
+        differs = ~np.isnan(values) if default != default else ~(values == default)
+        if differs.any():
+            k = int(np.argmax(differs))
+            first = k if first is None else min(first, k)
+            names.append(column[len("cmd_"):])
+    return None if first is None else (first, names)
+
+
+def log_before(log: dict, tick: int) -> dict:
+    """A run log cut to the ticks before ``tick``: every column, with the tick time as it was."""
+    return {k: (np.asarray(v)[:tick] if np.ndim(v) else v) for k, v in log.items()}
+
+
 def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: float = 0.1,
-                 initial_state=None) -> dict:
+                 initial_state=None, commands=None) -> dict:
     """Run a tick sequence through the DUT and return a signal log dict.
 
     ``inputs`` is an (N, 3) or (N, 4) float array of [max_group_voltage_v, min_group_voltage_v,
@@ -521,7 +733,10 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     the log then carries only the signals the DUT actually saw. Returns columns compatible with
     bms_core.oracle.SignalLog.from_csv plus per-channel counters. A DUT with the optional telemetry entry is
     asked after every tick, and the log then also carries the columns TELEMETRY_COLUMNS (what the firmware has;
-    run information that no check reads).
+    run information that no check reads). A DUT with the optional command entry is given the command values of
+    every tick before the step (``commands``: an (N, 16) array, or None for the defaults of a pack that runs on its
+    own), logged as COMMAND_COLUMNS; a DUT with the optional report entry is asked after every tick, logged as
+    REPORT_COLUMNS. A DUT without these entries ignores ``commands`` and gets no such column.
     """
     inputs = np.asarray(inputs, dtype=np.float64)
     assert inputs.ndim == 2 and inputs.shape[1] in (3, 4)
@@ -537,10 +752,16 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     trip = {ch: np.zeros(n, dtype=np.int64) for ch in dll.channels}
     count = {ch: np.zeros(n, dtype=np.int64) for ch in dll.channels}
     telemetry = np.full((n, len(TELEMETRY_COLUMNS)), np.nan) if getattr(dll, "has_telemetry", False) else None
+    given = command_array(commands, n) if getattr(dll, "has_command", False) else None
+    report = np.full((n, len(REPORT_COLUMNS)), np.nan) if getattr(dll, "has_report", False) else None
     for k in range(n):
+        if given is not None:
+            dll.command(given[k])
         r, state = dll.step(tuple(inputs[k]), cfg, state)
         if telemetry is not None:
             telemetry[k] = dll.telemetry()
+        if report is not None:
+            report[k] = dll.report()
         cols["status"][k] = r.status
         cols["charge_enable"][k] = r.charge_enable
         cols["discharge_enable"][k] = r.discharge_enable
@@ -558,6 +779,12 @@ def run_sequence(dll: DutDll, config: DutConfig, inputs: np.ndarray, *, ts_s: fl
     if telemetry is not None:
         for j, name in enumerate(TELEMETRY_COLUMNS):
             log[name] = telemetry[:, j]
+    if given is not None:
+        for j, name in enumerate(COMMAND_COLUMNS):
+            log[name] = given[:, j]
+    if report is not None:
+        for j, name in enumerate(REPORT_COLUMNS):
+            log[name] = report[:, j]
     return log
 
 

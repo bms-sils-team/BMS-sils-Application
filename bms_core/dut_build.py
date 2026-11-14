@@ -47,13 +47,17 @@ Rules
 * Firmware that keeps state of its own is built and run too (decision of the team lead, 2026-11-13). The block
   ``internal_state`` of the record lists every variable the objects keep in writable memory (file scope and
   block-scope static; read from the COFF section flags, see :func:`mutable_objects`). When the sources define
-  the optional reset entry ``void bms_dut_reset_v2(void)`` (``dut/interface/bms_dut_v2_reset.h``), the DLL is
-  linked with ``tools/bms_dut_v2_reset.def`` and exports it; a reset entry in another form is
-  ``interface_failed``. :func:`internal_state_note` words the note that every result of such firmware carries.
-* A DUT can hand out what it has besides the judged outputs: when the sources define the optional telemetry
-  entry ``void bms_dut_telemetry_v2(float values[8])`` (``dut/interface/bms_dut_v2_telemetry.h``), the DLL
-  exports it too and the record names it in the block ``telemetry``. The export file is chosen by the optional
-  entries the sources define (:data:`OPTIONAL_DEF_FILES`).
+  the optional reset entry ``void bms_dut_reset_v2(void)`` (``dut/interface/bms_dut_v2_reset.h``), the DLL
+  exports it; a reset entry in another form is ``interface_failed``. :func:`internal_state_note` words the note
+  that every result of such firmware carries.
+* A DUT can take in and hand out more than the judged signals through three more optional entries
+  (:data:`OPTIONAL_ENTRIES`): ``bms_dut_command_v2`` (what reaches the pack from outside: requests of a system
+  controller, a button, a charger, a heartbeat), ``bms_dut_telemetry_v2`` (what the firmware has measured or read)
+  and ``bms_dut_report_v2`` (what the firmware sends out). The record names each in a block of its own
+  (``command``, ``telemetry``, ``report``); a definition in another form is ``interface_failed``.
+* A DUT with an optional entry is linked with an export file written for that build (``<name>.def`` in the output
+  folder: the step entry and the optional entries the sources define); a DUT without one keeps the platform's
+  ``tools/bms_dut_v2.def``.
 
 MSVC on this laptop prints Korean messages (no English language pack), so the one-line reason is rebuilt in
 English from the diagnostic code (``C1083``, ``C4028``, ``LNK2019`` ...); ``build.log`` keeps the compiler's own
@@ -108,24 +112,53 @@ PLATFORM_FLAGS = ("/W4", "/WX", "/TC")
 RECORD_NAME = "build_record.json"
 LOG_NAME = "build.log"
 RECORD_SCHEMA = "bms_sils.dut_build_record/1"
-BUILDER_VERSION = "1.4.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
+BUILDER_VERSION = "1.5.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
 #                                     1.2.0 (2026-11-09): an old-style (K&R) definition of the entry is interface_failed;
 #                                     1.3.0 (2026-11-13): record "internal_state" (the variables that keep state between
 #                                     calls, read from the object files) and the optional reset entry bms_dut_reset_v2
 #                                     1.4.0 (2026-11-13): the optional telemetry entry bms_dut_telemetry_v2, record
 #                                     "telemetry"
+#                                     1.5.0 (2026-11-13): the optional entries bms_dut_command_v2 and bms_dut_report_v2,
+#                                     records "command" and "report"; the export file of a DUT with an optional
+#                                     entry is written per build
 RESET_ENTRY = "bms_dut_reset_v2"    # optional: firmware with internal state defines it (dut/interface/bms_dut_v2_reset.h)
 RESET_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_reset.h"
-RESET_DEF_FILE = ROOT / "tools" / "bms_dut_v2_reset.def"
 TELEMETRY_ENTRY = "bms_dut_telemetry_v2"    # optional: what the firmware has (dut/interface/bms_dut_v2_telemetry.h)
 TELEMETRY_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_telemetry.h"
 #: the eight values of the telemetry entry, in the order of the BMS_DUT_V2_TLM_* indices of the header
 TELEMETRY_NAMES = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "soc_pct", "status",
                    "supply_hold", "spare")
-#: the export file of the platform for (reset entry defined, telemetry entry defined)
-OPTIONAL_DEF_FILES = {(True, False): RESET_DEF_FILE,
-                      (False, True): ROOT / "tools" / "bms_dut_v2_telemetry.def",
-                      (True, True): ROOT / "tools" / "bms_dut_v2_reset_telemetry.def"}
+COMMAND_ENTRY = "bms_dut_command_v2"        # optional: what reaches the pack from outside (bms_dut_v2_command.h)
+COMMAND_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_command.h"
+#: the sixteen values of the command entry, in the order of the BMS_DUT_V2_CMD_* indices of the header
+COMMAND_NAMES = ("charge_request", "discharge_request", "shutdown_request", "charger_present", "button", "fault_reset",
+                 "heartbeat", "heater_request", "fan_request", "balancing_request", "spare_10", "spare_11", "spare_12",
+                 "spare_13", "spare_14", "spare_15")
+#: what a scenario that sets no command gives the DUT: a pack that runs on its own (BMS_DUT_V2_CMD_DEFAULTS; None =
+#: the slot has no value)
+COMMAND_DEFAULTS = (1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, None, None, None, None, None, None)
+REPORT_ENTRY = "bms_dut_report_v2"          # optional: what the firmware sends out (bms_dut_v2_report.h)
+REPORT_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_report.h"
+#: the sixteen values of the report entry, in the order of the BMS_DUT_V2_RPT_* indices of the header
+REPORT_NAMES = ("charge_voltage_v", "charge_current_a", "charge_limit_a", "discharge_limit_a", "alive_counter", "fault_pin",
+                "power_mode", "heater_drive", "fan_drive", "balancing_active", "spare_10", "spare_11", "spare_12", "spare_13",
+                "spare_14", "spare_15")
+_ARRAY_OF = r"\s*(?:\*\s*(?:const\s+)?[A-Za-z_]\w*|[A-Za-z_]\w*\s*\[[^\]]*\])\s*"
+#: the optional entries of the v2 interface, in the order an export file lists them: symbol, header, the form the
+#: definition must have (text and pattern with %s for the symbol), and the value names the record block lists
+OPTIONAL_ENTRIES = {
+    "reset": {"symbol": RESET_ENTRY, "header": RESET_HEADER, "form": f"void {RESET_ENTRY}(void)",
+              "pattern": r"void\s+%s\s*\(\s*void\s*\)\s*\{", "values": None},
+    "command": {"symbol": COMMAND_ENTRY, "header": COMMAND_HEADER,
+                "form": f"void {COMMAND_ENTRY}(const float commands[{len(COMMAND_NAMES)}])",
+                "pattern": r"void\s+%s\s*\(\s*const\s+float" + _ARRAY_OF + r"\)\s*\{", "values": COMMAND_NAMES},
+    "telemetry": {"symbol": TELEMETRY_ENTRY, "header": TELEMETRY_HEADER,
+                  "form": f"void {TELEMETRY_ENTRY}(float values[{len(TELEMETRY_NAMES)}])",
+                  "pattern": r"void\s+%s\s*\(\s*float" + _ARRAY_OF + r"\)\s*\{", "values": TELEMETRY_NAMES},
+    "report": {"symbol": REPORT_ENTRY, "header": REPORT_HEADER,
+               "form": f"void {REPORT_ENTRY}(float values[{len(REPORT_NAMES)}])",
+               "pattern": r"void\s+%s\s*\(\s*float" + _ARRAY_OF + r"\)\s*\{", "values": REPORT_NAMES},
+}
 ENV_VCVARS = "BMS_VCVARS64"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
 TOOL_TIMEOUT_S = 300
@@ -1044,6 +1077,7 @@ class _Builder:
         self.exports: list[str] = []
         self.machine = 0
         self.symbols: Optional[tuple] = None
+        self.optional: list[str] = []                # keys of OPTIONAL_ENTRIES the sources define
         descriptor = {"name": name, "entry": entry, "sources": [_posix(s) for s in self.sources],
                       "include_dirs": [_posix(d) for d in self.user_includes]}
         self.compile_flags = ["/nologo", *PLATFORM_FLAGS, *self.opt] + ([f"/FI{self.ih}"] if self.ih else [])
@@ -1059,7 +1093,7 @@ class _Builder:
             "link_flags": " ".join(self.link_flags),
             "def_file": {"path": _posix(self.df), "sha256": None} if self.df else None,
             "dll": None, "log": LOG_NAME, "log_tail": "", "reason": "", "reason_code": None,
-            "internal_state": None, "telemetry": None,
+            "internal_state": None, "command": None, "telemetry": None, "report": None,
             "descriptor": descriptor, "descriptor_sha256": descriptor_sha256(descriptor), "inputs_sha256": None,
             "notes": [], "builder": {"module": "bms_core.dut_build", "version": BUILDER_VERSION},
         }
@@ -1100,7 +1134,7 @@ class _Builder:
         for stem in [self.name, *others]:
             for p in self.out_dir.glob(f"{stem}.dll.stale-*"):
                 _try_unlink(p)
-            for ext in (".dll", ".lib", ".exp"):
+            for ext in (".dll", ".lib", ".exp", ".def"):       # .def: the export file a build with an optional entry wrote
                 p = self.out_dir / f"{stem}{ext}"
                 if not (p.exists() or p.is_symlink()):
                     continue
@@ -1307,60 +1341,52 @@ class _Builder:
         reset = self.symbols is not None and RESET_ENTRY in self.symbols[0]
         return {"analysed": analysed, "objects": objects, "reset_entry": RESET_ENTRY if reset else None}
 
-    def check_reset_entry(self) -> Optional[tuple]:
-        """The optional reset entry: defined in the form of bms_dut_v2_reset.h."""
+    def check_optional_entries(self) -> Optional[tuple]:
+        """The optional entries the sources define (OPTIONAL_ENTRIES): each must have external linkage and the form of
+        its header. Sets self.optional and the record blocks "command", "telemetry" and "report" (the reset entry is
+        named in "internal_state")."""
+        self.optional = []
         if self.symbols is None:
             return None
         defined, static, _ = self.symbols
-        if RESET_ENTRY in static and RESET_ENTRY not in defined:
-            return (STATUS_INTERFACE_FAILED, f"interface check failed: {RESET_ENTRY} is defined static (file scope "
-                    f"only), so the platform cannot call it", DUT_INTERFACE)
-        if RESET_ENTRY not in defined:
-            return None
-        form = re.compile(rf"(?<![A-Za-z0-9_])void\s+{RESET_ENTRY}\s*\(\s*void\s*\)\s*\{{")
-        texts = [strip_c_comments(s.read_text(encoding="utf-8", errors="replace")) for s in self.sources]
-        if not any(form.search(t) for t in texts):
-            return (STATUS_INTERFACE_FAILED, f"interface check failed: the reset entry must be defined as "
-                    f"'void {RESET_ENTRY}(void)' ({RESET_HEADER.name})", DUT_INTERFACE)
+        texts = None
+        for key, entry in OPTIONAL_ENTRIES.items():
+            symbol = entry["symbol"]
+            if symbol in static and symbol not in defined:
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: {symbol} is defined static (file scope "
+                        f"only), so the platform cannot call it", DUT_INTERFACE)
+            if symbol not in defined:
+                continue
+            if texts is None:
+                texts = [strip_c_comments(s.read_text(encoding="utf-8", errors="replace")) for s in self.sources]
+            form = re.compile(r"(?<![A-Za-z0-9_])" + entry["pattern"] % symbol)
+            if not any(form.search(text) for text in texts):
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: the {key} entry must be defined as "
+                        f"'{entry['form']}' ({entry['header'].name})", DUT_INTERFACE)
+            self.optional.append(key)
+            if entry["values"] is not None:
+                self.rec[key] = {"entry": symbol, "values": list(entry["values"])}
         return None
 
-    def check_telemetry_entry(self) -> Optional[tuple]:
-        """The optional telemetry entry: defined in the form of bms_dut_v2_telemetry.h (one array or pointer of
-        float, no return value). Sets the record block "telemetry"."""
-        if self.symbols is None:
+    def write_export_file(self) -> Optional[tuple]:
+        """A DUT with an optional entry is linked with an export file written for this build: the step entry and the
+        optional entries the sources define. Only when the build uses the platform's own export file."""
+        if not self.optional or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
             return None
-        defined, static, _ = self.symbols
-        if TELEMETRY_ENTRY in static and TELEMETRY_ENTRY not in defined:
-            return (STATUS_INTERFACE_FAILED, f"interface check failed: {TELEMETRY_ENTRY} is defined static (file scope "
-                    f"only), so the platform cannot call it", DUT_INTERFACE)
-        if TELEMETRY_ENTRY not in defined:
-            return None
-        form = re.compile(rf"(?<![A-Za-z0-9_])void\s+{TELEMETRY_ENTRY}\s*\(\s*float\s*"
-                          rf"(?:\*\s*[A-Za-z_]\w*|[A-Za-z_]\w*\s*\[[^\]]*\])\s*\)\s*\{{")
-        texts = [strip_c_comments(s.read_text(encoding="utf-8", errors="replace")) for s in self.sources]
-        if not any(form.search(t) for t in texts):
-            return (STATUS_INTERFACE_FAILED, f"interface check failed: the telemetry entry must be defined as "
-                    f"'void {TELEMETRY_ENTRY}(float values[{len(TELEMETRY_NAMES)}])' ({TELEMETRY_HEADER.name})",
-                    DUT_INTERFACE)
-        self.rec["telemetry"] = {"entry": TELEMETRY_ENTRY, "values": list(TELEMETRY_NAMES)}
-        return None
-
-    def select_export_file(self) -> Optional[tuple]:
-        """With an optional entry the DLL is linked with the export file of the platform that lists it, when the
-        build uses the platform's own export file."""
-        if self.symbols is None:
-            return None
-        defined = self.symbols[0]
-        key = (RESET_ENTRY in defined, TELEMETRY_ENTRY in defined)
-        if key not in OPTIONAL_DEF_FILES or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
-            return None
-        df = OPTIONAL_DEF_FILES[key]
-        if not df.is_file():
-            return STATUS_BUILD_FAILED, f"build failed: the export file {_posix(df)} does not exist", DUT_BUILD_FAILED
-        self.df = df
+        path = self.out_dir / f"{self.name}.def"
+        lines = ["; Export list written by bms_core/dut_build.py for this build: the step entry of the v2 interface",
+                 "; and the optional entries the sources define (dut/interface/bms_dut_v2_*.h).",
+                 f"LIBRARY {self.name}", "EXPORTS", f"    {self.entry}",
+                 *[f"    {OPTIONAL_ENTRIES[key]['symbol']}" for key in self.optional]]
+        try:
+            path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+        except OSError as e:
+            return (STATUS_BUILD_FAILED, f"build failed: the export file {_posix(path)} could not be written "
+                    f"({e.strerror or e})", DUT_BUILD_FAILED)
+        self.df = path
         self.link_flags = ["/LD", "/link", f"/DEF:{self.df}", "/Brepro"]
         self.rec["link_flags"] = " ".join(self.link_flags)
-        self.rec["def_file"] = {"path": _posix(self.df), "sha256": _sha256_file(self.df)}
+        self.rec["def_file"] = {"path": _posix(self.df), "sha256": _sha256_file(self.df), "generated": True}
         return None
 
     def interface_probe(self) -> Optional[tuple]:
@@ -1454,9 +1480,13 @@ class _Builder:
         self.rec["included_headers"] = [{"path": _posix(p), "sha256": _sha256_file(Path(p))}
                                         for p in sorted(self.included.values(), key=lambda s: s.lower())]
         if self.tc is not None:
-            self.rec["inputs_sha256"] = _sha256_bytes(_canonical({
-                k: self.rec[k] for k in ("name", "entry", "interface", "sources", "headers", "included_headers",
-                                         "flags", "link_flags", "def_file")} | {"compiler": self.tc.version}))
+            inputs = {k: self.rec[k] for k in ("name", "entry", "interface", "sources", "headers", "included_headers",
+                                               "flags", "link_flags", "def_file")}
+            if (inputs["def_file"] or {}).get("generated"):
+                # an export file written for this build lies in the output folder: its content counts, not its place
+                inputs["def_file"] = {"sha256": inputs["def_file"]["sha256"], "generated": True}
+                inputs["link_flags"] = inputs["link_flags"].replace(str(self.df), self.df.name)
+            self.rec["inputs_sha256"] = _sha256_bytes(_canonical(inputs | {"compiler": self.tc.version}))
         tail = self.tool_output[-40:]
         self.rec.update(status=status, reason=_one_line(reason), reason_code=reason_code,
                         log_tail="\n".join(tail)[-4000:], notes=list(self.notes))
@@ -1503,7 +1533,7 @@ class _Builder:
             if problem:
                 return self.finish(*problem)
             self.rec["internal_state"] = self.find_internal_state(objs)
-            for check in (self.check_reset_entry, self.check_telemetry_entry, self.select_export_file):
+            for check in (self.check_optional_entries, self.write_export_file):
                 problem = check()
                 if problem:
                     return self.finish(*problem)
@@ -1521,17 +1551,13 @@ class _Builder:
             if problem:
                 return self.finish(*problem)
             state = self.rec["internal_state"] or {}
-            if state.get("reset_entry") and state["reset_entry"] not in self.exports:
-                hint = f"; list it in the export file {self.df.name}" if self.df else ""
-                return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the reset "
-                                   f"entry {state['reset_entry']} (exports: {', '.join(self.exports) or 'none'}){hint}",
-                                   DUT_INTERFACE)
-            telemetry = self.rec.get("telemetry") or {}
-            if telemetry.get("entry") and telemetry["entry"] not in self.exports:
-                hint = f"; list it in the export file {self.df.name}" if self.df else ""
-                return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
-                                   f"telemetry entry {telemetry['entry']} (exports: {', '.join(self.exports) or 'none'})"
-                                   f"{hint}", DUT_INTERFACE)
+            for key in self.optional:
+                symbol = OPTIONAL_ENTRIES[key]["symbol"]
+                if symbol not in self.exports:
+                    hint = f"; list it in the export file {self.df.name}" if self.df else ""
+                    return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
+                                       f"{key} entry {symbol} (exports: {', '.join(self.exports) or 'none'}){hint}",
+                                       DUT_INTERFACE)
             note = internal_state_note(state, where="build")
             if note:
                 self.notes.append(note)

@@ -60,6 +60,19 @@ void Host_Init(void)
     s_status.power_on_ms = s_status.last_valid_poll_ms;
     s_status.low_voltage_polls = 0U;
     s_status.low_voltage_since_ms = 0U;
+    s_status.inputs.charge_request = 1;
+    s_status.inputs.discharge_request = 1;
+    s_status.inputs.shutdown_request = 0;
+    s_status.inputs.system_heard = 1;
+    s_status.last_system_heard_ms = s_status.last_valid_poll_ms;
+    s_status.shutdown_request_polls = 0U;
+    s_status.report.charge_voltage_mv = 0U;
+    s_status.report.charge_current_ma = 0U;
+    s_status.report.charge_limit_ma = 0U;
+    s_status.report.discharge_limit_ma = 0U;
+    s_status.report.alive_counter = 0U;
+    s_status.report.fault = 0U;
+    s_status.report.power_mode = BOARD_POWER_RUN;
     s_status.trip_events = 0U;
     s_status.emergency_shutdown = 0;
     s_status.supply_hold = 1;
@@ -98,16 +111,46 @@ static int idle_pack_is_at_low_voltage(uint32_t now_ms)
             s_status.low_voltage_polls >= HOST_LOW_VOLTAGE_CONFIRM_POLLS) ? 1 : 0;
 }
 
+/*
+ * The report of this poll. `fets_open` is 1 when the host asks for both FETs off, `shutting_down` when the
+ * system asked the pack to shut down.
+ */
+static void send_report(uint32_t flags, int fets_open, int shutting_down)
+{
+    int has_data = ((flags & HOST_FLAG_NO_GAUGE_DATA) == 0UL) ? 1 : 0;
+    int may_charge = (has_data != 0 && fets_open == 0 && s_status.inputs.charge_request != 0 &&
+                      (s_status.protections & CHARGE_SIDE) == 0UL) ? 1 : 0;
+    int may_discharge = (has_data != 0 && fets_open == 0 && s_status.inputs.discharge_request != 0 &&
+                         (s_status.protections & DISCHARGE_SIDE) == 0UL) ? 1 : 0;
+    int ask_charger = (may_charge != 0 && s_status.gauge.relative_soc_pct < 100U) ? 1 : 0;
+
+    int fault = (has_data == 0 || s_status.protections != 0UL ||
+                 (flags & (HOST_FLAG_GAUGE_LOST | HOST_FLAG_SYSTEM_LOST)) != 0UL) ? 1 : 0;
+    int off = (shutting_down != 0 || s_status.supply_hold == 0) ? 1 : 0;
+
+    s_status.report.charge_voltage_mv = (uint16_t)((ask_charger != 0) ? HOST_CHARGE_VOLTAGE_MV : 0U);
+    s_status.report.charge_current_ma = (uint16_t)((ask_charger != 0) ? HOST_CHARGE_CURRENT_MA : 0U);
+    s_status.report.charge_limit_ma = (uint16_t)((may_charge != 0) ? HOST_CHARGE_LIMIT_MA : 0U);
+    s_status.report.discharge_limit_ma = (uint16_t)((may_discharge != 0) ? HOST_DISCHARGE_LIMIT_MA : 0U);
+    s_status.report.alive_counter = (uint8_t)((s_status.report.alive_counter + 1U) & 0xFFU);
+    s_status.report.fault = (uint8_t)fault;
+    s_status.report.power_mode = (uint8_t)((off != 0) ? BOARD_POWER_SHUTDOWN : BOARD_POWER_RUN);
+    Board_SendReport(&s_status.report);
+}
+
 void Host_Poll(void)
 {
-    uint32_t flags = s_status.flags & (HOST_FLAG_GAUGE_LOST | HOST_FLAG_LOW_VOLTAGE_CUT);   /* the latches stay */
+    uint32_t flags = s_status.flags &
+                     (HOST_FLAG_GAUGE_LOST | HOST_FLAG_LOW_VOLTAGE_CUT | HOST_FLAG_SHUTDOWN_REQUEST);   /* the latches stay */
     uint32_t now_ms = Board_Millis();
     uint32_t tripped;
     uint32_t risen;
     uint32_t i;
     int want_shutdown;
     int in_shutdown;
+    int shutting_down;
 
+    Board_ReadInputs(&s_status.inputs);
     s_status.polls += 1U;
     s_status.failed_reads = GaugeDrv_ReadAll(&s_status.gauge);
 
@@ -155,6 +198,34 @@ void Host_Poll(void)
         Board_SetSupplyHold(0);
     }
 
+    /* The system the pack is built into: policies 6 to 8. */
+    if (s_status.inputs.charge_request == 0 && s_status.inputs.discharge_request == 0) {
+        flags |= HOST_FLAG_OUTPUT_NOT_WANTED;
+        want_shutdown = 1;
+    }
+    if (s_status.inputs.system_heard != 0) {
+        s_status.last_system_heard_ms = now_ms;
+    } else if ((now_ms - s_status.last_system_heard_ms) >= HOST_SYSTEM_LOST_MS) {
+        flags |= HOST_FLAG_SYSTEM_LOST;
+        want_shutdown = 1;
+    } else {
+        /* not heard, but not for long enough to count as lost */
+    }
+    if (s_status.inputs.shutdown_request == 0) {
+        s_status.shutdown_request_polls = 0U;
+    } else if (s_status.shutdown_request_polls < HOST_SHUTDOWN_REQUEST_POLLS) {
+        s_status.shutdown_request_polls += 1U;
+    } else {
+        /* the request has already held long enough */
+    }
+    if (s_status.shutdown_request_polls >= HOST_SHUTDOWN_REQUEST_POLLS) {
+        flags |= HOST_FLAG_SHUTDOWN_REQUEST;
+    }
+    shutting_down = ((flags & HOST_FLAG_SHUTDOWN_REQUEST) != 0UL) ? 1 : 0;
+    if (shutting_down != 0) {
+        want_shutdown = 1;
+    }
+
     /* Command the gauge only when its FET state must change. After a failed read the state is the last
        one the host could read. */
     in_shutdown = ((s_status.gauge.operation_status & GAUGE_OP_EMSHUT) != 0UL) ? 1 : 0;
@@ -166,6 +237,13 @@ void Host_Poll(void)
         /* the gauge is already in the state the host wants */
     }
 
+    if (shutting_down != 0 && in_shutdown != 0 && s_status.failed_reads == 0U) {
+        /* The gauge confirms in this poll that its FETs are shut down: let the supply of the board go. */
+        s_status.supply_hold = 0;
+        Board_SetSupplyHold(0);
+    }
+
     s_status.emergency_shutdown = want_shutdown;
     s_status.flags = flags;
+    send_report(flags, want_shutdown, shutting_down);
 }

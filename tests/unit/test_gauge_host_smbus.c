@@ -7,6 +7,8 @@
  */
 
 #include "bms_dut_v2.h"
+#include "bms_dut_v2_command.h"
+#include "bms_dut_v2_report.h"
 #include "bms_dut_v2_reset.h"
 #include "bms_dut_v2_telemetry.h"
 
@@ -122,6 +124,46 @@ static uint32_t fault_mask_of_the_trip_states(void)
         }
     }
     return mask;
+}
+
+/*
+ * What reaches the pack from outside in the ticks that follow, as the platform hands it over before every
+ * tick: the four values the board of the example has an input for; the others at their defaults.
+ */
+static void command(float charge_request, float discharge_request, float shutdown_request, float heartbeat)
+{
+    float values[BMS_DUT_V2_COMMAND_VALUES] = BMS_DUT_V2_CMD_DEFAULTS;
+
+    values[BMS_DUT_V2_CMD_CHARGE_REQUEST] = charge_request;
+    values[BMS_DUT_V2_CMD_DISCHARGE_REQUEST] = discharge_request;
+    values[BMS_DUT_V2_CMD_SHUTDOWN_REQUEST] = shutdown_request;
+    values[BMS_DUT_V2_CMD_HEARTBEAT] = heartbeat;
+    bms_dut_command_v2(values);
+}
+
+/* The report of the last tick, as the platform asks for it. */
+static float g_report[BMS_DUT_V2_REPORT_VALUES];
+
+static int normal_tick(void)
+{
+    int status = tick(4.0f, 3.9f, 0.0f, 25.0f);
+
+    bms_dut_report_v2(g_report);
+    return status;
+}
+
+static void normal_ticks(uint32_t n)
+{
+    uint32_t i;
+
+    for (i = 0U; i < n; ++i) {
+        (void)normal_tick();
+    }
+}
+
+static int both_fets_are(int level)
+{
+    return g_charge_enable == level && g_discharge_enable == level;
 }
 
 /*
@@ -550,6 +592,211 @@ static void test_with_the_host_off_the_pack_goes_on_with_the_gauge_alone(void)
     require_true(tick(3.0f, 2.45f, 0.0f, 25.0f) == 0, "and the next tick with a measurement returns 0 again");
 }
 
+static void test_the_command_entry_puts_the_values_on_the_inputs_of_the_board(void)
+{
+    const HostStatus *host = Host_GetStatus();
+    float values[BMS_DUT_V2_COMMAND_VALUES] = BMS_DUT_V2_CMD_DEFAULTS;
+
+    new_run();
+    (void)normal_tick();
+    require_true(host->inputs.charge_request == 1 && host->inputs.discharge_request == 1 &&
+                 host->inputs.shutdown_request == 0 && host->inputs.system_heard == 1,
+                 "after power-on the inputs are those of a pack that runs on its own");
+    command(0.0f, 1.0f, 1.0f, 0.0f);
+    (void)normal_tick();
+    require_true(host->inputs.charge_request == 0 && host->inputs.discharge_request == 1 &&
+                 host->inputs.shutdown_request == 1 && host->inputs.system_heard == 0,
+                 "the host reads the values of the command entry in its next poll");
+    (void)normal_tick();
+    require_true(host->inputs.charge_request == 0 && host->inputs.shutdown_request == 1,
+                 "a value is a level: it holds until the entry is called again");
+    command(0.49f, 0.5f, 0.0f, 1.0f);
+    (void)normal_tick();
+    require_true(host->inputs.charge_request == 0 && host->inputs.discharge_request == 1,
+                 "a level is 1 from 0.5 on");
+    command(BMS_DUT_V2_CMD_NONE, quiet_nan(), BMS_DUT_V2_CMD_NONE, quiet_nan());
+    (void)normal_tick();
+    require_true(host->inputs.charge_request == 1 && host->inputs.discharge_request == 1 &&
+                 host->inputs.shutdown_request == 0 && host->inputs.system_heard == 1,
+                 "a slot without a value, or not a number, is the level of a pack that runs on its own");
+    values[BMS_DUT_V2_CMD_CHARGER_PRESENT] = 1.0f;
+    values[BMS_DUT_V2_CMD_BUTTON] = 1.0f;
+    values[BMS_DUT_V2_CMD_FAULT_RESET] = 1.0f;
+    values[BMS_DUT_V2_CMD_FIRST_SPARE] = 7.0f;
+    bms_dut_command_v2(values);
+    require_true(normal_tick() == 0 && both_fets_are(1) && host->flags == 0UL,
+                 "the values this board has no input for change nothing");
+    bms_dut_command_v2(NULL);
+    new_run();
+    (void)normal_tick();
+    require_true(host->inputs.shutdown_request == 0, "the reset entry puts the inputs back as well");
+}
+
+static void test_the_report_entry_hands_out_what_the_host_sent(void)
+{
+    uint32_t i;
+    int all_missing = 1;
+
+    new_run();
+    bms_dut_report_v2(g_report);
+    for (i = 0U; i < BMS_DUT_V2_REPORT_VALUES; ++i) {
+        all_missing = all_missing && (g_report[i] == BMS_DUT_V2_RPT_NONE);
+    }
+    require_true(all_missing, "before the first poll the host has sent nothing: every value is missing");
+
+    (void)normal_tick();
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_CHARGE_VOLTAGE_V], 12.6f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_CHARGE_CURRENT_A], 3.888f),
+                 "a pack without a fault asks a charger for 12.6 V and 3.888 A");
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 9.72f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 19.44f),
+                 "and grants 9.72 A of charge and 19.44 A of discharge");
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_ALIVE_COUNTER], 1.0f) && is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 0.0f) &&
+                 g_report[BMS_DUT_V2_RPT_POWER_MODE] == BMS_DUT_V2_POWER_RUN,
+                 "the first report: alive counter 1, no fault, running");
+    require_true(g_report[BMS_DUT_V2_RPT_HEATER_DRIVE] == BMS_DUT_V2_RPT_NONE &&
+                 g_report[BMS_DUT_V2_RPT_FIRST_SPARE] == BMS_DUT_V2_RPT_NONE,
+                 "the values this host does not send are missing");
+    normal_ticks(255U);
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_ALIVE_COUNTER], 0.0f) && Host_GetStatus()->polls == 256U,
+                 "the alive counter has 8 bits: the 256th report carries 0");
+
+    /* a full pack: nothing is asked of a charger, the limit stays */
+    new_run();
+    (void)tick(4.3f, 4.3f, 0.0f, 25.0f);
+    bms_dut_report_v2(g_report);
+    require_true(Host_GetStatus()->gauge.relative_soc_pct == 100U && is_near(g_report[BMS_DUT_V2_RPT_CHARGE_CURRENT_A], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 9.72f),
+                 "at 100 % the host asks no charge of a charger and still grants the charge current");
+
+    /* a tick without a measurement */
+    new_run();
+    (void)normal_tick();
+    (void)tick(quiet_nan(), 3.9f, 0.0f, 25.0f);
+    bms_dut_report_v2(g_report);
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 1.0f) && is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 0.0f) && is_near(g_report[BMS_DUT_V2_RPT_ALIVE_COUNTER], 2.0f),
+                 "without gauge data the host reports a fault and grants no current, and it is still alive");
+    bms_dut_report_v2(NULL);
+}
+
+static void test_the_host_opens_both_fets_while_the_system_wants_no_output(void)
+{
+    const HostStatus *host = Host_GetStatus();
+    uint32_t before;
+
+    new_run();
+    normal_ticks(5U);
+    command(0.0f, 1.0f, 0.0f, 1.0f);
+    require_true(normal_tick() == 0 && both_fets_are(1) && host->flags == 0UL,
+                 "the system does not ask for charging: the output stays on, the host can only switch both FETs");
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 0.0f) && is_near(g_report[BMS_DUT_V2_RPT_CHARGE_VOLTAGE_V], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 19.44f),
+                 "but the host grants no charge current and asks none of a charger");
+    command(1.0f, 0.0f, 0.0f, 1.0f);
+    (void)normal_tick();
+    require_true(both_fets_are(1) && is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 9.72f),
+                 "the same for discharging alone");
+
+    command(0.0f, 0.0f, 0.0f, 1.0f);
+    before = SimBoard_Transfers();
+    require_true(normal_tick() == 0 && both_fets_are(0), "the system asks for neither: both FETs are off in that tick");
+    require_true(SimBoard_Transfers() - before == 8U && host->emergency_shutdown == 1 &&
+                 host->flags == HOST_FLAG_OUTPUT_NOT_WANTED,
+                 "through the two command words to the gauge, with the flag that says why");
+    require_true(g_fault_mask == 0UL && is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A], 0.0f) && is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 0.0f),
+                 "a request is no fault: empty fault mask, fault pin low, no current granted");
+    normal_ticks(20U);
+    require_true(both_fets_are(0) && SimBoard_SupplyHold() == 1, "it holds for as long as the request does");
+    command(1.0f, 1.0f, 0.0f, 1.0f);
+    (void)normal_tick();
+    require_true(both_fets_are(1) && host->flags == 0UL, "and both FETs are back in the tick the system asks for the output again");
+}
+
+static void test_a_system_controller_that_is_not_heard_makes_the_host_open_both_fets(void)
+{
+    const HostStatus *host = Host_GetStatus();
+
+    new_run();
+    normal_ticks(5U);
+    command(1.0f, 1.0f, 0.0f, 0.0f);
+    normal_ticks(19U);
+    require_true(both_fets_are(1) && host->flags == 0UL, "1.9 s without the system controller: nothing yet");
+    (void)normal_tick();
+    require_true(both_fets_are(0) && host->flags == HOST_FLAG_SYSTEM_LOST, "2.0 s: both FETs off, the controller counts as lost");
+    require_true(is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 1.0f) && g_fault_mask == 0UL,
+                 "the host reports it on its fault pin; it is no protection of the pack");
+    normal_ticks(50U);
+    require_true(both_fets_are(0) && SimBoard_SupplyHold() == 1, "it stays so, and the host keeps running");
+    command(1.0f, 1.0f, 0.0f, 1.0f);
+    (void)normal_tick();
+    require_true(both_fets_are(1) && host->flags == 0UL && is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 0.0f),
+                 "in the tick the controller is heard again the host releases both FETs");
+    command(1.0f, 1.0f, 0.0f, 0.0f);
+    normal_ticks(19U);
+    command(1.0f, 1.0f, 0.0f, 1.0f);
+    (void)normal_tick();
+    command(1.0f, 1.0f, 0.0f, 0.0f);
+    normal_ticks(19U);
+    require_true(both_fets_are(1), "the time counts from the last tick in which the controller was heard");
+}
+
+static void test_a_shutdown_request_opens_both_fets_and_then_lets_the_supply_go(void)
+{
+    const HostStatus *host = Host_GetStatus();
+    uint32_t before;
+
+    new_run();
+    normal_ticks(5U);
+    command(1.0f, 1.0f, 1.0f, 1.0f);
+    normal_ticks(2U);
+    require_true(both_fets_are(1) && host->flags == 0UL && g_report[BMS_DUT_V2_RPT_POWER_MODE] == BMS_DUT_V2_POWER_RUN,
+                 "two polls with the request: nothing yet");
+    command(1.0f, 1.0f, 0.0f, 1.0f);
+    normal_ticks(1U);
+    command(1.0f, 1.0f, 1.0f, 1.0f);
+    normal_ticks(2U);
+    require_true(both_fets_are(1) && host->flags == 0UL, "a poll without the request starts the count again");
+
+    before = SimBoard_Transfers();
+    require_true(normal_tick() == 0 && both_fets_are(0), "the third poll in a row: both FETs off");
+    require_true(SimBoard_Transfers() - before == 8U && host->flags == HOST_FLAG_SHUTDOWN_REQUEST &&
+                 SimBoard_SupplyHold() == 1,
+                 "through the gauge, latched, and the host still holds its supply");
+    require_true(g_report[BMS_DUT_V2_RPT_POWER_MODE] == BMS_DUT_V2_POWER_SHUTDOWN && is_near(g_report[BMS_DUT_V2_RPT_FAULT_PIN], 0.0f) &&
+                 is_near(g_report[BMS_DUT_V2_RPT_DISCHARGE_LIMIT_A], 0.0f),
+                 "its report says: shutting down, no fault, no current granted");
+    command(1.0f, 1.0f, 0.0f, 1.0f);            /* the request may go: the shutdown is latched */
+    before = SimBoard_Transfers();
+    require_true(normal_tick() == 0 && SimBoard_SupplyHold() == 0 && host->supply_hold == 0,
+                 "one poll later the gauge has confirmed that its FETs are shut down: the supply-hold pin is low");
+    require_true(SimBoard_Transfers() - before == 6U && (read_status_word(GAUGE_CMD_OPERATION_STATUS) & GAUGE_OP_EMSHUT) != 0UL,
+                 "that poll only read the gauge, which is in its emergency FET shutdown");
+    require_true(g_report[BMS_DUT_V2_RPT_POWER_MODE] == BMS_DUT_V2_POWER_SHUTDOWN && is_near(g_report[BMS_DUT_V2_RPT_ALIVE_COUNTER], 12.0f),
+                 "the last report of the host: shut down");
+
+    (void)normal_tick();
+    require_true(both_fets_are(0) && host->polls == 12U, "the board is off, and both FETs stay off: nobody releases them");
+    require_true(g_report[BMS_DUT_V2_RPT_POWER_MODE] == BMS_DUT_V2_POWER_SHUTDOWN &&
+                 g_report[BMS_DUT_V2_RPT_ALIVE_COUNTER] == BMS_DUT_V2_RPT_NONE &&
+                 g_report[BMS_DUT_V2_RPT_FAULT_PIN] == BMS_DUT_V2_RPT_NONE &&
+                 g_report[BMS_DUT_V2_RPT_CHARGE_LIMIT_A] == BMS_DUT_V2_RPT_NONE,
+                 "a board that is off sends nothing; seen from outside the pack is shut down");
+
+    /* during a temperature fault the gauge is already shut down: the supply goes in the poll that latches */
+    new_run();
+    (void)ticks(50U, 4.0f, 3.9f, 0.0f, 60.0f);
+    require_true(both_fets_are(0) && SimBoard_SupplyHold() == 1, "an over-temperature: both FETs off, the board runs");
+    command(1.0f, 1.0f, 1.0f, 1.0f);
+    (void)ticks(2U, 4.0f, 3.9f, 0.0f, 60.0f);
+    require_true(SimBoard_SupplyHold() == 1, "two polls with the request");
+    (void)tick(4.0f, 3.9f, 0.0f, 60.0f);
+    require_true(SimBoard_SupplyHold() == 0 && (host->flags & HOST_FLAG_SHUTDOWN_REQUEST) != 0UL,
+                 "the third: the gauge is in its shutdown already, so the host lets its supply go at once");
+}
+
 static void test_without_the_reset_entry_the_board_keeps_its_state(void)
 {
     const HostStatus *host = Host_GetStatus();
@@ -624,6 +871,11 @@ int main(void)
     test_an_idle_pack_at_low_voltage_makes_the_host_let_its_supply_go();
     test_a_load_a_charge_current_or_a_higher_voltage_restarts_the_count();
     test_with_the_host_off_the_pack_goes_on_with_the_gauge_alone();
+    test_the_command_entry_puts_the_values_on_the_inputs_of_the_board();
+    test_the_report_entry_hands_out_what_the_host_sent();
+    test_the_host_opens_both_fets_while_the_system_wants_no_output();
+    test_a_system_controller_that_is_not_heard_makes_the_host_open_both_fets();
+    test_a_shutdown_request_opens_both_fets_and_then_lets_the_supply_go();
     test_without_the_reset_entry_the_board_keeps_its_state();
     test_the_telemetry_entry_hands_out_what_the_host_has();
     printf("gauge_host_smbus unit test: %d checks passed\n", g_checks);
