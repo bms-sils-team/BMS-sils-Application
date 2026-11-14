@@ -215,7 +215,10 @@ Implemented:
 - Two ways to run: Tier A on the host (milliseconds per scenario) and Tier B
   in the closed loop with an Ns x Np Simscape pack. Its cell parameters were
   identified from public LG M50T measurements; the validated range is stated
-  in `docs/plant_model_accuracy.md`.
+  in `docs/plant_model_accuracy.md`. Since 2026-11-14 the host runner also
+  makes long runs (`docs/long_run.md`): hours or days of simulated time with
+  the firmware executed in every tick against a quasi-static pack, recorded
+  with a sparse log and an event list, and not judged.
 - Evidence: run and suite records with versions and hashes, traceability per
   requirement, a mutation kill matrix, structural coverage of the DUT source,
   a self-contained HTML report, and a web UI of seven pages.
@@ -237,9 +240,11 @@ Not implemented:
   the type gauge IC + host MCU two examples exist since 2026-11-13
   (`dut/examples/gauge_host`, and `dut/examples/gauge_host_smbus` with a
   simulated SMBus and host firmware that keeps internal state), and both tiers
-  reset such firmware and log and plot the values it has; host commands and a
-  check of the state of charge are not implemented (`docs/project_focus.md`,
-  section 8).
+  reset such firmware and log and plot the values it has. Since 2026-11-14 both
+  tiers also give such firmware commands from outside the pack and record and
+  plot them with the reports it sends; the answer to a command is not judged
+  yet. A check of the state of charge is not implemented
+  (`docs/project_focus.md`, section 8).
 - A thermal model of the pack, and the comparison with a measured 1S4P module.
 - A managed Simulink Test suite and automated fault search.
 

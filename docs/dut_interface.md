@@ -104,8 +104,8 @@ run as it is, and its results say so.
   conditional compilation cannot hide a variable.
 - **The optional reset entry.** Such firmware can define `void bms_dut_reset_v2(void)`
   (`dut/interface/bms_dut_v2_reset.h`), which puts its variables back to their start values. The
-  builder then exports it next to the step entry (`tools/bms_dut_v2_reset.def`), and the host
-  runner (Tier A) calls it before every scenario. Another form of the definition is
+  builder then exports it next to the step entry, and the host runner (Tier A) calls it before
+  every scenario. Another form of the definition is
   `interface_failed`.
 - **Without a reset entry** the firmware is still judged, but a run starts with whatever the run
   before it left behind, so a result can depend on the order of the runs.
@@ -156,11 +156,12 @@ a DUT hands out the rest through a second optional entry.
   | 7 | free for the firmware | |
 
 - **What the builder does** (DUT builder 1.4.0 or later). When the sources define the entry, the DLL
-  exports it and `build_record.json` names it in the block `telemetry`. The export file follows the
-  optional entries the sources define: `tools/bms_dut_v2_telemetry.def` (telemetry),
-  `tools/bms_dut_v2_reset.def` (reset) or `tools/bms_dut_v2_reset_telemetry.def` (both). The
-  parameter is one array or pointer of `float` and there is no return value; another form is
-  `interface_failed`.
+  exports it and `build_record.json` names it in the block `telemetry`. The parameter is one array
+  or pointer of `float` and there is no return value; another form is `interface_failed`. Since
+  builder 1.5.0 the export file of a DUT with an optional entry is written for that build, next to the
+  DLL (`<name>.def`: the step entry and the optional entries the sources define, in the order reset,
+  command, telemetry, report); `build_record.json` names it with `"generated": true`. A DUT without an
+  optional entry keeps the platform's `tools/bms_dut_v2.def`.
 - **Where the values go.** The host runner (Tier A) asks after every tick. The run log then has the
   columns `fw_max_group_voltage_v`, `fw_min_group_voltage_v`, `fw_pack_current_a`,
   `fw_temperature_c`, `fw_soc_pct`, `fw_status`, `fw_supply_hold` and `fw_spare`, and a run folder
@@ -169,7 +170,8 @@ a DUT hands out the rest through a second optional entry.
 - **The plots.** The run plot of the report and of the UI draws these values over the DUT inputs
   ("as the firmware has it" against "seen by DUT", also in the temperature panel), adds a panel of the
   difference between both in mV, mA and mK, and in a closed-loop run draws the state of charge the
-  firmware has in the SOC panel.
+  firmware has in the SOC panel. The level of the supply-hold pin (value 6) is drawn in the FET panel,
+  below the FET permissions; when it changes, the title of that panel names the change and its time.
 - **Never judged.** The values are run information. No check reads them and they never change a
   verdict; the oracle keeps judging the FET permissions, the fault mask and the trip states.
 - **The closed loop (Tier B)** calls the entry after every step through a second C Caller block of
@@ -182,6 +184,107 @@ Example: `dut/examples/gauge_host_smbus/sim/sim_telemetry.c` hands out the value
 from the virtual gauge over the simulated SMBus. They show the rounding of the registers (25.00
 degC is read as 25.05 degC), the range of the Current register (-38.5 A is read as -32.768 A) and
 the last value the host keeps over a tick without a measurement.
+
+### Commands and reports: what reaches the pack, and what it sends out
+
+Decided by the team lead on 2026-11-13: firmware of a pack also takes things from outside the pack
+and sends things out, and the platform must be able to drive and record both. It is done in two
+steps. Step one, described here: the platform gives the commands, records commands and reports, and
+draws them. Step two, not built yet: checks that judge how the firmware answers a command.
+
+- **The optional command entry.** `void bms_dut_command_v2(const float commands[16])`
+  (`dut/interface/bms_dut_v2_command.h`). The platform calls it once before every call of the step
+  entry, with the values that hold in that tick. A value is a level, not an event. A slot without a
+  value is `BMS_DUT_V2_CMD_NONE`.
+
+  | index | name | meaning | default |
+  |---|---|---|---|
+  | 0 | `charge_request` | 1: the system asks the pack to allow charging, 0: to block it | 1 |
+  | 1 | `discharge_request` | 1: the system asks the pack to allow discharging, 0: to block it | 1 |
+  | 2 | `shutdown_request` | 1: the system asks the pack to shut down | 0 |
+  | 3 | `charger_present` | 1: a charger is connected | 0 |
+  | 4 | `button` | 1: the button of the pack is pressed | 0 |
+  | 5 | `fault_reset` | 1: the system asks the pack to clear its latched faults | 0 |
+  | 6 | `heartbeat` | 1: the system controller is heard, 0: its messages have stopped | 1 |
+  | 7 | `heater_request` | reserved: 1: the system asks for the heater | 0 |
+  | 8 | `fan_request` | reserved: 1: the system asks for the fan | 0 |
+  | 9 | `balancing_request` | reserved: 1: the system allows cell balancing | 0 |
+  | 10 .. 15 | `spare_10` .. `spare_15` | free for the firmware and its scenarios | no value |
+
+  The defaults are those of a pack that runs on its own. Slots 7 to 9 are reserved: the virtual pack
+  has no thermal model and no balancing yet, so nothing in the simulation answers them.
+
+- **The optional report entry.** `void bms_dut_report_v2(float values[16])`
+  (`dut/interface/bms_dut_v2_report.h`). The platform calls it once after every call of the step
+  entry. The DUT writes all sixteen values; a value it does not have is `BMS_DUT_V2_RPT_NONE`. The
+  entry must not change the state of the firmware.
+
+  | index | name | meaning | unit |
+  |---|---|---|---|
+  | 0 | `charge_voltage_v` | charge voltage the pack asks of a charger | V |
+  | 1 | `charge_current_a` | charge current the pack asks of a charger | A |
+  | 2 | `charge_limit_a` | highest charge current the pack grants the system | A |
+  | 3 | `discharge_limit_a` | highest discharge current the pack grants the system | A |
+  | 4 | `alive_counter` | a counter the firmware raises with every report it sends | |
+  | 5 | `fault_pin` | 1: the fault output of the pack is active | |
+  | 6 | `power_mode` | 0: running, 1: low power, 2: shut down | |
+  | 7 .. 9 | `heater_drive`, `fan_drive`, `balancing_active` | reserved: 1: the firmware drives it | |
+  | 10 .. 15 | `spare_10` .. `spare_15` | free for the firmware | |
+
+- **Telemetry or report?** Telemetry is what the firmware has measured or read. The report is what it
+  sends out of the pack.
+- **What the builder does** (DUT builder 1.5.0 or later). When the sources define an entry, the DLL
+  exports it and `build_record.json` names it in the block `command` or `report`. A definition in
+  another form is `interface_failed`: the command entry takes one array or pointer of `const float`,
+  the report entry one array or pointer of `float`, and neither returns a value.
+- **In a scenario.** A Tier A segment can carry `commands`, a map from a command name to a number
+  (`contracts/scenario/1`):
+
+  ```yaml
+  segments:
+    - {ticks: 30, values: {max_group_voltage_v: 4.0, min_group_voltage_v: 3.9}}
+    - {ticks: 90, values: {max_group_voltage_v: 4.0, min_group_voltage_v: 3.9}, commands: {shutdown_request: 1}}
+  ```
+
+  A command a segment leaves out has its default in that segment. A scenario without commands
+  keeps the evidence key it had. A closed-loop (Tier B) scenario gives a schedule in its stimulus,
+  held from each breakpoint to the next like the current request:
+
+  ```yaml
+  stimulus:
+    mode: plant
+    stop_time_s: 6.0
+    request: {t: [0.0], i_a: [-5.0]}
+    commands: {t: [0.0, 3.0], values: {shutdown_request: [0, 1]}}
+  ```
+- **Where the values go.** The run log of the host runner (Tier A) gets the columns `cmd_<name>` and
+  `rpt_<name>`, and a run folder of either tier gets `commands.csv` and `report.csv` next to
+  `signals.csv` (`contracts/signals_csv/1`, part 1.2; `artifacts.commands_csv` and
+  `artifacts.report_csv` in the run record). `signals.csv` and `telemetry.csv` are unchanged.
+- **The plots.** The run plot draws the commands that leave their default as rows, the requests and
+  limits of the report as lines, and its flags as rows, with a row that shows whether the alive
+  counter moves.
+- **How such a run is judged.** The requirement set describes the protections of the pack. It does
+  not describe how the pack answers a command, so the reference model of the requirements cannot
+  tell whether FETs that open after a shutdown request are right. A run of a DUT with the command
+  entry, in either tier, is therefore judged on the part before the first command that leaves its
+  default; in the closed loop the plant log is cut at the same time as the DUT log. One check,
+  `CHK-COMMAND-RESPONSE` INCONCLUSIVE with the reason code `REQ_UNDEFINED`, says from which tick on
+  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A scenario whose
+  commands stay at their defaults is judged as before, and so is every run of a DUT without the
+  command entry, which is never given a command.
+- **The closed loop (Tier B)**, since 2026-11-14. The job names the entries the sources define
+  (`job.dut.command_entry`, `job.dut.report_entry`) and carries the schedule (`job.stimulus.commands`).
+  The harness of such a DUT has two more C Caller blocks: "DUT command" hands the DUT the sixteen
+  command values of the tick, and the first DUT input passes through it, so Simulink runs it before
+  the step; "DUT report" asks the DUT after the step. `run_job.m` writes `commands.csv` and
+  `report.csv`. The harness of a DUT with these entries has its own DUT key; a DUT without them gets
+  the harness model, the job and the result it had before.
+
+Example: `dut/examples/gauge_host_smbus`. Its host opens both FETs while the system wants no output
+and while the system controller is not heard, shuts the pack down on request, and reports what it
+asks of a charger, the current limits it grants, an alive counter, its fault output and its power
+mode (`README.md` of the example, "The system: commands and reports").
 
 ### How it is built (`bms_core/dut_build.py`)
 

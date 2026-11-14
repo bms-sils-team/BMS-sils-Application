@@ -6,6 +6,8 @@
 
 #include "sim_board.h"
 
+#include <stddef.h>
+
 #include "board.h"
 #include "virtual_gauge.h"
 
@@ -13,6 +15,9 @@ static uint32_t s_now_ms;
 static int s_supply_hold;
 static uint32_t s_transfers;
 static uint32_t s_failed_transfers;
+static BoardInputs s_inputs;
+static BoardReport s_report;
+static int s_report_sent;
 
 void SimBoard_PowerOn(void)
 {
@@ -20,11 +25,41 @@ void SimBoard_PowerOn(void)
     s_supply_hold = 0;
     s_transfers = 0U;
     s_failed_transfers = 0U;
+    s_inputs.charge_request = 1;
+    s_inputs.discharge_request = 1;
+    s_inputs.shutdown_request = 0;
+    s_inputs.system_heard = 1;
+    s_report.charge_voltage_mv = 0U;
+    s_report.charge_current_ma = 0U;
+    s_report.charge_limit_ma = 0U;
+    s_report.discharge_limit_ma = 0U;
+    s_report.alive_counter = 0U;
+    s_report.fault = 0U;
+    s_report.power_mode = BOARD_POWER_RUN;
+    s_report_sent = 0;
 }
 
 void SimBoard_AdvanceTime(uint32_t milliseconds)
 {
     s_now_ms += milliseconds;
+    s_report_sent = 0;
+}
+
+void SimBoard_SetInputs(const BoardInputs *inputs)
+{
+    if (inputs != NULL) {
+        s_inputs = *inputs;
+    }
+}
+
+const BoardReport *SimBoard_LastReport(void)
+{
+    return &s_report;
+}
+
+int SimBoard_ReportSentInThisPeriod(void)
+{
+    return s_report_sent;
 }
 
 int SimBoard_SupplyHold(void)
@@ -91,4 +126,19 @@ uint32_t Board_Millis(void)
 void Board_SetSupplyHold(int level)
 {
     s_supply_hold = (level != 0) ? 1 : 0;
+}
+
+void Board_ReadInputs(BoardInputs *inputs)
+{
+    if (inputs != NULL) {
+        *inputs = s_inputs;
+    }
+}
+
+void Board_SendReport(const BoardReport *report)
+{
+    if (report != NULL) {
+        s_report = *report;
+        s_report_sent = 1;
+    }
 }

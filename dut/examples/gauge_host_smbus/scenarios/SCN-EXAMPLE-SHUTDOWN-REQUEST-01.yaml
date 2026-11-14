@@ -1,0 +1,23 @@
+# Example Tier A scenario of the gauge IC + host MCU example with SMBus, with a command from outside the
+# pack: after 3 s the system asks the pack to shut down.
+# Expected of the host firmware (see ../README.md, "The system: commands and reports"): in the third poll
+# with the request (t = 3.2 s) it opens both FETs through the gauge, and one poll later, when the gauge has
+# confirmed, it lets the supply of the board go (t = 3.3 s). commands.csv shows the request, report.csv the
+# power mode the host sends (2 from t = 3.2 s), telemetry.csv the supply-hold pin.
+# The verdict is INCONCLUSIVE by design of the platform: no requirement of the set describes how the pack
+# answers a command, so the ticks from the request on are recorded and not judged (CHK-COMMAND-RESPONSE).
+# The 3 s before the request are judged as usual.
+id: SCN-EXAMPLE-SHUTDOWN-REQUEST-01
+title: Shutdown request of the system, the host opens both FETs and lets its supply go
+tier: A
+verifies: [REQ-COV-TRIP-01]
+expect: no_trip
+version: 1.0.0
+segments:
+  - {ticks: 30, values: {max_group_voltage_v: 4.0, min_group_voltage_v: 3.9}}
+  - {ticks: 90, values: {max_group_voltage_v: 4.0, min_group_voltage_v: 3.9}, commands: {shutdown_request: 1}}
+faults: []
+notes: >
+  A command a segment does not set has its default: the system allows charging and discharging, asks for
+  nothing else and is heard. A DUT without the command entry is not given the request and is judged over
+  the whole run.

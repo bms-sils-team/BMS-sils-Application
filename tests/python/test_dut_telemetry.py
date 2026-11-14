@@ -4,8 +4,8 @@ Decision of the team lead of 2026-11-13: the result plots compare, per battery q
 pack with the value the firmware sees. A DUT hands such values out through the optional entry
 ``void bms_dut_telemetry_v2(float values[8])`` (dut/interface/bms_dut_v2_telemetry.h). Expectations:
 
-* the builder exports the entry when the sources define it, names it in the build record and links with the export
-  file that fits the optional entries; a definition in another form is interface_failed;
+* the builder exports the entry when the sources define it, names it in the build record and links with an export
+  file written for that build; a definition in another form is interface_failed;
 * the loader asks after every tick and the run log gets eight ``fw_*`` columns; a value the firmware does not have
   is NaN; a DUT without the entry is run as before, with the log it had before;
 * a host run of such a DUT writes telemetry.csv next to signals.csv (contracts/signals_csv/1, part 1.1) and names it
@@ -108,14 +108,6 @@ def test_the_header_the_builder_the_loader_and_the_contract_name_the_same_eight_
     assert [c.get("index") for c in rules["columns"]] == [None, *range(8)]
 
 
-def test_every_optional_entry_has_its_export_file():
-    listed = {key: [ln.strip() for ln in path.read_text(encoding="utf-8").split("EXPORTS", 1)[1].splitlines() if ln.strip()]
-              for key, path in db.OPTIONAL_DEF_FILES.items()}
-    assert listed == {(True, False): ["bms_dut_step_v2", "bms_dut_reset_v2"],
-                      (False, True): ["bms_dut_step_v2", "bms_dut_telemetry_v2"],
-                      (True, True): ["bms_dut_step_v2", "bms_dut_reset_v2", "bms_dut_telemetry_v2"]}
-
-
 # ----------------------------------------------------------------------------- the builder
 @needs_msvc
 @pytest.mark.parametrize("name", sorted(ACCEPTED))
@@ -125,7 +117,10 @@ def test_a_telemetry_entry_in_the_form_of_the_header_is_exported_and_recorded(bu
     rec = r.record
     assert rec["telemetry"] == {"entry": "bms_dut_telemetry_v2", "values": list(db.TELEMETRY_NAMES)}
     assert rec["dll"]["exports"] == ["bms_dut_step_v2", "bms_dut_telemetry_v2"]
-    assert rec["def_file"]["path"].endswith("tools/bms_dut_v2_telemetry.def")
+    # the export file is written for this build, next to the DLL: the step entry and the entries the sources define
+    export_file = Path(rec["def_file"]["path"])
+    assert rec["def_file"]["generated"] is True and export_file.parent == Path(r.dll).parent
+    assert export_file.read_text(encoding="ascii").split("EXPORTS", 1)[1].split() == ["bms_dut_step_v2", "bms_dut_telemetry_v2"]
     assert rec["internal_state"]["reset_entry"] is None and rec["builder"]["version"] == db.BUILDER_VERSION
     assert tuple(int(x) for x in db.BUILDER_VERSION.split(".")) >= (1, 4, 0)
 
@@ -340,6 +335,25 @@ def test_a_telemetry_column_without_a_value_is_not_drawn(tmp_path, figures):
     (fig,) = figures
     assert [a["ylabel"] for a in fig] == ["V", "A", "degC", "trip", "FET"]
     assert not [label for label in _labels(fig) if "firmware" in label]
+
+
+def test_the_fet_panel_draws_the_supply_hold_pin_and_names_the_time_it_changes(tmp_path, figures):
+    """A firmware that reports the level of its supply-hold pin gets it drawn below the FET permissions. When the level
+    changes, the title of the panel says from what to what and when."""
+    from bms_core.report.render import plot_run
+    label = "supply hold as the firmware has it"
+    held, rec_held = _write_run(tmp_path / "RUN-F", telemetry=True, plant=False)
+    cut, rec_cut = _write_run(tmp_path / "RUN-G", telemetry=True, plant=False)
+    lines = (cut / "telemetry.csv").read_text(encoding="utf-8").split("\n")
+    rows = [f"{k},3.7,3.7,-10.0,25.05,60.0,{0.0 if k < 25 else 32.0},{1.0 if k < 25 else 0.0},nan" for k in range(40)]
+    (cut / "telemetry.csv").write_text("\n".join([lines[0]] + rows) + "\n", encoding="utf-8", newline="\n")
+    assert plot_run(held, rec_held, None) and plot_run(cut, rec_cut, None)
+    fet_held, fet_cut = figures[0][-1], figures[1][-1]
+    for fet in (fet_held, fet_cut):
+        assert fet["ylabel"] == "FET" and list(fet["lines"]) == ["charge_enable", "discharge_enable", label]
+    assert fet_held["lines"][label] == pytest.approx([-1.4] * 40) and fet_held["title"] == ""      # held throughout
+    assert fet_cut["lines"][label] == pytest.approx([-1.4] * 25 + [-2.4] * 15)
+    assert fet_cut["title"] == "supply hold as the firmware has it: 1 -> 0 at t = 25 s"
 
 
 def test_the_temperature_panel_draws_the_columns_of_a_pack_with_a_thermal_model(tmp_path, figures):
