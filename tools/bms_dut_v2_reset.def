@@ -1,7 +1,0 @@
-; Export list for v2 DUTs that also define the optional reset entry (dut/interface/bms_dut_v2_reset.h).
-; bms_core/dut_build.py uses it in place of bms_dut_v2.def when a source defines bms_dut_reset_v2, so that
-; the Tier A harness can call the reset before every scenario.
-LIBRARY bms_dut_v2
-EXPORTS
-    bms_dut_step_v2
-    bms_dut_reset_v2

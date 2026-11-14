@@ -4,7 +4,19 @@
 
 signals.csv 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을 처음 문서와 열 규칙으로 적었고 파일 형식은 바뀌지
 않았습니다. 2026-11-13에 1.1을 더했습니다. 텔레메트리 진입점을 가진 DUT의 실행 폴더에 `telemetry.csv`가 함께
-생기며, `signals.csv`는 그대로입니다.
+생기며, `signals.csv`는 그대로입니다. 2026-11-14에 1.2를 더했습니다. 명령 진입점이나 보고 진입점을 가진 DUT의 호스트
+실행 폴더에 `commands.csv`와 `report.csv`가 함께 생깁니다.
+
+## 1.2 (2026-11-14, additive)
+
+- Two new optional files next to `signals.csv`, for a DUT that exports the command entry `bms_dut_command_v2` or the
+  report entry `bms_dut_report_v2`: `commands.csv` (the sixteen values the platform gave the DUT before each tick) and
+  `report.csv` (the sixteen values the firmware sent out after each tick). Column rules in `commands_columns.yaml`
+  and `report_columns.yaml`.
+- `signals.csv` and `telemetry.csv` are unchanged, and every recorded file keeps its bytes.
+- Writer: Tier A (`bms_core/cli.py`). Reader: the run plot. No check judges their values.
+- Closed-loop change of 2026-11-14: Tier B writes both files too (`engine/+bms_engine/run_job.m`), for a job that
+  names the entry. The judging reads `commands.csv` for the first tick at which a command leaves its default.
 
 ## 1.1 (2026-11-13, additive)
 

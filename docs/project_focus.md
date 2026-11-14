@@ -29,6 +29,18 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 기능안전과 가상 팩의 시연 범위, 1S4P 모듈 실측 비교, 어댑터의 시연 포함 여부는 2026-11-18에 정합니다.
   새 기능은 시연 뒤로 미룹니다. 예외로, 게이지 IC + 호스트 MCU 방식 지원은 2026-11-13 결정에 따라 지금
   진행합니다(8절).
+- 2026-11-13 추가 결정: 핵심은 C 코드로 쓴 펌웨어의 검증입니다. SOC 정확도의 판정은 우선순위가 낮아 그래프로만
+  보여 줍니다. 열 모델은 가상 팩 쪽의 몫이고, 플랫폼은 그 자리를 마련해 둡니다. 실행 그래프에 온도 패널이 항상
+  나오며, 지금은 팩의 고정 온도 하나를 그립니다(8절).
+- 같은 날 추가: 보여 줄 "저전력" 동작은 MCU 절전 모드가 아니라 과방전 자기 차단입니다. 쓰지 않는 팩의 최저 셀이
+  2700 mV에 닿으면 호스트가 전원 유지 핀을 내립니다. 게이지 IC + 호스트 MCU(SMBus) 예제가 이 동작을 하고,
+  결과 그래프의 FET 패널에 전원 유지 핀이 나옵니다. 이 동작을 판정하는 검사는 아직 없습니다(8절).
+- 같은 날 추가: 펌웨어가 받는 명령(충·방전 요청, 셧다운 요청, 하트비트 등)과 내보내는 보고(충전 요청, 전류 한도,
+  고장 출력, 전원 모드)를 두 단계로 넣습니다. 1단계는 명령 주기·기록·그래프, 2단계는 판정입니다. 1단계의 호스트
+  실행(Tier A)과 폐루프(Tier B) 부분이 들어갔고, 명령이 들어간 뒤의 구간은 기록만 하고 판정하지 않습니다(8절).
+- 그다음 단계인 호스트 실행기의 장시간 실행 모드가 2026-11-14에 들어갔습니다. 며칠 분량의 시뮬레이션 시간을 모든
+  틱에서 펌웨어를 실행하며 돌리고, 듬성듬성한 로그와 이벤트 목록을 남깁니다. 팩은 준정적 계산이고 판정은 하지
+  않습니다([`docs/long_run.md`](long_run.md)).
 
 ## 1. What BMS SILS is
 
@@ -209,6 +221,13 @@ into the demo would need S3 earlier.
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
   profiles, a thermal model, the remaining UI items.
+- A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
+  attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
+  assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
+  Three conditions: every number is shown with the page it comes from, it is shown as a note only after a
+  person has confirmed it, and it never enters a verdict. The confirmed numbers then feed the fault
+  injection (offset, delay), so that the SILS can run the question "does the protection still act within
+  this error" instead of only stating the error.
 
 ## 6. Presentation outline (10 slides)
 
@@ -278,3 +297,42 @@ State on 2026-11-13:
   the difference. The second example reports the values its host read from the gauge. The closed loop calls
   the entry too: a closed-loop run has the same file, and its plot draws the state of charge the firmware has
   next to the one derived for the virtual pack. No check judges these values.
+- The second example cuts its own supply for an idle pack at low voltage (the decision below). The virtual
+  gauge reports [SDV] while its lowest cell is below 2700 mV; when that holds for 2 s without a load and
+  without a charge current, and not in the first 120 s after power-on, the host lets the supply of its
+  board go. The pack then goes on with the gauge alone. The telemetry and the FET panel of the run plot
+  show the supply-hold pin; no check judges the cut, because no requirement describes it yet.
+- Commands and reports, step one (the decision below). A DUT takes what reaches the pack from outside through
+  an optional command entry and hands out what it sends through an optional report entry
+  ([`docs/dut_interface.md`](dut_interface.md), "Commands and reports"). A Tier A scenario sets commands per
+  segment; the host runner records both in `commands.csv` and `report.csv`, and the run plot draws them. The
+  second example answers the requests of a system (output wanted, heartbeat, shutdown) and reports what it
+  asks of a charger and what it grants. A run with a command is judged on the ticks before the first command
+  and is INCONCLUSIVE for the rest: no requirement describes the answer to a command yet. The closed loop
+  does the same since 2026-11-14: a Tier B scenario carries a command schedule in its stimulus, the harness
+  hands the DUT its commands before every step and asks for its report after it, and the run folder gets the
+  same two files.
+- Long runs of the host runner, since 2026-11-14 (the decision below; [`docs/long_run.md`](long_run.md)).
+  `python -m bms_core long-run <profile>` steps the firmware through hours or days of simulated time, every
+  tick executed, against a quasi-static pack (open-circuit voltage and ohmic resistance from the cell
+  tables, the charge counted; not the Simscape pack). It writes a record, an event list, a sparse log and a
+  plot, and judges nothing. The loop runs in a process of its own: firmware that does not return from a call
+  or ends its process ends the run with a DUT problem that names the tick and its inputs. The second example
+  lets its supply go 19 h 10 min after a start at 5 %, and 9 d 21 h 52 min after a start at 50 %.
+
+Decided by the team lead later on 2026-11-13:
+
+- The point of the platform stays the verification of firmware written in C. Judging how accurate a state
+  of charge is has low priority: the plots show it, and no check judges it.
+- A thermal model belongs to the virtual pack (the teammate's side). The platform keeps the place for it:
+  the run plot always has a temperature panel, which today draws the one fixed temperature of the pack next
+  to the temperature the DUT saw, and which draws the temperatures a pack logs once a pack has a thermal
+  model (the column names reserved in `contracts/plant_csv/1`).
+- The "low power" behaviour to show is not a sleep mode of the MCU. It is the self power cut of a pack that
+  nobody uses and that its own board drains: when the lowest cell reaches 2700 mV, the host pulls its
+  supply-hold pin low. The example of the type gauge IC + host MCU with SMBus shows it. How many days a
+  pack takes to get there is given as a calculation; the last minutes are run tick by tick.
+- The platform contract gets command inputs and report outputs of the firmware, sixteen values each, in two
+  steps: first the stimulus, the record and the plot; then checks that judge how the firmware answers a
+  command. The slots for a heater, a fan and cell balancing are reserved now, although the virtual pack has
+  no model for them yet. After that comes a long-run mode of the host runner (a sparse log with events).

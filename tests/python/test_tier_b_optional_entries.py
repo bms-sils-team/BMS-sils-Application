@@ -41,6 +41,8 @@ PARAMS = ROOT / "dut" / "dut_params_v2.json"
 HAVE_MSVC = db.find_vcvars()[0] is not None
 needs_msvc = pytest.mark.skipif(not HAVE_MSVC, reason="MSVC x64 not found (vswhere / BMS_VCVARS64)")
 BOTH = {"reset_entry": "bms_dut_reset_v2", "telemetry_entry": "bms_dut_telemetry_v2"}
+# the SMBus example also defines the command and report entries (tests/python/test_tier_b_commands.py)
+FOUR = {**BOTH, "command_entry": "bms_dut_command_v2", "report_entry": "bms_dut_report_v2"}
 
 
 def _json(p: Path):
@@ -73,7 +75,7 @@ def fake_engine(monkeypatch):
         for name in ("signals.csv", "plant.csv", "result.json"):
             shutil.copyfile(RECORDED / name, out / name)
         result = _json(out / "result.json")
-        for key in ("reset_entry", "telemetry_entry"):
+        for key in ("reset_entry", "telemetry_entry", "command_entry", "report_entry"):
             if key in job["dut"]:
                 result["dut"][key] = job["dut"][key]
         wrote = state["telemetry"] if state["telemetry"] is not None else "telemetry_entry" in job["dut"]
@@ -125,11 +127,12 @@ def test_the_job_of_the_smbus_example_names_both_entries_and_the_record_names_th
     spec = ScenarioSpec.load(SCENARIO)
     rec = run_tier_b(spec, rs, _json(SMBUS), _json(PARAMS), out_dir=tmp_path / "RUN-S", coverage=False)
     job = _json(tmp_path / "RUN-S" / "job.json")
-    assert {k: job["dut"][k] for k in BOTH} == BOTH
-    assert list(job["dut"]) == ["entry", "sources", "include_dirs", "params", "reset_entry", "telemetry_entry"]
+    assert {k: job["dut"][k] for k in FOUR} == FOUR
+    assert list(job["dut"]) == ["entry", "sources", "include_dirs", "params", "reset_entry", "telemetry_entry", "command_entry",
+                                "report_entry"]
     assert fake_engine["jobs"] == [job] and _errors("job/1/job.schema.json", job) == []
     plain = scenario_to_job(spec, _json(SMBUS), _json(PARAMS), ts_s=rs.ts_s, coverage=False)
-    assert {**job, "dut": {k: v for k, v in job["dut"].items() if k not in BOTH}} == plain   # nothing else differs
+    assert {**job, "dut": {k: v for k, v in job["dut"].items() if k not in FOUR}} == plain   # nothing else differs
     assert rec["engine"]["engine_status"] == "ok" and rec["results"]["verdict"] in ("PASS", "INCONCLUSIVE")
     assert rec["artifacts"]["telemetry_csv"] == "telemetry.csv" and (tmp_path / "RUN-S" / "telemetry.csv").is_file()
     assert rec["engine"]["dut"]["reset_entry"] == "bms_dut_reset_v2"
@@ -145,7 +148,7 @@ def test_without_the_host_compile_check_the_job_names_no_optional_entry(tmp_path
     spec = ScenarioSpec.load(SCENARIO)
     rec = run_tier_b(spec, rs, _json(SMBUS), _json(PARAMS), out_dir=tmp_path / "RUN-H", coverage=False, host_check=False)
     job = _json(tmp_path / "RUN-H" / "job.json")
-    assert not set(BOTH) & set(job["dut"])
+    assert not set(FOUR) & set(job["dut"])
     assert "telemetry_csv" not in rec["artifacts"] and closed_loop_note_where(rec) == "closed_loop"
 
 

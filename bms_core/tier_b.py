@@ -32,6 +32,7 @@ results.checks and results.verdict stay the DUT's.
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import re
@@ -45,8 +46,11 @@ from typing import Optional
 import numpy as np
 
 from bms_core import __version__
+from bms_core.dut_build import COMMAND_NAMES
 from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RUNTIME, ENTRY_V2, DutProblem,
-                                     designed_outcome_met, dut_problem_check, reconcile, run_record_blocks, trace_checks)
+                                     command_response_check, designed_outcome_met, dut_problem_check, reconcile,
+                                     run_record_blocks, trace_checks)
+from bms_core.harness_a.dll_runner import command_onset
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
                                            not_applicable_check, tier_b_conditions)
@@ -98,6 +102,10 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: stimulus.temperature needs 't' and 'c' lists")
     if "stop_time_s" not in stim:
         raise ValueError(f"{spec.id}: stimulus.stop_time_s is required")
+    if stim.get("commands"):
+        stim["commands"] = job_commands(spec.id, stim["commands"])
+    else:
+        stim.pop("commands", None)               # an empty schedule is no schedule: the job keeps the form it had
     faults = []
     for f in spec.faults:
         if f.type not in HARNESS_FAULT:
@@ -122,12 +130,42 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     }
 
 
+def job_commands(scenario_id: str, commands) -> dict:
+    """The command schedule of a Tier B scenario (``stimulus.commands``) in the form of the job:
+    ``{"t": [...], "values": {<command name>: [...]}}``, what reaches the pack from outside, held from each breakpoint
+    to the next. ``t`` is ascending and starts at 0 or later; every command is a name of the command entry
+    (bms_core.dut_build.COMMAND_NAMES) with one number per breakpoint. A command the schedule does not name has its
+    default. Raises ValueError otherwise (the run then ends as CHK-SCENARIO SCENARIO_INVALID)."""
+    if not isinstance(commands, dict) or not isinstance(commands.get("values"), dict) or not commands["values"] \
+            or not isinstance(commands.get("t"), (list, tuple)) or not commands["t"]:
+        raise ValueError(f"{scenario_id}: stimulus.commands needs a list 't' and a map 'values'")
+    try:
+        t = [float(x) for x in commands["t"]]
+    except (TypeError, ValueError):
+        raise ValueError(f"{scenario_id}: stimulus.commands.t must hold numbers") from None
+    if t[0] < 0 or any(b <= a for a, b in zip(t, t[1:])):
+        raise ValueError(f"{scenario_id}: stimulus.commands.t must be ascending and not negative")
+    values = {}
+    for name, series in commands["values"].items():
+        if name not in COMMAND_NAMES:
+            raise ValueError(f"{scenario_id}: stimulus.commands names {name!r}, which is no command "
+                             f"(the commands are {', '.join(COMMAND_NAMES)})")
+        if not isinstance(series, (list, tuple)) or len(series) != len(t):
+            raise ValueError(f"{scenario_id}: stimulus.commands.values.{name} needs one number per breakpoint of t ({len(t)})")
+        try:
+            values[name] = [float(v) for v in series]
+        except (TypeError, ValueError):
+            raise ValueError(f"{scenario_id}: stimulus.commands.values.{name} must hold numbers") from None
+    return {"t": t, "values": values}
+
+
 def optional_dut_entries(host_build: Optional[dict]) -> dict:
     """The optional entries of the DUT interface that the sources define, as the job names them to the engine:
-    ``reset_entry`` (dut/interface/bms_dut_v2_reset.h) and ``telemetry_entry`` (bms_dut_v2_telemetry.h), each only when
-    it exists. They are read from the record of the host compile check (the builder reads them from the object files).
-    Without an ok host build the job names none, and the closed loop runs the DUT as it did before: no reset when the
-    simulation starts, no telemetry.csv."""
+    ``reset_entry`` (dut/interface/bms_dut_v2_reset.h), ``telemetry_entry`` (bms_dut_v2_telemetry.h), ``command_entry``
+    (bms_dut_v2_command.h) and ``report_entry`` (bms_dut_v2_report.h), each only when it exists. They are read from the
+    record of the host compile check (the builder reads them from the object files). Without an ok host build the job
+    names none, and the closed loop runs the DUT as it did before: no reset when the simulation starts, no
+    telemetry.csv, no commands and no report."""
     if not isinstance(host_build, dict) or host_build.get("status") != "ok" or not isinstance(host_build.get("record"), dict):
         return {}
     rec = host_build["record"]
@@ -138,7 +176,25 @@ def optional_dut_entries(host_build: Optional[dict]) -> dict:
     telemetry = (rec.get("telemetry") or {}).get("entry")
     if isinstance(telemetry, str) and telemetry:
         out["telemetry_entry"] = telemetry
+    for block in ("command", "report"):
+        entry = (rec.get(block) or {}).get("entry")
+        if isinstance(entry, str) and entry:
+            out[f"{block}_entry"] = entry
     return out
+
+
+def run_command_onset(out_dir: Path) -> Optional[tuple]:
+    """(first tick, names) of the commands a closed-loop run gave its DUT away from their defaults, read from the run's
+    commands.csv (the engine writes it only for a DUT with the command entry). None without that file, or when every
+    command stayed at its default."""
+    path = Path(out_dir) / "commands.csv"
+    if not path.is_file():
+        return None
+    with open(path, newline="", encoding="utf-8") as fh:
+        rows = list(csv.DictReader(fh))
+    if not rows:
+        return None
+    return command_onset({name: np.array([float(r[name]) for r in rows]) for name in rows[0] if name.startswith("cmd_")})
 
 
 def scenario_conditions(spec: ScenarioSpec) -> RunConditions:
@@ -208,19 +264,28 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     does not apply gets one CHK-APPLICABILITY NOT_APPLICABLE and none of its checks. The cell-model envelope gates
     only the plant-dependent checks (kind ``outcome``): see bms_core/oracle/plant_validity.py and
     docs/architecture.md, "Plant validity gate".
+
+    A run that gave its DUT commands from outside the pack (commands.csv with a command off its default) is judged on
+    the part before the first such command, the DUT log and the plant log alike, and one CHK-COMMAND-RESPONSE
+    INCONCLUSIVE (REQ_UNDEFINED) says that the rest is recorded and not judged: the requirement set does not describe
+    the answer to a command (bms_core/evidence/suite.py, command_response_check).
     """
     out_dir = Path(out_dir)
     cond = conditions if conditions is not None else run_conditions_b(spec, out_dir)
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     slog = SignalLog.from_csv(out_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(out_dir / "plant.csv") if (out_dir / "plant.csv").exists() else None
+    command = run_command_onset(out_dir)
+    ticks = len(slog.t)
+    if command is not None:
+        slog, plant = _leading_part(slog, plant, command[0])
     act = next((req_by_id[r.id] for r in rs.requirements if r.kind == "actuator" and r.usable), None)
     checks: list[CheckResult] = []
     trip_reqs = []
     outcome_ids: list[str] = []
     out_of_scope: set = set()
     follow_from: dict = {}
-    for rid in spec.verifies:
+    for rid in (spec.verifies if len(slog.t) else []):     # a command in the first tick leaves no tick to judge
         lr = rs.by_id(rid)
         r = req_by_id[rid]
         if not lr.usable:
@@ -268,6 +333,8 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
                                       reason_code="REQ_AMBIGUOUS", reason=str(e)))
         else:
             checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, latency_ticks=lat, follow_from=follow_from)
+    if command is not None:
+        checks.append(command_response_check(spec.verifies, command[0], command[1], ticks))
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
@@ -681,6 +748,9 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     engine_artifacts = engine.get("artifacts") if isinstance(engine.get("artifacts"), dict) else {}
     if engine_artifacts.get("telemetry_csv") and (out_dir / "telemetry.csv").is_file():
         artifacts["telemetry_csv"] = "telemetry.csv"            # what the firmware has; run information, never judged
+    for key, name in (("commands_csv", "commands.csv"), ("report_csv", "report.csv")):
+        if engine_artifacts.get(key) and (out_dir / name).is_file():
+            artifacts[key] = name                               # what reached the pack and what it sent out
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

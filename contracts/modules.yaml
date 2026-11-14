@@ -49,6 +49,7 @@ files:   # default owner of every Python file
   bms_core/generator.py: GEN
   bms_core/generator_b.py: GEN
   bms_core/harness_a/**: DUT
+  bms_core/long_run.py: RUN                         # added 2026-11-14: the long-run mode of the host runner
   bms_core/oracle/**: ORC
   bms_core/recommend.py: SAF
   bms_core/report/**: RPT
@@ -225,7 +226,8 @@ modules:
                     {ORC: [TOL_TEXT, envelope_summary, group_initial_socs, map_bins, map_coverage, map_is_empty, unequal_cells, validity_kind, validity_text]}]}
   RUN:   {name: runners, orchestration and run preparation, owner: lead, repo: platform,
           today: ["bms_core/tier_b.py (default owner)", "bms_core/evidence/suite.py: evaluate_scenario, run_suite", "bms_core/evidence/kill_matrix.py: run_kill_matrix",
-                  "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above"],
+                  "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above",
+                  "bms_core/long_run.py (long runs of the host runner, not judged)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
           allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}
   CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py],

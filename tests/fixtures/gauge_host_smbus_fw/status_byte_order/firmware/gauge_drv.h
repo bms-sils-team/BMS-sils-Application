@@ -37,6 +37,7 @@
 #define GAUGE_OP_DSG        (1UL << 1)    /* discharge FET is on */
 #define GAUGE_OP_CHG        (1UL << 2)    /* charge FET is on */
 #define GAUGE_OP_EMSHUT     (1UL << 6)    /* emergency FET shutdown is active */
+#define GAUGE_OP_SDV        (1UL << 10)   /* the lowest cell is below the shutdown voltage of the gauge */
 #define GAUGE_OP_XDSG       (1UL << 13)   /* discharging disabled by the gauge */
 #define GAUGE_OP_XCHG       (1UL << 14)   /* charging disabled by the gauge */
 

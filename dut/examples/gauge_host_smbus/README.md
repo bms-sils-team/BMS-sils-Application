@@ -17,6 +17,21 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
   차단 시점은 플랫폼 요구사항과 같은 틱입니다.
 - 호스트가 하는 일: 읽기 실패 시 양쪽 FET 차단 요청과 보고, 온도 고장 시 비상 FET 차단(게이지는 쓰고 있는
   방향만 막음), 전압·전류 고장은 게이지에 맡김, 3초 동안 게이지를 못 읽으면 스스로 전원을 내림.
+- **과방전 자기 차단**: 아무도 쓰지 않는 팩은 보드 자체가 쓰는 전류(약 40 mA)로 천천히 방전됩니다. 게이지가
+  "최저 셀이 셧다운 전압(2700 mV) 아래"라고 알리는 [SDV] 비트를 세우고, 그 상태가 무부하(500 mA 미만)·
+  비충전(200 mA 미만)으로 2초 동안 이어지면 호스트가 전원 유지 핀을 Low로 내립니다. 전원을 켠 뒤 120초
+  동안은 세지 않습니다(충전기가 충전을 시작할 시간).
+- 호스트가 전원을 내린 뒤에는 **팩이 게이지만으로 계속 동작**합니다. 보호 상태와 고장 플래그는 게이지의
+  것이고, 호스트가 더하던 동작(온도 고장 시 양쪽 차단)은 없어집니다. 다음 초기화 때까지 호스트는 꺼져
+  있습니다.
+- 예제 시나리오 `scenarios/SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml`: 130초 동안 2.75 V, 그 뒤 2.69 V.
+  132.0초에 전원 유지 핀이 내려가는 것이 `telemetry.csv`와 결과 그래프의 FET 패널에 나옵니다. 판정은 기존
+  보호 요구사항으로만 하며(저전압 보호가 걸리지 않아야 함), 자기 차단 자체를 판정하는 검사는 아직 없습니다.
+- SOC 50 %에서 여기까지 걸리는 시간은 계산값으로 약 9.9일입니다.
+- **장시간 실행**(2026-11-14 추가)으로 이 과정을 틱마다 펌웨어를 실행하며 돌려 볼 수 있습니다. 프로필
+  `long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml`은 SOC 5 %에서 시작해 19시간 10분 36.7초 뒤에 전원 유지 핀이 내려가는
+  것을 보여 줍니다(계산 약 12초). SOC 50 %에서 시작하면 9일 21시간 52분 41.1초입니다(계산 약 2분 반). 팩은 Simscape 가상
+  팩이 아니라 준정적 계산이고, 판정은 하지 않습니다([`docs/long_run.md`](../../../docs/long_run.md)).
 - 내부 상태가 있으므로 빌드와 결과에 주의 문구가 붙습니다. 초기화 함수가 있어 호스트 실행(Tier A)은
   시나리오마다 보드를 새로 켠 상태에서 시작합니다.
 - 판정 결과는 기존 v2 예제와 같습니다(174개 시나리오: 167 PASS, 7 INCONCLUSIVE, 0 FAIL). 폐루프 기록도
@@ -29,14 +44,30 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
   겹쳐 그려집니다.
 - 폐루프(Tier B)에서도 같은 값이 `telemetry.csv`에 기록되고, 시뮬레이션을 시작할 때 초기화 함수가 불립니다.
   폐루프 그래프의 SOC 패널에는 호스트가 읽은 RSOC가 가상 팩의 SOC와 함께 그려집니다.
-- 아직 없는 것: 상위 제어기의 충·방전 명령, RSOC 오차를 판정하는 검사.
+- **명령과 보고**(2026-11-14 추가): 호스트는 팩 바깥의 시스템이 보내는 요청을 듣고, 매 주기 보고를 냅니다.
+  - 시스템이 충전도 방전도 요청하지 않으면 그동안 양쪽 FET를 끕니다. 한쪽만 요청하지 않으면 출력은 유지하고
+    그 방향의 허용 전류를 0으로 보고합니다(이 호스트는 게이지를 통해 양쪽을 함께 끌 수만 있습니다).
+  - 시스템 제어기의 하트비트가 2초 동안 들리지 않으면 다시 들릴 때까지 양쪽 FET를 끕니다.
+  - 셧다운 요청이 3회 연속 폴링 동안 유지되면 양쪽 FET를 끄고, 게이지가 차단을 확인한 다음 폴링에서 전원
+    유지 핀을 내립니다.
+  - 보고 내용: 충전기에 요청하는 전압·전류(12.6 V, 3.888 A), 시스템에 허용하는 충·방전 전류(9.72 A, 19.44 A),
+    얼라이브 카운터, 고장 출력, 전원 모드. 이 숫자들은 예제의 설정값입니다.
+  - 예제 시나리오 `scenarios/SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml`: 3초에 셧다운 요청, 3.2초에 양쪽 FET 차단,
+    3.3초에 전원 유지 핀 Low. 실행 폴더에 `commands.csv`와 `report.csv`가 생기고 그래프에 함께 그려집니다.
+  - 명령이 들어간 뒤의 구간은 **기록만 하고 판정하지 않습니다**. 요구사항 세트에 명령에 대한 요구사항이 없기
+    때문이며, 그런 실행의 결과는 INCONCLUSIVE(검사 `CHK-COMMAND-RESPONSE`)입니다. 판정은 다음 단계입니다.
+  - 명령을 주지 않으면(기본값) 판정 결과는 전과 같습니다(174개: 167 PASS, 7 INCONCLUSIVE, 0 FAIL).
+- **폐루프(Tier B)에서도 같은 명령·보고가 동작합니다**(2026-11-14). 예제 시나리오
+  `scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml`: 팩이 5 A로 방전하는 중 3.0초에 셧다운 요청, 3.2초에 양쪽 FET
+  차단, 3.3초에 팩 전류가 0이 되고 전원 유지 핀이 내려갑니다. 결과 그래프에 명령, 보고, 팩 전류, FET가 함께 나옵니다.
+- 아직 없는 것: 명령에 대한 반응을 판정하는 검사, RSOC 오차를 판정하는 검사.
 
 ## The two parts
 
 | folder | what it is | under test |
 |---|---|---|
 | `firmware/` (`board.h`, `gauge_drv.h/.c`, `host_app.h/.c`) | the host MCU firmware: the services it asks of its board, a driver for the gauge, the host application | **yes** |
-| `sim/` (`virtual_gauge.h/.c`, `sim_board.h/.c`, `sim_entry.c`, `sim_telemetry.c`) | the board on the PC: a virtual gauge, the simulated SMBus, time and the supply-hold pin, and the entries of the platform contract | no |
+| `sim/` (`virtual_gauge.h/.c`, `sim_board.h/.c`, `sim_entry.c`, `sim_telemetry.c`, `sim_command.c`, `sim_report.c`) | the board on the PC: a virtual gauge, the simulated SMBus, time, the supply-hold pin, the inputs from outside the pack and the report of the host, and the entries of the platform contract | no |
 
 The firmware does not know the simulation: it includes `board.h` and its own headers only. On the real MCU
 `board.h` would be implemented with the HAL of the MCU vendor; here `sim/sim_board.c` implements it.
@@ -62,7 +93,7 @@ SMBus address 0x16.
 | 0x0A | Current | read word, signed | pack current in mA, + charge; limited to -32768 ... 32767 |
 | 0x0D | RelativeStateOfCharge | read word | state of charge in percent |
 | 0x51 | SafetyStatus | read block, 4 bytes | CUV bit 0, COV bit 1, OCC1 bit 2, OCD1 bit 4, OTC bit 12, OTD bit 13, UTC bit 26, UTD bit 27 |
-| 0x54 | OperationStatus | read block, 4 bytes | DSG bit 1, CHG bit 2, EMSHUT bit 6, XDSG bit 13, XCHG bit 14 |
+| 0x54 | OperationStatus | read block, 4 bytes | DSG bit 1, CHG bit 2, EMSHUT bit 6, SDV bit 10, XDSG bit 13, XCHG bit 14 |
 | 0x71 | DAStatus1 | read block, 32 bytes | cell 1 = highest cell voltage, cell 2 = lowest, in mV; the other fields 0 |
 | 0x00 | ManufacturerAccess | write word | 0x270C, then within 4 s 0x043D: both FETs off (emergency FET shutdown); 0x23A7: leave it |
 
@@ -91,6 +122,10 @@ Simplifications:
   capacity. The table and the capacity (19440 mAh) are those of the shipped 3S4P M50T pack
   (`engine/plant`); for another pack they must be changed, as the data flash of a real gauge. No
   temperature or load correction, no learning: a first measurement under load starts with an error.
+- Of the voltage-based shutdown of the gauge (manual section 5.4.1) only the first step is modelled: while
+  the register of the lowest cell is below the shutdown voltage (2700 mV, `VGAUGE_SHUTDOWN_VOLTAGE_MV`),
+  OperationStatus carries [SDV]. The bit follows the register, without a delay and without a latch. The
+  gauge does not switch its discharge FET off after a shutdown time and never enters its own shutdown mode.
 - With an implausible pack value, invalid settings or an invalid protection state the gauge goes to its
   safe state: every protection tripped, both FETs off, and no transfer is acknowledged in that tick.
 - No second protection level, no latches, no permanent failure.
@@ -105,11 +140,138 @@ Simplifications:
 3. A voltage or current fault: left to the gauge, which blocks that direction; the other one stays open, so
    that a pack in under-voltage still accepts charge.
 4. No valid poll for 3 s: the gauge counts as lost. The host latches this and lets the supply of the board
-   go. The simulation then no longer runs the host, and the board gives no report (return -1) until the
-   next reset.
+   go.
+5. An idle pack at low voltage: the host latches this and lets the supply of the board go (next section).
+6. to 8. The requests of the system the pack is built into, and its heartbeat (section "The system:
+   commands and reports").
 
 The host changes the FETs only by commands to the gauge. It keeps the values of its last successful reads,
-its flags, the protections it reports and its counters in one static status block.
+its flags, the protections it reports, its counters, the inputs it read and the report it sent in one static
+status block.
+
+## Self power cut of an idle pack
+
+A pack that nobody uses is still drained by its own board. In this example that is the 40 mA the scenario
+gives as pack current. To keep the cells from being drained further, the host lets the supply of its board
+go when all of this holds for 2 s (`HOST_LOW_VOLTAGE_HOLD_MS`) and for 10 polls in a row
+(`HOST_LOW_VOLTAGE_CONFIRM_POLLS`):
+
+- the gauge reports [SDV]: the lowest cell is below its shutdown voltage of 2700 mV;
+- the pack carries no load: the current is below 500 mA in either direction (`HOST_LOW_VOLTAGE_NO_LOAD_MA`);
+- the pack is not being charged: the charge current is below 200 mA (`HOST_CHARGE_DETECT_MA`);
+- the board has been on for 120 s (`HOST_BOOT_GRACE_MS`), so that a charger that has just been connected
+  gets the time to start charging.
+
+With a poll every 100 ms the 2 s decide: the cut comes with the 21st poll in a row for which the conditions
+hold. A poll with a load, with a charge current, with the lowest cell back at 2700 mV, or without data from
+the gauge starts the count again. The cut is latched (`HOST_FLAG_LOW_VOLTAGE_CUT`) and the supply-hold pin
+goes low. The cut is no protection: it changes no FET and no fault bit.
+
+These numbers are settings of this example (`firmware/host_app.h`, `sim/virtual_gauge.h`). They are not
+taken from the M50T requirement set, and no requirement of that set describes the self power cut. So no
+check judges it: it shows in the telemetry (`fw_supply_hold`, `fw_status`) and in the run plot.
+
+**When the host is off** (after this cut or after a lost gauge) the simulation no longer runs the host
+firmware, and the pack goes on with the gauge alone until the next reset:
+
+- protection state, FET permissions and fault mask are those of the gauge; the call returns -1 only in a
+  tick in which the gauge has no valid measurement;
+- the policy of the host is gone: a temperature fault opens only the FET of the direction in use;
+- an emergency FET shutdown that is active when the host goes off stays, because nobody is left to send the
+  exit word;
+- the telemetry keeps the values of the last poll of the host, the latched flag and the pin at 0, and the
+  poll counter stands still.
+
+The scenario [`scenarios/SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml`](scenarios/SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml)
+shows it in a host run (Tier A): 130 s at 2.75 V on the lowest cell, then 2.69 V, with -40 mA. The supply-hold
+pin goes low at t = 132.0 s. The verdict is PASS: it comes from the under-voltage requirement, which must not
+trip at 2.69 V.
+
+How long a pack takes to get there can be calculated. With the open-circuit-voltage table and the
+design capacity of the virtual gauge, 2700 mV is a state of charge of 1.05 %. From 50 % that is
+(0.50 - 0.0105) x 19.44 Ah / 0.040 A = 238 h, about 9.9 days. Near that point the voltage of a cell falls by
+about 0.5 mV per minute, so a Tier A scenario steps the voltage instead of waiting.
+
+A long run of the host runner ([`docs/long_run.md`](../../../docs/long_run.md)) runs the way there with the
+firmware in every tick. The profile
+[`long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml`](long_runs/LONG-EXAMPLE-IDLE-PACK-01.yaml) starts a 3S4P pack at 5 %
+with the 40 mA of the board as the only current:
+
+| start | the supply-hold pin goes low after | lowest group then | ticks run |
+|---|---|---|---|
+| 5 % (the profile) | 19:10:36.7 | 2.699 V at 1.05 % | 726 368 |
+| 50 % (`initial_soc: 0.50`, `duration_s: 1036800`) | 9 d 21:52:41.1 | 2.699 V at 1.05 % | 8 599 612 |
+
+From then on the board draws nothing and the state of charge stays. The pack of a long run is a quasi-static
+calculation (open-circuit voltage and ohmic resistance from the cell tables, the charge counted), not the
+Simscape pack, and a long run is not judged: it gives a record, an event list, a sparse log and a plot. The
+states of charge of this run (5 % down to 1 %) lie outside the bin the validity map of the cell stage
+validates (0.30 to 0.40); the record of the run says so.
+
+Limits:
+
+- The virtual pack does not model the current of the board. A Tier A scenario gives it as pack current, and
+  there it does not stop when the pin goes low. In a long run the profile gives it (`board_current_a`), and
+  it stops with the pin.
+- A closed-loop run (Tier B) from a usual state of charge down to this voltage would take days of simulated
+  time; the example has no closed-loop scenario for the cut. The long run covers that time with its simpler
+  pack.
+- On the real IC the gauge would go on to its own shutdown; that part is not modelled (see above).
+
+## The system: commands and reports
+
+The host listens to the system the pack is built into and sends it a report in every poll. On the board
+these are two more services of `board.h`: `Board_ReadInputs` (the charge request, the discharge request, the
+shutdown request, and whether the system controller is heard) and `Board_SendReport`.
+
+| policy | when | what the host does |
+|---|---|---|
+| 6 | the system asks for neither charging nor discharging | both FETs off for as long as that holds (`HOST_FLAG_OUTPUT_NOT_WANTED`) |
+| 6 | the system does not ask for one of the two | the output stays on: through the gauge the host can only switch both FETs together. It grants no current in that direction, and without the charge request it asks nothing of a charger |
+| 7 | the system controller is not heard for 2 s (`HOST_SYSTEM_LOST_MS`) | both FETs off until it is heard again, fault output active (`HOST_FLAG_SYSTEM_LOST`) |
+| 8 | the system asks for a shutdown in 3 polls in a row (`HOST_SHUTDOWN_REQUEST_POLLS`) | latched (`HOST_FLAG_SHUTDOWN_REQUEST`): both FETs off; in the first poll in which the gauge confirms that its FETs are shut down, the host lets the supply of the board go |
+
+The report of a poll:
+
+| value | content |
+|---|---|
+| charge voltage and current asked of a charger | 12.6 V and 3.888 A while the pack may be charged and is below 100 %; else 0 |
+| charge limit, discharge limit | 9.72 A and 19.44 A; 0 for a direction that a protection of the gauge blocks, that the system does not ask for, or while the host asks for both FETs off |
+| alive counter | one more with every report, 8 bits |
+| fault output | 1 with a tripped protection, without gauge data, with a lost gauge or a lost system controller |
+| power mode | 0 running; 2 from the poll that latches a shutdown request, and in the last report before the host lets its supply go |
+
+The numbers are settings of this example for the shipped 3S4P pack (`firmware/host_app.h`); they are not
+taken from the requirement set.
+
+On the PC, `sim/sim_command.c` defines the command entry `bms_dut_command_v2` and puts the four values this
+board has an input for onto the simulated board; `sim/sim_report.c` defines the report entry
+`bms_dut_report_v2` and hands out the report the host sent in that control period
+([`docs/dut_interface.md`](../../../docs/dut_interface.md), "Commands and reports"). A board whose supply is
+off sends nothing: every value of the report is then missing, except the power mode, which is "shut down" as
+seen from outside. The other commands (charger present, button, fault reset, heater, fan, balancing) have
+no input on this board.
+
+With the defaults of a pack that runs on its own (the system allows charging and discharging, asks for no
+shutdown and is heard) none of this changes a judged output.
+
+The scenario [`scenarios/SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml`](scenarios/SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml)
+shows a shutdown request in a host run (Tier A): the request comes at t = 3.0 s, both FETs are off at
+t = 3.2 s, and the supply-hold pin goes low at t = 3.3 s. The run folder gets `commands.csv` and
+`report.csv`, and the run plot draws the request, the report and the FETs. The verdict of this run is
+INCONCLUSIVE, by a rule of the platform: no requirement of the set describes how the pack answers a command,
+so the ticks from the request on are recorded and not judged (`CHK-COMMAND-RESPONSE`, `REQ_UNDEFINED`); the
+3 s before the request are judged as usual.
+
+The defective copy `mfc_enable_missing` shows in such a run too: the gauge ignores its shutdown command, so
+the host never reads the confirmation it waits for, the FETs stay on and the board stays powered.
+
+The closed loop (Tier B) gives the same commands and records the same report. The scenario
+[`scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml`](scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml) lets
+the 3S4P pack discharge with 5 A and asks for the shutdown at t = 3.0 s: both FETs are off at t = 3.2 s, the
+pack current is zero at t = 3.3 s (one tick later, the actuator delay of the loop), and the supply-hold pin
+goes low at t = 3.3 s. The run plot draws the request, the report, the pack current and the FETs. This run
+is INCONCLUSIVE for the same reason: it is judged on the 3 s before the request.
 
 ## What the host has: the telemetry entry
 
@@ -123,21 +285,23 @@ reads the state of the host and changes nothing.
 
 In a host run (Tier A) and in a closed-loop run (Tier B) the values are written to `telemetry.csv` next to
 `signals.csv`, and the run plot draws them over the DUT inputs. In a closed-loop run the state of charge the
-host read is drawn in the SOC panel, next to the state of charge derived for the virtual pack. What then
-shows:
+host read is drawn in the SOC panel, next to the state of charge derived for the virtual pack. The level of
+the supply-hold pin is drawn in the FET panel, with the times at which it changes. What then shows:
 
 - the rounding of the registers: 25.00 degC is read as 298.2 K, that is 25.05 degC; a voltage is off by up
   to 0.5 mV;
 - the range of the Current register: a pack current of -38.5 A is read as -32.768 A;
 - a tick without a measurement: the DUT input is missing, and the host keeps the last value it could read;
-- the reset: the poll counter starts at 1 in every run in which the platform called the reset entry.
+- the reset: the poll counter starts at 1 in every run in which the platform called the reset entry;
+- a self power cut: the supply-hold pin goes to 0, the flags carry the latched reason, and the poll counter
+  stands still from then on.
 
 These values are run information. No check reads them, and they never change a verdict.
 
 ## Internal state and the reset entry
 
-The build record lists eight variables that keep state: two of the firmware (`s_status` in `host_app.c`,
-`s_bus_errors` in `gauge_drv.c`) and six of the simulation. Every result therefore carries the note for
+The build record lists eleven variables that keep state: two of the firmware (`s_status` in `host_app.c`,
+`s_bus_errors` in `gauge_drv.c`) and nine of the simulation. Every result therefore carries the note for
 firmware with internal state ([`docs/dut_interface.md`](../../../docs/dut_interface.md), "Firmware with
 internal state").
 
@@ -148,7 +312,7 @@ when the simulation starts. Where nothing calls it, the board powers on once, on
 ## Using it
 
 In the app: page ② Firmware (DUT) → "team firmware" → folder `dut\examples\gauge_host_smbus` → "Copy the
-.c and .h files of this folder" → "Build for Tier A (MSVC)". The platform finds the six sources and the two
+.c and .h files of this folder" → "Build for Tier A (MSVC)". The platform finds the eight sources and the two
 include folders by itself. Then set the pack, the scenarios and run as for any firmware.
 
 On the command line, from the clone root:
@@ -156,18 +320,37 @@ On the command line, from the clone root:
 ```powershell
 $env:PYTHONPATH = (Get-Location).Path
 $e = "dut\examples\gauge_host_smbus"
-py -3.12 -P -m bms_core.dut_build build --source $e\firmware\gauge_drv.c --source $e\firmware\host_app.c --source $e\sim\sim_board.c --source $e\sim\sim_entry.c --source $e\sim\sim_telemetry.c --source $e\sim\virtual_gauge.c --include $e\firmware --include $e\sim --out build\gauge_host_smbus --unit-test tests\unit\test_gauge_host_smbus.c
+py -3.12 -P -m bms_core.dut_build build --source $e\firmware\gauge_drv.c --source $e\firmware\host_app.c --source $e\sim\sim_board.c --source $e\sim\sim_command.c --source $e\sim\sim_entry.c --source $e\sim\sim_report.c --source $e\sim\sim_telemetry.c --source $e\sim\virtual_gauge.c --include $e\firmware --include $e\sim --out build\gauge_host_smbus --unit-test tests\unit\test_gauge_host_smbus.c
 py -3.12 -P -m bms_core suite scenarios\generated\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_gauge_host_smbus_example.json --adapter batch
+py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-IDLE-LOW-VOLTAGE-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
+py -3.12 -P -m bms_core run $e\scenarios\SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
+py -3.12 -P -m bms_core report --reqset requirements\REQSET-M50T-3S4P-V0.yaml --run runs\RUN-20261114-0001 --out reports\example_run.html
+py -3.12 -P -m bms_core run-b $e\scenarios\SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_gauge_host_smbus_example.json --adapter batch
+py -3.12 -P -m bms_core long-run $e\long_runs\LONG-EXAMPLE-IDLE-PACK-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll build\gauge_host_smbus\bms_dut_v2.dll
 ```
+
+The fourth command is the self power cut of an idle pack: its run folder gets `telemetry.csv`, in which
+`fw_supply_hold` goes from 1 to 0 at t = 132.0 s. The fifth is the shutdown request: its run folder also gets
+`commands.csv` and `report.csv`. The sixth writes the HTML report of a run folder, with the run plot; put
+the name of the run folder that `run` printed in place of `RUN-20261114-0001`. The seventh is the shutdown
+request in the closed loop (MATLAB R2026a). Page ④ of the app lists the scenarios of `scenarios/examples`
+only, so this scenario is run from the command line; its run folder under `runs` shows on the result page.
+The last one is the long run of the idle pack (about 12 s): it writes `runs\LONG-<day>-<n>` with
+`long_run.json`, `events.csv`, `signals_sparse.csv` and `long_run.png`. It is not judged and is not a `RUN-*`
+folder, so the result page and the report do not list it.
 
 ## What to expect
 
-- Host and virtual gauge together behave exactly like the native v2 example (`dut/examples/protection_v2`):
-  every output of every tick is equal on the 174 generated M50T scenarios and on long random sequences with
-  invalid samples (`tests/python/test_dut_gauge_host_smbus.py`). The suite gives 167 PASS, 7 INCONCLUSIVE
-  and 0 FAIL. In the closed loop (`SCN-COV-CL-301`) `signals.csv` and `plant.csv` are byte for byte those of
-  the native example.
+- While the host runs, host and virtual gauge together behave exactly like the native v2 example
+  (`dut/examples/protection_v2`): every output of every tick is equal on the 174 generated M50T scenarios
+  and on random sequences with invalid samples (`tests/python/test_dut_gauge_host_smbus.py`; 32 runs of
+  100 s, each shorter than the 120 s after power-on in which the host does not cut its supply). The suite
+  gives 167 PASS, 7 INCONCLUSIVE and 0 FAIL. In the closed loop (`SCN-COV-CL-301`) `signals.csv` and
+  `plant.csv` are byte for byte those of the native example.
+- After a self power cut the outputs are those of the gauge alone. On random sequences of 400 s the status,
+  the fault mask and the protection state stay those of the native example, and the FETs follow the rules
+  of the gauge (the same test file).
 - The two defective copies in `tests/fixtures/gauge_host_smbus_fw` differ only in `firmware/gauge_drv.c`:
 
   | copy | defect | verdicts |
@@ -179,12 +362,18 @@ py -3.12 -P -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset re
   host directly could not show them.
 - The C unit test `tests/unit/test_gauge_host_smbus.c` looks at what the judged outputs do not show: the
   registers in the units of the gauge, the state of charge, the number of transfers per poll, the 4 s window
-  of the command sequence, the silent gauge and the self power cut. It passes on the example and fails on
-  both copies.
+  of the command sequence, the silent gauge, both self power cuts with the conditions that start the count
+  again, the pack that goes on with the gauge alone, the command entry, the report entry and the three
+  policies for the system. It passes on the example and fails on both copies.
 
 ## Not in this example
 
 - A comparison of the state of charge with the virtual pack as a check. The run plot of a closed-loop run draws
   the state of charge the host read next to the one derived for the pack; nothing judges the difference.
-- Commands of a system controller (charge, discharge), a shutdown at boot, a manual shutdown and the report
-  of the host to a system bus.
+- A check that judges the self power cut. It would need a requirement for it first.
+- The shutdown of the gauge itself after its shutdown time, and the wake-up of a board whose supply is off
+  (here only the next reset powers it on again).
+- A check that judges the answer to a command (a shutdown that comes in time, a report that fits the state
+  of the pack). The platform records commands and reports and judges the run up to the first command.
+- Switching one FET alone on a request for one direction, a shutdown at boot, and the messages of a real
+  system bus: the inputs and the report are levels and numbers, not frames.
