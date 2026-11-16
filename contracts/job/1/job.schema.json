@@ -84,7 +84,31 @@
         },
         "initial_soc": {"$ref": "#/$defs/number_rows", "description": "Initial cell SOC, 0..1 (C07). Writer default 0.5."},
         "initial_hysteresis_state": {"$ref": "#/$defs/hysteresis_rows", "description": "Optional initial hysteresis state (C07). Absent: the plant file's hysteresis.initial_state. On a stage without a hysteresis model it has no electrical effect: result.json records pack_initial_hysteresis_state_ignored and a warning."},
-        "temperature_c": {"type": "number", "description": "Fixed cell temperature in degC (C07). Today it is also the default DUT temperature, the applicability temperature and, through the UI, the DUT calibration region. Writer default 25.0."}
+        "temperature_c": {"type": "number", "description": "Fixed cell temperature in degC (C07). Today it is also the default DUT temperature, the applicability temperature and, through the UI, the DUT calibration region. Writer default 25.0."},
+        "thermal": {
+          "type": "object",
+          "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. The cell tables do not depend on temperature, so the heat model changes temperatures only.",
+          "additionalProperties": false,
+          "properties": {
+            "thermal_model": {"enum": ["none", "lumped"], "description": "Scenario option: 'lumped' asks for the heat model (one thermal mass per cell); 'none' is the same as no thermal key."},
+            "model": {"const": "lumped", "description": "Job: the heat model the engine builds."},
+            "topology": {"enum": ["square", "hexagonal"], "description": "Layout of the cells; series group k is row k, parallel position j the place in the row."},
+            "cell_spacing_mm": {"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between the surfaces of two neighbouring cells."},
+            "cooling": {"enum": ["natural", "forced"], "description": "Which heat transfer coefficient of engine/thermal/m50t_thermal.json holds when h_w_per_m2k is not given."},
+            "h_w_per_m2k": {"type": ["number", "null"], "minimum": 1, "maximum": 500, "description": "Heat transfer coefficient to the air. Scenario: null or absent means the value for the cooling. Job: the number used."},
+            "ambient_c": {"type": ["number", "null"], "minimum": -40, "maximum": 85, "description": "Ambient temperature in degC, constant in a run. Scenario: null or absent means temperature_c. Job: the number used."},
+            "temperature_source": {"enum": ["stimulus", "pack_max", "pack_min"], "description": "What the DUT gets as its temperature: the profile of the stimulus as before, or the hottest or the coldest cell of the heat model. The injector of the temperature signal acts on it either way."},
+            "initial_temperature_c": {"type": "number", "description": "Job: the temperature every cell starts at (temperature_c of the pack)."},
+            "thermal_mass_j_per_k": {"type": "number", "exclusiveMinimum": 0, "description": "Job: thermal mass of one cell."},
+            "r_ambient_k_per_w": {"$ref": "#/$defs/number_rows", "description": "Job: thermal resistance of every cell to the ambient, Ns rows of Np values."},
+            "r_intercell_k_per_w": {"type": "number", "exclusiveMinimum": 0, "description": "Job: thermal resistance between two neighbouring cells of one group."},
+            "r_intergroup_k_per_w": {"type": "number", "exclusiveMinimum": 0, "description": "Job: thermal resistance between two neighbouring cells of two groups (run_job.m reads r_intercell_k_per_w when it is absent)."},
+            "intergroup_paths": {"type": "array", "description": "Job: the heat paths between groups, rows [k, a, b] = cell a of group k with cell b of group k + 1. They are part of the harness structure (the name key of the model).",
+                                 "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer", "minimum": 1}}},
+            "parameters_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Job: SHA-256 of the parameter file the numbers were computed from."},
+            "assumptions": {"type": "string", "description": "Job: what the numbers are (a layout exposure model, not validated against a measured pack)."}
+          }
+        }
       }
     },
     "dut": {

@@ -4,7 +4,20 @@
 
 모듈 지도의 변경 기록입니다. 2026-11-11(S1)에 설계 부록 A를 `contracts/modules.yaml`로 옮겼고, S1 상태에 맞춘 네 곳만
 고쳤습니다(저장소가 GitHub 조직으로 옮겨진 것 포함). 2026-11-14에 새 파일 `bms_core/long_run.py`(호스트 실행기의 장시간
-실행 모드)를 RUN 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+실행 모드)를 RUN 모듈의 파일로 등록했습니다. 2026-11-16에 새 파일 `bms_core/pack_thermal.py`(팩 열 모델의 배치와
+숫자 계산)를 PHOST 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-16, pack heat model (additive)
+
+- New file `bms_core/pack_thermal.py` with the default owner PHOST (`files`, and the `today` list of PHOST): the
+  layout of the cells, the heat numbers of the job section `pack.thermal`, the checks of its options and the
+  picture of the layout. It is pure and imports nothing from `bms_core`.
+- `scenario_to_job` in `bms_core/tier_b.py` (a LOOP name) calls it; PHOST is in the `allowed` list of LOOP. The app
+  (a mixed file with PHOST names) may use it as well.
+- The MATLAB side is today's pack code in the platform (`build_pack_library.m`, the pack parts of
+  `build_harness.m` and `run_job.m`) plus the new `engine/+bms_engine/build_intergroup_heat.m`; the line ranges of
+  the module map were not renumbered.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-14 (additive)
 

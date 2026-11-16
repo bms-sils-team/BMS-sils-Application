@@ -41,6 +41,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 그다음 단계인 호스트 실행기의 장시간 실행 모드가 2026-11-14에 들어갔습니다. 며칠 분량의 시뮬레이션 시간을 모든
   틱에서 펌웨어를 실행하며 돌리고, 듬성듬성한 로그와 이벤트 목록을 남깁니다. 팩은 준정적 계산이고 판정은 하지
   않습니다([`docs/long_run.md`](long_run.md)).
+- 2026-11-16 결정(9절): 가상 팩 기능(셀 배치, 열 모델)을 시연 전에 플랫폼의 팩 코드에 직접 넣었습니다. 배치는 숫자로
+  입력하고 그림으로 확인합니다. 열 모델은 셀마다 온도 하나를 계산하며 전기 값은 바꾸지 않습니다. 숫자는 이 프로젝트의
+  가정이고 실측 팩과 비교하지 않았습니다([`docs/pack_thermal.md`](pack_thermal.md)).
 
 ## 1. What BMS SILS is
 
@@ -220,7 +223,7 @@ into the demo would need S3 earlier.
     resistance deviations and with a sensor offset are therefore mandatory, and the definition of the
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
-  profiles, a thermal model, the remaining UI items.
+  profiles, the remaining UI items. The thermal model was moved before the demo on 2026-11-16 (section 9).
 - A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
   attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
   assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
@@ -336,3 +339,22 @@ Decided by the team lead later on 2026-11-13:
   steps: first the stimulus, the record and the plot; then checks that judge how the firmware answers a
   command. The slots for a heater, a fan and cell balancing are reserved now, although the virtual pack has
   no model for them yet. After that comes a long-run mode of the host runner (a sparse log with events).
+
+## 9. Decisions of 2026-11-16: pack features before the demo
+
+Decided by the team lead on 2026-11-16, inside the freeze, as work on a `lead/*` branch:
+
+- **The pack features are added to the pack code of the platform now**, by the lead. The pack repository
+  holds a skeleton only. The split of the pack code into a plugin (steps S3 to S5) stays after the demo; what
+  is added now moves with it.
+- **The cell layout is given by numbers, without drag and drop**: square or hexagonal, the gap between the
+  cells, shown as a picture.
+- **A heat model** ([`docs/pack_thermal.md`](pack_thermal.md)): every cell has a temperature of its own, is
+  warmed by its losses, gives heat to the air through the part of its surface that no neighbour blocks and
+  exchanges heat with its neighbours. The firmware can get the hottest or the coldest cell as its
+  temperature. The cell tables do not depend on temperature, so the electrical side of a run is unchanged,
+  and a job without the heat model runs in the harness it had. The heat numbers are an assumption of this
+  project and were not compared with a measured pack.
+- This changes one point of 2026-11-13 (section 8): the thermal model is no longer left to the pack
+  repository. The place the platform kept for it, the temperature panel of the run plot and the reserved
+  column names of `plant.csv`, is what the model now fills.

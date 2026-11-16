@@ -95,6 +95,17 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     pack = {**DEFAULT_PACK, **(spec.pack or {})}
     pack["cell_stage"] = pack.get("cell_stage") or default_stage()
     pack["deviation"] = {**DEFAULT_PACK["deviation"], **(pack.get("deviation") or {})}
+    # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
+    # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
+    thermal_options = pack.pop("thermal", None)
+    if thermal_options is not None:
+        from bms_core import pack_thermal
+        try:
+            section = pack_thermal.job_thermal_section(thermal_options, pack["ns"], pack["np"], pack["temperature_c"])
+        except ValueError as e:
+            raise ValueError(f"{spec.id}: pack.thermal: {e}") from None
+        if section is not None:
+            pack["thermal"] = section
     stim = dict(spec.stimulus)
     stim.setdefault("ts_s", ts_s)
     stim.setdefault("mode", "plant")

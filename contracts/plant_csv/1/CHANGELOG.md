@@ -3,7 +3,15 @@
 ## 한국어 요약
 
 plant.csv 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을 처음 문서와 열 규칙으로 적었고, 1.1의 예약 열 이름은
-초안입니다.
+초안입니다. 2026-11-16에 열 모델이 있는 실행의 셀 온도 열과 주변 온도 열을 더했습니다. 열 모델이 없는 실행의 파일은
+전과 같습니다.
+
+## 1, addition of 2026-11-16 (additive)
+
+- Only in a run whose job has `pack.thermal`: the columns `temp_cell_<k>_<j>_c` (Ns x Np, group by group) and
+  `temp_amb_c` after `i_cmd_a` (`columns.yaml` `with_heat_model`). The names are the ones reserved for 1.1.
+- A run without the heat model writes the file it wrote before; every recorded file keeps its bytes. The readers take
+  columns by name; `report/render.py:plot_run` already draws columns of these names.
 
 ## 1 (2026-11-11, step S1)
 

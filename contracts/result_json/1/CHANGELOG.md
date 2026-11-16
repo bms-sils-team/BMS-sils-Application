@@ -5,7 +5,15 @@
 result.json 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을 처음 문서와 스키마로 적었고, `plant`·`loop` 블록(1.1)은
 S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.telemetry_entry`, `artifacts.telemetry_csv`)를
 더했습니다. 2026-11-14에 선택 키 네 개(`dut.command_entry`, `dut.report_entry`, `artifacts.commands_csv`,
-`artifacts.report_csv`)를 더했습니다.
+`artifacts.report_csv`)를 더했습니다. 2026-11-16에 선택 키 `pack_thermal`(열 모델이 있는 실행의 엔진 사실)을
+더했습니다.
+
+## 1, addition of 2026-11-16 (additive)
+
+- Optional key `pack_thermal` {`model`, `temperature_source`, `ambient_c`, `initial_temperature_c`,
+  `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths`}, written only for a job with `pack.thermal`;
+  `pack_library` then names the library with heat paths.
+- A result of a job without the heat model has no such key; every recorded file is unchanged.
 
 ## 1, addition of 2026-11-14 (additive)
 
