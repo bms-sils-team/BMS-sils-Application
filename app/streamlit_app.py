@@ -193,6 +193,9 @@ FW_MAX_ZIP_BYTES = 64 * 1024 * 1024
 FW_MAX_ENTRIES = 20000                        # folder entries scanned / zip members listed
 # build status of bms_core.dut_build.build_dut -> reason code of the runs of such a DUT
 DUT_REASON = {"build_failed": "DUT_BUILD_FAILED", "toolchain_missing": "DUT_BUILD_FAILED", "interface_failed": "DUT_INTERFACE"}
+# where a host MCU adapter is drafted (bms_core.adapter_ai.backend_by_name)
+ADAPTER_BACKENDS = {"Claude on this PC (the command line tool that is logged in here; no API key)": "cli",
+                    "Claude API (an API key in ANTHROPIC_API_KEY)": "api"}
 BUILD_STEPS = {   # status -> (build: compile + link, interface: signature + export)
     "ok": ("passed", "passed"),
     "build_failed": ("failed", "not reached"),
@@ -943,6 +946,13 @@ def _active_dut() -> dict:
         why = f"files of the copy {_rel(fw['folder'])}/src are {what} since it was made ({code}); attach the firmware again"
         info.update(tier_a="blocked", code=code, why=why, tier_b="blocked", tier_b_why=why)
         return info
+    if b.get("adapter"):
+        changed = _adapter_changes(b)
+        if changed:
+            why = (f"{changed[0]} since the adapter of this build was approved (DUT_RECORD_MISMATCH); draft and approve "
+                   "the adapter again on page ②")
+            info.update(tier_a="blocked", code="DUT_RECORD_MISMATCH", why=why, tier_b="blocked", tier_b_why=why)
+            return info
     judged, code, why = _tier_a_precheck(dll)
     info.update(tier_a="run" if judged else "inconclusive", code=code, why=why)
     if not judged:
@@ -1312,12 +1322,179 @@ def _team_firmware() -> None:
     b = fw.get("build")
     if b is None:
         st.info("Not built yet: runs of this firmware cannot start before it is built.")
+    else:
+        if b.get("adapter"):
+            st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (below), not the "
+                    "selection above. Build for Tier A again to go back to the firmware alone.")
+        elif b["descriptor"] != desc:
+            st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
+        if b.get("origin_note"):
+            st.warning(b["origin_note"])
+        _show_build(b)
+    _adapter_section(fw)
+
+
+def _adapter_work(fw: dict) -> Path:
+    """The work folder of the drafted adapter of a team copy (bms_core.adapter_ai)."""
+    return Path(fw["folder"]) / "adapter_ai"
+
+
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float) -> dict:
+    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for; returns
+    {"record", "error"} (never raises)."""
+    try:
+        from bms_core import adapter_ai as aa
+        record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
+                                  control_period_ms=period_ms)
+    except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
+        known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
+        return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
+    return {"record": record, "error": ""}
+
+
+def _approve_adapter(fw: dict, by: str) -> dict:
+    """Approve the drafted adapter of a copy (bms_core.adapter_ai.approve_build) and return its build in the form of
+    _build_team, so that both tiers run the firmware with the adapter: {"build", "error"} (never raises)."""
+    try:
+        from bms_core import adapter_ai as aa
+        work = _adapter_work(fw)
+        _record, srcs, incs = aa.approval_inputs(work)
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter", "entry": ENTRY,
+                "sources": [_rel(s) for s in srcs], "include_dirs": [_rel(i) for i in incs] + [INTERFACE_DIR]}
+        dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
+        out_dir = Path(fw["folder"]) / "build" / f"adapter-{dsha[:12]}"
+        record, built = aa.approve_build(work, by, out_dir=out_dir)
+        note = aa.adapter_note(built.dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ == "AdapterError"
+        return {"build": None, "error": str(e) if known else f"the approval stopped with {type(e).__name__}: {e}"}
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(out_dir), "dll": str(built.dll),
+        "record_path": str(built.record_path), "record": dict(built.record or {}), "log_tail": str(built.log_tail or ""),
+        "status": "ok", "reason": "", "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note}}}
+
+
+def _adapter_changes(build: dict) -> list[str]:
+    """What changed since the adapter of this build was drafted (firmware copy or adapter files), as sentences; empty
+    when nothing did. The closed loop compiles those files from disk, so a changed file blocks the runs."""
+    try:
+        from bms_core.adapter_ai import AdapterError, changes_since_draft
+    except ImportError as e:
+        return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
+    try:
+        return changes_since_draft(build["adapter"]["work"])
+    except AdapterError as e:
+        return [str(e)]
+
+
+def _show_adapter(record: dict, work: Path) -> None:
+    """What a person reads before approving: the mapping the model chose, what it left out, and its files."""
+    status = record.get("status")
+    draft = record.get("draft") or {}
+    n = len(record.get("attempts") or [])
+    who = f"{record['backend']['backend']}, model {record['backend']['model']}, {n} attempt{'' if n == 1 else 's'}"
+    if status == "approved":
+        a = record["approval"]
+        st.success(f"Approved by {a['by']} ({a['utc'][:19]} UTC). The runs use the firmware with this adapter ({who}).")
+    elif status == "draft_built":
+        st.success(f"A draft built ({who}). It is a draft: read the mapping and the files below, then approve it. Until "
+                   "then no run uses it.")
+    else:
+        st.error(f"No adapter ({who}): {record.get('reason') or status}. This is a DUT build problem (runs stay "
+                 "INCONCLUSIVE), not a FAIL of the firmware.")
+    attempts = [{"attempt": a["number"],
+                 "result": a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}: {a['build']['reason']}"
+                                                                         if a.get("build") else "")}
+                for a in record.get("attempts") or []]
+    if attempts and (status not in ("approved", "draft_built") or n > 1):
+        st.dataframe(pd.DataFrame(attempts), hide_index=True, width="stretch")
+    if not draft:
         return
-    if b["descriptor"] != desc:
-        st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
-    if b.get("origin_note"):
-        st.warning(b["origin_note"])
-    _show_build(b)
+    m = draft.get("mapping") or {}
+    st.markdown(f"**What the adapter does.** {draft.get('summary', '')}")
+    st.markdown(f"**One step.** {m.get('step', '')}")
+    rows = [{"part": part, "contract": it["contract"], "firmware": it["firmware"], "how": it["how"]}
+            for part in ("inputs", "outputs", "configuration") for it in m.get(part) or []]
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.markdown(f"**State.** {m.get('state', '')}")
+    if m.get("stand_ins"):
+        st.markdown("**Stand-ins for vendor headers**")
+        st.dataframe(pd.DataFrame(m["stand_ins"]), hide_index=True, width="stretch")
+    if m.get("excluded_sources"):
+        st.markdown("**Firmware files left out of the build**")
+        st.dataframe(pd.DataFrame(m["excluded_sources"]), hide_index=True, width="stretch")
+    for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
+        if m.get(key):
+            st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
+    items = record.get("review_items") or []
+    st.markdown(f"**Lines to read first: {len(items)}** (a comparison in a drafted C file that names a contract input, the "
+                "thresholds or the delays; an adapter must hold no protection logic. The scan finds candidates and proves "
+                "nothing either way.)")
+    if items:
+        st.dataframe(pd.DataFrame(items)[["path", "line", "text"]], hide_index=True, width="stretch")
+    for f in draft.get("files") or []:
+        p = work / "adapter" / f["path"]
+        with st.expander(f"{f['path']} ({f['bytes']} bytes): {f['purpose']}"):
+            try:
+                st.code(p.read_text(encoding="ascii"), language="c")
+            except (OSError, UnicodeDecodeError) as e:
+                st.warning(f"{_rel(p)} cannot be shown ({e}).")
+    st.caption(f"Record: {_rel(work / 'adapter_record.json')}; every answer of the model: {_rel(work)}/attempt_<n>.json.")
+
+
+def _adapter_section(fw: dict) -> None:
+    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person."""
+    st.subheader("Host MCU adapter (drafted by a language model)")
+    st.caption("For firmware that does not build on this PC as it is: it includes headers of the MCU vendor's library (HAL, "
+               "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. A language "
+               "model drafts stand-in headers and a bridge to the contract entry. It never changes your files and it judges "
+               "nothing: the verdicts come from the same deterministic checks as for any other DUT. You read the mapping and "
+               "approve; from then on every run of this firmware names the adapter (docs/ai_adapter.md).")
+    try:
+        from bms_core import adapter_ai as aa
+    except ImportError as e:
+        st.warning(f"The adapter module bms_core.adapter_ai is not available ({e}).")
+        return
+    sha12 = fw["content_sha256"][:12]
+    work = _adapter_work(fw)
+    state = fw.setdefault("adapter", {"record": None, "error": ""})
+    if state["record"] is None and (work / aa.RECORD_NAME).is_file():
+        try:
+            state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
+        except aa.AdapterError:
+            pass
+    label = st.radio("Where the draft is made", list(ADAPTER_BACKENDS), key=f"adapter_backend_{sha12}")
+    backend = aa.backend_by_name(ADAPTER_BACKENDS[label])
+    problem = backend.problem()
+    if problem:
+        st.warning(f"This choice cannot be used now: {problem}.")
+    n_bytes = sum(int(f["size"]) for f in fw["files"])
+    consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) are sent "
+                          "to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent):
+        with st.spinner("asking the model and building its draft (one to three minutes)..."):
+            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s)))
+    if state.get("error"):
+        st.error(f"No draft: {state['error']}.")
+    record = state.get("record")
+    if record is None:
+        return
+    _show_adapter(record, work)
+    if record.get("status") not in ("draft_built", "approved"):
+        return
+    by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
+    if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
+        with st.spinner("building with MSVC..."):
+            res = _approve_adapter(fw, by)
+        if res["error"]:
+            st.error(f"Not approved: {res['error']}.")
+        else:
+            fw["build"] = res["build"]
+            state.update(record=aa.read_record(work), error="")
+            st.rerun()
 
 
 def _origin_changes(fw: dict) -> str:
@@ -1436,6 +1613,80 @@ def page_requirements() -> None:
         (UI_DIR / "dut_params_ui.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
         st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
+    _gauge_file_section(rs, params)
+
+
+GAUGE_EXAMPLE = ROOT / "dut" / "data_flash" / "m50t_3s4p_test.gg.csv"
+
+
+def _gauge_settings(rs, text: str, name: str) -> dict:
+    """The DUT configuration a gauge data flash export stands for (bms_core.gauge_gg), against the configuration
+    derived from the requirement set at the conditions of page ①: {"settings", "differences", "base", "error"}."""
+    from bms_core import gauge_gg
+
+    pack = st.session_state.pack
+    try:
+        base = derive_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
+        gg = {**gauge_gg.parse_gg(text), "file": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+        settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
+        return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "error": ""}
+    except ValueError as e:           # GaugeFileError, or no configuration derivable at these conditions
+        return {"settings": None, "differences": [], "base": None, "error": str(e)}
+
+
+def _gauge_file_section(rs, params: dict) -> None:
+    """Page ③: the data flash export of a gauge IC (.gg.csv) as the DUT configuration."""
+    with st.expander("Settings of a gauge IC: use a data flash export (.gg.csv) as the DUT configuration"):
+        st.caption("For a pack with a gauge IC and a host MCU (dut/examples/gauge_host_smbus): the DUT configuration plays "
+                   "the part of the data flash of the virtual gauge. The file is read by code, no model is involved, and "
+                   "only the main protection settings are mapped (COV, CUV, OCC, OCD and the temperature pair, with their "
+                   "delays); a slot the file has no row for keeps the value derived from the requirement set "
+                   "(docs/gauge_settings.md).")
+        up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        use_example = st.checkbox(f"Use the test file of the example ({_rel(GAUGE_EXAMPLE)})", key="gauge_example")
+        if up is not None:
+            raw = up.getvalue()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1252", errors="replace")
+            name = up.name
+        elif use_example:
+            text, name = GAUGE_EXAMPLE.read_text(encoding="utf-8"), GAUGE_EXAMPLE.name
+        else:
+            st.caption("No file chosen.")
+            return
+        res = _gauge_settings(rs, text, name)
+        if res["error"]:
+            st.error(f"Not used: {res['error']}.")
+            return
+        s = res["settings"]
+        st.caption(f"{name}: {s['rows_in_file']} rows, {s['slots_from_file']} of 24 slots from the file, "
+                   f"{s['slots_from_base']} from {rs.id}.")
+        st.dataframe(pd.DataFrame([{"slot": i["slot"], "value": i["value"], "unit": i["unit"], "from": i["source"],
+                                    "row of the file": (f"line {i['row']['line']}: {i['row']['subclass']} / {i['row']['name']} = "
+                                                        f"{i['row']['value']} {i['row']['unit']}") if i["row"] else i["note"]}
+                                   for i in s["items"]]), hide_index=True, width="stretch")
+        for line in s["inconsistent"]:
+            st.error(f"Inconsistent settings: {line}. Firmware that checks its configuration answers with its fail-safe.")
+        for note in s["notes"]:
+            if not note.startswith("inconsistent settings: "):
+                st.caption(f"Note: {note}")
+        if res["differences"]:
+            st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
+                       + "; ".join(f"{d['slot']} {d['value']:g} {d['unit']} (requirement set {d['reference']:g})"
+                                   for d in res["differences"])
+                       + ". Runs judge the firmware with these settings against the requirement set.")
+        else:
+            st.success(f"Every slot equals the configuration derived from {rs.id} at these conditions.")
+        if st.button("Use these settings as the DUT configuration", key="gauge_use"):
+            new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
+                   "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
+                   "gauge_file": {"file": name, "sha256": s["sha256"], "slots_from_file": s["slots_from_file"]}}
+            st.session_state.dut_params = new
+            UI_DIR.mkdir(parents=True, exist_ok=True)
+            (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
+            st.rerun()
 
 
 def page_scenarios() -> None:
@@ -1481,6 +1732,9 @@ def page_scenarios() -> None:
 
 
 def _dut_banner(dut: dict) -> None:
+    adapter = (dut.get("build") or {}).get("adapter")
+    if adapter and adapter.get("note"):
+        st.info(adapter["note"])
     if dut["tier_a"] == "run" and dut["tier_b"] == "run":
         st.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
                    f"{', '.join(dut['desc']['sources'])}.")

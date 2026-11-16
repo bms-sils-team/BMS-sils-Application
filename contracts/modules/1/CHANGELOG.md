@@ -4,7 +4,23 @@
 
 모듈 지도의 변경 기록입니다. 2026-11-11(S1)에 설계 부록 A를 `contracts/modules.yaml`로 옮겼고, S1 상태에 맞춘 네 곳만
 고쳤습니다(저장소가 GitHub 조직으로 옮겨진 것 포함). 2026-11-14에 새 파일 `bms_core/long_run.py`(호스트 실행기의 장시간
-실행 모드)를 RUN 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+실행 모드)를 RUN 모듈의 파일로 등록했습니다. 2026-11-16에 새 파일 `bms_core/adapter_ai.py`(언어 모델이 초안을 쓰고 사람이
+승인하는 호스트 MCU 어댑터)를 DUT 모듈의 파일로, `bms_core/gauge_gg.py`(게이지 IC의 데이터 플래시 내보내기를 DUT 설정으로
+바꾸는 코드)를 DCFG 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-16 (additive)
+
+- New file `bms_core/adapter_ai.py` with the default owner DUT (`files`, and the `today` list of DUT): the host
+  adapter that a language model drafts and a person approves, for firmware that does not build on the PC as it is.
+  It imports only DUT names (`bms_core/dut_build.py`) and CON (`__version__`), both in the `allowed` list of DUT;
+  `bms_core/dut_build.py` itself still imports nothing from `bms_core`.
+- The commands `cmd_adapter_draft` and `cmd_adapter_approve` in `bms_core/cli.py` keep the file's default owner
+  CLI: they call DUT, which CLI may.
+- New file `bms_core/gauge_gg.py` with the default owner DCFG (`files`, and the `today` list of DCFG): it reads the
+  data flash export of a gauge IC and maps its main protection settings onto the DUT configuration. It is pure and
+  imports nothing from `bms_core`. The command `cmd_gauge_config` in `bms_core/cli.py` (CLI) calls it and
+  `bms_core/dut_config.py`; the app names `GAUGE_EXAMPLE` and `_gauge_settings` are DCFG names of the mixed file.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-14 (additive)
 

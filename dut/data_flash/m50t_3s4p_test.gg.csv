@@ -1,0 +1,39 @@
+* Texas Instruments Data Flash File
+* Test file of the BMS SILS platform, written by hand in the format of a data flash export. It is not an export of a device.
+* It holds the settings of the virtual gauge of dut/examples/gauge_host_smbus for the 3S4P LG M50T demo pack:
+* the values of the DUT configuration dut/dut_params_v2.json (requirement set REQSET-M50T-3S4P-V0 at 25 degC, Np 4),
+* in the units of the gauge. Only the parameters that bms_core/gauge_gg.py maps are listed.
+*
+* Field Order: Class name, Subclass name, Parameter name, Parameter Value, Display Units
+"Power","Shutdown","Shutdown Voltage","2700","mV"
+"Gas Gauging","Design","Design Capacity mAh","19440","mAh"
+"Protections","CUV","Threshold","2500","mV"
+"Protections","CUV","Delay","5","s"
+"Protections","CUV","Recovery","2700","mV"
+"Protections","COV","Threshold Low Temp","4200","mV"
+"Protections","COV","Threshold Standard Temp Low","4200","mV"
+"Protections","COV","Threshold Standard Temp High","4200","mV"
+"Protections","COV","Threshold High Temp","4200","mV"
+"Protections","COV","Threshold Rec Temp","4200","mV"
+"Protections","COV","Delay","5","s"
+"Protections","COV","Recovery Low Temp","4100","mV"
+"Protections","COV","Recovery Standard Temp Low","4100","mV"
+"Protections","COV","Recovery Standard Temp High","4100","mV"
+"Protections","COV","Recovery High Temp","4100","mV"
+"Protections","COV","Recovery Rec Temp","4100","mV"
+"Protections","OCC1","Threshold","12220","mA"
+"Protections","OCC1","Delay","2","s"
+"Protections","OCC","Recovery Threshold","1000","mA"
+"Protections","OCC","Recovery Delay","1","s"
+"Protections","OCD1","Threshold","-26190","mA"
+"Protections","OCD1","Delay","2","s"
+"Protections","OCD","Recovery Threshold","-1000","mA"
+"Protections","OCD","Recovery Delay","1","s"
+"Protections","OTD","Threshold","55.0","°C"
+"Protections","OTD","Delay","5","s"
+"Protections","OTD","Recovery","50.0","°C"
+"Protections","UTD","Threshold","-20.0","°C"
+"Protections","UTD","Delay","5","s"
+"Protections","UTD","Recovery","-15.0","°C"
+"Settings","SMBus","Address","16","-"
+"Power","Manual FET Control","MFC Delay","0","0.25s"

@@ -1,0 +1,211 @@
+"""The host MCU adapter on page ② (bms_core/adapter_ai.py), headless with Streamlit AppTest.
+
+No test calls a model: the backend of the page is replaced by a canned answer. A team copy that includes a vendor
+header does not build; the page then lets a person draft an adapter, read its mapping and approve it. Expectations:
+
+* nothing is drafted before the person agreed that the sources are sent, and a choice that cannot be used says why;
+* a draft is shown with its mapping, its stand-ins and its files, and no run uses it before it is approved;
+* an approval needs a name; after it the build the runs use is the firmware with the adapter, the run page names the
+  adapter, and a Tier A suite of the copy gives verdicts (no FAIL for the reference logic);
+* a file of the adapter that changes after the approval blocks the runs of that build;
+* an answer that does not build leaves the firmware INCONCLUSIVE for a DUT reason, and the page says so.
+
+Builds need MSVC x64; without it these tests are skipped.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+from pathlib import Path
+
+import pytest
+
+st_testing = pytest.importorskip("streamlit.testing.v1")
+AppTest = st_testing.AppTest
+
+from bms_core import adapter_ai as aa  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "app" / "streamlit_app.py"
+EXAMPLE = ROOT / "dut" / "examples" / "protection_v2" / "bms_protection_v2.c"
+TEAM = "team firmware (your C sources and headers)"
+CLI_CHOICE = "Claude on this PC (the command line tool that is logged in here; no API key)"
+HAL_HEADER = ("#ifndef ADAPTER_STM32F4XX_HAL_H\n#define ADAPTER_STM32F4XX_HAL_H\n\n#include <stdint.h>\n\n"
+              "uint32_t HAL_GetTick(void);\n\n#endif\n")
+
+
+def _draft(header: str = HAL_HEADER) -> dict:
+    return {"summary": "The firmware includes stm32f4xx_hal.h; a stand-in header replaces it.",
+            "mapping": {"step": "The firmware defines the entry itself.", "inputs": [], "outputs": [], "configuration": [],
+                        "state": "No state in the adapter.",
+                        "stand_ins": [{"header": "stand_ins/stm32f4xx_hal.h", "provides": "HAL_GetTick",
+                                       "why": "the vendor header does not exist on a PC"}],
+                        "excluded_sources": [], "assumptions": ["the tick is not used by the protection logic"],
+                        "open_questions": []},
+            "files": [{"path": "stand_ins/stm32f4xx_hal.h", "purpose": "stand-in for the vendor header", "content": header}]}
+
+
+class Canned:
+    name = "canned"
+
+    def __init__(self, answers, problem=None):
+        self.answers, self.prompts, self._problem = list(answers), [], problem
+
+    def problem(self):
+        return self._problem
+
+    def describe(self):
+        return {"backend": "canned", "model": "none", "effort": "-", "account": "-"}
+
+    def draft(self, system, prompt, schema):
+        self.prompts.append(prompt)
+        return copy.deepcopy(self.answers.pop(0)), {"models": ["none"]}
+
+
+@pytest.fixture
+def ui(tmp_path, monkeypatch):
+    d = tmp_path / "ui"
+    monkeypatch.setenv("BMS_SILS_UI_DIR", str(d))
+    return d
+
+
+@pytest.fixture(scope="module")
+def msvc():
+    from bms_core.dut_build import ToolchainMissing, get_toolchain
+
+    try:
+        return get_toolchain()
+    except ToolchainMissing as e:
+        pytest.skip(f"no MSVC toolchain: {e}")
+
+
+def _texts(elements) -> str:
+    return "\n".join(str(e.value) for e in elements)
+
+
+def _button(at, prefix: str):
+    return next(b for b in at.button if b.label.startswith(prefix))
+
+
+def _team_folder(base: Path) -> Path:
+    """The v2 example with an include of a vendor header in front: it does not build on the PC (C1083)."""
+    root = base / "team_hal"
+    (root / "Core" / "Src").mkdir(parents=True)
+    (root / "Core" / "Src" / "team_bms_protect.c").write_text('#include "stm32f4xx_hal.h"\n' + EXAMPLE.read_text(encoding="utf-8"),
+                                                             encoding="utf-8")
+    return root
+
+
+def _attached(tmp_path) -> AppTest:
+    at = AppTest.from_file(str(APP), default_timeout=240)
+    at.session_state["selected_specs"] = []
+    at.run()
+    assert not at.exception, at.exception
+    at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
+    at.radio(key="dut_radio").set_value(TEAM).run()
+    at.text_input(key="fw_folder").set_value(str(_team_folder(tmp_path))).run()
+    _button(at, "Copy the .c and .h files of this folder").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _sha12(at) -> str:
+    return at.session_state["team_fw"]["content_sha256"][:12]
+
+
+def test_nothing_is_drafted_before_the_person_agreed(tmp_path, ui, msvc, monkeypatch):
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    assert "Host MCU adapter (drafted by a language model)" in _texts(at.subheader)
+    assert list(at.radio(key=f"adapter_backend_{_sha12(at)}").options)[0] == CLI_CHOICE
+    assert _button(at, "Draft an adapter").disabled
+    assert "are sent to Anthropic" in at.checkbox(key=f"adapter_consent_{_sha12(at)}").label
+    assert backend.prompts == [] and not (Path(at.session_state["team_fw"]["folder"]) / "adapter_ai").exists()
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    assert not _button(at, "Draft an adapter").disabled
+
+
+def test_a_choice_that_cannot_be_used_says_why(tmp_path, ui, msvc, monkeypatch):
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([], problem="the tool is not installed on this PC"))
+    at = _attached(tmp_path)
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    assert "This choice cannot be used now: the tool is not installed on this PC." in _texts(at.warning)
+    assert _button(at, "Draft an adapter").disabled
+
+
+def test_draft_review_approve_and_run(tmp_path, ui, msvc, monkeypatch):
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    _button(at, "Build for Tier A (MSVC)").click().run()
+    fw = at.session_state["team_fw"]
+    assert fw["build"]["status"] == "build_failed"
+
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    fw = at.session_state["team_fw"]
+    record = fw["adapter"]["record"]
+    assert record["status"] == "draft_built" and len(backend.prompts) == 1
+    assert "once per control period of 100 ms" in backend.prompts[0]
+    assert "A draft built" in _texts(at.success) and "no run uses it" in _texts(at.success)
+    shown = _texts(at.markdown)
+    assert "a stand-in header replaces it" in shown and "the tick is not used by the protection logic" in shown
+    assert "Lines to read first: 0" in shown
+    assert fw["build"]["status"] == "build_failed"                     # a draft changes nothing about the runs
+    work = Path(fw["folder"]) / "adapter_ai"
+    assert (work / "adapter" / "stand_ins" / "stm32f4xx_hal.h").read_text(encoding="ascii") == HAL_HEADER
+    assert _button(at, "Approve and build with the adapter").disabled   # no name yet
+
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    fw = at.session_state["team_fw"]
+    b = fw["build"]
+    assert b["status"] == "ok" and b["adapter"]["approved_by"] == "Kim Lead" and b["adapter"]["backend"] == "canned"
+    dll = Path(b["dll"])
+    assert dll.is_file() and dll.parent.name.startswith("adapter-") and dll.parent.parent.parent == Path(fw["folder"])
+    assert aa.adapter_of(dll)["matches_dll"] is True and fw["adapter"]["record"]["status"] == "approved"
+    assert [Path(s).name for s in b["descriptor"]["sources"]] == ["team_bms_protect.c"]
+    assert any(Path(i).as_posix().endswith("adapter_ai/adapter/stand_ins") for i in b["descriptor"]["include_dirs"])
+    assert b["descriptor"]["include_dirs"][-1] == "dut/interface"
+    assert "Approved by Kim Lead" in _texts(at.success)
+    assert "The runs use the build with the adapter approved by Kim Lead" in _texts(at.info)
+
+    at.sidebar.radio[0].set_value("④ Scenarios").run()
+    _button(at, "Generate from the requirement set").click().run()
+    n = len(at.session_state["selected_specs"])
+    at.sidebar.radio[0].set_value("⑤ Run").run()
+    assert not at.exception, at.exception
+    assert aa.ADAPTER_NOTE in _texts(at.info) and "approved by Kim Lead" in _texts(at.info)
+    _button(at, "Run Tier A selection").click().run()
+    assert not at.exception, at.exception
+    last = at.session_state["suite_results"][-1]
+    suite = json.loads(Path(last["path"]).read_text(encoding="utf-8"))
+    assert Path(suite["dut_dll"]) == dll and not suite.get("dut_problem")
+    assert sum(last["counts"].values()) == n and "FAIL" not in last["counts"] and last["counts"].get("PASS", 0) > 0
+
+    # a file of the adapter that changes after the approval blocks the runs of that build
+    header = work / "adapter" / "stand_ins" / "stm32f4xx_hal.h"
+    header.write_text(HAL_HEADER + "/* edited */\n", encoding="ascii")
+    at.run()
+    assert not at.exception, at.exception
+    assert "is not the one that was drafted" in _texts(at.warning) and "DUT_RECORD_MISMATCH" in _texts(at.warning)
+    assert next(x for x in at.button if x.label == "Run Tier A selection").disabled
+
+
+def test_an_answer_that_does_not_build_is_a_dut_problem_not_a_fail(tmp_path, ui, msvc, monkeypatch):
+    bad = _draft(header="#ifndef X_H\n#define X_H\nthis is not C\n#endif\n")
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([bad, bad, bad]))
+    at = _attached(tmp_path)
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "no_draft" and len(record["attempts"]) == 3
+    shown = _texts(at.error)
+    assert "No adapter" in shown and "not a FAIL of the firmware" in shown
+    assert not [b for b in at.button if b.label.startswith("Approve and build")]
+    assert at.session_state["team_fw"]["build"] is None

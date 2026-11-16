@@ -5,6 +5,9 @@
     python -m bms_core suite <dir|file ...> --reqset <set.yaml> [--dut-params] [--dll] [--out <json>] [--ns N --np N --temperature C]
     python -m bms_core mutants --reqset <set.yaml> [--scenarios dir] [--mutants dir] [--out reports/kill_matrix.json]
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
+    python -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work dir] [--attempts N]
+    python -m bms_core adapter-approve <work dir> --by <name>
+    python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
 
 ``run`` executes one Tier A scenario against the DUT DLL and writes a run record.
 ``suite`` runs a folder of scenarios and writes suite_result.json + .jsonl (one verdict per line).
@@ -19,6 +22,11 @@ written). A FAIL wins over 3. ``mutants``: 1 when a judged mutant survived, else
 judged (not run), else 0.
 ``run`` and ``suite`` take ``--ns / --np / --temperature``: the pack the Tier A run stands for, against which the
 applicability of every verified requirement is checked (not declared: not checked); Tier B reads them from the job.
+``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
+``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
+ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
+``gauge-config`` reads the data flash export of a gauge IC (.gg.csv) and writes the DUT configuration it stands for
+(bms_core/gauge_gg.py), with the slots that differ from the requirement set; it judges nothing and ends with 0.
 ``run``, ``suite`` and ``mutants`` load the DUT in a worker process (bms_core/harness_a/worker.py) and refuse a DLL that
 exports bms_dut_step_v2 without a build record that proves its signature check, unless ``--allow-unverified-dll``.
 """
@@ -183,6 +191,22 @@ def _print_internal_state_note(build_record: dict | None, where: str, indent: st
         print(f"{indent}{note}", flush=True)
 
 
+def _print_adapter_note(dll_path, indent: str = "  ") -> None:
+    """The note for a DUT built with an adapter that a language model drafted (run information, never a verdict)."""
+    from bms_core.adapter_ai import adapter_note
+    note = adapter_note(dll_path)
+    if note:
+        print(f"{indent}{note}", flush=True)
+
+
+def _print_descriptor_adapter_note(args, indent: str = "  ") -> None:
+    """The same note for a closed-loop run: its descriptor lies next to the approved build of an adapter."""
+    from bms_core.adapter_ai import descriptor_note
+    note = descriptor_note(args.dut_desc) if getattr(args, "dut_desc", None) else None
+    if note:
+        print(f"{indent}{note}", flush=True)
+
+
 def _load_specs(paths) -> list[ScenarioSpec]:
     specs: list[ScenarioSpec] = []
     for p in paths:
@@ -290,6 +314,7 @@ def cmd_run(args) -> int:
     _print_checks(checks)
     _print_dut_problem(problem.to_dict() if problem is not None else None)
     _print_internal_state_note(dut.info().get("build_record"), "host")
+    _print_adapter_note(dll_path)
     print(f"  -> {out_dir / 'run_record.json'}")
     _shutdown_private_engine()
     return exit_code([verdict], checks)
@@ -351,6 +376,7 @@ def cmd_long_run(args) -> int:
           f"{record['run']['wall_s']:.1f} s of computing")
     print(f"  not judged: {record['note']}")
     _print_internal_state_note(info.get("build_record"), "host")
+    _print_adapter_note(dll_path)
     print(f"  -> {out_dir / RECORD_NAME}, {EVENTS_NAME}, {LOG_NAME}" + (f", {plot.name}" if plot else ""))
     if record["run"]["end"] == END_DUT_PROBLEM:
         print(f"  (a DUT problem ended the run; exit code {EXIT_DUT})")
@@ -437,6 +463,7 @@ def cmd_suite(args) -> int:
     print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
     _print_dut_problem(sr.dut_problem)
     _print_internal_state_note((sr.dut_check or {}).get("build_record"), "host")
+    _print_adapter_note(dll_path)
     na = (sr.applicability or {}).get("not_applicable") or []
     if na:
         print(f"  not applicable to the declared conditions (NOT_APPLICABLE, judged for nothing): {', '.join(na)}")
@@ -609,6 +636,7 @@ def cmd_suite_b(args) -> int:
             fh.write(json.dumps({"scenario_id": r.scenario_id, "variant": r.variant, "verifies": r.verifies, "expect": r.expect,
                                  "verdict": r.verdict, "reason_codes": r.reason_codes, "ticks": r.ticks, "run_id": r.run_id}) + "\n")
     print(f"suite-b: {sr.counts}  -> {out_root / 'suite_result.json'}")
+    _print_descriptor_adapter_note(args)
     _shutdown_private_engine()
     rc = _suite_exit_code(sr.results)
     if rc == EXIT_OK and matlab_missing:
@@ -644,6 +672,7 @@ def cmd_run_b(args) -> int:
               f"Simulink's own build only warns on a mismatching signature", flush=True)
     from bms_core.dut_build import closed_loop_note_where
     _print_internal_state_note((dut_rec.get("host_build") or {}).get("record"), closed_loop_note_where(record))
+    _print_descriptor_adapter_note(args)
     env = record["results"].get("plant_envelope")
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
@@ -771,6 +800,144 @@ def harness_cache_status(hdir: Path) -> tuple[bool, str]:
     if old:
         detail += f"; {len(old)} unkeyed harness file(s) of builders before 0.4.0, no longer used (may be deleted)"
     return bool(complete), detail
+
+
+def _print_adapter_record(record: dict, work: Path) -> None:
+    """What a person needs to read before approving a drafted adapter: the mapping, what was left out and what the
+    scan of the drafted files found."""
+    draft = record.get("draft") or {}
+    m = draft.get("mapping") or {}
+    print(f"  backend {record['backend']['backend']}, model {record['backend']['model']}; "
+          f"{len(record['attempts'])} attempt(s); firmware alone: {record['firmware']['plain_build']['status']}")
+    for a in record["attempts"]:
+        what = a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}" if a.get("build") else "no build")
+        print(f"    attempt {a['number']}: {' '.join(str(what).split())[:200]}")
+    if not draft:
+        return
+    print(f"  summary: {draft['summary']}")
+    print(f"  step: {m.get('step')}")
+    for title, key in (("inputs", "inputs"), ("outputs", "outputs"), ("configuration", "configuration")):
+        for item in m.get(key) or []:
+            print(f"    {title}: {item['contract']} <- {item['firmware']} ({item['how']})")
+    print(f"  state: {m.get('state')}")
+    for s in m.get("stand_ins") or []:
+        print(f"    stand-in {s['header']}: {s['provides']} ({s['why']})")
+    for e in m.get("excluded_sources") or []:
+        print(f"    left out of the build: {e['path']} ({e['why']})")
+    for label, key in (("assumption", "assumptions"), ("open question", "open_questions")):
+        for line in m.get(key) or []:
+            print(f"    {label}: {line}")
+    for f in draft.get("files") or []:
+        print(f"    file {(work / 'adapter' / f['path']).as_posix()} ({f['bytes']} bytes): {f['purpose']}")
+    items = record.get("review_items") or []
+    print(f"  lines to read first (a comparison that names a contract input, the thresholds or the delays): {len(items)}")
+    for it in items[:20]:
+        print(f"    {it['path']}:{it['line']}: {it['text']}")
+
+
+def cmd_adapter_draft(args) -> int:
+    """Draft a host adapter for firmware that does not build on the PC as it is (bms_core/adapter_ai.py). The .c and .h
+    files of the folder are sent to the backend, so the command does not start without --send-sources. Nothing is
+    judged. Exit code 0 when a draft built (a person still has to approve it: adapter-approve), 3 when no draft built
+    or the backend gave no answer (a DUT build problem, not a FAIL of the firmware), 2 when the command could not
+    start (no consent, no backend, a folder that cannot be sent)."""
+    from bms_core import adapter_ai as aa
+
+    folder = Path(args.folder)
+    if not folder.is_dir():
+        raise UsageError(f"{folder} is not a folder")
+    work = Path(args.work) if args.work else ROOT / "runs" / "_adapter" / folder.resolve().name
+    try:
+        backend = aa.backend_by_name(args.backend, model=args.model)
+        where = backend.describe()
+        if not args.send_sources:
+            raise UsageError(f"adapter-draft sends the .c and .h files of {folder} to Anthropic ({where['backend']}, "
+                             f"{where['account']}); pass --send-sources when the owner of the files agrees")
+        print(f"adapter draft for {folder} -> {work}", flush=True)
+        record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
+                                  control_period_ms=args.period_ms, progress=lambda s: print(f"  {s}", flush=True))
+    except aa.BackendError as e:
+        raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    _print_adapter_record(record, work)
+    if record["status"] != "draft_built":
+        print(f"  no adapter: {record.get('reason') or record['status']}")
+        print(f"  (a DUT build problem, not a FAIL of the firmware; exit code {EXIT_DUT})")
+        return EXIT_DUT
+    print(f"  a draft built. Read the mapping and the files above, then: python -m bms_core adapter-approve {work} --by <name>")
+    print(f"  -> {work / aa.RECORD_NAME}")
+    return EXIT_OK
+
+
+def cmd_adapter_approve(args) -> int:
+    """A person takes a drafted adapter: the firmware is built with it and the record gets the approval. Exit code 0;
+    2 when there is nothing to approve, a file changed since the draft was built or the build does not end ok."""
+    from bms_core import adapter_ai as aa
+
+    try:
+        record, built = aa.approve_build(args.work, args.by, out_dir=args.out)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    dll = Path(record["build"]["dll_path"])
+    print(f"adapter approved by {record['approval']['by']}: {dll}")
+    print(f"  {aa.adapter_note(dll)}")
+    _print_internal_state_note(built.record, "host")
+    print(f"  Tier A: python -m bms_core suite <scenarios> --reqset <set.yaml> --dut-params dut/dut_params_v2.json --dll {dll}")
+    print(f"  closed loop: python -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc {dll.parent / aa.DESCRIPTOR_NAME}")
+    print(f"  -> {dll.parent / aa.RECORD_NAME}")
+    return EXIT_OK
+
+
+def cmd_gauge_config(args) -> int:
+    """The DUT configuration that the data flash export of a gauge IC stands for (bms_core/gauge_gg.py): the main
+    protection settings of the file in the slots of the contract, the other slots from the configuration derived from
+    the requirement set. Writes the DUT configuration and the mapping, and prints which slots differ from the
+    requirement set. Nothing is judged: exit code 0 also when slots differ (the runs judge), 2 for a file or
+    requirement set that cannot be used."""
+    from bms_core import gauge_gg
+    from bms_core.dut_config import derive_dut_config
+
+    rs = load_requirement_set(args.reqset)
+    try:
+        base = derive_dut_config(rs, temperature_c=args.temperature, np_cells=args.np)
+    except ValueError as e:
+        raise UsageError(f"no DUT configuration can be derived from {rs.id} at {args.temperature:g} degC, Np {args.np}: {e}") from None
+    try:
+        gg = gauge_gg.read_gg(args.file)
+        settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
+        differ = gauge_gg.differences(settings, base)
+    except gauge_gg.GaugeFileError as e:
+        raise UsageError(str(e)) from None
+    out_dir = Path(args.out) if args.out else ROOT / "runs" / "_gauge" / Path(args.file).name.split(".")[0]
+    out_dir.mkdir(parents=True, exist_ok=True)
+    params = gauge_gg.dut_params(settings)
+    params["source"]["base"] = {"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np}
+    (out_dir / "dut_params_gauge.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
+    record = dict(settings, base={"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np,
+                                  "thresholds": base["thresholds"], "delays": base["delays"]}, differences=differ)
+    (out_dir / "gauge_settings.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"gauge settings {settings['file']} ({settings['rows_in_file']} rows, sha256 {settings['sha256'][:12]}): "
+          f"{settings['slots_from_file']} of 24 slots from the file, {settings['slots_from_base']} from {rs.id}")
+    for item in settings["items"]:
+        where = f"line {item['row']['line']}: {item['row']['name']} = {item['row']['value']} {item['row']['unit']}" \
+            if item["row"] else f"base ({item['note']})"
+        print(f"  {item['slot']:<20} {item['value']:>10g} {item['unit']:<6} {where}")
+    for name, c in settings["constants"].items():
+        state = "as in the example" if c["applied"] else (c["note"] or "not applied")
+        show = (lambda v: f"0x{int(v):02X}") if name == "smbus_address" else (lambda v: format(v, "g"))
+        print(f"  {name:<20} {'-' if c['file'] is None else show(c['file']):>10} (example: {show(c['virtual_gauge'])}) {state}")
+    for note in settings["notes"]:
+        print(f"  note: {note}")
+    if differ:
+        print(f"  {len(differ)} slot(s) differ from the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}:")
+        for d in differ:
+            print(f"    {d['slot']:<20} {d['value']:>10g} {d['unit']:<6} requirement set: {d['reference']:g}")
+        print("  (run information: the runs judge the firmware with these settings against the requirement set)")
+    else:
+        print(f"  every slot equals the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}")
+    print(f"  -> {out_dir / 'dut_params_gauge.json'} (--dut-params of run, suite, run-b, suite-b), {out_dir / 'gauge_settings.json'}")
+    return EXIT_OK
 
 
 def cmd_healthcheck(args) -> int:
@@ -948,6 +1115,38 @@ def main(argv=None) -> int:
                          "(default: bms_core.long_run.STEP_TIME_LIMIT_S, 30 s)")
     _unverified(lr)
     lr.set_defaults(fn=cmd_long_run)
+
+    ad = sub.add_parser("adapter-draft", help="ask a language model for a host adapter (stand-in headers, a bridge to the "
+                        "contract entry) for firmware that does not build on the PC as it is; a draft, nothing is judged")
+    ad.add_argument("folder", help="the folder of the firmware (.c and .h files); it is never changed")
+    ad.add_argument("--send-sources", action="store_true",
+                    help="agree that the .c and .h files of the folder are sent to Anthropic through the backend")
+    ad.add_argument("--backend", choices=["cli", "api"], default="cli",
+                    help="cli: the claude command line tool installed and logged in on this PC (no API key; for the owner "
+                         "of this PC on their own account). api: the Claude API with ANTHROPIC_API_KEY (default: cli)")
+    ad.add_argument("--model", help="model name for the backend (default: opus for cli, claude-opus-5-5 for api)")
+    ad.add_argument("--work", help="work folder of the adapter (default: runs/_adapter/<folder name>); it is emptied first")
+    ad.add_argument("--attempts", type=int, default=3, help="how often the model may answer until a draft builds (default 3)")
+    ad.add_argument("--period-ms", type=float, default=100.0,
+                    help="the control period in ms that one call of the entry stands for (default 100, the tick of the "
+                         "shipped requirement sets)")
+    ad.set_defaults(fn=cmd_adapter_draft)
+
+    ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "
+                        "who approved")
+    ap.add_argument("work", help="the work folder of adapter-draft")
+    ap.add_argument("--by", required=True, help="the name of the person who read the mapping and the drafted files")
+    ap.add_argument("--out", help="folder of the approved build (default: <work>/build)")
+    ap.set_defaults(fn=cmd_adapter_approve)
+
+    gc = sub.add_parser("gauge-config", help="read the data flash export of a gauge IC (.gg.csv) and write the DUT "
+                        "configuration it stands for, with the slots that differ from the requirement set")
+    gc.add_argument("file", help="the export (comment lines with *, then \"Class\",\"Subclass\",\"Parameter\",\"Value\",\"Units\")")
+    gc.add_argument("--reqset", required=True, help="the requirement set: its tick, and the base of the slots the file has no row for")
+    gc.add_argument("--temperature", type=float, default=25.0, help="pack temperature in degC of the base configuration (default 25)")
+    gc.add_argument("--np", type=int, default=4, help="cells in parallel of the base configuration (default 4)")
+    gc.add_argument("--out", help="folder for dut_params_gauge.json and gauge_settings.json (default runs/_gauge/<file name>)")
+    gc.set_defaults(fn=cmd_gauge_config)
 
     rp = sub.add_parser("replay", help="evaluate an existing tick log against one requirement")
     rp.add_argument("signals")
