@@ -24,6 +24,10 @@ the expander "Settings of a gauge IC" on page ③ of the app. It is the gauge-si
 - **헤더에 고정된 네 값**: 가상 게이지의 셧다운 전압(2700 mV)과 설계 용량(19440 mAh), 그리고 호스트 펌웨어가 의존하는
   SMBus 주소(0x16)와 수동 FET 제어 지연(MFC Delay 0)은 DUT 설정이 아니라 예제 헤더의 상수입니다. 파일의 값과 비교만 하고,
   다르면 "적용되지 않음"이라고 적습니다.
+- **가상 게이지의 추가 상수**(2026-11-17): 가상 게이지에 데이터 플래시 값이 더 생겼습니다(직렬 셀 수, 영구 고장 SUV·SOV의
+  사용 여부·임계값·지연과 수동 PF 키, SOC Flag Config A·B와 FD·FC·TD·TC 임계값, 충전 종료 값 3개, FET Options [CHGFET],
+  Ship 시간 2개, 충전기 감지 임계값, 보안 모드). 모두 같은 헤더의 빌드 상수이고 기본값은 설명서의 기본값입니다. 설정
+  파일 읽기는 아직 이 값들을 적용하지 않습니다: 파일의 해당 행은 전처럼 읽기만 하고 쓰지 않습니다.
 - **시험용 파일**: `dut/data_flash/m50t_3s4p_test.gg.csv`. 같은 형식으로 **새로 쓴** 파일이며
   장치에서 내보낸 것이 아닙니다. 값은 3S4P M50T 시연 팩의 설정(`dut/dut_params_v2.json`)이고, 매핑하면 그 설정과 칸마다
   같습니다.
@@ -85,6 +89,14 @@ what the host firmware depends on: the SMBus address it talks to (Settings / SMB
 virtual gauge acts in the same tick, 0). The values of the file are compared with them; a difference is reported as
 not applied.
 
+Since 2026-11-17 the virtual gauge has more data flash values, as build constants of the same header with the
+defaults of the manual (`/DNAME=value` sets another one for a build): the number of cells in series
+(`VGAUGE_SERIES_CELLS`, also set at run time by `VGauge_SetSeriesCells`), the enable, thresholds and delays of the
+permanent failures SUV and SOV and the manual PF key, SOC Flag Config A and B with the set and clear thresholds
+of FD, FC, TD and TC, the three charge termination values, FET Options [CHGFET], the two ship times, the charger
+present threshold and the security mode. The reader does not apply them yet: it neither sets these constants from
+a file nor compares a file's rows with them. Such rows are read and left unused, as before.
+
 ## What it tells before a run
 
 - **Differences from the requirement set**: every slot whose value is not the one derived from the requirement set,
@@ -132,4 +144,6 @@ Mapped, it equals that DUT configuration slot by slot.
   of its own; what a real gauge has beyond that is reported, not modelled.
 - The shutdown voltage, the design capacity, the SMBus address and the MFC delay are constants of the example's
   headers. A file with other values does not change them.
+- The further data flash values of the virtual gauge (cell count, permanent failures, flags, charge termination,
+  shutdown by command) are build constants too, and the reader does not use their rows yet.
 - Of the other parameters of a data flash (more than a thousand in a real export) none is used.

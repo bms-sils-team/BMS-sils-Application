@@ -290,6 +290,25 @@ def test_the_request_offers_the_virtual_gauge_with_its_header_and_the_example_en
         assert (ROOT / "dut" / "interface" / name).read_text(encoding="utf-8").rstrip() in prompt, name
     # the gauge's own source is not sent: the adapter builds with it, it does not copy it
     assert "static int protection_step" not in prompt and prompt.count("----- BEGIN virtual_gauge.c -----") == 0
+    # what the gauge answers since it got more registers, and its calls for the board around it
+    about, rules = aa.PLATFORM_PARTS["virtual_gauge"]["about"], " ".join(aa.RULES.split())
+    assert about in prompt
+    for register in ("Voltage 0x09", "AverageCurrent 0x0B", "RemainingCapacity 0x0F", "FullChargeCapacity 0x10", "PFStatus 0x53",
+                     "GaugingStatus 0x56", "DAStatus2 0x72", "shutdown command 0x0010", "manual permanent failure key"):
+        assert register in about, register
+    assert ("the gauge answers the words 0x08, 0x09, 0x0A, 0x0B, 0x0D, 0x0F and 0x10, the blocks 0x51, 0x53, 0x54, 0x56, "
+            "0x71 and 0x72") in rules
+    for call in ("VGauge_SetSeriesCells", "VGauge_SetBusVoltage", "VGauge_InjectPermanentFail", "VGauge_OperationStatus",
+                 "VGauge_IsShutDown"):
+        assert call in about and call in rules and f" {call}(" in header, call
+    # the cell count is set by a call (the app builds an adapter without build flags) and named in the mapping
+    assert ("set the number of cells in series the firmware is written for with VGauge_SetSeriesCells (1 to 4) before the "
+            'first step, and in the reset entry too, and name it in "mapping.configuration"') in rules
+    assert "are build constants of its header and stay at their defaults" in rules and "/DVGAUGE_" not in aa.RULES
+    # a charger voltage is no contract input: the adapter says which one it hands to the gauge
+    assert "the voltage of a charger at the pack terminal is not part of the contract." in rules
+    assert 'states that voltage in "mapping.inputs" and lists it under "open_questions"' in rules
+    assert "the adapter itself still answers no status register" in rules
 
 
 def test_a_draft_names_only_known_parts_and_adds_no_file_of_a_part(tmp_path):

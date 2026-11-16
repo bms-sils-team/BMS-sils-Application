@@ -217,10 +217,16 @@ static void test_the_data_block_carries_both_cell_voltages(void)
     require_true(length == 32U, "the data block has 32 bytes");
     require_true(((uint32_t)data[0] | ((uint32_t)data[1] << 8)) == 4100UL, "cell 1: highest voltage, low byte first");
     require_true(((uint32_t)data[2] | ((uint32_t)data[3] << 8)) == 3300UL, "cell 2: lowest voltage, low byte first");
-    for (i = 4U; i < 32U; ++i) {
+    /* The rest of the block for a gauge of three cells: (4100 + 3300) / 2 = 3700 mV, no fourth cell, and
+       4100 + 3300 + 3700 = 11100 mV at the BAT pin and, with the DSG FET on, at the pack terminal. */
+    require_true(((uint32_t)data[4] | ((uint32_t)data[5] << 8)) == 3700UL, "cell 3: the mean of the highest and the lowest");
+    require_true(((uint32_t)data[6] | ((uint32_t)data[7] << 8)) == 0UL, "cell 4: a gauge of three cells has none");
+    require_true(((uint32_t)data[8] | ((uint32_t)data[9] << 8)) == 11100UL, "BAT voltage: the sum of the three cells");
+    require_true(((uint32_t)data[10] | ((uint32_t)data[11] << 8)) == 11100UL, "PACK voltage: the same while the DSG FET is on");
+    for (i = 12U; i < 32U; ++i) {
         rest_is_zero = rest_is_zero && (data[i] == 0U);
     }
-    require_true(rest_is_zero, "the fields the model does not fill are 0");
+    require_true(rest_is_zero, "without a pack current the four cell currents and the six powers are 0");
     require_true(Board_SmbusReadBlock(GAUGE_SMBUS_ADDRESS, GAUGE_CMD_DA_STATUS_1, data, 4U, &length) == BOARD_OK &&
                  length == 4U, "a short buffer gets as many bytes as it holds");
 }
@@ -239,7 +245,9 @@ static void test_the_bus_acknowledges_only_the_gauge_and_its_commands(void)
     failed_before = SimBoard_FailedTransfers();
     require_true(Board_SmbusReadWord(0x18U, GAUGE_CMD_TEMPERATURE, &word) == BOARD_BUS_ERROR,
                  "no device answers at another address");
-    require_true(Board_SmbusReadWord(GAUGE_SMBUS_ADDRESS, 0x09U, &word) == BOARD_BUS_ERROR,
+    /* 0x0C is MaxError of the IC: a word between the ones the model answers (0x08 to 0x0B and 0x0D) that it
+       does not have */
+    require_true(Board_SmbusReadWord(GAUGE_SMBUS_ADDRESS, 0x0CU, &word) == BOARD_BUS_ERROR,
                  "a command the model does not know is not acknowledged");
     require_true(Board_SmbusReadBlock(GAUGE_SMBUS_ADDRESS, 0x50U, data, 4U, &length) == BOARD_BUS_ERROR,
                  "a block the model does not know is not acknowledged");

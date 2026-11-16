@@ -41,6 +41,12 @@ without touching the firmware. This page describes the adapter that a language m
   지연은 실행의 DUT 설정(③ 화면, 게이지 설정 파일 `.gg.csv`에서 읽은 값 포함)이 게이지 안에서 동작합니다. 즉 "팩 설정 +
   게이지 설정 + MCU 펌웨어 → 변환 → 시뮬레이션"이 한 흐름으로 이어집니다. 어댑터는 상태·보호 레지스터를 스스로
   답하지 않습니다.
+- **가상 게이지가 답하는 범위(2026-11-17 확장)**: 워드 7개(Temperature, Voltage, Current, AverageCurrent, RSOC,
+  RemainingCapacity, FullChargeCapacity), 블록 6개(SafetyStatus, PFStatus, OperationStatus, GaugingStatus, DAStatus1,
+  DAStatus2), ManufacturerAccess의 수동 FET 제어·셧다운(0x0010)·수동 영구 고장 키입니다. 어댑터는 펌웨어가 전제로 하는
+  직렬 셀 수를 `VGauge_SetSeriesCells`로 정하고 매핑의 configuration에 적습니다. 충전기 전압은 계약에 없으므로, 펌웨어가
+  PACK 전압으로 충전기를 감지한다면 어댑터가 `VGauge_SetBusVoltage`에 넘기는 값을 매핑의 inputs에 적고 open_questions에
+  올립니다. 나머지 데이터 플래시 값은 게이지 헤더의 빌드 상수이며 기본값 그대로입니다.
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
   스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
@@ -86,7 +92,7 @@ its own code for this (rule 11 of the request):
 
 | part | what it is | files |
 |---|---|---|
-| `virtual_gauge` | the virtual gauge IC of the example `dut/examples/gauge_host_smbus`: register map, command codes and bit positions of the TI BQ41Z50, the six channel protections of the contract, two FET pins, an SMBus target | `sim/virtual_gauge.h`, `sim/virtual_gauge.c` |
+| `virtual_gauge` | the virtual gauge IC of the example `dut/examples/gauge_host_smbus`: register map, command codes and bit positions of the TI BQ41Z50, the six channel protections of the contract, two FET pins, an SMBus target with seven words, six blocks and the ManufacturerAccess commands for the manual FET control, the shutdown and the manual permanent failure | `sim/virtual_gauge.h`, `sim/virtual_gauge.c` |
 
 A draft names a part in `platform_parts`. The platform then copies the files of the part into `<work>/platform/`
 and compiles them with the drafted files; the copies and their SHA-256 are in the record
@@ -94,6 +100,35 @@ and compiles them with the drafted files; the copies and their SHA-256 are in th
 the part. With the part the adapter steps the gauge once per call with the thresholds, the delays and the count
 and tripped arrays of the contract, lets the bus transfers of the firmware's own driver reach
 `VGauge_ReadWord` / `VGauge_WriteWord` / `VGauge_ReadBlock`, and takes the FET permissions from the pins of the gauge.
+
+What the gauge answers (since 2026-11-17; the table of commands is in the example's
+[README](../dut/examples/gauge_host_smbus/README.md), the complete description in `sim/virtual_gauge.h`, which the
+request shows to the model):
+
+- the words Temperature 0x08, Voltage 0x09, Current 0x0A, AverageCurrent 0x0B, RelativeStateOfCharge 0x0D,
+  RemainingCapacity 0x0F and FullChargeCapacity 0x10;
+- the blocks SafetyStatus 0x51, PFStatus 0x53, OperationStatus 0x54, GaugingStatus 0x56, DAStatus1 0x71 (cell
+  voltages, BAT and PACK voltage, currents, powers) and DAStatus2 0x72;
+- on ManufacturerAccess 0x00 the manual FET control, the shutdown command 0x0010 with [SDM] and the gauge's own
+  SHUTDOWN, and the manual permanent failure key.
+
+The adapter sets what the gauge cannot know from the contract, through calls that are no bus transfers:
+
+- `VGauge_SetSeriesCells`: the number of cells in series the firmware is written for (1 to 4; the gauge keeps it
+  over a power-on). The adapter calls it before the first step and in the reset entry and names the number in
+  `mapping.configuration`. This is a call and not a build constant, because the app drafts and builds an adapter
+  without build flags.
+- `VGauge_SetBusVoltage`: the voltage of a charger at the pack terminal. It is not part of the contract. An adapter
+  for firmware that detects its charger by the PACK voltage states the voltage it hands over in `mapping.inputs`
+  and lists it under `open_questions`.
+- `VGauge_InjectPermanentFail`, `VGauge_OperationStatus` and `VGauge_IsShutDown` for a board that injects a
+  permanent failure, wires a flag pin of the gauge or looks whether the gauge is off.
+
+The other data flash values of the gauge (permanent failure thresholds, flag thresholds, charge termination, ship
+times, security mode) are build constants of its header with the defaults of the manual. Another value needs a
+define among the compiler flags of the adapter's builds, for example
+`adapter-draft <folder> --send-sources --flags "/O2 /fp:precise /DVGAUGE_PF_ENABLE=1"`; the app has no field for
+compiler flags yet.
 
 This closes the path from the settings to the run: the pack of page ①, the DUT configuration of page ③ (derived
 from the requirement set or read from a gauge settings file, [`gauge_settings.md`](gauge_settings.md)), the
@@ -202,9 +237,13 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
   and state spread over modules has been drafted for and built once (above), not approved and not run.
-- The virtual gauge acknowledges a small set of commands (three words, three blocks, the manual FET control).
-  Firmware that depends on other registers gets failed transfers for them; widening the gauge is platform work,
-  not adapter work.
+- The virtual gauge acknowledges seven words, six blocks and three commands of ManufacturerAccess (the list
+  above; until 2026-11-17 it was three words, three blocks and the manual FET control). Firmware that depends on
+  other registers gets failed transfers for them; widening the gauge is platform work, not adapter work.
+- The gauge is a model with stated simplifications (`sim/virtual_gauge.h`): cells 3 and 4 are the mean of the
+  highest and the lowest cell, the charging algorithm, ChargingStatus and BatteryStatus are not modelled, the
+  permanent failures are SUV, SOV and the manual one, and the gauge shuts itself down by command only. No draft
+  of a model has been built or run against the widened gauge yet.
 - The request offers the optional entries of the contract (rule 12: commands from outside, telemetry, report) since
   the evening of 2026-11-16, and a prepared answer that defines the command entry builds and exports it
   (`tests/python/test_adapter_platform_parts.py`). No answer of a model has used it in an approved run yet: whether

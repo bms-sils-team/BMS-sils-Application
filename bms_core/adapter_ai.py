@@ -82,7 +82,14 @@ PLATFORM_PARTS = {
             "A model of the gauge IC of a pack (register map, command codes and bit positions of the TI BQ41Z50). It runs "
             "the six channel protections of the contract (COV, CUV, OCC, OCD, OT, UT) with the thresholds and delays of "
             "the contract, switches its two FET pins and answers SMBus transfers. Use it when the firmware reads a gauge "
-            "IC over SMBus or I2C and leaves the channel protections to that IC."),
+            "IC over SMBus or I2C and leaves the channel protections to that IC. It answers the words Temperature 0x08, "
+            "Voltage 0x09, Current 0x0A, AverageCurrent 0x0B, RelativeStateOfCharge 0x0D, RemainingCapacity 0x0F and "
+            "FullChargeCapacity 0x10, the blocks SafetyStatus 0x51, PFStatus 0x53, OperationStatus 0x54, GaugingStatus "
+            "0x56, DAStatus1 0x71 and DAStatus2 0x72, and on ManufacturerAccess 0x00 the manual FET control, the "
+            "shutdown command 0x0010 and the manual permanent failure key. For the board around it, it has "
+            "VGauge_SetSeriesCells (the number of cells in series), VGauge_SetBusVoltage (what a charger holds at the "
+            "pack terminal), VGauge_InjectPermanentFail, VGauge_OperationStatus and VGauge_IsShutDown; its other data "
+            "flash values are build constants of its header."),
     },
 }
 #: what is sent at most: files, bytes per file, bytes in all (a folder beyond these is refused, never cut short)
@@ -181,6 +188,20 @@ Rules for the adapter (an answer that breaks one is not accepted):
    - the FET permissions of the contract are the FET pins of the gauge (VGauge_ChargeFetOn, VGauge_DischargeFetOn),
      which the firmware changes only through the gauge, combined with a FET or supply pin the firmware drives itself
      when it has one;
+   - set the number of cells in series the firmware is written for with VGauge_SetSeriesCells (1 to 4) before the
+     first step, and in the reset entry too, and name it in "mapping.configuration". The gauge keeps the number
+     over VGauge_PowerOn. Its other data flash values (the settings of its permanent failures, flags, charge
+     termination and shutdown) are build constants of its header and stay at their defaults;
+   - the gauge answers the words 0x08, 0x09, 0x0A, 0x0B, 0x0D, 0x0F and 0x10, the blocks 0x51, 0x53, 0x54, 0x56,
+     0x71 and 0x72, and on ManufacturerAccess 0x00 the manual FET control, the shutdown command 0x0010 and the
+     manual permanent failure key; its header below says what each carries. A gauge that was shut down by that
+     command acknowledges nothing until a charger wakes it (VGauge_IsShutDown, VGauge_HasValidData);
+   - the voltage of a charger at the pack terminal is not part of the contract. When the firmware detects its
+     charger by the PACK voltage it reads from the gauge, the adapter hands a voltage to VGauge_SetBusVoltage (for
+     example while the command value BMS_DUT_V2_CMD_CHARGER_PRESENT of rule 12 is 1), states that voltage in
+     "mapping.inputs" and lists it under "open_questions". VGauge_InjectPermanentFail and VGauge_OperationStatus
+     are there for a board that injects a permanent failure or wires a flag pin of the gauge. With all of these
+     the adapter itself still answers no status register;
    - for a command the firmware needs and the gauge does not acknowledge, the adapter may answer a measurement
      register from the contract inputs in the gauge's units (a voltage, a current, a temperature), and lists every
      such command in "assumptions". A status, safety or protection register is never answered by the adapter.
