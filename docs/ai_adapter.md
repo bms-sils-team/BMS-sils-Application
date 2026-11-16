@@ -205,9 +205,10 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
 - The virtual gauge acknowledges a small set of commands (three words, three blocks, the manual FET control).
   Firmware that depends on other registers gets failed transfers for them; widening the gauge is platform work,
   not adapter work.
-- The request does not offer the optional entries of the contract (commands from outside, telemetry, report) to an
-  adapter yet. Firmware that waits for a command from outside before it lets current flow keeps its FETs off in
-  every run.
+- The request offers the optional entries of the contract (rule 12: commands from outside, telemetry, report) since
+  the evening of 2026-11-16, and a prepared answer that defines the command entry builds and exports it
+  (`tests/python/test_adapter_platform_parts.py`). No answer of a model has used it in an approved run yet: whether
+  firmware that waits for a command from outside then lets current flow is not shown.
 - The `api` backend has not been run against the real API: this PC has neither the package nor a key.
 - The answers of a model differ from call to call. A draft is therefore fixed as files, hashed, and bound to the
   approval; drafting again gives another adapter that needs its own approval.

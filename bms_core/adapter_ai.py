@@ -68,6 +68,8 @@ RECORD_NAME = "adapter_record.json"
 DESCRIPTOR_NAME = "descriptor.json"         # the closed-loop descriptor of the approved build, next to its DLL
 ADAPTER_DIR, DRAFT_BUILD_DIR, BUILD_DIR = "adapter", "draft_build", "build"
 PLATFORM_DIR = "platform"                   # copies of the platform parts a draft builds with, next to the adapter folder
+#: the headers of the optional entries of the contract that the request shows (rule 12)
+OPTIONAL_ENTRY_HEADERS = ("bms_dut_v2_command.h", "bms_dut_v2_telemetry.h", "bms_dut_v2_report.h")
 EXAMPLE_ADAPTER = ROOT / "dut" / "adapters" / "v1_to_v2.c"
 #: Platform code a drafted adapter may build with instead of writing a model of its own. The files are the platform's
 #: (reviewed with it, never drafted); a draft that names a part gets copies of them compiled with its own files.
@@ -183,6 +185,17 @@ Rules for the adapter (an answer that breaks one is not accepted):
      register from the contract inputs in the gauge's units (a voltage, a current, a temperature), and lists every
      such command in "assumptions". A status, safety or protection register is never answered by the adapter.
    Without such an IC in the firmware, name no part.
+12. What reaches the pack from outside. The contract has an optional command entry (bms_dut_v2_command.h, below).
+   When the firmware waits for something from outside the pack before it lets current flow or changes its state (a
+   request of a system controller over a bus, the presence of a charger, a button, a heartbeat), define
+   bms_dut_command_v2, keep the values it gets, and hand them to the firmware in the form the firmware receives
+   them: for example as a frame the stand-in of the bus controller has received, or as the level of a pin. The
+   platform calls the entry before every step; its defaults are those of a pack that runs on its own (charging and
+   discharging are asked for, the controller is heard, nothing else). Translate only: what the firmware does with a
+   command is the firmware's decision. Name every command you deliver, and how, in "mapping.inputs"; a command the
+   firmware has no input for is left out and listed in "open_questions". The optional telemetry and report entries
+   (bms_dut_v2_telemetry.h, bms_dut_v2_report.h, below) may be defined in the same way when the firmware has such
+   values; they are run information and no check reads them.
 """
 
 
@@ -258,6 +271,9 @@ def build_prompt(folder, plain_build: Optional[BuildResult], previous: Optional[
         _fenced("bms_dut_v2.h", DEFAULT_INTERFACE_HEADER.read_text(encoding="utf-8")),
         f"The optional reset entry ({RESET_ENTRY}):\n",
         _fenced("bms_dut_v2_reset.h", RESET_HEADER.read_text(encoding="utf-8")),
+        "The optional entries for what reaches the pack from outside and for what the firmware has and sends "
+        "(rule 12; on the include path of the build):\n",
+        *[_fenced(name, (DEFAULT_INTERFACE_HEADER.parent / name).read_text(encoding="utf-8")) for name in OPTIONAL_ENTRY_HEADERS],
         "An adapter written by hand for other firmware, as an example of the style (not for this firmware):\n",
         _fenced("example/v1_to_v2.c", EXAMPLE_ADAPTER.read_text(encoding="utf-8")),
         *_platform_parts_text(),

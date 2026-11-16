@@ -163,10 +163,21 @@ ENTRY_SOURCE = """\
 /* The contract entry: one tick of the virtual gauge, then one poll of the host application. */
 #include "bms_dut_v2.h"
 #include "bms_dut_v2_reset.h"
+#include "bms_dut_v2_command.h"
 #include "app_host.h"
 #include "virtual_gauge.h"
 
 static int s_powered;
+static float s_commands[BMS_DUT_V2_COMMAND_VALUES];
+
+/* What reaches the pack from outside. This application has no input for it; the values are kept. */
+void bms_dut_command_v2(const float commands[BMS_DUT_V2_COMMAND_VALUES])
+{
+    uint32_t i;
+    for (i = 0U; i < BMS_DUT_V2_COMMAND_VALUES; ++i) {
+        s_commands[i] = commands[i];
+    }
+}
 
 void bms_dut_reset_v2(void)
 {
@@ -273,6 +284,10 @@ def test_the_request_offers_the_virtual_gauge_with_its_header_and_the_example_en
     entry = (ROOT / "dut" / "examples" / "gauge_host_smbus" / "sim" / "sim_entry.c").read_text(encoding="utf-8")
     assert header.rstrip() in prompt and entry.rstrip() in prompt
     assert "A status, safety or protection register is never answered by the adapter." in prompt
+    # rule 12: what reaches the pack from outside, with the headers of the optional entries
+    assert "12. What reaches the pack from outside." in prompt
+    for name in ("bms_dut_v2_command.h", "bms_dut_v2_telemetry.h", "bms_dut_v2_report.h"):
+        assert (ROOT / "dut" / "interface" / name).read_text(encoding="utf-8").rstrip() in prompt, name
     # the gauge's own source is not sent: the adapter builds with it, it does not copy it
     assert "static int protection_step" not in prompt and prompt.count("----- BEGIN virtual_gauge.c -----") == 0
 
@@ -327,6 +342,7 @@ def test_the_protections_of_the_run_act_in_the_gauge_and_the_firmware_reads_them
     _fw, work, _record = drafted
     record, built = aa.approve_build(work, "a person", out_dir=tmp_path / "build")
     assert record["status"] == "approved" and built.ok
+    assert (built.record.get("command") or {}).get("entry") == "bms_dut_command_v2", "the drafted command entry is exported"
     desc = json.loads((tmp_path / "build" / aa.DESCRIPTOR_NAME).read_text(encoding="utf-8"))
     assert any(Path(s).name == "virtual_gauge.c" for s in desc["sources"])
     assert any(Path(i).as_posix().endswith("work/platform") for i in desc["include_dirs"])
