@@ -359,6 +359,41 @@ def test_a_firmware_file_left_out_of_the_build(tmp_path):
     assert [Path(s).name for s in approved["build"]["sources"]] == ["team_bms_protect.c"]
 
 
+@needs_msvc
+def test_compiler_flags_reach_every_build_of_the_adapter(tmp_path, monkeypatch):
+    """Sources saved as UTF-8 need /utf-8 on a Windows with another code page: the flags given to the draft are the
+    flags of the build of the firmware alone, of every draft and of the approval, and the record names them."""
+    seen = []
+    real = aa.build_dut
+
+    def build_dut(sources, include_dirs, out_dir, **kw):
+        seen.append((Path(out_dir).name, kw.get("flags")))
+        return real(sources, include_dirs, out_dir, **kw)
+
+    monkeypatch.setattr(aa, "build_dut", build_dut)
+    fw = tmp_path / "fw"
+    shutil.copytree(FIX / "broken_hal", fw)
+    src = fw / "Core" / "Src" / "team_bms_protect.c"
+    src.write_bytes("/* \ubcf4\ud638 \ub85c\uc9c1: a comment saved as UTF-8 */\n".encode("utf-8") + src.read_bytes())
+    flags = ["/O2", "/fp:precise", "/utf-8"]
+    record = aa.draft_adapter(fw, tmp_path / "work", Canned([hal_draft()]), consent=True, flags=flags)
+    assert record["status"] == "draft_built" and record["flags"] == flags
+    aa.approve(tmp_path / "work", "a person")
+    assert seen == [("plain_build", flags), ("draft_build", flags), ("build", flags)]
+    built = json.loads((tmp_path / "work" / "build" / "build_record.json").read_text(encoding="utf-8"))
+    assert "/utf-8" in built["flags"] and "/W4" in built["flags"] and "/WX" in built["flags"]
+    seen.clear()
+    plain = aa.draft_adapter(FIX / "broken_hal", tmp_path / "work2", Canned([hal_draft()]), consent=True)
+    assert plain["flags"] is None and seen == [("plain_build", None), ("draft_build", None)]
+
+
+def test_a_flag_the_platform_sets_itself_is_refused(tmp_path):
+    backend = Canned([hal_draft()])
+    with pytest.raises(aa.AdapterError, match="'/W3' is set by the platform build rules"):
+        aa.draft_adapter(FIX / "broken_hal", tmp_path / "work", backend, consent=True, flags=["/O2", "/W3"])
+    assert backend.prompts == []
+
+
 # ------------------------------------------------------------------------------------------- approval (needs MSVC)
 @pytest.fixture(scope="module")
 def drafted(tmp_path_factory):
@@ -653,11 +688,13 @@ def test_the_draft_command_names_a_backend_that_cannot_be_used(tmp_path, capsys,
 def test_the_draft_and_approve_commands(tmp_path, capsys, monkeypatch):
     monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([hal_draft()]))
     work = tmp_path / "work"
-    code = main(["adapter-draft", str(FIX / "broken_hal"), "--send-sources", "--work", str(work), "--period-ms", "100"])
+    code = main(["adapter-draft", str(FIX / "broken_hal"), "--send-sources", "--work", str(work), "--period-ms", "100",
+                 "--flags", "/O2 /fp:precise /utf-8"])
     out = capsys.readouterr().out
     assert code == 0, out
     assert "a draft built" in out and "adapter-approve" in out and "stand-in stand_ins/stm32f4xx_hal.h: HAL_GetTick" in out
     assert "attempt 1: build ok" in out and "lines to read first" in out
+    assert aa.read_record(work)["flags"] == ["/O2", "/fp:precise", "/utf-8"]
     code = main(["adapter-approve", str(work), "--by", "a person"])
     out = capsys.readouterr().out
     assert code == 0 and "adapter approved by a person" in out and "run-b" in out and aa.ADAPTER_NOTE in out

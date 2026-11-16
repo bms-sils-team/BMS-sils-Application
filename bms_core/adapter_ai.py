@@ -539,15 +539,23 @@ def build_inputs(folder, adapter_dir, excluded: Sequence[str]) -> tuple:
 
 
 def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attempts: int = DEFAULT_ATTEMPTS,
-                  control_period_ms: float = DEFAULT_PERIOD_MS, progress: Optional[Callable[[str], None]] = None) -> dict:
+                  control_period_ms: float = DEFAULT_PERIOD_MS, flags: Optional[Sequence[str]] = None,
+                  progress: Optional[Callable[[str], None]] = None) -> dict:
     """Ask ``backend`` for an adapter for the firmware in ``folder`` until a draft passes the check and builds, at most
     ``max_attempts`` times. Everything is written under ``work_dir`` (module docstring). Returns the record
     (``adapter_record.json``); its ``status`` is "draft_built" when the last attempt built, "no_draft" when no attempt
     did (``reason`` says what the last one lacked) and "backend_error" when the backend gave no answer (``reason``).
 
+    ``flags`` are the compiler flags of bms_core.dut_build.build_dut for every build of this adapter (the firmware
+    alone, each draft and the approval), in place of the builder's default optimisation flags; None keeps the default.
+    The platform flags (/W4 /WX /TC) always apply and the builder refuses a flag that would change them. A typical
+    use: ("/O2", "/fp:precise", "/utf-8") for sources saved as UTF-8 on a Windows with another code page, where the
+    compiler otherwise reports C4819 for every file with a non-ASCII comment.
+
     ``consent`` must be True: the .c and .h files of ``folder`` are sent to the backend. ConsentRequired otherwise.
     BackendError when the backend cannot be called at all (nothing is sent and nothing is written then); AdapterError
-    for a folder that cannot be sent (no source file, too large) or that changed while the adapter was drafted."""
+    for a folder that cannot be sent (no source file, too large), for flags the builder refuses, or for a folder
+    that changed while the adapter was drafted."""
     say = progress or (lambda _text: None)
     root = Path(os.path.abspath(folder))
     if not consent:
@@ -567,14 +575,18 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
             shutil.rmtree(old)
     d = describe_folder(root)
     say("building the firmware alone")
-    plain = build_dut(d["sources"], d["include_dirs"], work / "plain_build")
+    flags = None if flags is None else [str(f) for f in flags]
+    try:
+        plain = build_dut(d["sources"], d["include_dirs"], work / "plain_build", flags=flags)
+    except ValueError as e:                       # a flag the platform build rules do not let a caller set
+        raise AdapterError(str(e)) from None
     record = {
         "schema": RECORD_SCHEMA, "created_utc": datetime.now(timezone.utc).isoformat(), "status": "no_draft",
         "note": ADAPTER_NOTE, "bms_core": __version__,
         "firmware": {"folder": root.as_posix(), "files": [{k: f[k] for k in ("path", "bytes", "sha256")} for f in sources],
                      "plain_build": {"status": plain.status, "reason": plain.reason}},
         "backend": backend.describe(), "consent": {"given": True, "what": "the .c and .h files of the firmware folder were sent"},
-        "control_period_ms": float(control_period_ms), "reason": "",
+        "control_period_ms": float(control_period_ms), "flags": flags, "reason": "",
         "attempts": [], "draft": None, "review_items": [], "build": None,
         "approval": {"approved": False, "by": None, "utc": None},
     }
@@ -599,7 +611,7 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
             excluded = [e["path"] for e in draft["mapping"]["excluded_sources"]]
             srcs, incs = build_inputs(root, work / ADAPTER_DIR, excluded)
             say(f"attempt {number}: building the firmware with the draft")
-            built = build_dut(srcs, incs, work / DRAFT_BUILD_DIR)
+            built = build_dut(srcs, incs, work / DRAFT_BUILD_DIR, flags=flags)
             attempt["build"] = {"status": built.status, "reason": built.reason}
             if built.ok:
                 after = firmware_hashes(root)
@@ -700,7 +712,7 @@ def approve_build(work_dir, by: str, *, out_dir=None) -> tuple:
         raise AdapterError("an approval needs the name of the person who approves")
     work = Path(os.path.abspath(work_dir))
     record, srcs, incs = approval_inputs(work)
-    built = build_dut(srcs, incs, Path(out_dir) if out_dir else work / BUILD_DIR)
+    built = build_dut(srcs, incs, Path(out_dir) if out_dir else work / BUILD_DIR, flags=record.get("flags"))
     if not built.ok:
         raise AdapterError(f"the build for the approval ended with status {built.status}: {built.reason}")
     record["status"] = "approved"

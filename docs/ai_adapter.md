@@ -109,7 +109,10 @@ py -3.12 -P -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc <work di
 ```
 
 `adapter-draft` ends with 0 when a draft built, 3 when none did and 2 when it could not start (no consent, no
-backend, a folder that cannot be sent). `run`, `suite`, `long-run`, `run-b` and `suite-b` print a note for a DUT
+backend, a folder that cannot be sent). `--flags "/O2 /fp:precise /utf-8"` gives every build of the adapter these
+compiler flags in place of the builder's default optimisation flags; firmware saved as UTF-8 needs `/utf-8` on a
+Windows with another code page, where the compiler otherwise reports C4819 for every file with a non-ASCII comment
+and the platform flags turn that into an error. The platform flags `/W4 /WX /TC` always apply. `run`, `suite`, `long-run`, `run-b` and `suite-b` print a note for a DUT
 that runs behind a drafted adapter.
 
 ## The work folder
