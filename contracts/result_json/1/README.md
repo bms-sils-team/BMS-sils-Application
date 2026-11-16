@@ -52,6 +52,11 @@ identifiers, never from the possibly localised message).
 Only when they apply: `warnings` (a JSON array of sentences, also for one) and `pack_initial_hysteresis_state_ignored`
 (true).
 
+Only for a job with `pack.thermal` (addition of 2026-11-16): `pack_thermal` {`model` lumped, `temperature_source`,
+`ambient_c`, `initial_temperature_c`, `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths` (their
+number)}, and `pack_library` then names `bms_thermal_pack_<np>p_rc2h`. They are engine facts of a heat model that was
+not compared with a measured pack; no gate reads them.
+
 Each of the 24 closed-loop baseline results of 2026-11-10 holds the 31 keys of a successful run with coverage on and a
 stage file loaded. The schema closes the top level: `run_job.m` writes no other key.
 

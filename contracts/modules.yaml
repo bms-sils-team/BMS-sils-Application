@@ -53,6 +53,7 @@ files:   # default owner of every Python file
   bms_core/harness_a/**: DUT
   bms_core/long_run.py: RUN                         # added 2026-11-14: the long-run mode of the host runner
   bms_core/oracle/**: ORC
+  bms_core/pack_thermal.py: PHOST                   # added 2026-11-16: layout and heat numbers of the pack (pure)
   bms_core/recommend.py: SAF
   bms_core/report/**: RPT
   bms_core/requirements.py: REQ
@@ -163,7 +164,8 @@ modules:
   LAYOUT: {name: layout editor (drag-and-drop housing and cell layout), owner: teammate, repo: pack,
           today: [], target: ["pack repo tools/layout_editor/**", "pack repo layouts/*.layout.json"], platform_reads: "layout/1 header only"}
   PHOST: {name: pack host (platform side of the pack, pure), owner: lead, repo: platform,
-          today: ["bms_core/tier_b.py: DEFAULT_PACK", "app/streamlit_app.py: the PHOST names above", "bms_core/generator_b.py: DEVIATION_ZERO"],
+          today: ["bms_core/tier_b.py: DEFAULT_PACK", "app/streamlit_app.py: the PHOST names above", "bms_core/generator_b.py: DEVIATION_ZERO",
+                  "bms_core/pack_thermal.py (layout, heat numbers and option checks of the pack's heat model, pure)"],
           target: [bms_core/pack_host.py, engine/+bms_engine/pack_root.m, "engine/conformance/** (MATLAB levels of the kit)", plugins.lock.json],
           allowed: [CON, CELL]}
   INIT:  {name: initial pack state, owner: lead, repo: platform,

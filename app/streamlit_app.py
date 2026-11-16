@@ -51,6 +51,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bms_core import run_ids, tier_b  # noqa: E402  (module attributes: the worker looks them up at call time)
+from bms_core import pack_thermal  # noqa: E402
 from bms_core.dut_config import derive_dut_config  # noqa: E402
 from bms_core.evidence import run_suite  # noqa: E402
 from bms_core.evidence.suite import latest_suite_file  # noqa: E402
@@ -419,7 +420,116 @@ def _pack_section(pack: dict) -> dict:
     h0 = pack.get("initial_hysteresis_state")
     if h0 is not None and load_stage_plant(pack["cell_stage"]).has_hysteresis:
         sec["initial_hysteresis_state"] = float(h0)
+    # the heat model of the pack: its options go into the section only when it is on, so that a run without it keeps
+    # the pack section (and with it the evidence key of its scenario) it had
+    thermal = _thermal_options(pack)
+    if thermal["thermal_model"] == "lumped":
+        sec["thermal"] = thermal
     return sec
+
+
+def _thermal_options(pack: dict) -> dict:
+    """The options of the heat model as page ① holds them: every key of bms_core.pack_thermal.OPTION_DEFAULTS."""
+    stored = pack.get("thermal") if isinstance(pack.get("thermal"), dict) else {}
+    return {k: stored.get(k, default) for k, default in pack_thermal.OPTION_DEFAULTS.items()}
+
+
+TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
+                             "the hottest cell of the pack": "pack_max", "the coldest cell of the pack": "pack_min"}
+
+
+@st.cache_data(show_spinner=False)
+def _layout_picture(ns: int, np_: int, options_json: str, temperatures_json: str = "") -> bytes | None:
+    """The picture of the cell layout (bms_core.pack_thermal.layout_png), by group or by cell temperature."""
+    temperatures = json.loads(temperatures_json) if temperatures_json else None
+    try:
+        return pack_thermal.layout_png(ns, np_, json.loads(options_json), temperatures_c=temperatures)
+    except ValueError:
+        return None
+
+
+def _thermal_inputs(p: dict) -> None:
+    """Page ①: the layout of the cells by numbers, the heat model and what it gives the firmware."""
+    st.subheader("Cell layout and heat model")
+    st.caption("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
+               "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
+               "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
+               "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
+               "layout exposure model that is an assumption of this project and was not compared with a measured pack "
+               "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
+    ns, np_ = int(p["ns"]), int(p["np"])
+    t = p.setdefault("thermal", dict(pack_thermal.OPTION_DEFAULTS))
+    for key, default in pack_thermal.OPTION_DEFAULTS.items():
+        t.setdefault(key, default)
+    c1, c2, c3 = st.columns(3)
+    layouts = list(pack_thermal.TOPOLOGIES)
+    t["topology"] = c1.selectbox("Layout of the cells", layouts, index=layouts.index(t["topology"]) if t["topology"] in layouts else 0,
+                                 key="pack_topology", help="square: every row straight above the next; hexagonal: every second "
+                                                           "row shifted by half a cell, the rows closer together")
+    t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
+                                           key="pack_spacing")
+    on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] == "lumped", key="pack_thermal_on")
+    t["thermal_model"] = "lumped" if on else "none"
+    if on:
+        c1, c2, c3, c4 = st.columns(4)
+        coolings = list(pack_thermal.COOLING)
+        t["cooling"] = c1.selectbox("Cooling", coolings, index=coolings.index(t["cooling"]) if t["cooling"] in coolings else 0,
+                                    key="pack_cooling", help="natural: still air; forced: a fan. Each has a heat transfer "
+                                                             "coefficient h in engine/thermal/m50t_thermal.json")
+        try:
+            file_h = float(pack_thermal.load_thermal_parameters()["h_w_per_m2k"][t["cooling"]])
+        except ValueError as e:
+            st.error(f"Heat model: {e}.")
+            file_h = 8.0
+        own_h = c2.checkbox("Set h myself", value=t["h_w_per_m2k"] is not None, key="pack_h_own")
+        if own_h:
+            t["h_w_per_m2k"] = c2.number_input("h [W/(m²·K)]", 1.0, 500.0, float(t["h_w_per_m2k"] or file_h), step=1.0,
+                                               key="pack_h")
+        else:
+            t["h_w_per_m2k"] = None
+            c2.caption(f"h = {file_h:g} W/(m²·K) ({t['cooling']})")
+        same = c3.checkbox("Ambient at the cell temperature", value=t["ambient_c"] is None, key="pack_ambient_same")
+        if same:
+            t["ambient_c"] = None
+            c3.caption(f"ambient = {float(p['temperature_c']):g} °C")
+        else:
+            start = float(t["ambient_c"]) if t["ambient_c"] is not None else float(p["temperature_c"])
+            t["ambient_c"] = c3.number_input("Ambient temperature [°C]", -40.0, 85.0, start, step=1.0, key="pack_ambient")
+        labels = list(TEMPERATURE_SOURCE_LABELS)
+        now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
+        t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
+            "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
+            help="The sensor faults of page ④ act on this signal either way.")]
+    else:
+        t["temperature_source"] = "stimulus"
+    options = _thermal_options(p)
+    problems = pack_thermal.option_problems(options, ns, np_)
+    for msg in problems:
+        st.error(f"Heat model: {msg}.")
+    if problems:
+        return
+    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True))
+    if picture:
+        st.image(picture, caption=f"{ns}S{np_}P, {options['topology']} layout, gap {options['cell_spacing_mm']:g} mm "
+                                  "(one colour per series group)")
+    if not on:
+        st.caption("Heat model off: every cell stays at the cell temperature above, as before; the layout then changes nothing.")
+        return
+    try:
+        section = pack_thermal.job_thermal_section(options, ns, np_, float(p["temperature_c"]))
+    except ValueError as e:
+        st.error(f"Heat model: {e}.")
+        return
+    st.dataframe(pd.DataFrame(section["r_ambient_k_per_w"], index=[f"group {k + 1}" for k in range(ns)],
+                              columns=[f"cell {j + 1} to air [K/W]" for j in range(np_)]).round(1), width="stretch")
+    st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
+               f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
+               f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
+               f"{len(section['intergroup_paths'])} heat path(s) between groups. A larger number in the table is a cell "
+               "that gives its heat to the air worse (more neighbours around it).")
+    if np_ == 1:
+        st.caption("One cell per group: this model has no heat path between the cells of such a pack; each cell exchanges "
+                   "heat with the air only.")
 
 
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
@@ -1143,6 +1253,7 @@ def page_pack() -> None:
                                          key="pack_rc_spread")
     p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
                                           key="pack_tau_spread")
+    _thermal_inputs(p)
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
@@ -1786,8 +1897,14 @@ def _job_error(j: dict) -> str:
 
 def _pack_text(pack: dict, sec: dict) -> str:
     soc = ", ".join(f"{float(x):g}" for x in pack.get("initial_soc") or [])
+    heat = ""
+    if sec.get("thermal"):
+        th = sec["thermal"]
+        gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == th.get("temperature_source")), "")
+        heat = (f", heat model on ({th.get('topology')} layout, gap {float(th.get('cell_spacing_mm', 0)):g} mm, "
+                f"{th.get('cooling')} cooling; the firmware gets {gets})")
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}")
 
 
 def _as_matrix(x, ns: int, np_: int):
@@ -1838,6 +1955,10 @@ def _pack_differences(own, ui: dict) -> list[str]:
         if own.get("initial_hysteresis_state") != ui.get("initial_hysteresis_state"):
             out.append(f"initial hysteresis state {own.get('initial_hysteresis_state', 'of the plant file')} "
                        f"(page ①: {ui.get('initial_hysteresis_state', 'of the plant file')})")
+    own_heat = own.get("thermal") if isinstance(own.get("thermal"), dict) else {}
+    own_on, ui_on = own_heat.get("thermal_model") == "lumped", bool(ui.get("thermal"))
+    if own_on != ui_on or (own_on and {**pack_thermal.OPTION_DEFAULTS, **own_heat} != ui.get("thermal")):
+        out.append(f"heat model {'with its own options' if own_on else 'off'} (page ①: {'on' if ui_on else 'off'})")
     return out
 
 
@@ -2015,6 +2136,35 @@ def page_results() -> None:
             st.write(f"`{sr['path']}` · {_counts_text(sr['counts'])}" + (f" · {sr['dut']}" if sr.get("dut") else ""))
 
 
+def _show_heat(run_dir: Path, heat: dict) -> None:
+    """Page ⑥: what the heat model of the pack did in a run: engine facts and a picture of the cells at their hottest
+    moment, never a verdict."""
+    gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == heat.get("temperature_source")), "")
+    st.caption(f"Heat model of the pack: the cells went from {float(heat.get('cell_temperature_min_c', 0)):.1f} to "
+               f"{float(heat.get('cell_temperature_max_c', 0)):.1f} °C (start {float(heat.get('initial_temperature_c', 0)):g} °C, "
+               f"ambient {float(heat.get('ambient_c', 0)):g} °C); the firmware got {gets}. These temperatures come from a "
+               "layout exposure model that was not compared with a measured pack; the cell tables do not depend on them, "
+               "and the plant validity map is that of the fixed pack temperature.")
+    try:
+        job = json.loads((run_dir / "job.json").read_text(encoding="utf-8-sig"))
+        ns, np_ = int(job["pack"]["ns"]), int(job["pack"]["np"])
+        section = job["pack"]["thermal"]
+        plant = pd.read_csv(run_dir / "plant.csv")
+        columns = [f"temp_cell_{k}_{j}_c" for k in range(1, ns + 1) for j in range(1, np_ + 1)]
+        cells = plant[columns]
+        row = int(cells.max(axis=1).idxmax())
+        temperatures = [[round(float(cells.iloc[row][f"temp_cell_{k}_{j}_c"]), 3) for j in range(1, np_ + 1)]
+                        for k in range(1, ns + 1)]
+        options = {"topology": section.get("topology", "square"), "cell_spacing_mm": float(section.get("cell_spacing_mm", 2.0))}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        st.caption(f"No picture of the cell temperatures: the job or the plant log of this run cannot be read ({type(e).__name__}).")
+        return
+    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True), json.dumps(temperatures))
+    if picture:
+        st.image(picture, caption=f"Cell temperatures at t = {float(plant['t'].iloc[row]):.1f} s, when the hottest cell peaked "
+                                  f"({max(max(r) for r in temperatures):.2f} °C)")
+
+
 def _show_run() -> None:
     """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance."""
     runs = _run_dirs()
@@ -2056,6 +2206,9 @@ def _show_run() -> None:
             st.caption("Group SOC (third panel, when the run records the stage capacity): derived from the logged pack current "
                        "with equal current sharing among the Np cells, from the job's initial SOCs and the stage capacity, as "
                        "the plant validity gate computes it. The plant does not log SOC.")
+    heat = (rec.get("engine") or {}).get("pack_thermal")
+    if isinstance(heat, dict):
+        _show_heat(run_dir, heat)
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),

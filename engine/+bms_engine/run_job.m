@@ -15,6 +15,19 @@ function result = run_job(job_file, out_dir)
 %           pack_initial_hysteresis_state_ignored = true and a sentence in warnings)},
 %       rc_pct applies to every RC resistance (R1 and R2), tau_pct to every RC time
 %       constant (Tau1 and Tau2) of the cell, in percent of the stage value.
+%       pack.thermal (optional; without it every cell stays at pack.temperature_c, as before): the heat
+%       model of the pack, {model "lumped", thermal_mass_j_per_k, r_ambient_k_per_w (scalar | ns x np),
+%       r_intercell_k_per_w (between neighbours of a group), r_intergroup_k_per_w (between neighbours of two
+%       groups; default r_intercell_k_per_w), intergroup_paths (list of [k a b]: cell a of group k with cell b
+%       of group k + 1; default none), ambient_c and initial_temperature_c (default pack.temperature_c),
+%       temperature_source "stimulus" | "pack_max" | "pack_min" (what the DUT gets as its temperature: the
+%       profile of the job as before, or the hottest or the coldest cell; default "stimulus")}. Every cell is
+%       one thermal mass heated by its own losses; the cell tables do not depend on temperature, so the heat
+%       model changes temperatures only. plant.csv then also has temp_cell_<k>_<j>_c and temp_amb_c, and
+%       result.json pack_thermal {model, temperature_source, ambient_c, initial_temperature_c,
+%       cell_temperature_min_c, cell_temperature_max_c, intergroup_paths (their number)}. A pack with one cell
+%       per group has no heat path between its cells in this model: paths the job names are left out, and
+%       result.json says so in warnings.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
 %       optional: reset_entry, telemetry_entry (the optional entries the sources define; with
 %       reset_entry the DUT is reset when the simulation starts, with telemetry_entry what the
@@ -91,7 +104,12 @@ try
             dut.(optional(k)) = string(job.dut.(optional(k)));
         end
     end
-    hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true);   % checks the DUT files, names the harness
+    th = thermal_of_job(job, ns, np);   % the heat model of the pack, when the job has one
+    if th.on && th.paths_ignored > 0
+        warnings(end + 1, 1) = sprintf("pack.thermal names %d heat path(s) between groups, but a pack with one cell per " + ...
+            "group has none in this model: each cell exchanges heat with the ambient only.", th.paths_ignored);
+    end
+    hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true, Thermal = th.build);   % checks the DUT files, names the harness
     result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
         "include_dirs", {cellstr(hk.include_dirs)}, "dut_key", hk.dut_key, "dut_key_sha256", hk.dut_key_sha256, ...
         "source_files", {hk.source_files}, "headers", {hk.headers});
@@ -103,7 +121,7 @@ try
     result.harness = harness_info(hk, "failed");   % replaced once the harness is in place
     % the lock file keeps the cache bound of every MATLAB session from removing this harness while the job runs; it
     % is deleted when run_job ends (also after an error), and the sidecar is touched then as the harness's last use
-    h = bms_engine.build_harness(ns, np, dut, Lock = true);
+    h = bms_engine.build_harness(ns, np, dut, Lock = true, Thermal = th.build);
     lock_cleanup = onCleanup(@() release_harness(h.lock_file, h.sidecar)); %#ok<NASGU>
     result.harness = harness_info(h, h.status);
 
@@ -141,7 +159,11 @@ try
     in = sv(in, "cell_v_range", cell.v_range_v(:)');
     in = sv(in, "sim_temperature_k", job.pack.temperature_c + 273.15);
     % temperature seen by the DUT: fixed pack temperature, or a (t, c) profile in the stimulus
-    % (the plant itself stays at the fixed pack temperature: no thermal model, decision 2)
+    % (without pack.thermal the plant itself stays at the fixed pack temperature; with it every cell has a
+    % temperature of its own and the DUT can get the hottest or the coldest one instead of the profile)
+    if th.on
+        in = set_heat_variables(in, th, ns, np);
+    end
     soc = expand_pack(job.pack.initial_soc, ns, np);
     dev_fields = ["capacity_pct", "r0_pct", "ocv_pct", "rc_pct", "tau_pct"];
     dev = struct();
@@ -339,6 +361,21 @@ try
     P.i_pack_a = interp1(ip.Time(:), ip.Data(:), vg.Time(:), "linear", "extrap");
     ic = out.get("log_i_cmd");
     P.i_cmd_a = interp1(ic.Time(:), ic.Data(:), vg.Time(:), "previous", "extrap");
+    if th.on
+        % the temperature of every cell (the heat model of the pack) and of the ambient, in degC
+        tc = out.get("log_t_cells");
+        tdata_c = interp1(tc.Time(:), channels(tc.Data, ns * np), vg.Time(:), "linear", "extrap") - 273.15;
+        for k = 1:ns
+            for j = 1:np
+                P.(sprintf("temp_cell_%d_%d_c", k, j)) = tdata_c(:, (k - 1) * np + j);
+            end
+        end
+        P.temp_amb_c = th.ambient_c * ones(height(P), 1);
+        result.pack_thermal = struct("model", "lumped", "temperature_source", th.source_name, ...
+            "ambient_c", th.ambient_c, "initial_temperature_c", th.initial_c, ...
+            "cell_temperature_min_c", min(tdata_c(:)), "cell_temperature_max_c", max(tdata_c(:)), ...
+            "intergroup_paths", size(th.paths, 1));
+    end
     writetable(P, fullfile(out_dir, "plant.csv"));
 
     if want_cov
@@ -499,6 +536,89 @@ if isempty(info)
 else
     p = struct("executed", info(1), "total", info(2));
 end
+end
+
+
+function th = thermal_of_job(job, ns, np)
+% The heat model a job asks for (pack.thermal), checked: on, build (what bms_engine.build_harness needs: the
+% model and the paths between groups) and the values of the run. Without pack.thermal, or with model "none",
+% on is false and build is an empty struct: the job then runs exactly as before.
+th = struct("on", false, "build", struct(), "paths", zeros(0, 3), "paths_ignored", 0);
+if ~isfield(job.pack, "thermal") || isempty(job.pack.thermal) || ~isfield(job.pack.thermal, "model") ...
+        || string(job.pack.thermal.model) == "none"
+    return
+end
+t = job.pack.thermal;
+assert(string(t.model) == "lumped", "bms_engine:runJob:thermal", "pack.thermal.model '%s' is unknown (lumped | none)", string(t.model));
+th.on = true;
+th.mass_j_per_k = positive(t, "thermal_mass_j_per_k");
+th.r_intercell = positive(t, "r_intercell_k_per_w");
+th.r_intergroup = th.r_intercell;
+if isfield(t, "r_intergroup_k_per_w") && ~isempty(t.r_intergroup_k_per_w)
+    th.r_intergroup = positive(t, "r_intergroup_k_per_w");
+end
+assert(isfield(t, "r_ambient_k_per_w") && ~isempty(t.r_ambient_k_per_w), "bms_engine:runJob:thermal", ...
+    "pack.thermal needs r_ambient_k_per_w");
+r = double(t.r_ambient_k_per_w);
+assert(isscalar(r) || numel(r) == ns * np, "bms_engine:runJob:thermal", ...
+    "pack.thermal.r_ambient_k_per_w must be a scalar or %d x %d values", ns, np);
+th.r_ambient = expand_pack(r, ns, np);
+assert(all(isfinite(th.r_ambient(:))) && all(th.r_ambient(:) > 0), "bms_engine:runJob:thermal", ...
+    "pack.thermal.r_ambient_k_per_w must be positive");
+th.ambient_c = job.pack.temperature_c;
+if isfield(t, "ambient_c") && ~isempty(t.ambient_c)
+    th.ambient_c = double(t.ambient_c);
+end
+th.initial_c = job.pack.temperature_c;
+if isfield(t, "initial_temperature_c") && ~isempty(t.initial_temperature_c)
+    th.initial_c = double(t.initial_temperature_c);
+end
+assert(isscalar(th.ambient_c) && isfinite(th.ambient_c) && isscalar(th.initial_c) && isfinite(th.initial_c), ...
+    "bms_engine:runJob:thermal", "pack.thermal.ambient_c and initial_temperature_c must be numbers");
+th.source_name = "stimulus";
+if isfield(t, "temperature_source") && ~isempty(t.temperature_source)
+    th.source_name = string(t.temperature_source);
+end
+th.source = find(["stimulus", "pack_max", "pack_min"] == th.source_name, 1);
+assert(~isempty(th.source), "bms_engine:runJob:thermal", ...
+    "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min)", th.source_name);
+th.build = struct("model", "lumped", "paths", zeros(0, 3));
+if isfield(t, "intergroup_paths") && ~isempty(t.intergroup_paths)
+    th.build.paths = double(t.intergroup_paths);
+end
+th.paths = th.build.paths;
+if isvector(th.paths) && numel(th.paths) == 3
+    th.paths = reshape(th.paths, 1, 3);
+end
+th.paths_ignored = 0;
+if np == 1 && ~isempty(th.paths)
+    % the generated group of one cell has no port for heat paths between groups (bms_engine.build_harness)
+    th.paths_ignored = size(th.paths, 1);
+    th.paths = zeros(0, 3);
+    th.build.paths = zeros(0, 3);
+end
+end
+
+
+function in = set_heat_variables(in, th, ns, np)
+% The variables only the harness of a pack with heat paths has (build_harness.m:assign_thermal_defaults sets
+% their defaults; contracts/plant_port/1.0/reserved_names.yaml lists them as thermal_variables).
+in = sv(in, "cell_thermal_mass", th.mass_j_per_k);
+in = sv(in, "cell_r_intercell", th.r_intercell);
+in = sv(in, "cell_r_intergroup", th.r_intergroup);
+in = sv(in, "ambient_k", th.ambient_c + 273.15);
+in = sv(in, "temp_source", th.source);
+for k = 1:ns
+    in = sv(in, sprintf("pack_r_amb_%d", k), th.r_ambient(k, :));
+    in = sv(in, sprintf("pack_temp0_%d", k), (th.initial_c + 273.15) * ones(np, 1));
+end
+end
+
+
+function v = positive(t, name)
+assert(isfield(t, name) && ~isempty(t.(name)), "bms_engine:runJob:thermal", "pack.thermal needs %s", name);
+v = double(t.(name));
+assert(isscalar(v) && isfinite(v) && v > 0, "bms_engine:runJob:thermal", "pack.thermal.%s must be a positive number", name);
 end
 
 

@@ -120,6 +120,9 @@ the evidence key as well.
 
 ## `pack` and `stimulus` (Tier B)
 
+Addition of 2026-11-16: `pack.thermal` holds the options of the heat model of the pack (job/1, section
+`pack.thermal`); a scenario without it runs with every cell at `temperature_c`, as before.
+
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys

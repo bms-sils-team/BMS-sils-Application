@@ -20,6 +20,23 @@ function h = build_harness(ns, np, dut, opts)
 %        Caller ("DUT report") asks the DUT after every step for the 16 values it sends out
 %        (log_report). These names are part of the DUT key too, and only for a DUT that has them.
 %
+%   Thermal = t (optional; struct() or no field "model": the pack of the lines above, whose cells have one fixed
+%   temperature) builds the pack with heat paths: t.model "lumped" and t.paths, an N x 3 list of rows [k a b] = a heat
+%   path between cell a of group k and cell b of group k + 1 (empty: none). Every cell then has a thermal mass, a
+%   resistance to the ambient and resistances to its neighbours in the row of its group (library
+%   bms_thermal_pack_<np>p_rc2h, bms_engine.build_pack_library Thermal = true); the paths between groups are
+%   Simscape Component blocks "Heat <k>-<k+1>" (bms_engine.build_intergroup_heat); the ambient is the block
+%   "Ambient"; the cell temperatures are read by one Probe block per group and logged as log_t_cells (K, group by
+%   group); and the temperature the DUT gets is chosen by the variable temp_source (block "T source"): 1 the
+%   temperature profile of the job (temp_ts), 2 the hottest cell, 3 the coldest cell, in degC. It then passes the
+%   same hold and injector as before. Such a model has blocks of its own, so the <key> of its name joins the DUT key
+%   with the paths, and its build signature names them; a model without heat paths has the name, the signature and
+%   the blocks it had before. With np = 1 the paths are left out: the generated group of one cell has no port for
+%   them, so each cell of such a pack exchanges heat with the ambient only. Variables of a model with heat paths,
+%   next to the ones below (sim_temperature_k is not referenced then): cell_thermal_mass (J/K), cell_r_intercell
+%   and cell_r_intergroup (K/W), ambient_k, temp_source, pack_r_amb_<k> (1 x np, K/W) and pack_temp0_<k>
+%   (np x 1, K).
+%
 %   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.0):
 %   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
 %     bms_harness_<ns>s<np>p_<key>.json. <key> is the first 8 hex digits of the DUT key
@@ -115,11 +132,18 @@ arguments
     opts.CacheLimit (1, 1) double {mustBeInteger, mustBePositive} = default_cache_limit()
     opts.KeyOnly (1, 1) logical = false
     opts.Lock (1, 1) logical = false
+    opts.Thermal struct = struct()
 end
 
 builder_version = "0.4.0";   % the cache layout and the build signature; the lock files (2026-11-09) change neither
 id = dut_identity(dut);   % checks that every DUT file exists, hashes them, computes the DUT key
-model = sprintf("bms_harness_%ds%dp_%s", ns, np, id.key);
+th = thermal_structure(opts.Thermal, ns, np);   % the heat paths of the pack, when the job asks for them
+name_key = id.key;
+if th.on
+    % a pack with heat paths is a model with blocks of its own: its name key joins the DUT key and those paths
+    name_key = extractBefore(sha256_text(id.key_sha256 + "|" + th.signature), 9);
+end
+model = sprintf("bms_harness_%ds%dp_%s", ns, np, name_key);
 dirc = string(opts.Directory);
 file = fullfile(dirc, model + ".slx");
 side = fullfile(dirc, model + ".json");
@@ -135,13 +159,19 @@ end
 if ~isfolder(dirc)
     mkdir(dirc);
 end
-lib = bms_engine.build_pack_library(np, bms_engine.m50t_cell_params("S0"));
+lib = bms_engine.build_pack_library(np, bms_engine.m50t_cell_params("S0"), Thermal = th.on);
 h.lib = lib;
+if th.on
+    th = thermal_components(th, ns, np, lib);   % the components of the heat paths between groups, on the path
+end
 
 % build signature: everything the model file depends on (the sidecar records it)
 sig = struct("ns", ns, "np", np, "entry", id.entry, "sources", {cellstr(id.sources)}, ...
     "include_dirs", {cellstr(id.include_dirs)}, "source_sha256", id.source_sha256, ...
     "dut_key_sha256", id.key_sha256, "builder_version", builder_version, "pack_library", string(lib.name));
+if th.on
+    sig.thermal = struct("signature", th.signature, "components", {cellstr(th.components)});
+end
 sig_sha256 = sha256_text(jsonencode(sig));
 h.cache.signature_sha256 = sig_sha256;
 
@@ -183,7 +213,7 @@ mkdir(work);
 tmp_file = fullfile(work, model + ".slx");
 tmp_side = fullfile(work, model + ".json");
 try
-    build_model(model, tmp_file, ns, np, lib, id);
+    build_model(model, tmp_file, ns, np, lib, id, th);
     close_system(model, 0);
     build_s = toc(t0);
     write_json(tmp_side, struct("model", string(model), "dut_key", id.key, "dut_key_sha256", id.key_sha256, ...
@@ -212,7 +242,7 @@ fprintf("[bms_engine] built harness %s (%dS%dP, %s, DUT key %s) in %.1f s -> %s\
 end
 
 
-function build_model(model, file, ns, np, lib, id)
+function build_model(model, file, ns, np, lib, id, th)
 % Builds the whole harness as `model` and saves it to `file` (a temporary location).
 load_system(lib.name + "_lib");
 load_system("fl_lib");
@@ -220,6 +250,9 @@ load_system("nesl_utility");
 new_system(model);
 save_system(model, file);
 assign_defaults(model, ns, np);
+if th.on
+    assign_thermal_defaults(model, ns, np);
+end
 
 % ---- solver and custom code (absolute paths: no dependence on the model folder)
 set_param(model, "SolverType", "Variable-step", "Solver", "ode23t", "MaxStep", "0.05", ...
@@ -254,7 +287,10 @@ for k = 1:ns
     g = sprintf("%s/Group %d", model, k);
     groups(k) = g;
     add_block(lib.block, g, "Position", [150, y0 + 120 * (k - 1), 265, y0 + 120 * (k - 1) + 70]);
-    set_param(g, ...
+    % the electrical parameters of the cells, what sets their temperature (one fixed temperature, or for a pack
+    % with heat paths the thermal mass, the resistances and the start temperature of every cell), then the
+    % deviations and start states: the same pairs in the same order as one call
+    electrical = { ...
         "BatteryCapacityCell", "cell_capacity_ah", ...
         "SOCBreakpointsCell", "cell_soc_bp", ...
         "TemperatureBreakpointsCell", "cell_temp_bp_k", ...
@@ -269,8 +305,18 @@ for k = 1:ns
         "MaximumHysteresisVoltageThermalCell", "cell_hyst_max_v", ...
         "InstantaneousHysteresisVoltageThermalCell", "cell_hyst_inst_v", ...
         "HysteresisRateThermalCell", "cell_hyst_rate", ...
-        "VoltageRangeCell", "cell_v_range", ...
-        "SimulationTemperatureCell", "sim_temperature_k", ...
+        "VoltageRangeCell", "cell_v_range"};
+    if th.on
+        temperature = {"BatteryThermalMassCell", "cell_thermal_mass", ...
+            "AmbientResistance", sprintf("pack_r_amb_%d", k), ...
+            "batteryTemperature_specify", "on", "batteryTemperature", sprintf("pack_temp0_%d", k)};
+        if lib.intercell
+            temperature = [temperature, {"InterCellThermalResistance", "cell_r_intercell"}];
+        end
+    else
+        temperature = {"SimulationTemperatureCell", "sim_temperature_k"};
+    end
+    rest = { ...
         "BatteryCapacityCellPercentDeviation", sprintf("pack_dev_cap_%d", k), ...
         "R0ThermalCellPercentDeviation", sprintf("pack_dev_r0_%d", k), ...
         "OpenCircuitVoltageThermalCellPercentDeviation", sprintf("pack_dev_ocv_%d", k), ...
@@ -279,7 +325,8 @@ for k = 1:ns
         "Tau1ThermalCellPercentDeviation", sprintf("pack_dev_tau_%d", k), ...
         "Tau2ThermalCellPercentDeviation", sprintf("pack_dev_tau_%d", k), ...
         "socCell_specify", "on", "socCell", sprintf("pack_soc_%d", k), ...
-        "hysteresisState_specify", "on", "hysteresisState", sprintf("pack_hyst_%d", k));
+        "hysteresisState_specify", "on", "hysteresisState", sprintf("pack_hyst_%d", k)};
+    set_param(g, electrical{:}, temperature{:}, rest{:});
     vs = add_named_block("fl_lib", "Voltage Sensor", sprintf("%s/V sensor %d", model, k), ...
         [330, y0 + 120 * (k - 1), 400, y0 + 120 * (k - 1) + 50]);
     conv = add_named_block("nesl_utility", "PS-Simulink Converter", sprintf("%s/V group %d", model, k), ...
@@ -326,12 +373,16 @@ add_block("simulink/Sources/From Workspace", model + "/Temperature", "VariableNa
     "Position", [620, y0 + 120, 690, y0 + 150]);
 log_signal(model, "V groups/1", "log_v_group", [620, y0 + 200, 700, y0 + 230]);
 log_signal(model, "I pack/1", "log_i_pack", [620, y0 + 250, 700, y0 + 280]);
+temp_raw = "Temperature/1";   % the temperature the DUT gets: the profile of the job
+if th.on
+    temp_raw = add_heat_paths(model, groups, ns, y0, th);   % or a cell temperature of the pack
+end
 
 % ---- DUT input conditioning: switch(plant|synthetic) -> ZOH -> injector -> log -> single
 add_block("simulink/Sources/Constant", model + "/use_plant", "Value", "use_plant", "Position", [760, 40, 810, 60]);
 add_block("simulink/Sources/Digital Clock", model + "/Clock", "SampleTime", "ts_s", "Position", [760, 80, 790, 100]);
 names = ["vmax", "vmin", "i", "temp"];
-raw = ["Vmax/1", "Vmin/1", "I pack/1", "Temperature/1"];
+raw = ["Vmax/1", "Vmin/1", "I pack/1", temp_raw];
 inj_code = bms_engine.injector_code();
 for s = 1:4
     n = names(s);
@@ -937,6 +988,130 @@ function h = sha256_text(txt)
 md = java.security.MessageDigest.getInstance("SHA-256");
 md.update(unicode2native(char(txt), "UTF-8"));
 h = string(lower(reshape(dec2hex(typecast(md.digest(), "uint8"))', 1, [])));
+end
+
+
+function th = thermal_structure(t, ns, np)
+% What of a job's heat model changes the blocks of the model: whether there is one, and which cells of neighbouring
+% groups exchange heat. t: struct() (none) or a struct with model "lumped" and paths, an N x 3 list of rows [k a b] =
+% cell a of group k with cell b of group k + 1 (a JSON list of triples). th: on, paths (sorted, no row twice),
+% signature (text that names the structure) and components (set by thermal_components).
+th = struct("on", false, "paths", zeros(0, 3), "signature", "", "components", strings(1, 0));
+if ~isfield(t, "model") || isempty(t.model) || string(t.model) == "none"
+    return
+end
+if string(t.model) ~= "lumped"
+    error("bms_engine:buildHarness:thermal", "unknown thermal model '%s' (the pack has 'lumped')", string(t.model));
+end
+paths = zeros(0, 3);
+if isfield(t, "paths") && ~isempty(t.paths)
+    paths = double(t.paths);
+    if isvector(paths) && numel(paths) == 3
+        paths = reshape(paths, 1, 3);   % one triple
+    end
+    ok = ismatrix(paths) && size(paths, 2) == 3 && all(isfinite(paths(:))) && all(paths(:) == round(paths(:))) ...
+        && all(paths(:, 1) >= 1) && all(paths(:, 1) <= ns - 1) && all(paths(:, 2) >= 1) && all(paths(:, 2) <= np) ...
+        && all(paths(:, 3) >= 1) && all(paths(:, 3) <= np);
+    if ~ok
+        error("bms_engine:buildHarness:thermal", ...
+            "thermal paths must be rows [k a b] with 1 <= k <= %d (group k to group k + 1) and cells 1..%d", ns - 1, np);
+    end
+    paths = unique(paths, "rows");
+end
+if np == 1
+    % the generated group of one cell has no port for the temperature node of its cell (InterCellH): a pack with
+    % one cell per group has no heat path between its cells, whatever the job names (run_job says so in warnings)
+    paths = zeros(0, 3);
+end
+th.on = true;
+th.paths = paths;
+th.signature = "thermal lumped|" + ns + "s" + np + "p|" + string(sprintf("%d-%d-%d;", paths.'));
+end
+
+
+function th = thermal_components(th, ns, np, lib)
+% The Simscape component of the heat paths from each group to the next one ("" where two groups share none).
+th.components = strings(1, max(ns - 1, 0));
+for k = 1:ns - 1
+    rows = th.paths(th.paths(:, 1) == k, 2:3);
+    if isempty(rows)
+        continue
+    end
+    if ~lib.intercell_port
+        error("bms_engine:buildHarness:thermal", ...
+            "the pack library %s has no port for heat paths between groups (InterCellH)", lib.name);
+    end
+    th.components(k) = bms_engine.build_intergroup_heat(np, rows, lib.dir);
+end
+end
+
+
+function assign_thermal_defaults(model, ns, np)
+% Defaults of the heat variables of a pack with heat paths, so that the model updates and runs on its own;
+% run_job sets every one of them per job.
+mws = get_param(model, "ModelWorkspace");
+assignin(mws, "cell_thermal_mass", 70);       % J/K
+assignin(mws, "cell_r_intercell", 10);        % K/W, between neighbours of a group
+assignin(mws, "cell_r_intergroup", 10);       % K/W, between neighbours of two groups
+assignin(mws, "ambient_k", 298.15);
+assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest cell, 3 coldest cell
+for k = 1:ns
+    assignin(mws, sprintf("pack_r_amb_%d", k), 10 * ones(1, np));
+    assignin(mws, sprintf("pack_temp0_%d", k), 298.15 * ones(np, 1));
+end
+end
+
+
+function src = add_heat_paths(model, groups, ns, y0, th)
+% The heat side of a pack with heat paths: the ambient node, the paths between groups, the cell temperatures as
+% signals (logged in K) and the choice of the temperature the DUT gets. Returns the port that carries that choice
+% in degC.
+amb = add_named_block("fl_lib", "Temperature Source", model + "/Ambient", [30, y0 - 70, 80, y0 - 30]);
+set_param(amb, "temperature", "ambient_k");
+for k = 1:ns
+    simscape.addConnection(groups(k), "AmbH", amb, "A");
+end
+for k = 1:ns - 1
+    if strlength(th.components(k)) == 0
+        continue
+    end
+    blk = sprintf("%s/Heat %d-%d", model, k, k + 1);
+    add_named_block("nesl_utility", "Simscape Component", blk, ...
+        [30, y0 + 120 * (k - 1) + 80, 90, y0 + 120 * (k - 1) + 110]);
+    simscape.setBlockComponent(blk, char(th.components(k)));
+    set_param(blk, "Resistance", "cell_r_intergroup");
+    simscape.addConnection(groups(k), "InterCellH", blk, "A");
+    simscape.addConnection(blk, "B", groups(k + 1), "InterCellH");
+end
+yt = y0 + 120 * ns + 220;
+add_block("simulink/Signal Routing/Mux", model + "/T cells", "Inputs", num2str(ns), ...
+    "Position", [230, yt, 235, yt + max(40, 30 * ns)]);
+for k = 1:ns
+    pb = sprintf("%s/T probe %d", model, k);
+    add_named_block("nesl_utility", "Probe", pb, [130, yt + 30 * (k - 1), 190, yt + 30 * (k - 1) + 20]);
+    simscape.probe.setBoundBlock(pb, groups(k));
+    simscape.probe.setVariables(pb, "batteryTemperature");
+    add_line(model, sprintf("T probe %d/1", k), sprintf("T cells/%d", k), "autorouting", "on");
+end
+add_block("simulink/Math Operations/MinMax", model + "/T max", "Function", "max", "Inputs", "1", "ZeroCross", "off", ...
+    "Position", [280, yt, 330, yt + 30]);
+add_block("simulink/Math Operations/MinMax", model + "/T min", "Function", "min", "Inputs", "1", "ZeroCross", "off", ...
+    "Position", [280, yt + 50, 330, yt + 80]);
+add_block("simulink/Math Operations/Bias", model + "/T max degC", "Bias", "-273.15", "Position", [370, yt, 430, yt + 30]);
+add_block("simulink/Math Operations/Bias", model + "/T min degC", "Bias", "-273.15", "Position", [370, yt + 50, 430, yt + 80]);
+add_block("simulink/Sources/Constant", model + "/temp_source", "Value", "temp_source", "Position", [370, yt - 50, 430, yt - 30]);
+add_block("simulink/Signal Routing/Multiport Switch", model + "/T source", "Inputs", "3", ...
+    "DataPortOrder", "One-based contiguous", "Position", [500, yt - 50, 540, yt + 90]);
+add_line(model, "T cells/1", "T max/1", "autorouting", "on");
+add_line(model, "T cells/1", "T min/1", "autorouting", "on");
+add_line(model, "T max/1", "T max degC/1", "autorouting", "on");
+add_line(model, "T min/1", "T min degC/1", "autorouting", "on");
+add_line(model, "temp_source/1", "T source/1", "autorouting", "on");
+add_line(model, "Temperature/1", "T source/2", "autorouting", "on");
+add_line(model, "T max degC/1", "T source/3", "autorouting", "on");
+add_line(model, "T min degC/1", "T source/4", "autorouting", "on");
+log_signal(model, "T cells/1", "log_t_cells", [280, yt + 110, 370, yt + 140]);
+src = "T source/1";
 end
 
 

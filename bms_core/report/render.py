@@ -64,6 +64,7 @@ REPORT_LINES = (("rpt_charge_voltage_v", "charge voltage asked of a charger [V]"
 REPORT_ROWS = (("rpt_fault_pin", "fault pin", 1.0), ("rpt_power_mode", "power mode", 2.0),
                ("rpt_heater_drive", "heater", 1.0), ("rpt_fan_drive", "fan", 1.0), ("rpt_balancing_active", "balancing", 1.0))
 ROW_PITCH = 1.6     # a row is 1 high; the gap keeps a level of 1 apart from the 0 of the row above it
+MAX_CELL_TEMPERATURE_LINES = 12     # a pack with more cell temperatures is drawn as their range, not a line per cell
 
 
 def command_defaults() -> dict:
@@ -307,6 +308,16 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
         k_ax += 1
         # the pack itself: what a pack with a thermal model logs, else the one fixed temperature of the job
         pack_columns = sorted(k for k in plant if k.startswith("temp_cell_") or k == "temp_amb_c")
+        cell_columns = [k for k in pack_columns if k != "temp_amb_c"]
+        if len(cell_columns) > MAX_CELL_TEMPERATURE_LINES:
+            # a large pack: the range of the cell temperatures and its two edges instead of a line per cell
+            import numpy as np
+            stack = np.vstack([np.asarray(plant[k], dtype=float) for k in cell_columns])
+            ax.fill_between(plant["t"], stack.min(axis=0), stack.max(axis=0), color="tab:blue", alpha=0.2,
+                            label=f"range of the {len(cell_columns)} cell temperatures")
+            ax.plot(plant["t"], stack.max(axis=0), lw=1.0, color="tab:red", label="hottest cell")
+            ax.plot(plant["t"], stack.min(axis=0), lw=1.0, color="tab:blue", label="coldest cell")
+            pack_columns = [k for k in pack_columns if k == "temp_amb_c"]
         for column in pack_columns:
             ax.plot(plant["t"], plant[column], lw=1.0, alpha=0.8, label=column)
         pack_temperature = None if pack_columns else _pack_temperature()

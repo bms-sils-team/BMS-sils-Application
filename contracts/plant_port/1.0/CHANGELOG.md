@@ -5,6 +5,18 @@
 플랜트 포트 계약의 변경 기록입니다. 2026-11-11(S1)에 설계 3.4절(C26)을 초안으로 적었고, 아직 어떤 코드도 이를 쓰지
 않습니다. 2026-11-13에 예약 이름 세 개(`log_telemetry`, `SimCustomInitializer`, `SimCustomSourceCode`)를 더했습니다.
 2026-11-14에 예약 이름 세 개(`log_commands`, `log_report`, 변수 `dut_commands_ts`)를 더했습니다.
+2026-11-16에 열 모델이 있는 팩의 하네스만 갖는 기록 신호 `log_t_cells`와 변수 일곱 개(새 키 `thermal_variables`)를
+더했습니다.
+
+## 1.0 draft, addition of 2026-11-16
+
+- `reserved_names.yaml`: the logged signal `log_t_cells` (the cell temperatures of a pack with heat paths) and the
+  new key `thermal_variables` with the model-workspace variables only the harness of such a pack has:
+  `cell_thermal_mass`, `cell_r_intercell`, `cell_r_intergroup`, `ambient_k`, `temp_source`, `pack_r_amb_<k>` and
+  `pack_temp0_<k>` (`build_harness.m:assign_thermal_defaults`, `run_job.m:set_heat_variables`). They are pack
+  variables of today's pack code in the platform; the harness of a pack without heat paths has none of them.
+  `tests/python/test_pack_thermal_engine.py` checks the list against the two MATLAB functions. Still a draft, not
+  enforced.
 
 ## 1.0 draft, addition of 2026-11-14
 

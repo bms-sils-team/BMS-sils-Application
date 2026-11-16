@@ -44,6 +44,9 @@ How well the platform does its job is in [`performance_validation.md`](performan
   승인하며, 판정은 그대로 결정적인 코드가 합니다([`docs/ai_adapter.md`](ai_adapter.md)). 게이지 IC 쪽은 데이터 플래시
   내보내기(`.gg.csv`)를 코드로 읽어 주요 임계값만 가상 게이지 설정으로 옮깁니다
   ([`docs/gauge_settings.md`](gauge_settings.md)).
+- 2026-11-16 결정(9절): 가상 팩 기능(셀 배치, 열 모델)을 시연 전에 플랫폼의 팩 코드에 직접 넣었습니다. 배치는 숫자로
+  입력하고 그림으로 확인합니다. 열 모델은 셀마다 온도 하나를 계산하며 전기 값은 바꾸지 않습니다. 숫자는 이 프로젝트의
+  가정이고 실측 팩과 비교하지 않았습니다([`docs/pack_thermal.md`](pack_thermal.md)).
 
 ## 1. What BMS SILS is
 
@@ -223,7 +226,7 @@ into the demo would need S3 earlier.
     resistance deviations and with a sensor offset are therefore mandatory, and the definition of the
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
-  profiles, a thermal model, the remaining UI items.
+  profiles, the remaining UI items. The thermal model was moved before the demo on 2026-11-16 (section 9).
 - A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
   attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
   assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
@@ -340,9 +343,9 @@ Decided by the team lead later on 2026-11-13:
   command. The slots for a heater, a fan and cell balancing are reserved now, although the virtual pack has
   no model for them yet. After that comes a long-run mode of the host runner (a sparse log with events).
 
-## 9. Decisions of 2026-11-16: adapters before the demo
+## 9. Decisions of 2026-11-16: adapters and pack features before the demo
 
-Decided by the team lead on 2026-11-16, inside the freeze, as work on a `lead/*` branch:
+Decided by the team lead on 2026-11-16, inside the freeze, as work on `lead/*` branches:
 
 - **The host MCU adapter (tier 2 of section 3.3) now.** Firmware that does not build on the PC as it is gets an
   adapter that a language model drafts and a person approves ([`docs/ai_adapter.md`](ai_adapter.md)). The
@@ -358,4 +361,18 @@ Decided by the team lead on 2026-11-16, inside the freeze, as work on a `lead/*`
   OCD, with the temperature pair) are mapped onto the settings of the virtual gauge
   ([`docs/gauge_settings.md`](gauge_settings.md)). The test file is written by hand with the settings of the
   demo pack; material from outside the team stays outside the repository.
+- **The pack features are added to the pack code of the platform now**, by the lead. The pack repository
+  holds a skeleton only. The split of the pack code into a plugin (steps S3 to S5) stays after the demo; what
+  is added now moves with it.
+- **The cell layout is given by numbers, without drag and drop**: square or hexagonal, the gap between the
+  cells, shown as a picture.
+- **A heat model** ([`docs/pack_thermal.md`](pack_thermal.md)): every cell has a temperature of its own, is
+  warmed by its losses, gives heat to the air through the part of its surface that no neighbour blocks and
+  exchanges heat with its neighbours. The firmware can get the hottest or the coldest cell as its
+  temperature. The cell tables do not depend on temperature, so the electrical side of a run is unchanged,
+  and a job without the heat model runs in the harness it had. The heat numbers are an assumption of this
+  project and were not compared with a measured pack.
+- This changes one point of 2026-11-13 (section 8): the thermal model is no longer left to the pack
+  repository. The place the platform kept for it, the temperature panel of the run plot and the reserved
+  column names of `plant.csv`, is what the model now fills.
 - The safety concept is shown in a simplified form and is added last.
