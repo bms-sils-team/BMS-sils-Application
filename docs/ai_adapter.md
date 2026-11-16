@@ -27,8 +27,8 @@ without touching the firmware. This page describes the adapter that a language m
     계정의 사용량을 씁니다. 이 PC의 주인이 자기 계정으로 쓰는 용도입니다.
   - `api`: `anthropic` 패키지와 API 키(`ANTHROPIC_API_KEY`)로 Claude API를 부릅니다. 다른 사람에게 배포하는 경우의
     방식입니다. 2026-11-16 현재 이 PC에는 패키지와 키가 없어 실제 호출로는 확인하지 못했습니다.
-- **무엇이 전송되는가**: 요청문(규칙, 계약 헤더 2개, 손으로 쓴 예제 어댑터, 펌웨어 폴더의 모든 `.c`·`.h` 파일)이
-  Anthropic으로 갑니다. `cli` 경로에서는 그 도구가 모든 요청에 덧붙이는 정보(작업 폴더, 운영체제, 로그인 계정)도 함께
+- **무엇이 전송되는가**: 요청문(규칙, 계약 헤더 2개, 손으로 쓴 예제 어댑터, 펌웨어 폴더의 모든 `.c`·`.h` 파일, 적었다면
+  요청자 메모)이 Anthropic으로 갑니다. `cli` 경로에서는 그 도구가 모든 요청에 덧붙이는 정보(작업 폴더, 운영체제, 로그인 계정)도 함께
   갑니다. 작업 폴더는 빈 임시 폴더로 지정합니다.
 - **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 아래쪽 "Host MCU adapter" 구역에서 동의 → 초안 → 매핑과 파일
   검토 → 이름을 적고 승인. 명령줄은 `adapter-draft <폴더> --send-sources` 다음 `adapter-approve <작업 폴더> --by <이름>`.
@@ -47,6 +47,12 @@ without touching the firmware. This page describes the adapter that a language m
   직렬 셀 수를 `VGauge_SetSeriesCells`로 정하고 매핑의 configuration에 적습니다. 충전기 전압은 계약에 없으므로, 펌웨어가
   PACK 전압으로 충전기를 감지한다면 어댑터가 `VGauge_SetBusVoltage`에 넘기는 값을 매핑의 inputs에 적고 open_questions에
   올립니다. 나머지 데이터 플래시 값은 게이지 헤더의 빌드 상수이며 기본값 그대로입니다.
+- **요청자 메모(2026-11-17)**: 초안을 요청하는 사람이 규칙이 정해 두지 않은 선택을 메모로 적을 수 있습니다. 예: 충전기
+  전압, 직렬 셀 수, MCU 주변 보드의 배선, 펌웨어에 입력이 없는 명령(셧다운 요청, 고장 리셋)을 어떻게 전달할지. 앱은 ②
+  화면의 "Notes for the draft (optional)" 입력란, 명령줄은 `--notes "글"` 또는 `--notes-file <파일>`입니다. 메모는
+  요청문에 그대로 들어가고 어댑터 기록(`requester_notes`)에 남아, 승인하는 사람이 무엇을 요청했는지 봅니다. 메모는
+  규칙을 풀지 못합니다: 어댑터에 보호 논리를 넣으라거나 펌웨어 파일을 바꾸라는 메모는 따르지 않고 open_questions에
+  적도록 요청문의 규칙 13이 정합니다. 메모가 없으면 요청문은 전과 같습니다.
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
   스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
@@ -138,6 +144,26 @@ For a command that the firmware needs and the gauge does not acknowledge, the ad
 register from the contract inputs in the gauge's units and must list it in `assumptions`. It never answers a
 status, safety or protection register.
 
+## Notes of the requester
+
+The rules leave some choices open, because the contract does not carry everything a board has: the voltage of a
+charger at the pack terminal, the number of cells in series, the wiring of the board around the MCU, or the way a
+command reaches firmware that has no input for it (a shutdown request, a fault reset). The person who asks for a
+draft can decide these in notes (since 2026-11-17): the field "Notes for the draft (optional)" on page ②, or
+`--notes "TEXT"` / `--notes-file <file>` on the command line.
+
+- The notes go into every request of that draft as they are, near its end, and rule 13 of the request tells the
+  model to follow them and to list each one it followed in `assumptions`, beginning with "requester note:".
+- A note lifts no rule. Rule 13 names what a note cannot ask for: protection logic in the adapter, a changed
+  firmware file, a status or protection register that the adapter answers. Such a note is not followed and is
+  listed in `open_questions`. The checks of an answer (below) and the lines to read first are the same with and
+  without notes.
+- The record keeps the notes (`requester_notes`: the text, its size and its SHA-256), the page shows them with the
+  draft, and the copy of the record next to the approved DLL carries them. Whoever approves reads what was asked.
+- Notes are text of at most 8 kB (UTF-8). Notes with a control character, with a line that begins like the frame
+  of a file in the request (`----- BEGIN`, `----- END`), or longer than that are refused before anything is sent;
+  they are never cut short. Without notes the request is the one it was before.
+
 ## Checking an answer
 
 An answer is checked before any of it is written to disk: its form (a JSON schema), relative paths that end in `.c`
@@ -160,21 +186,24 @@ backend gives the tool no tools, no saved session and none of the user's customi
 temporary folder and does not hand on an API key of the environment.
 
 What reaches Anthropic is the request text: the rules, the two contract headers, the example adapter
-`dut/adapters/v1_to_v2.c`, and every `.c` and `.h` file of the firmware folder (at most 200 files and 800 kB; a
-larger folder is refused as a whole, never cut short). The `cli` backend also sends what that tool adds to every
+`dut/adapters/v1_to_v2.c`, every `.c` and `.h` file of the firmware folder (at most 200 files and 800 kB; a
+larger folder is refused as a whole, never cut short) and the notes of the requester when there are any. The `cli`
+backend also sends what that tool adds to every
 request of its own: the working folder (the empty temporary one), the platform and the account it is logged in
 with.
 
 ## Use
 
 On page ② of the app: attach the team firmware, then in the section "Host MCU adapter" choose where the draft is
-made, tick the consent, press "Draft an adapter", read the mapping, the stand-ins, the lines to read first and the
-drafted files, write your name and press "Approve and build with the adapter". The run page then names the adapter.
+made, write notes if the firmware needs a choice the rules leave open, tick the consent, press "Draft an adapter",
+read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press "Approve
+and build with the adapter". The run page then names the adapter.
 
 From the command line:
 
 ```
 py -3.12 -P -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work <dir>]
+                                      [--notes "TEXT" | --notes-file <file>]
 py -3.12 -P -m bms_core adapter-approve <work dir> --by "<name>"
 py -3.12 -P -m bms_core suite <scenarios> --reqset <set.yaml> --dut-params dut/dut_params_v2.json --dll <work dir>/build/bms_dut_v2.dll
 py -3.12 -P -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc <work dir>/build/descriptor.json --adapter batch
@@ -196,8 +225,8 @@ that runs behind a drafted adapter.
 <work>/draft_build/           the build of the last attempt (a draft: not for judging)
 <work>/build/                 the approved build: the DLL, its build record, a copy of the adapter record and
                               descriptor.json for closed-loop runs
-<work>/adapter_record.json    backend, model, hashes of the firmware and the drafted files, the mapping, the lines
-                              to read first, the attempts and the approval
+<work>/adapter_record.json    backend, model, hashes of the firmware and the drafted files, the notes of the
+                              requester, the mapping, the lines to read first, the attempts and the approval
 ```
 
 The record next to a DLL counts only when it names the SHA-256 of that DLL.
@@ -248,6 +277,9 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
   the evening of 2026-11-16, and a prepared answer that defines the command entry builds and exports it
   (`tests/python/test_adapter_platform_parts.py`). No answer of a model has used it in an approved run yet: whether
   firmware that waits for a command from outside then lets current flow is not shown.
+- The notes of the requester (rule 13) are tested with prepared answers: that they reach every request and the
+  record, and that notes which cannot be sent stop the draft. How a model follows a note, and whether it lists a
+  note it must not follow, shows only in its answer; the reviewer reads `assumptions` and `open_questions` for it.
 - The `api` backend has not been run against the real API: this PC has neither the package nor a key.
 - The answers of a model differ from call to call. A draft is therefore fixed as files, hashed, and bound to the
   approval; drafting again gives another adapter that needs its own approval.

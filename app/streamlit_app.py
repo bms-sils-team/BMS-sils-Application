@@ -1559,13 +1559,13 @@ def _adapter_work(fw: dict) -> Path:
     return Path(fw["folder"]) / "adapter_ai"
 
 
-def _draft_adapter(fw: dict, backend_name: str, period_ms: float) -> dict:
-    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for; returns
-    {"record", "error"} (never raises)."""
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "") -> dict:
+    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for and the notes the person
+    typed (rule 13 of the request; "" for none); returns {"record", "error"} (never raises)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
-                                  control_period_ms=period_ms)
+                                  control_period_ms=period_ms, notes=notes or None)
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
@@ -1630,6 +1630,10 @@ def _show_adapter(record: dict, work: Path) -> None:
                 for a in record.get("attempts") or []]
     if attempts and (status not in ("approved", "draft_built") or n > 1):
         st.dataframe(pd.DataFrame(attempts), hide_index=True, width="stretch")
+    asked = record.get("requester_notes")
+    if asked:
+        with st.expander(f"Notes this draft was asked with ({asked['bytes']} bytes)"):
+            st.text(asked["text"])
     if not draft:
         return
     m = draft.get("mapping") or {}
@@ -1701,11 +1705,17 @@ def _adapter_section(fw: dict) -> None:
     if problem:
         st.warning(f"This choice cannot be used now: {problem}.")
     n_bytes = sum(int(f["size"]) for f in fw["files"])
+    notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
+                         help="Choices where the rules of the request leave one open: the voltage of a charger, the number of "
+                              "cells in series, the wiring of the board around the MCU, or how a command (a shutdown request, "
+                              "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
+                              "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
+                              "logic and changes no firmware file (docs/ai_adapter.md).")
     consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) are sent "
                           "to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
     if st.button("Draft an adapter", disabled=bool(problem) or not consent):
         with st.spinner("asking the model and building its draft (one to three minutes)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s)))
+            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes))
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")

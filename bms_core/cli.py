@@ -6,6 +6,7 @@
     python -m bms_core mutants --reqset <set.yaml> [--scenarios dir] [--mutants dir] [--out reports/kill_matrix.json]
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
     python -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work dir] [--attempts N]
+                                     [--notes "TEXT" | --notes-file <file>]
     python -m bms_core adapter-approve <work dir> --by <name>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
 
@@ -809,6 +810,10 @@ def _print_adapter_record(record: dict, work: Path) -> None:
     m = draft.get("mapping") or {}
     print(f"  backend {record['backend']['backend']}, model {record['backend']['model']}; "
           f"{len(record['attempts'])} attempt(s); firmware alone: {record['firmware']['plain_build']['status']}")
+    asked = record.get("requester_notes")
+    if asked:
+        print(f"  notes of the requester in every request (rule 13): {asked['bytes']} bytes, sha256 {asked['sha256'][:12]}; "
+              "the record holds the text")
     for a in record["attempts"]:
         what = a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}" if a.get("build") else "no build")
         print(f"    attempt {a['number']}: {' '.join(str(what).split())[:200]}")
@@ -847,6 +852,12 @@ def cmd_adapter_draft(args) -> int:
     if not folder.is_dir():
         raise UsageError(f"{folder} is not a folder")
     work = Path(args.work) if args.work else ROOT / "runs" / "_adapter" / folder.resolve().name
+    notes = args.notes
+    if args.notes_file:
+        try:
+            notes = Path(args.notes_file).read_text(encoding="utf-8-sig")
+        except (OSError, UnicodeDecodeError) as e:
+            raise UsageError(f"the notes file {args.notes_file} cannot be read as UTF-8 text: {e}") from None
     try:
         backend = aa.backend_by_name(args.backend, model=args.model)
         where = backend.describe()
@@ -856,7 +867,7 @@ def cmd_adapter_draft(args) -> int:
         print(f"adapter draft for {folder} -> {work}", flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
                                   control_period_ms=args.period_ms, flags=args.flags.split() if args.flags else None,
-                                  progress=lambda s: print(f"  {s}", flush=True))
+                                  notes=notes, progress=lambda s: print(f"  {s}", flush=True))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
     except aa.AdapterError as e:
@@ -1135,6 +1146,13 @@ def main(argv=None) -> int:
                     help="compiler flags for every build of this adapter, in place of the builder's default optimisation "
                          "flags (/O2 /fp:precise); the platform flags /W4 /WX /TC always apply. For sources saved as UTF-8 "
                          "on a Windows with another code page: \"/O2 /fp:precise /utf-8\"")
+    notes = ad.add_mutually_exclusive_group()
+    notes.add_argument("--notes", metavar="\"TEXT\"",
+                       help="notes of the person who asks, sent with every request of this draft and kept in the record "
+                            "(rule 13 of the request): choices where the rules leave one open, such as the voltage of a "
+                            "charger, the number of cells or how a command reaches firmware that has no input for it. A "
+                            "note lifts no rule")
+    notes.add_argument("--notes-file", metavar="FILE", help="the same notes from a text file (UTF-8)")
     ad.set_defaults(fn=cmd_adapter_draft)
 
     ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "

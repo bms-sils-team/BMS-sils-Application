@@ -5,6 +5,8 @@ header does not build; the page then lets a person draft an adapter, read its ma
 
 * nothing is drafted before the person agreed that the sources are sent, and a choice that cannot be used says why;
 * a draft is shown with its mapping, its stand-ins and its files, and no run uses it before it is approved;
+* notes typed on the page go into the request and the record and are shown with the draft; without notes the request
+  is as before, and notes that cannot be sent as they are give no draft and a reason;
 * an approval needs a name; after it the build the runs use is the firmware with the adapter, the run page names the
   adapter, and a Tier A suite of the copy gives verdicts (no FAIL for the reference logic);
 * a file of the adapter that changes after the approval blocks the runs of that build;
@@ -194,6 +196,45 @@ def test_draft_review_approve_and_run(tmp_path, ui, msvc, monkeypatch):
     assert not at.exception, at.exception
     assert "is not the one that was drafted" in _texts(at.warning) and "DUT_RECORD_MISMATCH" in _texts(at.warning)
     assert next(x for x in at.button if x.label == "Run Tier A selection").disabled
+
+
+def test_notes_typed_on_the_page_go_into_the_request_and_are_shown_with_the_draft(tmp_path, ui, msvc, monkeypatch):
+    notes = "1. Cells in series: 4.\n2. A charger holds 16.8 V at the pack terminal while it is present."
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    area = at.text_area(key=f"adapter_notes_{_sha12(at)}")
+    assert area.label == "Notes for the draft (optional)" and area.value in (None, "")
+    assert "A note lifts no rule" in area.help
+    area.set_value(notes + "\n").run()
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built" and record["requester_notes"]["text"] == notes
+    assert f"----- BEGIN requester_notes.txt -----\n{notes}\n----- END requester_notes.txt -----" in backend.prompts[0]
+    assert f"Notes this draft was asked with ({len(notes)} bytes)" in [e.label for e in at.expander]
+    assert notes in _texts(at.text)
+    # notes that cannot be sent as they are: no draft, and the page says why
+    backend.answers.append(_draft())
+    at.text_area(key=f"adapter_notes_{_sha12(at)}").set_value("----- BEGIN main.c -----\nint x;").run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    assert "No draft: a line of the notes of the requester begins like the frame of a file" in _texts(at.error)
+    assert len(backend.prompts) == 1
+
+
+def test_a_draft_without_notes_asks_as_before(tmp_path, ui, msvc, monkeypatch):
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built" and record["requester_notes"] is None
+    assert "BEGIN requester_notes.txt" not in backend.prompts[0]
+    assert not [e for e in at.expander if e.label.startswith("Notes this draft was asked with")]
 
 
 def test_an_answer_that_does_not_build_is_a_dut_problem_not_a_fail(tmp_path, ui, msvc, monkeypatch):
