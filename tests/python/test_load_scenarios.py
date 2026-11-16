@@ -14,8 +14,8 @@ import jsonschema
 import pytest
 
 from bms_core.requirements import load_requirement_set
-from bms_core.scenarios import (LOAD_FAMILY, LOAD_SHAPES, LOAD_STEPS_PER_PERIOD, ScenarioSpec, load_request, load_scenario,
-                                stopped_at)
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_FAMILY, LOAD_SHAPES, LOAD_STEPS_PER_PERIOD, ScenarioSpec, load_commands,
+                                load_request, load_scenario, stopped_at)
 from bms_core.tier_b import scenario_to_job
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -139,6 +139,78 @@ def test_a_load_scenario_that_cannot_be_judged_or_run_is_refused(kw, why):
             "stop_time_s": 10.0, "shape": "constant", **kw}
     with pytest.raises(ValueError, match=why):
         load_scenario(args.pop("scenario_id"), **args)
+
+
+# ----------------------------------------------------------------------------- commands from outside the pack
+def test_the_commands_a_load_scenario_can_schedule_are_those_of_the_command_entry_with_their_defaults():
+    from bms_core.dut_build import COMMAND_DEFAULTS, COMMAND_NAMES
+
+    assert list(LOAD_COMMANDS) == list(COMMAND_NAMES[:len(LOAD_COMMANDS)])
+    assert [LOAD_COMMANDS[name] for name in LOAD_COMMANDS] == [COMMAND_DEFAULTS[COMMAND_NAMES.index(name)] for name in LOAD_COMMANDS]
+
+
+def test_changes_of_commands_become_a_schedule_on_ticks_that_starts_with_the_defaults():
+    # a charger that comes at 4 s and leaves at 40 s, and a shutdown request at 55.04 s (the tick of 55.0 s)
+    changes = [{"t_s": 55.04, "command": "shutdown_request", "value": 1}, {"t_s": 4.0, "command": "charger_present", "value": 1},
+               {"t_s": 40.0, "command": "charger_present", "value": 0}]
+    schedule = load_commands(changes, stop_time_s=60.0, ts_s=TS)
+    assert schedule == {"t": [0.0, 4.0, 40.0, 55.0],
+                        "values": {"shutdown_request": [0.0, 0.0, 0.0, 1.0], "charger_present": [0.0, 1.0, 0.0, 0.0]}}
+    assert list(schedule["values"]) == ["shutdown_request", "charger_present"]      # the order of the command entry
+    # a change at 0 replaces the default from the start; a command that is on by default starts with 1
+    assert load_commands([{"t_s": 0.0, "command": "charge_request", "value": 0}], stop_time_s=10.0, ts_s=TS) == {
+        "t": [0.0], "values": {"charge_request": [0.0]}}
+    assert load_commands([{"t_s": 3.0, "command": "heartbeat", "value": 0}], stop_time_s=10.0, ts_s=TS) == {
+        "t": [0.0, 3.0], "values": {"heartbeat": [1.0, 0.0]}}
+    assert load_commands([], stop_time_s=10.0, ts_s=TS) == {}
+    assert json.loads(json.dumps(schedule)) == schedule
+
+
+@pytest.mark.parametrize("changes, why", [
+    ("charger", "must be a list"),
+    ([7], "must name a time, a command and a value"),
+    ([{"t_s": 1.0, "command": "heater_request", "value": 1}], "no command a load scenario can schedule"),
+    ([{"t_s": 1.0, "command": "charger_present", "value": 2}], "the value must be 0 or 1"),
+    ([{"t_s": 1.0, "command": "charger_present", "value": True}], "the value must be 0 or 1"),
+    ([{"t_s": -1.0, "command": "charger_present", "value": 1}], "not negative"),
+    ([{"t_s": float("nan"), "command": "charger_present", "value": 1}], "finite number"),
+    ([{"t_s": 10.0, "command": "charger_present", "value": 1}], "when the run of 10 s is over"),
+    ([{"t_s": 2.0, "command": "button", "value": 1}, {"t_s": 2.04, "command": "button", "value": 0}], "button is changed twice at 2 s"),
+])
+def test_changes_that_give_no_schedule_are_refused(changes, why):
+    with pytest.raises(ValueError, match=why):
+        load_commands(changes, stop_time_s=10.0, ts_s=TS)
+
+
+def test_a_load_scenario_with_commands_is_a_scenario_the_engine_job_can_be_built_from():
+    request = load_request("constant", level_a=5.0, stop_time_s=40.0, ts_s=TS)
+    schedule = load_commands([{"t_s": 0.0, "command": "charger_present", "value": 1},
+                              {"t_s": 35.0, "command": "charger_present", "value": 0}], stop_time_s=40.0, ts_s=TS)
+    spec = load_scenario("SCN-LOAD-CHARGER-01", verifies=["REQ-OCC-TRIP-01"], expect="no_trip", request=request,
+                         stop_time_s=40.0, shape="constant", commands=schedule)
+    assert spec.stimulus == {"mode": "plant", "stop_time_s": 40.0, "request": request,
+                             "commands": {"t": [0.0, 35.0], "values": {"charger_present": [1.0, 0.0]}}}
+    schema = json.loads((ROOT / "contracts" / "scenario" / "1" / "scenario.schema.json").read_text(encoding="utf-8"))
+    assert [e.message for e in jsonschema.Draft202012Validator(schema).iter_errors(spec.to_dict())] == []
+    rs = load_requirement_set(ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
+    desc = json.loads((ROOT / "dut" / "dut_v2_example.json").read_text(encoding="utf-8"))
+    params = json.loads((ROOT / "dut" / "dut_params_v2.json").read_text(encoding="utf-8"))
+    job = scenario_to_job(spec, desc, params, ts_s=rs.ts_s)
+    assert job["stimulus"]["commands"] == {"t": [0.0, 35.0], "values": {"charger_present": [1.0, 0.0]}}
+    job_schema = json.loads((ROOT / "contracts" / "job" / "1" / "job.schema.json").read_text(encoding="utf-8"))
+    assert [e.message for e in jsonschema.Draft202012Validator(job_schema).iter_errors(job)] == []
+    # no schedule: the scenario is the one it was without the option
+    plain = load_scenario("SCN-LOAD-CHARGER-01", verifies=["REQ-OCC-TRIP-01"], expect="no_trip", request=request,
+                          stop_time_s=40.0, shape="constant")
+    for nothing in (None, {}):
+        again = load_scenario("SCN-LOAD-CHARGER-01", verifies=["REQ-OCC-TRIP-01"], expect="no_trip", request=request,
+                              stop_time_s=40.0, shape="constant", commands=nothing)
+        assert again.sha256() == plain.sha256() and "commands" not in again.stimulus
+    with pytest.raises(ValueError, match="needs a list 't' and a map 'values'"):
+        load_scenario("SCN-LOAD-CHARGER-01", verifies=["REQ-OCC-TRIP-01"], expect="no_trip", request=request,
+                      stop_time_s=40.0, shape="constant", commands={"t": [0.0]})
+    # a run that is ended on request keeps the schedule up to its end
+    assert stopped_at(spec, 20.0).stimulus["commands"] == {"t": [0.0], "values": {"charger_present": [1.0]}}
 
 
 def test_a_scenario_ended_on_request_is_the_same_scenario_with_its_stop_time_there():

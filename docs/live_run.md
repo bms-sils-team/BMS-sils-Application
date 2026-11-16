@@ -17,6 +17,12 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   요구사항을 검증하고, 트립 조건이 한 번도 생기지 않았거나 생긴 트립이 제때 나오면 통과입니다. 채널 하나를 고르면 그
   채널의 요구사항을 검증하고, 조건이 끝까지 생기지 않으면 통과가 아니라 INCONCLUSIVE입니다. 실행 조건(전류 방향, 온도,
   병렬 수)에 적용되지 않는 요구사항은 검증 목록에서 빼고 화면에 이유를 적습니다.
+- **팩 밖에서 오는 명령(2026-11-17 추가)**: 부하 설정 탭의 "Commands from outside the pack"에서 시각·명령·값을 최대 8개
+  넣습니다. 명령은 충전 요청, 방전 요청, 셧다운 요청, 충전기 연결, 버튼, 고장 리셋, 하트비트 일곱 가지입니다. 넣지
+  않으면 기본값(충전·방전 허용, 하트비트 있음, 나머지 없음)이고 시나리오는 전과 같습니다. 명령 입력 함수가 있는
+  DUT(게이지+호스트 예제, 명령을 매핑한 어댑터 펌웨어)에만 전달됩니다. 기본값을 벗어나는 명령이 있는 실행은 그 명령
+  전까지만 판정하고 그 뒤는 기록만 합니다(요구사항 세트에 명령에 대한 응답이 정의되어 있지 않기 때문). 충전기는
+  "충전기 연결" 명령과 충전 방향 전류 요청 두 가지로 넣습니다. 전압을 따라가는 충전기 모델은 없습니다.
 - **Stop을 누를 때까지 실행(⑤ 화면)**: "Live"를 켜면(기본값) 시뮬레이션을 구간 단위로 이어 돌립니다. 실행 중에 회로
   그림과 전압·전류 곡선이 갱신되고, Stop을 누르면 그 구간의 끝에서 실행이 끝나며 그때까지가 기록되고 판정됩니다.
   "Stop까지 실행"을 고른 시나리오는 최대 시간(기본 60분)까지 돕니다. 속도는 최대, 실시간, 10배 중에서 고릅니다.
@@ -64,6 +70,38 @@ What the run verifies follows from one choice, "Which protection do you expect t
 A requirement that does not apply to the run (the direction of the current, the temperature, the number of
 parallel cells: `applicability` of the requirement set, judged by `bms_core/oracle/applicability.py`) is left out
 of the list and named on the page with the reason: verifying it would make the run INCONCLUSIVE.
+
+### Commands from outside the pack
+
+Firmware of a pack that listens to its system waits for something from outside before it lets current flow or
+changes its state: a charger that is connected, a request of the system controller, the button. The expander
+"Commands from outside the pack" of the load tab (2026-11-17) takes up to eight changes, each a time, a command and
+the value it has from then on:
+
+| command | default | meaning of 1 |
+|---|---|---|
+| `charge_request` | 1 | the system allows charging |
+| `discharge_request` | 1 | the system allows discharging |
+| `shutdown_request` | 0 | the system asks the pack to shut down |
+| `charger_present` | 0 | a charger is connected |
+| `button` | 0 | the button of the pack is pressed |
+| `fault_reset` | 0 | the system asks the pack to clear its faults |
+| `heartbeat` | 1 | the system controller is heard |
+
+`bms_core.scenarios.load_commands` turns the changes into `stimulus.commands` (`t` and one series per command that a
+change names, on whole ticks, starting at 0 with the default; a command no change names keeps its default and is
+not in the schedule). Without a change the scenario has no schedule and is the one it was before this option. A
+change at or after the end of the run, and two changes of one command in the same tick, give no scenario and the
+page says why.
+
+- The commands reach a DUT that defines the command entry (`dut/interface/bms_dut_v2_command.h`): the gauge + host
+  example, and firmware behind a drafted adapter that maps them (`docs/ai_adapter.md`, rule 12). Another DUT is not
+  given them and is judged over the whole run.
+- A run with a command that leaves its default is judged on the part before that command and recorded after it
+  (`CHK-COMMAND-RESPONSE`, INCONCLUSIVE): the requirement set does not describe the answer to a command.
+  `commands.csv`, `telemetry.csv` and the plots of the run show what happened.
+- A charger in a scenario is two things: the command `charger_present`, and a charge current as the request. The
+  platform has no charger model that follows a voltage: the requested current flows while the pack lets it.
 
 ## A run until Stop (page ⑤)
 

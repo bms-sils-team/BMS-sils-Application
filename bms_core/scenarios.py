@@ -107,6 +107,11 @@ LOAD_STEPS_PER_PERIOD = 40          # a sine is held from one sample to the next
 LOAD_MAX_BREAKPOINTS = 200_000
 LOAD_FAMILY = "LOAD"                # generator.family of a scenario made from load settings
 LOAD_EXPECT = ("trip", "no_trip", "trip_latched")
+#: what a load scenario can schedule from outside the pack: command -> the value it has while nothing changes it. These
+#: are the first seven values of the command entry (dut/interface/bms_dut_v2_command.h) with their defaults; a test
+#: compares them with bms_core.dut_build, which this module does not import
+LOAD_COMMANDS = {"charge_request": 1.0, "discharge_request": 1.0, "shutdown_request": 0.0, "charger_present": 0.0,
+                 "button": 0.0, "fault_reset": 0.0, "heartbeat": 1.0}
 _SCENARIO_ID = re.compile(r"^SCN-[A-Z0-9][A-Z0-9-]*$")
 _REQUIREMENT_ID = re.compile(r"^REQ-[A-Z0-9-]+$")
 
@@ -191,11 +196,64 @@ def load_request(shape: str, *, level_a: float, stop_time_s: float, ts_s: float,
     return {"t": t_out, "i_a": i_out}
 
 
+def load_commands(changes, *, stop_time_s: float, ts_s: float) -> dict:
+    """The command schedule of a closed-loop scenario, ``{"t": [...], "values": {<command>: [...]}}`` (what reaches the
+    pack from outside, held from each breakpoint to the next; every time a whole number of ticks), from a list of
+    changes ``[{"t_s": seconds, "command": name, "value": 0 or 1}]``: from its time on, the command has that value.
+
+    The schedule starts at 0 and names only the commands that a change names; before its first change such a command
+    has its default (LOAD_COMMANDS), and a command no change names keeps its default for the whole run. No change at
+    all gives {}: a scenario without a schedule.
+
+    ValueError for changes that give no schedule: no list of changes, an unknown command, a value other than 0 or 1,
+    a time that is not finite, is negative or lies at or after the end of the run, and two changes of one command in
+    the same tick."""
+    if not isinstance(changes, (list, tuple)):
+        raise ValueError("the changes of the commands must be a list")
+    ts_s, stop_time_s = float(ts_s), float(stop_time_s)
+    if not ts_s > 0:
+        raise ValueError("ts_s must be positive")
+    n_end = _nearest(stop_time_s / ts_s)
+    by_command: dict[str, dict[int, float]] = {}
+    for number, change in enumerate(changes, start=1):
+        if not isinstance(change, dict):
+            raise ValueError(f"change {number} must name a time, a command and a value")
+        name, t_s, value = change.get("command"), change.get("t_s"), change.get("value")
+        if name not in LOAD_COMMANDS:
+            raise ValueError(f"change {number} names {name!r}, which is no command a load scenario can schedule "
+                             f"(the commands are {', '.join(LOAD_COMMANDS)})")
+        if isinstance(t_s, bool) or not isinstance(t_s, (int, float)) or not np.isfinite(t_s) or t_s < 0:
+            raise ValueError(f"change {number} ({name}): the time must be a finite number that is not negative, not {t_s!r}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or float(value) not in (0.0, 1.0):
+            raise ValueError(f"change {number} ({name}): the value must be 0 or 1, not {value!r}")
+        tick = _nearest(float(t_s) / ts_s)
+        if tick >= n_end:
+            raise ValueError(f"change {number} ({name}) comes at {tick * ts_s:g} s, when the run of {n_end * ts_s:g} s is over")
+        ticks = by_command.setdefault(str(name), {})
+        if tick in ticks:
+            raise ValueError(f"{name} is changed twice at {tick * ts_s:g} s")
+        ticks[tick] = float(value)
+    if not by_command:
+        return {}
+    breakpoints = sorted({0} | {tick for ticks in by_command.values() for tick in ticks})
+    values = {}
+    for name in LOAD_COMMANDS:                      # the order of the command entry, whatever the order of the changes
+        if name not in by_command:
+            continue
+        now, series = LOAD_COMMANDS[name], []
+        for tick in breakpoints:
+            now = by_command[name].get(tick, now)
+            series.append(now)
+        values[name] = series
+    return {"t": [round(tick * ts_s, 9) for tick in breakpoints], "values": values}
+
+
 def load_scenario(scenario_id: str, *, verifies: list[str], expect: str, request: dict, stop_time_s: float, shape: str,
-                  title: str = "", notes: str = "") -> ScenarioSpec:
-    """A closed-loop (Tier B) scenario whose stimulus is a requested current (load_request). The pack is the one of
-    the run: the scenario states none. ValueError for an id or a requirement id of another form, an expectation a
-    load scenario cannot state, or a request without breakpoints."""
+                  title: str = "", notes: str = "", commands: Optional[dict] = None) -> ScenarioSpec:
+    """A closed-loop (Tier B) scenario whose stimulus is a requested current (load_request), with a command schedule
+    (load_commands) when one is given. The pack is the one of the run: the scenario states none. ValueError for an id
+    or a requirement id of another form, an expectation a load scenario cannot state, or a request without
+    breakpoints."""
     if not _SCENARIO_ID.match(str(scenario_id)):
         raise ValueError(f"the scenario id '{scenario_id}' must be SCN- followed by capital letters, digits and hyphens")
     verifies = [str(v) for v in verifies]
@@ -208,9 +266,15 @@ def load_scenario(scenario_id: str, *, verifies: list[str], expect: str, request
         raise ValueError("the request needs as many times as currents, and at least one")
     if not float(stop_time_s) > 0:
         raise ValueError("stop_time_s must be positive")
+    stimulus = {"mode": "plant", "stop_time_s": float(stop_time_s), "request": {"t": t, "i_a": i_a}}
+    if commands:                                    # no schedule: the scenario keeps the form it had
+        if not isinstance(commands, dict) or not commands.get("t") or not isinstance(commands.get("values"), dict):
+            raise ValueError("the command schedule needs a list 't' and a map 'values' (load_commands)")
+        stimulus["commands"] = {"t": [float(x) for x in commands["t"]],
+                                "values": {str(k): [float(x) for x in v] for k, v in commands["values"].items()}}
     return ScenarioSpec(id=str(scenario_id), tier="B", verifies=verifies, expect=expect,
                         generator={"family": LOAD_FAMILY, "variant": str(shape), "seed": 0}, title=str(title), notes=str(notes),
-                        stimulus={"mode": "plant", "stop_time_s": float(stop_time_s), "request": {"t": t, "i_a": i_a}})
+                        stimulus=stimulus)
 
 
 def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:

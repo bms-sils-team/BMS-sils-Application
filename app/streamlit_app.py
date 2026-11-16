@@ -64,7 +64,8 @@ from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
 from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
-from bms_core.scenarios import LOAD_SHAPES, Fault, ScenarioSpec, load_request, load_scenario  # noqa: E402
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, Fault, ScenarioSpec, load_commands, load_request,  # noqa: E402
+                                load_scenario)
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
 
@@ -2008,6 +2009,41 @@ LOAD_SHAPE_HELP = ("constant: the current from the start. step: nothing, then th
                    "one sample to the next, at most 40 samples per period.")
 
 
+#: the commands of the load tab as the page names them (the names of the command entry, bms_core.scenarios.LOAD_COMMANDS)
+LOAD_COMMAND_LABELS = {
+    "charge_request": "charge request (1: the system allows charging)",
+    "discharge_request": "discharge request (1: the system allows discharging)",
+    "shutdown_request": "shutdown request (1: the system asks the pack to shut down)",
+    "charger_present": "charger present (1: a charger is connected)",
+    "button": "button (1: the button of the pack is pressed)",
+    "fault_reset": "fault reset (1: the system asks the pack to clear its faults)",
+    "heartbeat": "heartbeat (1: the system controller is heard)",
+}
+LOAD_COMMAND_ROWS = 8               # the most changes of commands the load tab takes
+
+
+def _load_command_changes() -> list:
+    """The changes of commands typed on the load tab, [{"t_s", "command", "value"}] in the order of the rows (for
+    bms_core.scenarios.load_commands); [] when none is asked for."""
+    with st.expander("Commands from outside the pack (a charger, a request of the system, the button)"):
+        st.caption("For firmware that waits for something from outside the pack before it lets current flow or changes its "
+                   "state. Without a change the system allows charging and discharging, is heard, and asks for nothing "
+                   "else, and no charger is connected. Each row changes one command from its time on. A DUT without the "
+                   "command entry is not given them. A run with a command that leaves its default is judged on the part "
+                   "before that command and recorded after it (commands.csv and the plots show it): the requirement set "
+                   "does not describe the answer to a command.")
+        count = int(st.number_input("How many changes", 0, LOAD_COMMAND_ROWS, 0, step=1, key="load_cmd_count"))
+        changes = []
+        for k in range(count):
+            c1, c2, c3 = st.columns(3)
+            t_s = c1.number_input(f"Change {k + 1}: at [s]", 0.0, 86400.0, 0.0, step=1.0, key=f"load_cmd_t_{k}")
+            name = c2.selectbox("Command", list(LOAD_COMMANDS), key=f"load_cmd_name_{k}",
+                                format_func=lambda n: LOAD_COMMAND_LABELS.get(n, n))
+            value = c3.selectbox("Value from then on", [1, 0], key=f"load_cmd_value_{k}")
+            changes.append({"t_s": float(t_s), "command": name, "value": int(value)})
+    return changes
+
+
 def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list, list[str]]:
     """Of the requirements, those whose applicability covers a run of this request with the pack of page ① (the rule the
     judge uses, bms_core/oracle/applicability.py), and for every other one a sentence that says why it does not apply. A
@@ -2073,6 +2109,7 @@ def _load_tab(rs) -> None:
         wanted, expect = trips, "no_trip"
     else:
         wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    changes = _load_command_changes()
     default_id = f"SCN-LOAD-{shape.upper()}-01"
     if st.session_state.get("load_id") in (None, *(f"SCN-LOAD-{s.upper()}-01" for s in LOAD_SHAPES)):
         st.session_state["load_id"] = default_id            # the id follows the shape until an id of one's own is typed
@@ -2080,6 +2117,7 @@ def _load_tab(rs) -> None:
     try:
         request = load_request(shape, level_a=level, base_a=base, frequency_hz=frequency, start_s=start, duty=duty,
                                stop_time_s=stop_time, ts_s=ts)
+        commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
     except ValueError as e:
         st.error(f"No scenario from these settings: {e}.")
         return
@@ -2091,7 +2129,8 @@ def _load_tab(rs) -> None:
         return
     try:
         spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
-                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""))
+                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""),
+                             commands=commands)
     except ValueError as e:
         st.error(f"No scenario from these settings: {e}.")
         return
@@ -2114,6 +2153,11 @@ def _load_tab(rs) -> None:
     if left_out:
         st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
                    + " ".join(left_out))
+    if commands:
+        held = "; ".join(f"{name}: " + ", ".join(f"{v:g} from {t:g} s" for k, (t, v) in enumerate(zip(commands["t"], series))
+                                                 if k == 0 or v != series[k - 1])
+                         for name, series in commands["values"].items())
+        st.caption(f"Commands from outside the pack: {held}. Every other command keeps its default.")
     if st.button("Add this run to the selection", type="primary", key="load_add"):
         others = [s for s in st.session_state.selected_specs if s.id != spec.id]
         st.session_state.selected_specs = others + [spec]

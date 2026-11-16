@@ -179,6 +179,50 @@ def test_settings_that_give_no_run_say_why_and_add_nothing(ui_dir, recorder):
     assert ADD not in [b.label for b in at.button]
 
 
+def test_the_load_tab_schedules_commands_from_outside_the_pack(ui_dir, recorder):
+    """A pack that listens to its system waits for a charger or a request before it lets current flow. The load tab takes
+    changes of commands; the scenario carries them as a schedule on ticks, and without a change it is the scenario it was."""
+    at = _start()
+    assert at.number_input(key="load_cmd_count").value == 0
+    assert "A run with a command that leaves its default is judged on the part before that command" in _texts(at.caption)
+    at.radio(key="load_direction").set_value("charge").run()
+    at.number_input(key="load_level").set_value(5.0).run()
+    at.checkbox(key="load_until_stop").uncheck().run()
+    at.number_input(key="load_duration").set_value(40.0).run()
+    at.number_input(key="load_cmd_count").set_value(3).run()
+    assert not at.exception, at.exception
+    assert list(at.selectbox(key="load_cmd_name_0").options)[3] == "charger present (1: a charger is connected)"
+    at.selectbox(key="load_cmd_name_0").set_value("charger_present").run()          # from 0 s: 1 (the first value offered)
+    at.selectbox(key="load_cmd_name_1").set_value("charger_present").run()
+    at.number_input(key="load_cmd_t_1").set_value(35.0).run()
+    at.selectbox(key="load_cmd_value_1").set_value(0).run()
+    at.selectbox(key="load_cmd_name_2").set_value("shutdown_request").run()
+    at.number_input(key="load_cmd_t_2").set_value(38.0).run()
+    assert not at.exception, at.exception
+    assert "Commands from outside the pack: shutdown_request: 0 from 0 s, 1 from 38 s; charger_present: 1 from 0 s, 0 from 35 s." \
+        in _texts(at.caption)
+    at.text_input(key="load_id").set_value("SCN-LOAD-CHARGER-01").run()
+    _button(at, ADD).click().run()
+    assert not at.exception, at.exception
+    (spec,) = [s for s in at.session_state["selected_specs"] if s.id == "SCN-LOAD-CHARGER-01"]
+    assert spec.stimulus["commands"] == {"t": [0.0, 35.0, 38.0],
+                                         "values": {"shutdown_request": [0.0, 0.0, 1.0], "charger_present": [1.0, 0.0, 0.0]}}
+    assert spec.stimulus["request"] == {"t": [0.0], "i_a": [5.0]} and spec.stimulus["stop_time_s"] == 40.0
+    # a change after the end of the run, or two changes of one command in the same tick: no scenario, and the reason
+    at.number_input(key="load_cmd_t_2").set_value(40.0).run()
+    assert "No scenario from these settings: change 3 (shutdown_request) comes at 40 s, when the run of 40 s is over." in _texts(at.error)
+    assert ADD not in [b.label for b in at.button]
+    at.number_input(key="load_cmd_t_2").set_value(38.0).run()
+    at.number_input(key="load_cmd_t_1").set_value(0.0).run()
+    assert "No scenario from these settings: charger_present is changed twice at 0 s." in _texts(at.error)
+    # without a change the scenario has no schedule
+    at.number_input(key="load_cmd_count").set_value(0).run()
+    at.text_input(key="load_id").set_value("SCN-LOAD-PLAIN-01").run()
+    _button(at, ADD).click().run()
+    (plain,) = [s for s in at.session_state["selected_specs"] if s.id == "SCN-LOAD-PLAIN-01"]
+    assert "commands" not in plain.stimulus
+
+
 # ----------------------------------------------------------------------------------------------- page 5: live and Stop
 def _add_load(at, scenario_id: str):
     at.text_input(key="load_id").set_value(scenario_id).run()
