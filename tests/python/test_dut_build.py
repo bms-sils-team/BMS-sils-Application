@@ -757,6 +757,47 @@ def test_describe_folder_rejects_a_missing_folder(tmp_path):
         describe_folder(tmp_path / "nope")
 
 
+# ------------------------------------------------------------------------------------------- sources saved as UTF-8
+KOREAN_COMMENT = "/* 보호 로직: a comment in Korean */\n"       # the words for "protection logic"
+
+
+def test_flags_for_sources_saved_as_utf8(tmp_path):
+    """Files saved as UTF-8 with a character outside ASCII need /utf-8 on a Windows with another code page (C4819 under
+    the platform flags otherwise). The flags are chosen for a set of files: /utf-8 when one of them has such a character
+    and all of them are UTF-8; the builder's defaults (None) for ASCII files, for a set with a file in another encoding
+    and for a file that cannot be read."""
+    ascii_c, utf8_c, utf8_h = tmp_path / "plain.c", tmp_path / "korean.c", tmp_path / "korean.h"
+    bom_c, cp949_c = tmp_path / "bom.c", tmp_path / "cp949.c"
+    ascii_c.write_bytes(b"int plain(void) { return 0; }\n")
+    utf8_c.write_bytes(KOREAN_COMMENT.encode("utf-8") + b"int korean(void) { return 0; }\n")
+    utf8_h.write_bytes(KOREAN_COMMENT.encode("utf-8"))
+    bom_c.write_bytes(b"\xef\xbb\xbfint with_mark(void) { return 0; }\n")
+    cp949_c.write_bytes(KOREAN_COMMENT.encode("cp949") + b"int legacy(void) { return 0; }\n")
+    with_utf8 = [*db.DEFAULT_OPT_FLAGS, "/utf-8"]
+    assert db.utf8_source_flags([]) is None and db.utf8_source_flags([ascii_c]) is None
+    assert db.utf8_source_flags([ascii_c, utf8_c]) == with_utf8 and db.utf8_source_flags([str(utf8_h)]) == with_utf8
+    assert db.utf8_source_flags([bom_c, ascii_c]) == with_utf8                  # a byte order mark is such a character too
+    assert db.utf8_source_flags([cp949_c]) is None and db.utf8_source_flags([utf8_c, cp949_c, ascii_c]) is None
+    assert db.utf8_source_flags([utf8_c, tmp_path / "missing.c"]) is None
+    assert db.utf8_source_flags(iter([ascii_c, utf8_c])) == with_utf8          # any iterable of paths
+    # the fixtures of the repository are ASCII: their builds keep the default flags
+    assert db.utf8_source_flags([f["path"] for f in describe_folder(FIX / "ok")["files"]]) is None
+
+
+@pytest.mark.skipif(not HAVE_MSVC, reason="MSVC x64 not found (vswhere / BMS_VCVARS64)")
+def test_a_utf8_source_builds_with_the_flags_chosen_for_it(tmp_path):
+    fw = tmp_path / "fw"
+    shutil.copytree(FIX / "ok", fw)
+    src = fw / "Core" / "Src" / "team_bms_protect.c"
+    src.write_bytes(KOREAN_COMMENT.encode("utf-8") + src.read_bytes())
+    d = describe_folder(fw)
+    flags = db.utf8_source_flags([f["path"] for f in d["files"]])
+    assert flags == [*db.DEFAULT_OPT_FLAGS, "/utf-8"]
+    r = build_dut(d["sources"], d["include_dirs"], tmp_path / "out", flags=flags)
+    assert r.ok, (r.reason, r.log_tail)
+    assert "/utf-8" in r.record["flags"] and verify_build_record(r.dll)[0]
+
+
 # ------------------------------------------------------------------------------------------- diagnostics in English
 def test_localized_diagnostics_become_one_english_line():
     korean = [

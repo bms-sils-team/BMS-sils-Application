@@ -920,12 +920,17 @@ def approve(work_dir, by: str, *, out_dir=None) -> dict:
 def closed_loop_descriptor(record: dict, *, name: Optional[str] = None) -> dict:
     """The DUT descriptor of a closed-loop (Tier B) run of the firmware with its approved adapter: the sources and
     include folders of the approved build (absolute paths), with the platform's interface folder last, as the host
-    build appends it. AdapterError for a record that is not approved."""
+    build appends it, and the compiler flags of the adapter's builds when it has some (``flags``; the pre-flight of
+    the closed loop builds with them, bms_core.tier_b.descriptor_flags). AdapterError for a record that is not
+    approved."""
     if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
         raise AdapterError("only an approved adapter gets a descriptor for closed-loop runs")
     b = record["build"]
-    return {"name": name or f"{Path(record['firmware']['folder']).name} with a drafted adapter", "entry": DEFAULT_ENTRY,
+    desc = {"name": name or f"{Path(record['firmware']['folder']).name} with a drafted adapter", "entry": DEFAULT_ENTRY,
             "sources": list(b["sources"]), "include_dirs": list(b["include_dirs"]) + [DEFAULT_INTERFACE_HEADER.parent.as_posix()]}
+    if record.get("flags"):
+        desc["flags"] = [str(f) for f in record["flags"]]
+    return desc
 
 
 def adapter_of(dll_path) -> Optional[dict]:

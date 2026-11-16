@@ -1001,15 +1001,33 @@ def _attach_firmware(read, origin: dict) -> None:
                + (f"; {info['n_skipped']} entr{'y' if info['n_skipped'] == 1 else 'ies'} not copied" if info["n_skipped"] else ""))
 
 
+def _source_flags(fw: dict) -> list | None:
+    """The compiler flags the builds of a copy need because of the encoding of its files
+    (bms_core.dut_build.utf8_source_flags over its .c and .h files): the default flags plus /utf-8 for files saved as
+    UTF-8 with characters outside ASCII, None when the builder's default flags fit. Worked out once per copy."""
+    if "source_flags" not in fw:
+        try:
+            from bms_core.dut_build import utf8_source_flags
+            fw["source_flags"] = utf8_source_flags([Path(fw["src"]) / f["path"] for f in fw["files"]])
+        except Exception:  # noqa: BLE001 - a builder module without the function, or a copy that cannot be read: the defaults
+            fw["source_flags"] = None
+    return fw["source_flags"]
+
+
 def _team_descriptor(fw: dict, sources: list[str], include_dirs: list[str]) -> dict:
     """Descriptor of the selected sources of a copy (repository-relative paths). The platform's interface folder comes
-    last, as the Tier A build appends it, so both tiers search the same include folders."""
+    last, as the Tier A build appends it, so both tiers search the same include folders. A copy whose files need
+    compiler flags for their encoding (_source_flags) names them, and both tiers build with them."""
     src = Path(fw["src"])
     origin = fw.get("origin") or {}
     where = origin.get("name") or Path(str(origin.get("path", ""))).name
-    return {"name": f"team firmware {fw['content_sha256'][:12]}" + (f" ({where})" if where else ""), "entry": ENTRY,
+    desc = {"name": f"team firmware {fw['content_sha256'][:12]}" + (f" ({where})" if where else ""), "entry": ENTRY,
             "sources": [_rel(src / s) for s in sources],
             "include_dirs": [_rel(src / i) for i in include_dirs] + [INTERFACE_DIR]}
+    flags = _source_flags(fw)
+    if flags:
+        desc["flags"] = list(flags)
+    return desc
 
 
 def _build_team(desc: dict, fw: dict) -> dict:
@@ -1024,7 +1042,9 @@ def _build_team(desc: dict, fw: dict) -> dict:
     except ImportError as e:
         return {**base, "status": "build_failed", "reason": f"the DUT builder bms_core.dut_build is not available ({e})"}
     try:
-        r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"])
+        with_flags = {"flags": list(desc["flags"])} if desc.get("flags") else {}
+        r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"],
+                      **with_flags)
     except Exception as e:  # noqa: BLE001 - a builder that stops is a build problem of this DUT, shown as such
         return {**base, "status": "build_failed", "reason": f"the builder stopped with {type(e).__name__}: {e}"}
     status = str(r.status)
@@ -1532,6 +1552,10 @@ def _team_firmware() -> None:
                                   default=def_inc, key=f"fw_includes_{sha12}")
     desc = _team_descriptor(fw, sources, include_dirs)
     st.code(json.dumps(desc, indent=2), language="json")
+    if desc.get("flags"):
+        st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). Every "
+                   f"build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads the files as "
+                   "UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and the build fails.")
     st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
                f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
                "editing your sources, copy them again (above), then build.")
@@ -1561,11 +1585,12 @@ def _adapter_work(fw: dict) -> Path:
 
 def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "") -> dict:
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for and the notes the person
-    typed (rule 13 of the request; "" for none); returns {"record", "error"} (never raises)."""
+    typed (rule 13 of the request; "" for none); returns {"record", "error"} (never raises). The builds of the adapter
+    get the compiler flags the copy needs for its encoding (_source_flags)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
-                                  control_period_ms=period_ms, notes=notes or None)
+                                  control_period_ms=period_ms, notes=notes or None, flags=_source_flags(fw))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
@@ -1578,9 +1603,11 @@ def _approve_adapter(fw: dict, by: str) -> dict:
     try:
         from bms_core import adapter_ai as aa
         work = _adapter_work(fw)
-        _record, srcs, incs = aa.approval_inputs(work)
+        drafted, srcs, incs = aa.approval_inputs(work)
         desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter", "entry": ENTRY,
                 "sources": [_rel(s) for s in srcs], "include_dirs": [_rel(i) for i in incs] + [INTERFACE_DIR]}
+        if drafted.get("flags"):                 # the closed loop's pre-flight builds with the flags of the adapter's builds
+            desc["flags"] = [str(f) for f in drafted["flags"]]
         dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
         out_dir = Path(fw["folder"]) / "build" / f"adapter-{dsha[:12]}"
         record, built = aa.approve_build(work, by, out_dir=out_dir)

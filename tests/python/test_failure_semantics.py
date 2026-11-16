@@ -618,6 +618,65 @@ def test_the_preflight_runs_the_host_build_before_matlab(tmp_path, rs, engine, r
     assert ok.problem is None and ok.host_build["smoke"]["status"] == "ok" and ok.interface_verified is True
 
 
+def _team_copy(tmp_path: Path, comment: str = "") -> dict:
+    """A descriptor of a copy of the team firmware fixture that builds, with ``comment`` in front of its source."""
+    team = tmp_path / "team"
+    shutil.copytree(TEAM_FW / "ok", team)
+    src = team / "Core" / "Src" / "team_bms_protect.c"
+    if comment:
+        src.write_bytes(comment.encode("utf-8") + src.read_bytes())
+    return {"entry": "bms_dut_step_v2", "sources": [str(src)], "include_dirs": [str(team / "Core" / "Inc")]}
+
+
+def test_the_preflight_hands_the_compiler_flags_of_the_descriptor_to_the_host_build(tmp_path, monkeypatch):
+    """Sources that need a compiler flag to build at all (files saved as UTF-8 on a Windows with another code page need
+    /utf-8) could be built for Tier A with that flag and were then refused by the pre-flight of the closed loop, which
+    built with the default flags. A descriptor names its flags; the host build of the pre-flight gets them, a build
+    without the key is called as before, and a result is reused only for the same flags."""
+    import bms_core.dut_build as dut_build
+    seen = []
+
+    def fake_build(sources, include_dirs, out_dir, **kw):
+        seen.append(dict(kw))
+        return SimpleNamespace(status="build_failed", reason="stopped by the test", record={}, log_tail="", dll=None)
+
+    monkeypatch.setattr(tier_b, "_HOST_CHECKS", {})
+    monkeypatch.setattr(dut_build, "build_dut", fake_build)
+    desc = _team_copy(tmp_path)
+    utf8 = ["/O2", "/fp:precise", "/utf-8"]
+    for flags in (None, utf8, "/O2 /utf-8", utf8, None):
+        pf = tier_b.preflight_dut(desc if flags is None else {**desc, "flags": flags})
+        assert pf.problem.reason_code == DUT_BUILD_FAILED and "stopped by the test" in pf.problem.reason
+    entry = {"entry": "bms_dut_step_v2"}
+    assert seen == [entry, {**entry, "flags": utf8}, {**entry, "flags": ["/O2", "/utf-8"]}]     # the last two were reused
+    assert tier_b.descriptor_flags(desc) == (None, None) and tier_b.descriptor_flags({**desc, "flags": []}) == ([], None)
+    # flags that are no list of words: a problem of the descriptor, found before anything is compiled
+    for bad in (["/O2", 3], [""], ["/O2 /utf-8"], {"/O2": 1}, 7):
+        pf = tier_b.preflight_dut({**desc, "flags": bad})
+        assert pf.problem.reason_code == DUT_BUILD_FAILED and "no list of words" in pf.problem.reason, bad
+        assert pf.host_build is None
+    assert len(seen) == 3
+
+
+@needs_msvc
+def test_a_run_with_flags_in_its_descriptor_is_built_with_them_and_its_job_does_not_carry_them(tmp_path, rs, engine, monkeypatch):
+    fake = engine()
+    monkeypatch.setattr(tier_b, "_HOST_CHECKS", {})
+    desc = {**_team_copy(tmp_path, "/* 보호 로직: a comment saved as UTF-8 */\n"),
+            "flags": ["/O2", "/fp:precise", "/utf-8"]}
+    rec = tier_b.run_tier_b(ScenarioSpec.load(SCN_B), rs, desc, _params(), out_dir=tmp_path / "RUN", coverage=False)
+    assert fake.calls == 1 and rec["dut"]["interface_verified"] is True
+    built = rec["dut"]["host_build"]
+    assert built["status"] == "ok" and "/utf-8" in built["record"]["flags"] and "/W4" in built["record"]["flags"]
+    job = json.loads((tmp_path / "RUN" / "job.json").read_text(encoding="utf-8"))
+    assert "flags" not in job["dut"] and job["dut"]["sources"] == desc["sources"]
+    # a flag the platform sets itself is a failed build of this DUT, not a check that could not run
+    monkeypatch.setattr(tier_b, "_HOST_CHECKS", {})
+    rec = tier_b.run_tier_b(ScenarioSpec.load(SCN_B), rs, {**desc, "flags": ["/O2", "/W3"]}, _params(), out_dir=tmp_path / "RUN2",
+                            coverage=False)
+    assert "'/W3' is set by the platform build rules" in _only_dut_check(rec, DUT_BUILD_FAILED) and fake.calls == 1
+
+
 # ============================================================================= Tier B
 class FakeEngine:
     """Stands in for MATLAB: counts calls; with ``result`` None it returns the recorded OCD-step run (engine ok)."""

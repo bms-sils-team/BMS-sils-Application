@@ -865,8 +865,16 @@ def cmd_adapter_draft(args) -> int:
             raise UsageError(f"adapter-draft sends the .c and .h files of {folder} to Anthropic ({where['backend']}, "
                              f"{where['account']}); pass --send-sources when the owner of the files agrees")
         print(f"adapter draft for {folder} -> {work}", flush=True)
+        flags = args.flags.split() if args.flags else None
+        if flags is None:
+            # files saved as UTF-8 with characters outside ASCII need /utf-8 on a Windows with another code page
+            from bms_core.dut_build import describe_folder, utf8_source_flags
+            flags = utf8_source_flags([f["path"] for f in describe_folder(folder)["files"]])
+            if flags is not None:
+                print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
+                      flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
-                                  control_period_ms=args.period_ms, flags=args.flags.split() if args.flags else None,
+                                  control_period_ms=args.period_ms, flags=flags,
                                   notes=notes, progress=lambda s: print(f"  {s}", flush=True))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
@@ -1144,8 +1152,9 @@ def main(argv=None) -> int:
                          "shipped requirement sets)")
     ad.add_argument("--flags", metavar="\"FLAGS\"",
                     help="compiler flags for every build of this adapter, in place of the builder's default optimisation "
-                         "flags (/O2 /fp:precise); the platform flags /W4 /WX /TC always apply. For sources saved as UTF-8 "
-                         "on a Windows with another code page: \"/O2 /fp:precise /utf-8\"")
+                         "flags (/O2 /fp:precise); the platform flags /W4 /WX /TC always apply. Without this option, sources "
+                         "saved as UTF-8 with characters outside ASCII get \"/O2 /fp:precise /utf-8\" by themselves (a Windows "
+                         "with another code page needs it)")
     notes = ad.add_mutually_exclusive_group()
     notes.add_argument("--notes", metavar="\"TEXT\"",
                        help="notes of the person who asks, sent with every request of this draft and kept in the record "

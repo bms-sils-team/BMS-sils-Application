@@ -41,6 +41,7 @@ import tempfile
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Optional
 
 import numpy as np
@@ -486,16 +487,34 @@ def smoke_run(dll: Path, params: dict) -> dict:
         dut.close()
 
 
-def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None) -> dict:
+def descriptor_flags(dut_desc: dict) -> tuple:
+    """The compiler flags a DUT descriptor names for the host build of its sources (``flags``: a list of words, or one
+    string of words), as (flags or None, problem or None). A descriptor without the key gives (None, None): the
+    builder's default optimisation flags. They are for sources that need them to compile at all, for example
+    ``/utf-8`` for files saved as UTF-8 on a Windows with another code page; the platform flags always apply."""
+    raw = dut_desc.get("flags") if isinstance(dut_desc, dict) else None
+    if raw is None:
+        return None, None
+    if isinstance(raw, str):
+        return raw.split(), None
+    if isinstance(raw, (list, tuple)) and all(isinstance(f, str) and f.strip() and not any(c.isspace() for c in f) for f in raw):
+        return list(raw), None
+    return None, "the DUT descriptor names compiler flags that are no list of words"
+
+
+def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None,
+                       flags: Optional[list] = None) -> dict:
     """Compile and export check of the DUT on the host with the platform flags (bms_core.dut_build.build_dut: /W4 /WX,
     /FI dut/interface/bms_dut_v2.h, the pragma-proof interface probe, export check after linking) into a temporary
     folder that is removed afterwards; with ``params`` (the job's 12 thresholds and delays) an ok build is also run once
-    in a worker process (smoke_run).
+    in a worker process (smoke_run). ``flags`` are the compiler flags of the descriptor (descriptor_flags), in place of
+    the builder's default optimisation flags; a flag the platform sets itself is a failed build.
 
     Returns {"status": ok | build_failed | interface_failed | toolchain_missing | skipped, "reason", "record", "smoke",
     "cached"}. ``skipped`` when bms_core.dut_build is not available or the check itself could not run; a result for
-    the same sources, headers and params (by content) is reused within the process."""
-    key = _content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
+    the same sources, headers, params and flags (by content) is reused within the process."""
+    key = (_content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
+           + (f"|flags={_json_sha(list(flags))}" if flags is not None else ""))
     if key in _HOST_CHECKS:
         return {**_HOST_CHECKS[key], "cached": True}
     try:
@@ -505,7 +524,15 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
                 "smoke": None, "cached": False}
     tmp = Path(tempfile.mkdtemp(prefix="bms_dut_hostcheck_"))
     try:
-        res = build_dut(list(sources), list(include_dirs), tmp, entry=entry)
+        with_flags = {} if flags is None else {"flags": list(flags)}
+        try:
+            res = build_dut(list(sources), list(include_dirs), tmp, entry=entry, **with_flags)
+        except ValueError as e:
+            if flags is None:
+                raise
+            # the builder refuses a flag of the descriptor (one the platform build rules set themselves)
+            res = SimpleNamespace(status="build_failed", reason=f"compiler flags of the DUT descriptor: {e}", record=None,
+                                  log_tail="", dll=None)
         rec = getattr(res, "record", None)
         out = {"status": str(getattr(res, "status", "") or "skipped"), "reason": " ".join(str(getattr(res, "reason", "") or "").split()),
                "record": rec if isinstance(rec, dict) else None, "log_tail": str(getattr(res, "log_tail", "") or "")[-2000:],
@@ -563,11 +590,14 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
     from a short smoke run in a worker process (else DUT_RUNTIME, or DUT_INTERFACE when a call raised). Without a host
     toolchain (or when the check cannot run) the signature cannot be verified: a DUT whose sources are not all in the
     repository's dut/ folder (team firmware) is then DUT_BUILD_FAILED, while for the shipped examples MATLAB's own build
-    decides. ``host_check=False`` skips the host checks on request. Never raises."""
+    decides. ``host_check=False`` skips the host checks on request. A descriptor may name compiler flags for the host
+    build (descriptor_flags; flags that are no list of words are DUT_BUILD_FAILED); the job and the harness do not get
+    them. Never raises."""
     desc = dut_desc if isinstance(dut_desc, dict) else {}
     entry = str(desc.get("entry") or "").strip()
     sources = [str(s) for s in (desc.get("sources") or [])] if isinstance(desc.get("sources"), (list, tuple)) else []
     incs = [str(d) for d in (desc.get("include_dirs") or [])] if isinstance(desc.get("include_dirs"), (list, tuple)) else []
+    flags, flags_problem = descriptor_flags(desc)
     pf = Preflight(entry=entry, include_dirs=incs)
     for s in sources:
         p = _resolve(s)
@@ -585,12 +615,15 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
     elif entry != ENTRY_V2:
         pf.problem = DutProblem(DUT_INTERFACE, f"the DUT descriptor names the entry {entry!r}, but the closed loop drives the v2 entry "
                                                f"{ENTRY_V2} only (the harness's C Caller has the v2 signature)", {"entry": entry})
+    elif flags_problem is not None:
+        pf.problem = DutProblem(DUT_BUILD_FAILED, flags_problem, {"flags": repr(desc.get("flags"))[:200]})
     elif not host_check:
         pf.host_build = {"status": "skipped", "reason": "host compile check not requested", "record": None, "cached": False}
         pf.interface_verified, pf.interface_note = False, "host compile check not requested"
     else:
         resolved = [_resolve(s) for s in sources]
-        hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params)
+        with_flags = {} if flags is None else {"flags": flags}
+        hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params, **with_flags)
         pf.host_build = hb
         status = hb.get("status")
         why = hb.get("reason") or f"status {status}"

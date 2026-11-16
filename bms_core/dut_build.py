@@ -1840,6 +1840,34 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
             "host_hints": hints, "notes": notes}
 
 
+def utf8_source_flags(files: Iterable[Union[str, Path]]) -> Optional[list[str]]:
+    """The compiler flags for sources saved as UTF-8, for the ``flags`` of build_dut; None when its default flags fit.
+
+    The compiler reads a file without a byte order mark in the code page of the system. On a Windows whose code page
+    is not UTF-8 (949 for Korean), a UTF-8 file with a character outside ASCII, a comment in Korean for example, gives
+    warning C4819, which the platform flags turn into an error. ``/utf-8`` names the encoding to the compiler.
+
+    Returns the default optimisation flags plus ``/utf-8`` when at least one of ``files`` (the .c and .h files of a
+    build) holds a byte outside ASCII and every one of them decodes as UTF-8. Returns None when every file is ASCII
+    (the compiler needs no hint), when one of them is not UTF-8 (it is in another encoding, which ``/utf-8`` would
+    turn into an error of its own) and when a file cannot be read. This function chooses flags only; build_dut
+    builds with what it is given."""
+    outside_ascii = False
+    for f in files:
+        try:
+            raw = Path(f).read_bytes()
+        except OSError:
+            return None
+        if raw.isascii():
+            continue
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return None
+        outside_ascii = True
+    return [*DEFAULT_OPT_FLAGS, "/utf-8"] if outside_ascii else None
+
+
 # ---------------------------------------------------------------------------------------------- unit test (CLI)
 def build_and_run_unit_test(result: BuildResult, test_source: Union[str, Path], exe_name: str, *,
                             flags: Union[str, Sequence[str], None] = None) -> dict:

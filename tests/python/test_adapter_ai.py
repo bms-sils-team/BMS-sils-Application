@@ -443,6 +443,25 @@ def test_compiler_flags_reach_every_build_of_the_adapter(tmp_path, monkeypatch):
 
 
 @needs_msvc
+def test_the_closed_loop_descriptor_names_the_compiler_flags_of_the_adapter(tmp_path):
+    """The pre-flight of the closed loop builds the sources of the descriptor on the host. Firmware that needs a flag to
+    compile at all (/utf-8) was built with it for Tier A and then refused by that pre-flight: the descriptor of an
+    approved adapter now carries the flags of its builds. Without flags the descriptor is the one it was."""
+    from bms_core import tier_b
+
+    flags = ["/O2", "/fp:precise", "/utf-8"]
+    aa.draft_adapter(FIX / "broken_hal", tmp_path / "work", Canned([hal_draft()]), consent=True, flags=flags)
+    record = aa.approve(tmp_path / "work", "a person")
+    desc = json.loads((tmp_path / "work" / "build" / aa.DESCRIPTOR_NAME).read_text(encoding="utf-8"))
+    assert desc["flags"] == flags and aa.closed_loop_descriptor(record)["flags"] == flags
+    assert tier_b.descriptor_flags(desc) == (flags, None)
+    aa.draft_adapter(FIX / "broken_hal", tmp_path / "work2", Canned([hal_draft()]), consent=True)
+    plain = aa.approve(tmp_path / "work2", "a person")
+    assert "flags" not in json.loads((tmp_path / "work2" / "build" / aa.DESCRIPTOR_NAME).read_text(encoding="utf-8"))
+    assert sorted(aa.closed_loop_descriptor(plain)) == ["entry", "include_dirs", "name", "sources"]
+
+
+@needs_msvc
 def test_the_notes_are_in_every_request_of_a_draft_and_in_its_record(tmp_path):
     bad = _with_file(path="adapter_hal.c", content="#pragma once\n" + HAL_SOURCE)
     backend = Canned([bad, hal_draft()])
@@ -808,6 +827,34 @@ def test_the_draft_command_takes_notes_as_text_or_from_a_file(tmp_path, capsys, 
     code = main(["adapter-draft", fw, "--send-sources", "--work", str(tmp_path / "w4")])
     out = capsys.readouterr().out
     assert code == 0 and "notes of the requester" not in out and aa.read_record(tmp_path / "w4")["requester_notes"] is None
+
+
+@needs_msvc
+def test_the_draft_command_chooses_the_flags_for_sources_saved_as_utf8(tmp_path, capsys, monkeypatch):
+    """Without --flags the command looks at the encoding of the files: sources saved as UTF-8 with a character outside
+    ASCII get /utf-8 for every build of the adapter, and the approval hands the flags on to the closed loop."""
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([hal_draft()]))
+    fw = tmp_path / "fw"
+    shutil.copytree(FIX / "broken_hal", fw)
+    src = fw / "Core" / "Src" / "team_bms_protect.c"
+    src.write_bytes("/* 보호 로직: a comment saved as UTF-8 */\n".encode("utf-8") + src.read_bytes())
+    code = main(["adapter-draft", str(fw), "--send-sources", "--work", str(tmp_path / "work")])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "the sources are saved as UTF-8 with characters outside ASCII: every build uses /O2 /fp:precise /utf-8" in out
+    assert aa.read_record(tmp_path / "work")["flags"] == ["/O2", "/fp:precise", "/utf-8"]
+    assert main(["adapter-approve", str(tmp_path / "work"), "--by", "a person"]) == 0
+    capsys.readouterr()
+    desc = json.loads((tmp_path / "work" / "build" / aa.DESCRIPTOR_NAME).read_text(encoding="utf-8"))
+    assert desc["flags"] == ["/O2", "/fp:precise", "/utf-8"]
+    # flags given on the command line are taken as they are, and ASCII sources keep the builder's defaults
+    code = main(["adapter-draft", str(fw), "--send-sources", "--work", str(tmp_path / "work2"), "--flags", "/O1 /utf-8"])
+    out = capsys.readouterr().out
+    assert code == 0 and "the sources are saved as UTF-8" not in out
+    assert aa.read_record(tmp_path / "work2")["flags"] == ["/O1", "/utf-8"]
+    code = main(["adapter-draft", str(FIX / "broken_hal"), "--send-sources", "--work", str(tmp_path / "work3")])
+    out = capsys.readouterr().out
+    assert code == 0 and "the sources are saved as UTF-8" not in out and aa.read_record(tmp_path / "work3")["flags"] is None
 
 
 @needs_msvc

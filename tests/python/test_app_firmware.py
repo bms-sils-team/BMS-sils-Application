@@ -293,6 +293,32 @@ def test_correct_team_copy_builds_and_tier_a_runs_its_dll(tmp_path, ui, msvc):
     assert not suite.get("dut_problem")
 
 
+def test_a_copy_saved_as_utf8_builds_with_utf8_flags_and_names_them(tmp_path, ui, msvc):
+    """Sources saved as UTF-8 with a comment in Korean gave C4819 under the platform flags on a Windows with code page
+    949: the copy did not build although its code was correct. The page chooses /utf-8 for such a copy: the descriptor
+    names the flags, the build uses them, and the Tier B descriptor next to the DLL carries them (the pre-flight of the
+    closed loop builds with them). An ASCII copy keeps the builder's defaults."""
+    team = _team_folder(tmp_path, "ok")
+    src = team / "Core" / "Src" / "team_bms_protect.c"
+    src.write_bytes("/* 보호 로직: a comment saved as UTF-8 */\n".encode("utf-8") + src.read_bytes())
+    at = _attach_folder(_firmware_page(), team)
+    flags = ["/O2", "/fp:precise", "/utf-8"]
+    assert at.session_state["team_fw"]["source_flags"] == flags
+    assert "uses the compiler flags `/O2 /fp:precise /utf-8`" in _texts(at.caption)
+    b = _build(at)
+    assert b["status"] == "ok", b["reason"]
+    assert b["descriptor"]["flags"] == flags
+    dll = Path(b["dll"])
+    rec = json.loads((dll.parent / "build_record.json").read_text(encoding="utf-8"))
+    assert "/utf-8" in rec["flags"] and "/W4" in rec["flags"]
+    assert json.loads((dll.parent / "descriptor.json").read_text(encoding="utf-8"))["flags"] == flags
+
+    at = _attach_folder(_firmware_page(), _team_folder(tmp_path / "plain", "ok"))
+    assert at.session_state["team_fw"]["source_flags"] is None
+    assert "uses the compiler flags" not in _texts(at.caption)
+    assert "flags" not in _build(at)["descriptor"]
+
+
 @pytest.mark.parametrize("variant, status, code, why, title", [
     ("broken_hal", "build_failed", "DUT_BUILD_FAILED", "stm32f4xx_hal.h", "Build failed"),
     ("noentry", "interface_failed", "DUT_INTERFACE", "bms_dut_step_v2", "Interface check failed"),

@@ -99,14 +99,14 @@ def _team_folder(base: Path) -> Path:
     return root
 
 
-def _attached(tmp_path) -> AppTest:
+def _attached(tmp_path, folder: Path | None = None) -> AppTest:
     at = AppTest.from_file(str(APP), default_timeout=240)
     at.session_state["selected_specs"] = []
     at.run()
     assert not at.exception, at.exception
     at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
     at.radio(key="dut_radio").set_value(TEAM).run()
-    at.text_input(key="fw_folder").set_value(str(_team_folder(tmp_path))).run()
+    at.text_input(key="fw_folder").set_value(str(folder or _team_folder(tmp_path))).run()
     _button(at, "Copy the .c and .h files of this folder").click().run()
     assert not at.exception, at.exception
     return at
@@ -235,6 +235,30 @@ def test_a_draft_without_notes_asks_as_before(tmp_path, ui, msvc, monkeypatch):
     assert record["status"] == "draft_built" and record["requester_notes"] is None
     assert "BEGIN requester_notes.txt" not in backend.prompts[0]
     assert not [e for e in at.expander if e.label.startswith("Notes this draft was asked with")]
+
+
+def test_a_copy_saved_as_utf8_gets_utf8_flags_for_the_draft_the_approval_and_the_closed_loop(tmp_path, ui, msvc, monkeypatch):
+    """A copy saved as UTF-8 with a comment in Korean: without /utf-8 a Windows with code page 949 refuses every build of
+    it (C4819), the build of a draft included. The page hands the flags of the copy to the draft; the record keeps
+    them, the approval builds with them, and the descriptor of the build names them for the closed loop."""
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    team = _team_folder(tmp_path)
+    src = team / "Core" / "Src" / "team_bms_protect.c"
+    src.write_bytes("/* 보호 로직: a comment saved as UTF-8 */\n".encode("utf-8") + src.read_bytes())
+    at = _attached(tmp_path, team)
+    flags = ["/O2", "/fp:precise", "/utf-8"]
+    assert at.session_state["team_fw"]["source_flags"] == flags
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built" and record["flags"] == flags
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    b = at.session_state["team_fw"]["build"]
+    assert b["status"] == "ok" and b["descriptor"]["flags"] == flags and "/utf-8" in b["record"]["flags"]
 
 
 def test_an_answer_that_does_not_build_is_a_dut_problem_not_a_fail(tmp_path, ui, msvc, monkeypatch):

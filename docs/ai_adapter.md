@@ -53,6 +53,11 @@ without touching the firmware. This page describes the adapter that a language m
   요청문에 그대로 들어가고 어댑터 기록(`requester_notes`)에 남아, 승인하는 사람이 무엇을 요청했는지 봅니다. 메모는
   규칙을 풀지 못합니다: 어댑터에 보호 논리를 넣으라거나 펌웨어 파일을 바꾸라는 메모는 따르지 않고 open_questions에
   적도록 요청문의 규칙 13이 정합니다. 메모가 없으면 요청문은 전과 같습니다.
+- **UTF-8로 저장한 소스(2026-11-17)**: 한글 주석처럼 ASCII 밖의 글자가 든 UTF-8 파일은 코드 페이지가 949인 Windows에서
+  `/utf-8` 없이는 C4819로 빌드가 막힙니다. 이제 플랫폼이 파일을 보고 정합니다: 폴더의 `.c`·`.h`가 모두 UTF-8이고 그중
+  하나라도 ASCII 밖의 글자가 있으면 어댑터의 모든 빌드(그리고 ② 화면의 팀 펌웨어 빌드)에 `/utf-8`을 씁니다. 플래그는
+  기록에 남고, 폐루프용 디스크립터에도 들어가 폐루프 실행 전 호스트 빌드가 같은 플래그로 돕니다(그 전에는 Tier A는
+  돌고 폐루프는 사전 검사에서 막혔습니다). 명령줄의 `--flags`로 직접 정할 수도 있습니다.
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
   스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
@@ -210,11 +215,26 @@ py -3.12 -P -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc <work di
 ```
 
 `adapter-draft` ends with 0 when a draft built, 3 when none did and 2 when it could not start (no consent, no
-backend, a folder that cannot be sent). `--flags "/O2 /fp:precise /utf-8"` gives every build of the adapter these
-compiler flags in place of the builder's default optimisation flags; firmware saved as UTF-8 needs `/utf-8` on a
-Windows with another code page, where the compiler otherwise reports C4819 for every file with a non-ASCII comment
-and the platform flags turn that into an error. The platform flags `/W4 /WX /TC` always apply. `run`, `suite`, `long-run`, `run-b` and `suite-b` print a note for a DUT
+backend, a folder that cannot be sent). `run`, `suite`, `long-run`, `run-b` and `suite-b` print a note for a DUT
 that runs behind a drafted adapter.
+
+Compiler flags and sources saved as UTF-8. Firmware saved as UTF-8 needs `/utf-8` on a Windows with another code
+page (949 for Korean): the compiler otherwise reports C4819 for every file with a character outside ASCII, a
+comment in Korean for example, and the platform flags turn that into an error.
+
+- Since 2026-11-17 the flags are chosen from the files (`bms_core.dut_build.utf8_source_flags`): when every `.c`
+  and `.h` file of the folder is UTF-8 and at least one holds a character outside ASCII, every build of the
+  adapter uses `/O2 /fp:precise /utf-8`. `adapter-draft` prints that line, and page ② shows the flags under the
+  descriptor of the copy; the same holds there for a copy that builds without an adapter. A folder of ASCII files
+  keeps the builder's defaults, and so does a folder with a file in another encoding (a file saved in code page
+  949 is not UTF-8, and `/utf-8` would be an error for it).
+- `--flags "..."` on the command line sets the flags by hand, in place of the builder's default optimisation flags
+  and of this choice. The platform flags `/W4 /WX /TC` always apply.
+- The record keeps the flags, the approval builds with them, and the descriptor for closed-loop runs names them
+  (`flags`): the pre-flight of the closed loop builds the sources on the host with these flags
+  (`bms_core.tier_b.descriptor_flags`). Before 2026-11-17 that pre-flight built with the default flags and refused
+  firmware that Tier A ran. The job and the harness do not get the flags: the build of the harness inside Simulink
+  has its own compiler settings, and whether it takes a given UTF-8 file shows in the run.
 
 ## The work folder
 
