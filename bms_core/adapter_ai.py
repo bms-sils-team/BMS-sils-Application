@@ -67,7 +67,22 @@ RECORD_SCHEMA = "bms_sils.adapter_record/1"
 RECORD_NAME = "adapter_record.json"
 DESCRIPTOR_NAME = "descriptor.json"         # the closed-loop descriptor of the approved build, next to its DLL
 ADAPTER_DIR, DRAFT_BUILD_DIR, BUILD_DIR = "adapter", "draft_build", "build"
+PLATFORM_DIR = "platform"                   # copies of the platform parts a draft builds with, next to the adapter folder
 EXAMPLE_ADAPTER = ROOT / "dut" / "adapters" / "v1_to_v2.c"
+#: Platform code a drafted adapter may build with instead of writing a model of its own. The files are the platform's
+#: (reviewed with it, never drafted); a draft that names a part gets copies of them compiled with its own files.
+PLATFORM_PARTS = {
+    "virtual_gauge": {
+        "title": "the virtual gauge IC of the platform",
+        "files": ("dut/examples/gauge_host_smbus/sim/virtual_gauge.h", "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"),
+        "example": "dut/examples/gauge_host_smbus/sim/sim_entry.c",
+        "about": (
+            "A model of the gauge IC of a pack (register map, command codes and bit positions of the TI BQ41Z50). It runs "
+            "the six channel protections of the contract (COV, CUV, OCC, OCD, OT, UT) with the thresholds and delays of "
+            "the contract, switches its two FET pins and answers SMBus transfers. Use it when the firmware reads a gauge "
+            "IC over SMBus or I2C and leaves the channel protections to that IC."),
+    },
+}
 #: what is sent at most: files, bytes per file, bytes in all (a folder beyond these is refused, never cut short)
 MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES = 200, 256 * 1024, 800 * 1024
 MAX_DRAFT_FILES, MAX_DRAFT_FILE_BYTES = 24, 200 * 1024
@@ -118,6 +133,8 @@ DRAFT_SCHEMA = {
             "properties": {"path": {"type": "string", "description": "Relative path with forward slashes, .c or .h."},
                            "purpose": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "purpose", "content"], "additionalProperties": False}},
+        "platform_parts": {"type": "array", "items": {"type": "string", "enum": sorted(PLATFORM_PARTS)},
+                           "description": "The platform parts the adapter builds with (rule 11); leave it out or empty for none."},
     },
     "required": ["summary", "mapping", "files"],
     "additionalProperties": False,
@@ -149,6 +166,23 @@ Rules for the adapter (an answer that breaks one is not accepted):
 8. No personal data, no absolute paths, no dates and no author names in any file.
 9. File paths are relative with forward slashes, end in .c or .h, and are new names: no name of a firmware file.
 10. Give the complete content of every file you add, each time. Nothing of an earlier answer is kept.
+11. Platform parts. When the firmware reads a gauge IC over SMBus or I2C and leaves the channel protections to it,
+   do not write a model of that IC and never answer a status or protection register yourself: name the part
+   "virtual_gauge" in "platform_parts". Its two files (given below) are then compiled with yours and
+   "virtual_gauge.h" is on the include path; do not add files with these names. With the part:
+   - call VGauge_Step once per call of bms_dut_step_v2, before the firmware runs, with the thresholds, the delays and
+     the count and tripped arrays of the contract and the four inputs as the pack values, as the example entry
+     below does; count_out and tripped_out are the gauge's state;
+   - keep the firmware's own gauge driver in the build and let its bus transfers at the gauge's address reach
+     VGauge_ReadWord, VGauge_WriteWord and VGauge_ReadBlock (a stand-in for the bus functions of the vendor library
+     is the place for this); a transfer the gauge does not acknowledge is a failed transfer for the firmware;
+   - the FET permissions of the contract are the FET pins of the gauge (VGauge_ChargeFetOn, VGauge_DischargeFetOn),
+     which the firmware changes only through the gauge, combined with a FET or supply pin the firmware drives itself
+     when it has one;
+   - for a command the firmware needs and the gauge does not acknowledge, the adapter may answer a measurement
+     register from the contract inputs in the gauge's units (a voltage, a current, a temperature), and lists every
+     such command in "assumptions". A status, safety or protection register is never answered by the adapter.
+   Without such an IC in the firmware, name no part.
 """
 
 
@@ -226,6 +260,7 @@ def build_prompt(folder, plain_build: Optional[BuildResult], previous: Optional[
         _fenced("bms_dut_v2_reset.h", RESET_HEADER.read_text(encoding="utf-8")),
         "An adapter written by hand for other firmware, as an example of the style (not for this firmware):\n",
         _fenced("example/v1_to_v2.c", EXAMPLE_ADAPTER.read_text(encoding="utf-8")),
+        *_platform_parts_text(),
         f"The firmware ({len(d['files'])} file(s); the build compiles every .c file that is not left out and searches these "
         "folders for headers: " + ", ".join(Path(p).relative_to(root).as_posix() or "." for p in d["include_dirs"]) + "):\n",
     ]
@@ -244,6 +279,28 @@ def build_prompt(folder, plain_build: Optional[BuildResult], previous: Optional[
             parts.append(_fenced(f["path"], f["content"]))
         parts.append("Give the complete corrected set of files again.\n")
     return "\n".join(parts)
+
+
+def _platform_parts_text() -> list:
+    """The part of the request that offers the platform parts (rule 11): what each is, its header and the entry of the
+    platform's own example that uses it."""
+    parts = []
+    for name, part in PLATFORM_PARTS.items():
+        header = next(f for f in part["files"] if f.endswith(".h"))
+        parts.append(f'Platform part "{name}" ({part["title"]}): {part["about"]}\nIts header:\n')
+        parts.append(_fenced(Path(header).name, (ROOT / header).read_text(encoding="utf-8")))
+        parts.append("How the platform's own example connects it to the contract (an example, not for this firmware; "
+                     "Host_Poll, Host_GetStatus and SimBoard_* belong to that example):\n")
+        parts.append(_fenced(f"example/{Path(part['example']).name}", (ROOT / part["example"]).read_text(encoding="utf-8")))
+    return parts
+
+
+def platform_part_names(draft: Optional[dict]) -> list:
+    """The platform parts a draft (or the draft block of a record) names, in a fixed order, each once."""
+    named = (draft or {}).get("platform_parts") or []
+    if named and isinstance(named[0], dict):                # the record keeps [{name, files}]
+        named = [n.get("name") for n in named]
+    return [n for n in sorted(PLATFORM_PARTS) if n in set(named)]
 
 
 # ---------------------------------------------------------------------------------------------- the backends
@@ -453,6 +510,11 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
         return f"The answer adds {len(files)} files; at most {MAX_DRAFT_FILES} are taken."
     firmware_names = {PurePosixPath(f["path"]).name.lower() for f in firmware_files}
     firmware_c = {f["path"] for f in firmware_files if f["path"].lower().endswith(".c")}
+    part_names = {Path(f).name.lower(): name for name in platform_part_names(draft) for f in PLATFORM_PARTS[name]["files"]}
+    clash = sorted(n for n in part_names if n in firmware_names)
+    if clash:
+        return (f"The platform part {part_names[clash[0]]!r} cannot be built with this firmware: the firmware has a file named "
+                f"{clash[0]} too. Name no platform part.")
     seen = set()
     for f in files:
         path = f["path"]
@@ -463,6 +525,9 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
         seen.add(path.lower())
         if PurePosixPath(path).name.lower() in firmware_names:
             return f"The file name of {path!r} is that of a firmware file; an adapter file needs a name of its own (rule 9)."
+        if PurePosixPath(path).name.lower() in part_names:
+            return (f"The file name of {path!r} is that of a file of the platform part "
+                    f"{part_names[PurePosixPath(path).name.lower()]!r}, which the platform adds itself (rule 11).")
         content = f["content"]
         if not content.strip():
             return f"{path} is empty."
@@ -525,9 +590,27 @@ def _write_adapter(adapter_dir: Path, files: Sequence[dict]) -> list:
     return written
 
 
-def build_inputs(folder, adapter_dir, excluded: Sequence[str]) -> tuple:
+def _write_platform_parts(platform_dir: Path, names: Sequence[str]) -> list:
+    """Copy the files of the named platform parts into an emptied folder; returns [{name, files [{path, from, bytes,
+    sha256}]}]. The copies are what the builds compile, so a later change of the platform does not change this adapter."""
+    if platform_dir.exists():
+        shutil.rmtree(platform_dir)
+    parts = []
+    for name in names:
+        platform_dir.mkdir(parents=True, exist_ok=True)
+        files = []
+        for rel in PLATFORM_PARTS[name]["files"]:
+            data = (ROOT / rel).read_bytes()
+            (platform_dir / Path(rel).name).write_bytes(data)
+            files.append({"path": Path(rel).name, "from": rel, "bytes": len(data), "sha256": _sha256(data)})
+        parts.append({"name": name, "files": files})
+    return parts
+
+
+def build_inputs(folder, adapter_dir, excluded: Sequence[str], platform_dir=None) -> tuple:
     """(sources, include_dirs) of the build of the firmware with its adapter: every firmware .c file that is not left
-    out, then the adapter's .c files; the firmware's include folders, then every adapter folder that holds a header."""
+    out, then the adapter's .c files, then those of the platform parts (``platform_dir``, when the draft builds with
+    one); the firmware's include folders, then every adapter folder that holds a header, then the folder of the parts."""
     root = Path(os.path.abspath(folder))
     d = describe_folder(root)
     left_out = {(root / PurePosixPath(p)).resolve() for p in excluded}
@@ -535,6 +618,9 @@ def build_inputs(folder, adapter_dir, excluded: Sequence[str]) -> tuple:
     adapter_dir = Path(adapter_dir)
     sources += [p.as_posix() for p in sorted(adapter_dir.rglob("*.c"))]
     include_dirs = list(d["include_dirs"]) + sorted({p.parent.as_posix() for p in adapter_dir.rglob("*.h")})
+    if platform_dir is not None and Path(platform_dir).is_dir():
+        sources += [p.as_posix() for p in sorted(Path(platform_dir).glob("*.c"))]
+        include_dirs.append(Path(platform_dir).as_posix())
     return sources, include_dirs
 
 
@@ -570,7 +656,7 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     for old in list(work.glob("attempt_*.json")) + [work / RECORD_NAME]:
         if old.is_file():
             old.unlink()
-    for old in (work / DRAFT_BUILD_DIR, work / BUILD_DIR, work / ADAPTER_DIR):
+    for old in (work / DRAFT_BUILD_DIR, work / BUILD_DIR, work / ADAPTER_DIR, work / PLATFORM_DIR):
         if old.exists():
             shutil.rmtree(old)
     d = describe_folder(root)
@@ -608,8 +694,9 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
         problem = check_draft(draft, sources)
         if problem is None:
             written = _write_adapter(work / ADAPTER_DIR, draft["files"])
+            parts = _write_platform_parts(work / PLATFORM_DIR, platform_part_names(draft))
             excluded = [e["path"] for e in draft["mapping"]["excluded_sources"]]
-            srcs, incs = build_inputs(root, work / ADAPTER_DIR, excluded)
+            srcs, incs = build_inputs(root, work / ADAPTER_DIR, excluded, work / PLATFORM_DIR)
             say(f"attempt {number}: building the firmware with the draft")
             built = build_dut(srcs, incs, work / DRAFT_BUILD_DIR, flags=flags)
             attempt["build"] = {"status": built.status, "reason": built.reason}
@@ -619,7 +706,7 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
                     raise AdapterError("a firmware file changed while the adapter was drafted; nothing of the draft is kept")
                 record.update(status="draft_built", reason="", review_items=review_items(draft["files"]),
                               draft={"summary": draft["summary"], "mapping": draft["mapping"], "files": written,
-                                     "excluded_sources": excluded},
+                                     "excluded_sources": excluded, "platform_parts": parts},
                               build={"status": built.status, "dll": built.dll.name, "dll_sha256": _sha256(built.dll.read_bytes()),
                                      "dll_path": built.dll.as_posix(), "sources": [Path(s).as_posix() for s in srcs],
                                      "include_dirs": [Path(i).as_posix() for i in incs],
@@ -684,6 +771,14 @@ def changes_since_draft(work_dir, record: Optional[dict] = None) -> list:
     for path in sorted(on_disk & set(drafted)):
         if _sha256((folder / PurePosixPath(path)).read_bytes()) != drafted[path]:
             out.append(f"the adapter file {path} is not the one that was drafted")
+    copies = {f["path"]: f["sha256"] for part in record["draft"].get("platform_parts") or [] for f in part["files"]}
+    folder = work / PLATFORM_DIR
+    on_disk = {p.name for p in folder.iterdir() if p.is_file()} if folder.is_dir() else set()
+    if on_disk != set(copies):
+        out.append(f"the folder of the platform parts does not hold exactly their files ({', '.join(sorted(on_disk ^ set(copies))[:5])})")
+    for name in sorted(on_disk & set(copies)):
+        if _sha256((folder / name).read_bytes()) != copies[name]:
+            out.append(f"the platform part file {name} is not the one the draft was built with")
     return out
 
 
@@ -697,7 +792,8 @@ def approval_inputs(work_dir) -> tuple:
         if record.get("status") not in ("draft_built", "approved") or not record.get("draft"):
             raise AdapterError("this work folder holds no draft that built; there is nothing to approve")
         raise AdapterError(f"{changed[0]}; draft the adapter again")
-    srcs, incs = build_inputs(Path(record["firmware"]["folder"]), work / ADAPTER_DIR, record["draft"]["excluded_sources"])
+    srcs, incs = build_inputs(Path(record["firmware"]["folder"]), work / ADAPTER_DIR, record["draft"]["excluded_sources"],
+                              work / PLATFORM_DIR)
     return record, srcs, incs
 
 

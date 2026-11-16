@@ -1,0 +1,128 @@
+# Load settings, a run until Stop and the picture of the closed loop
+
+A closed-loop run can be made from the settings of a load on page ④ of the app, watched while it runs and ended
+with Stop on page ⑤, and looked at as a circuit with its values on pages ⑤ and ⑥ (decisions of the team lead of
+2026-11-16; the look of the pages follows a dSPACE test bench: white pages, blue for what can be operated). Code:
+`bms_core/scenarios.py` (`load_request`, `load_scenario`, `stopped_at`), `engine/+bms_engine/run_job.m` (the third
+argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b(live=, stop=)`),
+`bms_core/report/circuit.py` and the pages ④, ⑤ and ⑥ of `app/streamlit_app.py`.
+
+## 한국어 요약
+
+- **부하 설정(④ 화면의 네 번째 탭)**: 부하나 충전기가 팩에 요구하는 전류를 화면에서 정해 폐루프 시나리오를 만듭니다.
+  모양은 일정, 계단, 구형파, 사인 네 가지이고 방향(방전·충전), 크기, 주파수, 시작 시각을 넣습니다. 사인은 계단으로
+  근사합니다(주기당 최대 40개 표본, 주파수는 그대로). 만든 시나리오는 이 세션의 선택 목록에만 들어가고 `scenarios/`
+  아래에는 아무것도 쓰지 않습니다.
+- **무엇을 검증하나**: "어떤 보호가 동작할 것으로 기대하는가"를 고릅니다. "없음"이면 이 실행에 적용되는 모든 트립
+  요구사항을 검증하고, 트립 조건이 한 번도 생기지 않았거나 생긴 트립이 제때 나오면 통과입니다. 채널 하나를 고르면 그
+  채널의 요구사항을 검증하고, 조건이 끝까지 생기지 않으면 통과가 아니라 INCONCLUSIVE입니다. 실행 조건(전류 방향, 온도,
+  병렬 수)에 적용되지 않는 요구사항은 검증 목록에서 빼고 화면에 이유를 적습니다.
+- **Stop을 누를 때까지 실행(⑤ 화면)**: "Live"를 켜면(기본값) 시뮬레이션을 구간 단위로 이어 돌립니다. 실행 중에 회로
+  그림과 전압·전류 곡선이 갱신되고, Stop을 누르면 그 구간의 끝에서 실행이 끝나며 그때까지가 기록되고 판정됩니다.
+  "Stop까지 실행"을 고른 시나리오는 최대 시간(기본 60분)까지 돕니다. 속도는 최대, 실시간, 10배 중에서 고릅니다.
+- **결과는 한 번에 돌린 것과 같습니다**: 구간으로 나눠 돌린 실행의 `signals.csv`와 `plant.csv`는 같은 작업을 한 번에
+  돌린 것과 바이트까지 같습니다. Stop으로 끝난 실행은 "정지 시간이 그 시각인 같은 시나리오"의 실행과 바이트까지
+  같고, 실행 폴더의 `job.json`도 그 시나리오로 다시 쓰이므로 `job.json`을 다시 돌리면 같은 로그가 나옵니다
+  (`engine/tests/test_live_run.m`, 2026-11-16 통과).
+- **회로 보기(⑤, ⑥ 화면)**: 팩(직렬 그룹별 전압과 SOC), 충전 FET, 방전 FET, 부하, 펌웨어(본 값과 트립 채널)를 한
+  장에 그립니다. ⑥에서는 끝난 실행을 시간 슬라이더로 되돌려 봅니다. 슬라이더는 FET나 트립이 처음 바뀌는 시각에서
+  시작합니다.
+- **한계**
+  - 실행은 MATLAB이 계산하는 대로 진행됩니다. MATLAB이 뜨고 모델이 준비되는 약 1분 동안은 값이 없습니다(공유
+    MATLAB 세션을 쓰면 짧아집니다). 실행 중에 부하를 바꿀 수는 없습니다.
+  - 그림의 SOC는 팩 전류를 적산한 값입니다(Np 셀이 전류를 똑같이 나눈다고 봄). 플랜트는 SOC를 기록하지 않습니다.
+  - 배선 저항, 프리차지 경로, DC 링크는 팩 모델에 없어서 그림에도 없습니다.
+  - 그림과 실시간 화면은 실행 정보입니다. 판정은 실행이 끝난 뒤 로그로 하며, 그림을 읽는 검사는 없습니다.
+  - 공유 MATLAB 세션(엔진 어댑터)으로 도는 구간 실행은 이 PC에서 아직 돌려 보지 않았습니다. `matlab -batch` 경로는
+    실제로 돌려 확인했습니다.
+
+## Load settings (page ④)
+
+The fourth tab of page ④ makes a closed-loop (Tier B) scenario from the current that a load or a charger asks of the
+pack. `bms_core.scenarios.load_request` turns the settings into the breakpoints of `stimulus.request` (`t`, `i_a`;
++ charge, held from each breakpoint to the next, every time a whole number of ticks):
+
+| shape | settings | request |
+|---|---|---|
+| constant | current | the current from the start |
+| step | current, start | nothing (or the rest current) until the start, then the current |
+| square | current, rest current, frequency, part of the period | the period is `1 / frequency` rounded to whole ticks |
+| sine | amplitude, mean, frequency | sampled at whole ticks and held, at most 40 samples per period; the frequency is exact |
+
+`load_scenario` makes the scenario: tier B, generator family `LOAD` (so the other tabs leave it selected), no pack
+section (a queued run uses the pack of page ①, as every closed-loop run of the app). Nothing is written under
+`scenarios/`.
+
+What the run verifies follows from one choice, "Which protection do you expect to act?":
+
+- **none**: every usable trip requirement of the set that applies to the run, with the expectation `no_trip`. The
+  run passes when no condition of a trip is met, or every trip that is due comes in time.
+- **a channel**: the trip requirements of that channel that apply to the run, with the expectation `trip_latched`
+  (a trip is due; a recovery is judged when its condition appears). A run in which the condition is never met is
+  INCONCLUSIVE, not a pass.
+
+A requirement that does not apply to the run (the direction of the current, the temperature, the number of
+parallel cells: `applicability` of the requirement set, judged by `bms_core/oracle/applicability.py`) is left out
+of the list and named on the page with the reason: verifying it would make the run INCONCLUSIVE.
+
+## A run until Stop (page ⑤)
+
+With "Live" on (the default) a queued closed-loop run is simulated in pieces:
+
+- `bms_engine.run_job(job, out_dir, live)` with `live = struct("chunk_s", …, "pace", …)` pauses the simulation after
+  every piece (R2026a `simulation` object, `step(PauseTime=…)`), appends the ticks of the piece to `live.csv` in the
+  run folder and looks for the file `stop.request` there. The simulation is paused, never ended, between two
+  pieces: the solver, the plant and the firmware keep their state.
+- Stop on page ⑤ writes `stop.request`. The engine then makes the time of the pause the stop time of the simulation,
+  which takes its last step there, as a job with that stop time does.
+- `run_tier_b` records a run that was ended like this as the run of the same scenario with its stop time there
+  (`bms_core.scenarios.stopped_at`): the scenario of the record, `job.json` and the run conditions are those of
+  that scenario, and `engine.live` of the record says what the stop time was before (`stop_time_requested_s`) and
+  that the run was ended on request.
+- "Run until I press Stop" on page ④ gives the scenario a long stop time (60 minutes by default, at most 240): the
+  run ends at Stop or there.
+- The speed is "as fast as this PC simulates" (pieces of 2 s), real time or 10 times real time
+  (`pace`, simulated seconds per second of the clock).
+- Cancel is something else: it ends the MATLAB process, and the run is then INCONCLUSIVE (CANCELLED) without logs.
+
+`live.csv` holds, per tick: what the firmware saw and did (`max_group_voltage_v`, `min_group_voltage_v`,
+`pack_current_a`, `temperature_c`, `charge_enable`, `discharge_enable`, `fault_mask`), the plant at the tick
+(`v_group_<k>`, `i_pack_a`, `i_cmd_a`) and with the heat model `temp_cell_max_c` and `temp_cell_min_c`. It is a view
+of the run while it runs; nothing reads it for a verdict.
+
+### What was checked on 2026-11-16
+
+`engine/tests/test_live_run.m` (MATLAB R2026a, 3S4P charge job of the smoke test in which COV trips and the charge
+FET opens, then the 2S2P pack with the heat model; 14 jobs, 205 s):
+
+| run in pieces | compared with | signals.csv and plant.csv |
+|---|---|---|
+| 12 s in pieces of 1 s and of 0.3 s | the job in one call | byte for byte the same |
+| ended by a stop request at 7 s and at 1 s | the job with `stop_time_s` 7 and 1 in one call | byte for byte the same |
+| with the coverage of the DUT source | the same in one call | the same, and the same coverage numbers |
+| the heat model, pieces of 2 s | the same in one call | the same; `live.csv` holds the hottest and the coldest cell |
+
+A run through `run_tier_b` with `matlab -batch` (3S4P, 25 A discharge, stop time 1800 s): the first rows of
+`live.csv` came 65 s after the start, the stop was asked for at 66 s of simulated time, the run ended at 72 s with
+721 ticks, and the record and `job.json` hold the scenario with the stop time 72 s.
+
+## The picture of the closed loop (pages ⑤ and ⑥)
+
+`bms_core.report.circuit.circuit_svg` draws one tick: the voltage and the counted state of charge of every series
+group, the pack voltage and current with its direction, the temperature (with the heat model the hottest and the
+coldest cell), the two FETs with the permissions the firmware gave, what the firmware saw, and the protection
+channels that are tripped. Page ⑤ draws the last row of `live.csv` while a run in pieces goes on; page ⑥ draws a
+finished closed-loop run at the moment of a slider, which starts at the first tick at which a FET permission or a
+protection channel changes.
+
+The picture shows logged values. No check reads it.
+
+## Limits
+
+- The run moves as MATLAB simulates it. For about a minute after the start (MATLAB, the model) there is no value.
+  The load cannot be changed while a run goes on.
+- The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
+  initial values of the job. The plant does not log it.
+- The pack model has no wire resistance, no precharge path and no DC link, so the picture has none.
+- A run in pieces through a shared MATLAB session (the engine adapter) has not been run on this PC yet; the
+  `matlab -batch` path has.

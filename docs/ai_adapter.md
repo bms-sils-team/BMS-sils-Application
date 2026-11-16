@@ -35,6 +35,15 @@ without touching the firmware. This page describes the adapter that a language m
 - **2026-11-16에 확인한 것**(실제 모델 호출, `cli` 경로): 저장소의 두 시험용 펌웨어에서 첫 시도에 빌드되는 초안이
   나왔습니다. 계약 함수가 없는 펌웨어는 어댑터를 붙여 Tier A 스위트 174건에서 167 PASS / 7 INCONCLUSIVE / 0 FAIL(기준
   펌웨어와 같은 수), 제조사 헤더를 포함한 펌웨어는 어댑터를 붙여 폐루프 1건(`SCN-CL-OCC-STEP-01`) PASS였습니다.
+- **플랫폼 부품(가상 게이지)**: 게이지 IC를 SMBus·I2C로 읽고 채널 보호를 그 IC에 맡기는 호스트 펌웨어에는 어댑터가
+  게이지 모델을 새로 쓰지 않습니다. 초안이 부품 `virtual_gauge`를 지정하면 플랫폼의 가상 게이지(예제
+  `dut/examples/gauge_host_smbus`의 것) 사본이 함께 빌드되고, 펌웨어의 버스 호출이 그 게이지에 닿습니다. 보호 임계값과
+  지연은 실행의 DUT 설정(③ 화면, 게이지 설정 파일 `.gg.csv`에서 읽은 값 포함)이 게이지 안에서 동작합니다. 즉 "팩 설정 +
+  게이지 설정 + MCU 펌웨어 → 변환 → 시뮬레이션"이 한 흐름으로 이어집니다. 어댑터는 상태·보호 레지스터를 스스로
+  답하지 않습니다.
+- **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
+  스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
+  호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
 - **한계**: 두 시험용 펌웨어는 파일 하나짜리입니다. 드라이버가 여러 개인 실제 프로젝트에서는 아직 돌려 보지
   않았습니다. 모델의 답은 부를 때마다 다를 수 있으므로 초안은 파일로 고정하고 해시로 묶습니다. 빌드되고 스위트도
   통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트에는 아직
@@ -67,6 +76,34 @@ stay as they are.
 | consent | nothing is sent without `--send-sources` on the command line or the checkbox on page ② |
 | what was approved is what runs | a firmware file or an adapter file that changes after the approval blocks the runs of that build |
 | a draft is not run | drafting compiles and links the draft and reads the export table of the file; nothing loads the DLL before a person approved. The draft DLL has the record next to it, so a run someone starts on it by hand says that the adapter is not approved |
+
+## Platform parts
+
+Host firmware of a pack with a gauge IC leaves the channel protections to that IC and reads the result over SMBus
+or I2C. An adapter that wrote its own stand-in for the IC would have to answer its status registers, and that is
+protection logic, which an adapter must not hold; without it the firmware never sees a trip. So the platform offers
+its own code for this (rule 11 of the request):
+
+| part | what it is | files |
+|---|---|---|
+| `virtual_gauge` | the virtual gauge IC of the example `dut/examples/gauge_host_smbus`: register map, command codes and bit positions of the TI BQ41Z50, the six channel protections of the contract, two FET pins, an SMBus target | `sim/virtual_gauge.h`, `sim/virtual_gauge.c` |
+
+A draft names a part in `platform_parts`. The platform then copies the files of the part into `<work>/platform/`
+and compiles them with the drafted files; the copies and their SHA-256 are in the record
+(`draft.platform_parts`), a changed copy blocks the approval, and a drafted file may not have the name of a file of
+the part. With the part the adapter steps the gauge once per call with the thresholds, the delays and the count
+and tripped arrays of the contract, lets the bus transfers of the firmware's own driver reach
+`VGauge_ReadWord` / `VGauge_WriteWord` / `VGauge_ReadBlock`, and takes the FET permissions from the pins of the gauge.
+
+This closes the path from the settings to the run: the pack of page ①, the DUT configuration of page ③ (derived
+from the requirement set or read from a gauge settings file, [`gauge_settings.md`](gauge_settings.md)), the
+firmware of page ② and its adapter. The thresholds and delays of the run act inside the gauge.
+
+For a command that the firmware needs and the gauge does not acknowledge, the adapter may answer a measurement
+register from the contract inputs in the gauge's units and must list it in `assumptions`. It never answers a
+status, safety or protection register.
+
+## Checking an answer
 
 An answer is checked before any of it is written to disk: its form (a JSON schema), relative paths that end in `.c`
 or `.h` and are not names of firmware files, ASCII only, no `#pragma`, no call or system header that reaches
@@ -143,10 +180,34 @@ build on their own:
 The tests (`tests/python/test_adapter_ai.py`, `tests/python/test_app_adapter.py`) call no model: they use canned
 answers and test the two backends up to the process and the client they would call.
 
+With the platform part `virtual_gauge` (second half of 2026-11-16):
+
+- `tests/python/test_adapter_platform_parts.py`, no model: a host application written by the test (it reads
+  SafetyStatus over a vendor I2C call, compares no measured value itself and switches both FETs off through the
+  gauge while it reports a temperature fault) with a prepared adapter that names the part. The firmware alone does
+  not build; with the adapter and the part it builds, and the Tier A suite of 174 scenarios judges it without a
+  FAIL. (The gauge opens one FET only for a temperature fault; switching both off is the host's part, which is why
+  the test application has that policy.)
+- A real host firmware project, with a real call of the model through the `cli` backend: 17 application files of
+  an STM32G0 application that reads a TI gauge over I2C and talks CAN (kept outside this repository; sources saved
+  as UTF-8, so `--flags "/O2 /fp:precise /utf-8"`). Without the part (first half of the day) the draft built on the
+  second answer, with a gauge stand-in of its own whose safety status always read 0. With the part the draft built
+  on the first answer (540 s): the firmware's own gauge driver stays in the build, every transfer at the gauge's
+  address reaches the virtual gauge with SMBus PEC framing, and the adapter answers no command itself. The draft is
+  not approved and has not been run. Its open questions say what a run would show: this firmware keeps both FETs
+  off until a command arrives over CAN or a charger voltage appears, and the contract has no input for either; and
+  it reads several registers through block access that the virtual gauge does not offer yet.
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
-  or state spread over modules has not been tried yet.
+  and state spread over modules has been drafted for and built once (above), not approved and not run.
+- The virtual gauge acknowledges a small set of commands (three words, three blocks, the manual FET control).
+  Firmware that depends on other registers gets failed transfers for them; widening the gauge is platform work,
+  not adapter work.
+- The request does not offer the optional entries of the contract (commands from outside, telemetry, report) to an
+  adapter yet. Firmware that waits for a command from outside before it lets current flow keeps its FETs off in
+  every run.
 - The `api` backend has not been run against the real API: this PC has neither the package nor a key.
 - The answers of a model differ from call to call. A draft is therefore fixed as files, hashed, and bound to the
   approval; drafting again gives another adapter that needs its own approval.

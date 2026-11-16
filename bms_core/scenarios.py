@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Optional
@@ -98,6 +99,149 @@ class ScenarioSpec:
             p.write_text(yaml.safe_dump(self.to_dict(), sort_keys=False, allow_unicode=True), encoding="utf-8")
         else:
             p.write_text(json.dumps(self.to_dict(), indent=2), encoding="utf-8")
+
+
+# ------------------------------------------------------------------ a closed-loop scenario from load settings
+LOAD_SHAPES = ("constant", "step", "square", "sine")
+LOAD_STEPS_PER_PERIOD = 40          # a sine is held from one sample to the next: at most this many samples per period
+LOAD_MAX_BREAKPOINTS = 200_000
+LOAD_FAMILY = "LOAD"                # generator.family of a scenario made from load settings
+LOAD_EXPECT = ("trip", "no_trip", "trip_latched")
+_SCENARIO_ID = re.compile(r"^SCN-[A-Z0-9][A-Z0-9-]*$")
+_REQUIREMENT_ID = re.compile(r"^REQ-[A-Z0-9-]+$")
+
+
+def _nearest(x: float) -> int:
+    """The nearest whole number, a half upwards (round() would take a half to the even one)."""
+    return int(np.floor(float(x) + 0.5))
+
+
+def load_request(shape: str, *, level_a: float, stop_time_s: float, ts_s: float, base_a: float = 0.0,
+                 frequency_hz: float = 0.0, start_s: float = 0.0, duty: float = 0.5) -> dict:
+    """The requested pack current of a closed-loop scenario, {"t": [...], "i_a": [...]} (+ charge, - discharge, held from
+    each breakpoint to the next; every time is a whole number of ticks), from the settings of a load:
+
+    constant  level_a from the start
+    step      base_a until start_s, then level_a
+    square    level_a for the first ``duty`` of every period, base_a for the rest; the period is 1 / frequency_hz
+              rounded to a whole number of ticks
+    sine      base_a + level_a * sin(2 pi frequency_hz t), sampled at whole ticks and held to the next sample: at most
+              LOAD_STEPS_PER_PERIOD samples per period, so the frequency is exact and the curve has steps
+
+    ValueError for settings that give no profile: an unknown shape, a number that is not finite, a run shorter than
+    a tick, a step that starts after the run ends, a frequency the tick cannot follow, more than LOAD_MAX_BREAKPOINTS
+    breakpoints.
+    """
+    if shape not in LOAD_SHAPES:
+        raise ValueError(f"unknown load shape '{shape}' (one of {', '.join(LOAD_SHAPES)})")
+    numbers = {"level_a": level_a, "stop_time_s": stop_time_s, "ts_s": ts_s, "base_a": base_a, "frequency_hz": frequency_hz,
+               "start_s": start_s, "duty": duty}
+    for name, value in numbers.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+            raise ValueError(f"{name} must be a finite number, not {value!r}")
+    level_a, base_a, ts_s, stop_time_s = float(level_a), float(base_a), float(ts_s), float(stop_time_s)
+    if ts_s <= 0:
+        raise ValueError("ts_s must be positive")
+    n_end = _nearest(stop_time_s / ts_s)
+    if n_end < 1:
+        raise ValueError(f"the run must last at least one tick ({ts_s:g} s)")
+    ticks: list[int] = [0]
+    values: list[float] = [level_a]
+    if shape == "step":
+        k0 = _nearest(float(start_s) / ts_s)
+        if k0 >= n_end:
+            raise ValueError(f"the step starts at {k0 * ts_s:g} s, when the run of {n_end * ts_s:g} s is over")
+        if k0 > 0:
+            ticks, values = [0, k0], [base_a, level_a]
+    elif shape in ("square", "sine"):
+        if frequency_hz <= 0:
+            raise ValueError("frequency_hz must be positive")
+        period_ticks = 1.0 / (float(frequency_hz) * ts_s)
+        if shape == "square":
+            if not 0.0 < duty < 1.0:
+                raise ValueError("duty must be between 0 and 1")
+            period = _nearest(period_ticks)
+            if period < 2:
+                raise ValueError(f"a square wave of {frequency_hz:g} Hz needs a period of at least 2 ticks ({2 * ts_s:g} s)")
+            high = min(period - 1, max(1, _nearest(float(duty) * period)))
+            if (n_end // period + 1) * 2 > LOAD_MAX_BREAKPOINTS:
+                raise ValueError(f"more than {LOAD_MAX_BREAKPOINTS} breakpoints: shorten the run or lower the frequency")
+            ticks, values = [], []
+            for start in range(0, n_end + 1, period):
+                ticks += [start, start + high]
+                values += [level_a, base_a]
+        else:
+            if period_ticks < 4:
+                raise ValueError(f"a sine of {frequency_hz:g} Hz needs a period of at least 4 ticks ({4 * ts_s:g} s)")
+            every = max(1, int(np.ceil(period_ticks / LOAD_STEPS_PER_PERIOD - 1e-9)))
+            if n_end // every + 1 > LOAD_MAX_BREAKPOINTS:
+                raise ValueError(f"more than {LOAD_MAX_BREAKPOINTS} breakpoints: shorten the run or lower the frequency")
+            ticks = list(range(0, n_end + 1, every))
+            values = [base_a + level_a * float(np.sin(2.0 * np.pi * float(frequency_hz) * k * ts_s)) for k in ticks]
+    t_out: list[float] = []
+    i_out: list[float] = []
+    for k, v in zip(ticks, values):
+        if k > n_end:
+            break
+        v = round(float(v), 6) + 0.0                # one microampere; + 0.0 turns -0.0 into 0.0
+        if i_out and v == i_out[-1]:
+            continue                                # the value is held anyway
+        t_out.append(round(k * ts_s, 9))
+        i_out.append(v)
+    return {"t": t_out, "i_a": i_out}
+
+
+def load_scenario(scenario_id: str, *, verifies: list[str], expect: str, request: dict, stop_time_s: float, shape: str,
+                  title: str = "", notes: str = "") -> ScenarioSpec:
+    """A closed-loop (Tier B) scenario whose stimulus is a requested current (load_request). The pack is the one of
+    the run: the scenario states none. ValueError for an id or a requirement id of another form, an expectation a
+    load scenario cannot state, or a request without breakpoints."""
+    if not _SCENARIO_ID.match(str(scenario_id)):
+        raise ValueError(f"the scenario id '{scenario_id}' must be SCN- followed by capital letters, digits and hyphens")
+    verifies = [str(v) for v in verifies]
+    if not verifies or not all(_REQUIREMENT_ID.match(v) for v in verifies):
+        raise ValueError("a scenario verifies at least one requirement (REQ-...)")
+    if expect not in LOAD_EXPECT:
+        raise ValueError(f"expect must be one of {', '.join(LOAD_EXPECT)}, not '{expect}'")
+    t, i_a = list(request.get("t") or []), list(request.get("i_a") or [])
+    if not t or len(t) != len(i_a):
+        raise ValueError("the request needs as many times as currents, and at least one")
+    if not float(stop_time_s) > 0:
+        raise ValueError("stop_time_s must be positive")
+    return ScenarioSpec(id=str(scenario_id), tier="B", verifies=verifies, expect=expect,
+                        generator={"family": LOAD_FAMILY, "variant": str(shape), "seed": 0}, title=str(title), notes=str(notes),
+                        stimulus={"mode": "plant", "stop_time_s": float(stop_time_s), "request": {"t": t, "i_a": i_a}})
+
+
+def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:
+    """The scenario of a closed-loop run that was ended on request at ``stop_time_s``: the same scenario with that stop
+    time, and of every profile of its stimulus (the request, the temperature, the commands, the synthetic inputs) only
+    the breakpoints up to it. It is the scenario whose run in one piece gives the logs of the ended run."""
+    stop = float(stop_time_s)
+    out = ScenarioSpec.from_dict(spec.to_dict())
+    stim = dict(out.stimulus or {})
+    stim["stop_time_s"] = stop
+
+    def cut(profile):
+        if not isinstance(profile, dict) or not isinstance(profile.get("t"), (list, tuple)):
+            return profile
+        keep = [k for k, tk in enumerate(profile["t"]) if float(tk) <= stop + 1e-9] or [0]
+        new = {}
+        for key, value in profile.items():
+            if isinstance(value, (list, tuple)) and len(value) == len(profile["t"]):
+                new[key] = [value[k] for k in keep]
+            elif isinstance(value, dict):           # commands.values: one list per command
+                new[key] = {n: ([v[k] for k in keep] if isinstance(v, (list, tuple)) and len(v) == len(profile["t"]) else v)
+                            for n, v in value.items()}
+            else:
+                new[key] = value
+        return new
+
+    for name in ("request", "temperature", "commands", "synthetic"):
+        if name in stim:
+            stim[name] = cut(stim[name])
+    out.stimulus = stim
+    return out
 
 
 # ------------------------------------------------------------------ symbolic resolution

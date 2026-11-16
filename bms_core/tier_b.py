@@ -59,7 +59,7 @@ from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_c
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec
+from bms_core.scenarios import ScenarioSpec, stopped_at
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -663,11 +663,33 @@ def _json_sha(obj) -> Optional[str]:
         return None
 
 
+def ended_on_request(engine: Optional[dict]) -> Optional[float]:
+    """The simulated time at which a run in pieces was ended on request (result.json: live.stopped_on_request with
+    stop_time_s), or None for every other run."""
+    from bms_core.adapters import flag
+
+    live = (engine or {}).get("live")
+    if not isinstance(live, dict) or not flag(live.get("stopped_on_request")):
+        return None
+    try:
+        return float(engine["stop_time_s"])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
                cancel=None, coverage: bool = True, host_check: bool = True, settings: Optional[dict] = None,
-               setting_checks=None, profile: Optional[dict] = None, provenance: Optional[dict] = None) -> dict:
+               setting_checks=None, profile: Optional[dict] = None, provenance: Optional[dict] = None,
+               live=None, stop=None) -> dict:
     """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json, in every case).
+
+    ``live`` (True or {"chunk_s", "pace"}; bms_core/adapters/live.py) runs the scenario in pieces: live.csv in the run
+    folder grows while the run goes on, and ``stop`` (threading.Event) ends the run at the end of its piece. A run that
+    was ended like that is recorded and judged as the run of the same scenario with its stop time there
+    (bms_core.scenarios.stopped_at): job.json and the scenario of the record are that scenario, so running job.json
+    again gives these logs, and the record's engine.live says what the stop time was before and that the run was
+    ended on request. Without ``live`` nothing changes.
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
     CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
@@ -732,11 +754,21 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         try:
             used_adapter = choose_adapter(adapter)
             run = run_job_engine if used_adapter == "engine" else run_job_batch
-            engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel)
+            in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
+            engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback
             engine = {"engine_status": "error", "error": f"{type(e).__name__}: {e}", "adapter_exception": type(e).__name__}
         engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
         status = engine.get("engine_status")
+        ended = ended_on_request(engine) if status == "ok" else None
+        if ended is not None:
+            # the run is the one of this scenario with its stop time there: record, job file and conditions follow
+            spec = stopped_at(spec, ended)
+            job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
+            job["dut"].update(optional_dut_entries(pf.host_build))
+            (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+            cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
+            applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
         problem = classify_engine_error(engine) if status != "ok" else None
         if status == "ok" and (out_dir / "signals.csv").is_file():
             verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)

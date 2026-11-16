@@ -1,9 +1,23 @@
-function result = run_job(job_file, out_dir)
+function result = run_job(job_file, out_dir, live)
 %RUN_JOB Run one Tier B (closed-loop) job and export signals for the Python oracle.
 %   result = bms_engine.run_job("job.json", "runs/RUN-xxx")
+%   result = bms_engine.run_job("job.json", "runs/RUN-xxx", live)
 %
 %   MATLAB never judges: this function simulates, logs what the DUT saw and did, and
 %   writes signals.csv (tick grid), plant.csv (continuous), result.json (engine facts).
+%
+%   live (optional; without it the job is simulated in one call, as before): a struct that asks for a run in
+%   pieces, which can be watched while it runs and ended before stimulus.stop_time_s:
+%     chunk_s  simulated seconds per piece (default 1; made a whole number of ticks, at least one)
+%     pace     simulated seconds per second of the clock (default 0: as fast as this PC simulates)
+%   After every piece the rows of the ticks it logged are appended to live.csv in out_dir (t, what the DUT saw and
+%   did, the group voltages and the pack current of the plant at the tick; with the heat model also the hottest
+%   and the coldest cell), and the file stop.request in out_dir is looked for. When it is there the run ends at
+%   the end of that piece; a number in the file is a simulated time before which the run does not end. The
+%   simulation is the one of the job with stimulus.stop_time_s at that time: signals.csv and plant.csv are, byte
+%   for byte, what that job gives in one call, and result.json says stop_time_s (where the run ended) and
+%   live {chunk_s, pace, pieces, stop_time_requested_s, stopped_on_request}. live.csv is a view of the run while
+%   it runs: nothing reads it for a verdict.
 %
 %   Job JSON (paths relative to the repo root unless absolute):
 %     id, pack{ns, np, cell_stage, initial_soc (scalar | ns x np), temperature_c,
@@ -77,6 +91,9 @@ function result = run_job(job_file, out_dir)
 %     engine_error        anything else (job content, simulation, MATLAB)
 %   error_class and error_reason are "" when engine_status is "ok".
 
+if nargin < 3
+    live = [];
+end
 t_wall = tic;
 repo = bms_engine.repo_root();
 job = jsondecode(fileread(job_file));
@@ -295,9 +312,13 @@ try
         in = sv_model(in, "CovSaveName", "covdata");
     end
 
-    % ---- simulate
+    % ---- simulate: in one call, or in pieces that can be watched and ended on request (live)
     t_sim = tic;
-    out = sim(in);
+    if isempty(live)
+        out = sim(in);
+    else
+        [out, result.live, stop_time] = simulate_live(in, live, stop_time, ts, out_dir, ns, th.on);
+    end
     sim_wall = toc(t_sim);
 
     % ---- export: tick grid (what the DUT saw and did)
@@ -458,6 +479,164 @@ if result.engine_status ~= "ok"
 else
     fprintf("[bms_engine] run_job %s ok: %d ticks, sim %.1f s, total %.1f s -> %s\n", ...
         string(job.id), result.ticks, result.sim_wall_s, result.wall_s, out_dir);
+end
+end
+
+
+function [out, info, t_end] = simulate_live(in, live, stop_time, ts, out_dir, ns, has_cells)
+% The simulation of the job in pieces of live.chunk_s. Between two pieces the simulation is paused, never ended:
+% the solver, the plant and the DUT keep their state, so the pieces together are the one simulation of the job.
+% A stop request makes the time of the pause the stop time of the simulation, which then takes its last step
+% there, as a job with that stop time does.
+chunk = 1;
+if isfield(live, "chunk_s") && ~isempty(live.chunk_s)
+    chunk = double(live.chunk_s);
+end
+assert(isfinite(chunk) && chunk > 0, "bms_engine:runJob:live", "live.chunk_s must be a positive number");
+n_chunk = max(1, round(chunk / ts));          % ticks per piece: every pause is at a tick, where the solver stops anyway
+pace = 0;
+if isfield(live, "pace") && ~isempty(live.pace)
+    pace = double(live.pace);
+end
+assert(isfinite(pace) && pace >= 0, "bms_engine:runJob:live", "live.pace must be 0 or a positive number");
+stop_file = fullfile(out_dir, "stop.request");
+live_file = fullfile(out_dir, "live.csv");
+if isfile(live_file)
+    delete(live_file);
+end
+n_end = round(stop_time / ts);                % the last tick of the job
+sm = simulation(in);
+ended = onCleanup(@() end_simulation(sm));
+state = struct("rows", 0, "plant_rows", 1);
+k = 0;
+pieces = 0;
+stopped = false;
+t_end = stop_time;
+t_clock = tic;
+while k < n_end
+    k = min(k + n_chunk, n_end);
+    step(sm, PauseTime = k * ts);             % returns with the simulation paused at that time
+    pieces = pieces + 1;
+    state = append_live(live_file, sm.SimulationOutput, state, ns, has_cells);
+    if k < n_end && stop_requested(stop_file, k * ts)
+        t_end = k * ts;
+        setModelParameter(sm, StopTime = sprintf("%.17g", t_end));
+        stopped = true;
+        break
+    end
+    if pace > 0
+        wait = k * ts / pace - toc(t_clock);
+        if wait > 0
+            pause(wait);
+        end
+    end
+end
+guard = 0;
+while ~any(strcmpi(string(sm.Status), ["inactive", "stopped"]))
+    step(sm);                                 % the step at the stop time, with which the simulation ends
+    guard = guard + 1;
+    assert(guard <= 1000, "bms_engine:runJob:live", "the simulation did not end at its stop time (status %s, time %g)", ...
+        string(sm.Status), sm.Time);
+end
+out = sm.SimulationOutput;
+append_live(live_file, out, state, ns, has_cells);
+info = struct("chunk_s", n_chunk * ts, "pace", pace, "pieces", pieces, "stop_time_requested_s", stop_time, ...
+    "stopped_on_request", stopped);
+end
+
+
+function end_simulation(sm)
+% A live simulation that an error left running or paused is ended, so the harness model is free again.
+try
+    if isvalid(sm) && ~any(strcmpi(string(sm.Status), ["inactive", "stopped"]))
+        stop(sm);
+    end
+catch
+end
+end
+
+
+function yes = stop_requested(stop_file, t)
+% The stop request of a live run: the file is there and, when it holds a number, the simulated time has reached it.
+yes = false;
+if ~isfile(stop_file)
+    return
+end
+not_before = str2double(strtrim(string(fileread(stop_file))));
+yes = isnan(not_before) || t >= not_before - 1e-9;
+end
+
+
+function state = append_live(live_file, out, state, ns, has_cells)
+% Appends to live.csv the rows of the ticks logged since the last call: what the DUT saw and did at the tick, and the
+% plant at the tick (the last sample of the continuous log at or before it).
+vmax = out.get("log_vmax");
+n = numel(vmax.Time);
+if n <= state.rows
+    return
+end
+idx = (state.rows + 1):n;
+tt = vmax.Time(idx);
+tt = tt(:);
+pick = @(name) reshape(double(squeeze(out.get(name).Data(:))), [], 1);
+seen = [pick("log_vmax"), pick("log_vmin"), pick("log_i"), pick("log_temp"), pick("log_ce"), pick("log_de"), pick("log_mask")];
+M = [tt, seen(idx, :)];
+names = ["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "charge_enable", ...
+    "discharge_enable", "fault_mask"];
+vg = out.get("log_v_group");
+tv = vg.Time(:);
+at = zeros(numel(tt), 1);
+p = state.plant_rows;
+for r = 1:numel(tt)
+    while p < numel(tv) && tv(p + 1) <= tt(r) + 1e-9
+        p = p + 1;
+    end
+    at(r) = p;
+end
+state.plant_rows = p;
+v = channels(vg.Data, ns);
+M = [M, v(at, :)];
+names = [names, "v_group_" + (1:ns)];
+ip = out.get("log_i_pack");
+ic = out.get("log_i_cmd");
+M = [M, sample_at(ip, tt), sample_at(ic, tt)];
+names = [names, "i_pack_a", "i_cmd_a"];
+if has_cells
+    tc = out.get("log_t_cells");
+    cells = channels(tc.Data, numel(tc.Data) / numel(tc.Time)) - 273.15;
+    row = last_at(tc.Time(:), tt);
+    M = [M, max(cells(row, :), [], 2), min(cells(row, :), [], 2)];
+    names = [names, "temp_cell_max_c", "temp_cell_min_c"];
+end
+new_file = ~isfile(live_file);
+fid = fopen(live_file, "a", "n", "UTF-8");
+assert(fid > 0, "bms_engine:runJob:live", "live.csv cannot be written in the output folder");
+closer = onCleanup(@() fclose(fid));
+if new_file
+    fprintf(fid, "%s\n", strjoin(names, ","));
+end
+fmt = [repmat('%.10g,', 1, size(M, 2) - 1), '%.10g\n'];
+fprintf(fid, fmt, M');
+state.rows = n;
+end
+
+
+function y = sample_at(logged, tt)
+% The value of a logged signal at each time of tt: its last sample at or before that time.
+data = reshape(double(squeeze(logged.Data(:))), [], 1);
+y = data(last_at(logged.Time(:), tt));
+end
+
+
+function row = last_at(tv, tt)
+% For each time of tt the index of the last sample time of tv at or before it (1 when there is none).
+row = ones(numel(tt), 1);
+p = 1;
+for r = 1:numel(tt)
+    while p < numel(tv) && tv(p + 1) <= tt(r) + 1e-9
+        p = p + 1;
+    end
+    row(r) = p;
 end
 end
 

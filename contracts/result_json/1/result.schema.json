@@ -47,10 +47,23 @@
         "intergroup_paths": {"type": "integer", "minimum": 0, "description": "The number of heat paths between groups."}
       }
     },
+    "live": {
+      "type": "object",
+      "description": "Only for a run in pieces, the third argument of bms_engine.run_job (addition of 2026-11-16): how the job was simulated, never a verdict. The logs of such a run are, byte for byte, those of the same job run in one call with stimulus.stop_time_s at stop_time_s (engine/tests/test_live_run.m).",
+      "required": ["chunk_s", "pace", "pieces", "stop_time_requested_s", "stopped_on_request"],
+      "additionalProperties": false,
+      "properties": {
+        "chunk_s": {"type": "number", "exclusiveMinimum": 0, "description": "Simulated seconds per piece (a whole number of ticks)."},
+        "pace": {"type": "number", "minimum": 0, "description": "Simulated seconds per second of the clock; 0: as fast as the PC simulates."},
+        "pieces": {"type": "integer", "minimum": 1, "description": "The number of pieces the run was paused after."},
+        "stop_time_requested_s": {"type": "number", "minimum": 0, "description": "stimulus.stop_time_s of the job: where the run would have ended without a stop request."},
+        "stopped_on_request": {"type": "boolean", "description": "true: the file stop.request in the run folder ended the run before stop_time_requested_s."}
+      }
+    },
     "coverage": {"$ref": "#/$defs/coverage"},
     "ticks": {"type": "integer", "minimum": 1, "description": "Rows of signals.csv."},
     "ts_s": {"type": "number", "exclusiveMinimum": 0},
-    "stop_time_s": {"type": "number", "minimum": 0},
+    "stop_time_s": {"type": "number", "minimum": 0, "description": "Where the simulation ended: stimulus.stop_time_s of the job, or for a run in pieces that a stop request ended the time at which it ended (live.stop_time_requested_s then holds the job's value)."},
     "solver": {
       "type": "object",
       "required": ["name", "max_step_s"],

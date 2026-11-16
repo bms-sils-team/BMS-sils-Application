@@ -76,9 +76,12 @@ NaN), so a DUT that hangs or ends MATLAB only under closed-loop conditions outsi
 found by the pre-flight. Its run is reported as CHK-ENGINE SIMULATION_TIMEOUT (after the job's timeout,
 1200 s by default) or SIMULATION_ERROR: INCONCLUSIVE with exit code 0, not DUT_RUNTIME.
 
-**Initial SOC per group (2026-11-10).** The list of page ① is still cycled over Ns, but when the number of
-values differs from Ns, pages ① and ⑤ now show a warning that lists the initial SOC each series group of a
-closed-loop run gets (`tests/python/test_app_initial_soc.py`).
+**Initial state of charge (2026-11-16; before: the list of 2026-11-10).** Page ① has a table in place of the
+comma separated list: a state of charge of the pack, a random difference of rested voltage between the series
+groups (± mV, with a seed), an Override per group, and the rested cell voltage of every value. Every group always
+has a value, so the warning of 2026-11-10 about a number of values that differs from Ns is gone with the list
+(`tests/python/test_app_soc_table.py`; it replaces `test_app_initial_soc.py` by a decision of the team lead). The
+first pack still starts at 0.99, 0.93 and 0.90.
 
 ## 요약 (한국어)
 

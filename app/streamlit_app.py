@@ -63,7 +63,8 @@ from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEF
 from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
-from bms_core.scenarios import Fault, ScenarioSpec  # noqa: E402
+from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
+from bms_core.scenarios import LOAD_SHAPES, Fault, ScenarioSpec, load_request, load_scenario  # noqa: E402
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
 
@@ -258,10 +259,14 @@ class JobRunner:
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
 
-    def submit(self, spec: ScenarioSpec, reqset_path: Path, dut_desc: dict, dut_params: dict, out_root: Path) -> dict:
+    def submit(self, spec: ScenarioSpec, reqset_path: Path, dut_desc: dict, dut_params: dict, out_root: Path,
+               live: dict | None = None) -> dict:
+        """``live`` ({"chunk_s", "pace"}, bms_core/adapters/live.py) runs the job in pieces: the run folder gets live.csv
+        while it runs and stop() ends it at the end of its piece, with everything up to there recorded and judged."""
         job = {"id": f"{spec.id}@{datetime.now().strftime('%H%M%S')}", "spec": spec, "reqset": Path(reqset_path),
                "dut_desc": dut_desc, "dut_params": dut_params, "out_root": Path(out_root), "status": "QUEUED",
-               "cancel": threading.Event(), "record": None, "out_dir": None, "error": "", "submitted": time.time()}
+               "cancel": threading.Event(), "record": None, "out_dir": None, "error": "", "submitted": time.time(),
+               "live": live, "stop": threading.Event()}
         with self.lock:
             self.jobs.append(job)
             if self.thread is None or not self.thread.is_alive():
@@ -277,6 +282,18 @@ class JobRunner:
                     if j["status"] == "QUEUED":
                         j["status"] = "CANCELLED"
 
+    def stop(self, job_id: str) -> None:
+        """Ends a running job in pieces at the end of its piece (the run is kept and judged up to there); a queued job
+        in pieces is taken out of the queue. A job that does not run in pieces is left alone: cancel() is for it."""
+        with self.lock:
+            for j in self.jobs:
+                if j["id"] != job_id or not j.get("live"):
+                    continue
+                if j["status"] == "RUNNING":
+                    j["stop"].set()
+                elif j["status"] == "QUEUED":
+                    j["status"] = "CANCELLED"
+
     def _worker(self) -> None:
         while True:
             with self.lock:
@@ -291,12 +308,27 @@ class JobRunner:
                 rs = load_requirement_set(job["reqset"])
                 out_dir = run_ids.new_run_dir(job["out_root"])      # never reuses an id (bms_core/run_ids.py), as the CLI
                 job["out_dir"] = out_dir
-                rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"])
+                in_pieces = {}
+                if job.get("live"):
+                    in_pieces = {"live": job["live"], "stop": job["stop"], "timeout_s": _live_timeout_s(job["spec"], job["live"])}
+                rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"],
+                                        **in_pieces)
                 job["record"] = rec
                 job["status"] = "CANCELLED" if rec["engine"].get("engine_status") == "cancelled" else "DONE"
             except Exception as e:  # noqa: BLE001 - surfaced in the UI
                 job["status"] = "FAILED"
                 job["error"] = f"{type(e).__name__}: {e}"
+
+
+def _live_timeout_s(spec: ScenarioSpec, live: dict) -> int:
+    """How long a run in pieces may take on the clock: its simulated length at its pace (at real time when it runs as
+    fast as it can, which no pack so far was slower than), and a quarter of an hour for MATLAB to start and to end."""
+    try:
+        stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+    except (TypeError, ValueError):
+        stop = 0.0
+    pace = float((live or {}).get("pace") or 0.0)
+    return int(max(1200.0, stop / (pace if pace > 0 else 1.0) * 1.2 + 900.0))
 
 
 @st.cache_resource
@@ -312,7 +344,11 @@ def _init_state() -> None:
         spread = load_spread()
         s["pack"] = {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": default_stage(),
                      "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"],
-                     "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"]}
+                     "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"],
+                     # the initial state of charge (page ①): a value of the pack with a random difference between the
+                     # groups, and the groups that have a value of their own. The three groups of the first pack keep
+                     # the values this page always started with, so a run queued without a change starts as before.
+                     "soc_base": 0.93, "soc_spread_mv": SOC_SPREAD_MV, "soc_seed": 1, "soc_set": {0: 0.99, 1: 0.93, 2: 0.90}}
     s.setdefault("dut_choice", DUT_OPTIONS[0])
     if s["dut_choice"] not in DUT_OPTIONS:
         s["dut_choice"] = DUT_OPTIONS[0]
@@ -323,7 +359,6 @@ def _init_state() -> None:
     s.setdefault("suite_results", [])
     s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
-    s.setdefault("pack_soc_typed", None)       # the text of page ①'s initial SOC field and the values in use after it
 
 
 @st.cache_resource(show_spinner=False)
@@ -362,6 +397,47 @@ def _deviation_matrices(pack: dict) -> dict:
     return {"capacity_pct": cap, "r0_pct": r0, "ocv_pct": 0, "rc_pct": rc, "tau_pct": tau}
 
 
+SOC_SPREAD_MV = 15.0     # the difference between the rested voltages of the groups that the fill of page ① starts with
+
+
+def _filled_socs(pack: dict) -> list[float]:
+    """The initial SOC that every series group gets from the value of the pack: the state of charge whose rested voltage
+    lies a random amount within +/- soc_spread_mv from that of soc_base (the stage's OCV with the pack's hysteresis
+    state). The draw depends on soc_seed and the number of the group only, so the same settings give the same pack and
+    a larger Ns keeps the values of the first groups. A difference of 0 gives every group soc_base."""
+    import numpy as np
+    ns = int(pack["ns"])
+    base = float(pack.get("soc_base", 0.5))
+    spread = float(pack.get("soc_spread_mv", 0.0))
+    if not spread > 0:
+        return [base] * ns
+    plant = load_stage_plant(pack["cell_stage"], temperature_c=float(pack["temperature_c"]))
+    h = pack.get("initial_hysteresis_state")
+    grid = np.linspace(0.0, 1.0, 2001)
+    volts = np.maximum.accumulate(np.asarray(plant.ocv(grid, h), float))        # rises with the state of charge
+    target = float(plant.ocv(base, h)) + np.random.default_rng(int(pack.get("soc_seed", 1))).uniform(-spread, spread, ns) / 1000.0
+    return [round(float(s), 4) for s in np.clip(np.interp(target, volts, grid), 0.0, 1.0)]
+
+
+def _soc_values(pack: dict) -> list[float]:
+    """The initial SOC of each of the Ns series groups, as every closed-loop run of the app gets it: the value a group
+    has of its own (soc_set, page ①'s Override), else the value of the fill (_filled_socs). A pack without soc_set (made
+    before the table of page ①) has a list of values that is cycled over Ns (_group_socs)."""
+    ns = int(pack["ns"])
+    own = pack.get("soc_set")
+    if not isinstance(own, dict):
+        return _group_socs(pack["initial_soc"], ns)
+    filled = _filled_socs(pack)
+    return [float(own[k]) if k in own else filled[k] for k in range(ns)]
+
+
+def _rest_voltage(pack: dict, soc: float) -> float:
+    """The rested voltage of a cell at this state of charge: the OCV of the stage plus its hysteresis term at the
+    pack's initial hysteresis state (bms_core.generator_b.StagePlant.ocv)."""
+    plant = load_stage_plant(pack["cell_stage"], temperature_c=float(pack["temperature_c"]))
+    return float(plant.ocv(float(soc), pack.get("initial_hysteresis_state")))
+
+
 def _group_socs(values, ns: int) -> list[float]:
     """The initial SOC of each of the ns series groups from the per-group values of page ①: group k (from 0) gets value
     k mod the number of values, so a shorter list repeats from its first value and the values after the first ns of a
@@ -394,6 +470,8 @@ def _initial_soc_warning(pack: dict) -> str:
     happens to the list and the initial SOC every series group of a closed-loop (Tier B) run gets (_group_socs, written
     by _soc_value_text). Only the closed-loop runs use the pack of page ①; Tier A runs do not use the initial SOC. Both
     pages show the same text, so it says where the values are entered."""
+    if isinstance(pack.get("soc_set"), dict):
+        return ""                   # the table of page ① has a value for every group
     values = [float(x) for x in pack["initial_soc"]]
     ns, n = int(pack["ns"]), len(values)
     if not values or n == ns:
@@ -412,7 +490,7 @@ def _initial_soc_warning(pack: dict) -> str:
 
 def _pack_section(pack: dict) -> dict:
     ns, np_ = int(pack["ns"]), int(pack["np"])
-    soc = [[g] * np_ for g in _group_socs(pack["initial_soc"], ns)]
+    soc = [[g] * np_ for g in _soc_values(pack)]
     sec = {"ns": ns, "np": np_, "cell_stage": pack["cell_stage"], "initial_soc": soc,
            "temperature_c": float(pack["temperature_c"]), "deviation": _deviation_matrices(pack)}
     # initial hysteresis state: only for a stage with the hysteresis model (elsewhere the engine would ignore it with a
@@ -1193,6 +1271,58 @@ def _fault_tab(rs) -> None:
 
 
 # ----------------------------------------------------------------------------- pages
+def _soc_table(p: dict) -> None:
+    """Page ①: the initial state of charge. One value for the pack and a random difference between the series groups
+    fill a value for every group; a group can have a value of its own (Override). Every value is shown with the rested
+    cell voltage it stands for. The values in use go to every closed-loop run of the app (_soc_values)."""
+    st.subheader("Initial state of charge")
+    st.caption("Give a state of charge: the page shows the rested cell voltage it stands for (the OCV of the stage, with the "
+               "hysteresis state above). The groups of a real pack differ by some tens of millivolts, so every group gets "
+               "the value of the pack with a random difference of at most the given millivolts; the same seed gives the "
+               "same pack. A group with Override has the value you enter.")
+    if not isinstance(p.get("soc_set"), dict):          # a pack of an older session: its values become the groups' own
+        p["soc_set"] = dict(enumerate(_group_socs(p["initial_soc"], int(p["ns"]))))
+        p.setdefault("soc_base", float(p["initial_soc"][0]) if p.get("initial_soc") else 0.5)
+        p.setdefault("soc_spread_mv", SOC_SPREAD_MV)
+        p.setdefault("soc_seed", 1)
+    c1, c2, c3 = st.columns(3)
+    p["soc_base"] = c1.number_input("State of charge of the pack [%]", 0.0, 100.0, 100.0 * float(p["soc_base"]), step=1.0,
+                                    key="pack_soc_base") / 100.0
+    p["soc_spread_mv"] = c2.number_input("Difference between the groups ± [mV]", 0.0, 200.0, float(p["soc_spread_mv"]), step=5.0,
+                                         key="pack_soc_spread", help="0: every group without Override starts at the value of "
+                                                                     "the pack. The difference is one of rested voltage; the "
+                                                                     "page turns it into a state of charge with the OCV curve.")
+    p["soc_seed"] = c3.number_input("Seed of the difference", 0, 10_000, int(p["soc_seed"]), key="pack_soc_seed")
+    ns = int(p["ns"])
+    filled = _filled_socs(p)
+    own = p["soc_set"]
+    widths = [0.8, 1.5, 1.5, 1.2, 2.0, 1.6]
+    head = st.columns(widths)
+    for col, text in zip(head, ("Group", "From the pack value: SOC [%]", "rested voltage [V]", "Override", "Your SOC [%]",
+                                "In use: rested voltage [V]")):
+        col.markdown(f"**{text}**")
+    for k in range(ns):
+        row = st.columns(widths)
+        row[0].markdown(f"G{k + 1}")
+        row[1].markdown(f"{100.0 * filled[k]:.2f}")
+        row[2].markdown(f"{_rest_voltage(p, filled[k]):.3f}")
+        on = row[3].checkbox("override", value=k in own, key=f"pack_soc_override_{k}")
+        if on:
+            start = 100.0 * float(own.get(k, filled[k]))
+            own[k] = row[4].number_input(f"SOC of group {k + 1} [%]", 0.0, 100.0, start, step=0.5, key=f"pack_soc_value_{k}",
+                                         label_visibility="collapsed") / 100.0
+        else:
+            own.pop(k, None)
+        row[5].markdown(f"**{_rest_voltage(p, own.get(k, filled[k])):.3f}**")
+    values = _soc_values(p)
+    p["initial_soc"] = list(values)
+    volts = [_rest_voltage(p, s) for s in values]
+    st.caption(f"In use: {', '.join(f'G{k + 1} {100.0 * s:g} %' for k, s in enumerate(values))}. Rested pack voltage "
+               f"{sum(volts):.3f} V; highest group minus lowest group {1000.0 * (max(volts) - min(volts)):.0f} mV. The cells "
+               "of one group are in parallel and start at the same value; what differs between them is their capacity and "
+               "resistance (below).")
+
+
 def page_pack() -> None:
     st.header("① Pack & cell")
     st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
@@ -1222,28 +1352,7 @@ def page_pack() -> None:
                "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
                "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
     _hysteresis_input(p, stage_plant)
-    # The field keeps the text the user typed, also after another page was open (keyed widget state ends with the page):
-    # it comes back with that text while the values in use are still the ones it left. A change of Ns never changes it.
-    typed = st.session_state.pack_soc_typed
-    shown = (typed["text"] if typed and typed["values"] == p["initial_soc"]
-             else ",".join(str(x) for x in p["initial_soc"]))
-    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", shown, key="pack_soc")
-    try:
-        values = [float(x) for x in soc_text.split(",") if x.strip()]
-    except ValueError:
-        st.error("initial SOC must be numbers")
-    else:
-        if values:
-            p["initial_soc"] = values
-        else:   # empty, or only commas and spaces: the values in use stay, as after a non-number
-            ns = int(p["ns"])   # it asks for what the warning asks for: one value per series group
-            st.error("Initial SOC per group has no value, so the previous values stay in use: "
-                     f"{_socs_text(p['initial_soc'])}. Enter {_n_values(ns)} to set "
-                     f"{'each group' if ns > 1 else 'the group'}.")
-    st.session_state.pack_soc_typed = {"text": soc_text, "values": list(p["initial_soc"])}
-    soc_warning = _initial_soc_warning(p)
-    if soc_warning:
-        st.warning(soc_warning)
+    _soc_table(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -1537,6 +1646,15 @@ def _show_adapter(record: dict, work: Path) -> None:
     if m.get("excluded_sources"):
         st.markdown("**Firmware files left out of the build**")
         st.dataframe(pd.DataFrame(m["excluded_sources"]), hide_index=True, width="stretch")
+    parts = draft.get("platform_parts") or []
+    if parts:
+        names = ", ".join(p["name"] for p in parts)
+        st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
+                "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
+                "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
+                "platform's (docs/ai_adapter.md, 'Platform parts').")
+        st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
+                                   for p in parts for f in p["files"]]), hide_index=True, width="stretch")
     for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
@@ -1804,7 +1922,8 @@ def page_scenarios() -> None:
     st.header("④ Scenarios")
     rs = _reqset()
     p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection"])
+    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection",
+                    "Load settings (your own closed-loop run)"])
     with tabs[0]:
         ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
         specs = [ScenarioSpec.load(f) for f in ex]
@@ -1813,6 +1932,7 @@ def page_scenarios() -> None:
         edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
         chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
         keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
+        # (a scenario of the load tab has the family LOAD, so it stays selected here)
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     with tabs[1]:
         fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"])
@@ -1825,6 +1945,8 @@ def page_scenarios() -> None:
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
         _fault_tab(rs)
+    with tabs[3]:
+        _load_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
@@ -1840,6 +1962,125 @@ def page_scenarios() -> None:
                          "faults": ", ".join(f"{f.type}@{f.signal} [{f.t0_tick}..{f.t1_tick}]" for f in faults),
                          "fault notes": "; ".join(notes)})
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+LOAD_EXPECT_NONE = "none: the run must stay without a trip"
+LOAD_SPEEDS = {"as fast as this PC simulates": 0.0, "real time (1 s per second)": 1.0, "10 times real time": 10.0}
+LOAD_SHAPE_HELP = ("constant: the current from the start. step: nothing, then the current. square: the current for a part "
+                   "of every period, the rest current for the rest. sine: around the mean current; the curve is held from "
+                   "one sample to the next, at most 40 samples per period.")
+
+
+def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list, list[str]]:
+    """Of the requirements, those whose applicability covers a run of this request with the pack of page ① (the rule the
+    judge uses, bms_core/oracle/applicability.py), and for every other one a sentence that says why it does not apply. A
+    run verifies only requirements that apply to it: one that does not apply would make the run INCONCLUSIVE."""
+    from bms_core.oracle.applicability import assess_requirement, tier_b_conditions
+    try:
+        cond = tier_b_conditions(_pack_section(st.session_state.pack),
+                                 {"mode": "plant", "stop_time_s": float(stop_time), "request": request}, source="page ④")
+    except Exception:  # noqa: BLE001 - without conditions every requirement is kept and the judge decides
+        return list(reqs), []
+    keep, left_out = [], []
+    for r in reqs:
+        a = assess_requirement(oracle_view(r), cond)
+        if a["applicable"]:
+            keep.append(r)
+        else:
+            left_out.append(f"{r.id} ({'; '.join(a['violations'])}).")
+    return keep, left_out
+
+
+def _load_tab(rs) -> None:
+    """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
+    pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
+    st.caption("A closed-loop run of your own: choose the current that the load or the charger asks of the pack, and which "
+               "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
+               "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
+    ts = float(rs.ts_s)
+    c1, c2, c3 = st.columns(3)
+    shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
+    direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
+    sign = -1.0 if direction == "discharge" else 1.0
+    amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
+    base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
+    if shape == "step":
+        start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
+    elif shape == "square":
+        c1, c2, c3 = st.columns(3)
+        frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
+        duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
+        base = sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_base")
+    elif shape == "sine":
+        c1, c2 = st.columns(2)
+        frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
+        base = sign * c2.number_input("Mean current [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_mean",
+                                      help="0: the pack is charged and discharged in turn")
+    level = amount if shape == "sine" else sign * amount
+    c1, c2 = st.columns(2)
+    until_stop = c1.checkbox("Run until I press Stop", value=True, key="load_until_stop",
+                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                  "longest time on the right.")
+    if until_stop:
+        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 60.0, step=5.0, key="load_cap_min")
+    else:
+        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 60.0, step=10.0, key="load_duration")
+    trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
+    channels = sorted({str(r.channel) for r in trips})
+    expect_choice = st.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="load_expect",
+                                 help="none: every trip requirement of the set is verified, and the run passes when no "
+                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                      "trip requirements are verified, and a run in which its condition is never met is "
+                                      "INCONCLUSIVE, not a pass.")
+    if expect_choice == LOAD_EXPECT_NONE:
+        wanted, expect = trips, "no_trip"
+    else:
+        wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    default_id = f"SCN-LOAD-{shape.upper()}-01"
+    if st.session_state.get("load_id") in (None, *(f"SCN-LOAD-{s.upper()}-01" for s in LOAD_SHAPES)):
+        st.session_state["load_id"] = default_id            # the id follows the shape until an id of one's own is typed
+    scenario_id = st.text_input("Scenario id", key="load_id").strip().upper()
+    try:
+        request = load_request(shape, level_a=level, base_a=base, frequency_hz=frequency, start_s=start, duty=duty,
+                               stop_time_s=stop_time, ts_s=ts)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    applies, left_out = _load_applicable(wanted, request, stop_time)
+    verifies = [r.id for r in applies]
+    if not verifies:
+        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                 + (": " + " ".join(left_out) if left_out else "."))
+        return
+    try:
+        spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
+                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""))
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    shown = min(stop_time, max(30.0, 3.0 / frequency if frequency > 0 else 30.0, 2.0 * start))
+    tt, ii = list(request["t"]), list(request["i_a"])
+    xs, ys = [], []
+    for k, (tk, ik) in enumerate(zip(tt, ii)):               # the held curve: a corner at every breakpoint
+        if tk > shown:
+            break
+        if xs:
+            xs.append(tk)
+            ys.append(ys[-1])
+        xs.append(tk)
+        ys.append(ik)
+    xs.append(shown)
+    ys.append(ys[-1])
+    st.line_chart(pd.DataFrame({"t [s]": xs, "requested current [A] (+ charge)": ys}), x="t [s]", height=200)
+    st.caption(f"The first {shown:g} s of {stop_time:g} s; {len(tt)} breakpoint(s), every one a whole number of ticks of "
+               f"{ts:g} s. Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+    if left_out:
+        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                   + " ".join(left_out))
+    if st.button("Add this run to the selection", type="primary", key="load_add"):
+        others = [s for s in st.session_state.selected_specs if s.id != spec.id]
+        st.session_state.selected_specs = others + [spec]
+        st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
 
 
 def _dut_banner(dut: dict) -> None:
@@ -1896,7 +2137,7 @@ def _job_error(j: dict) -> str:
 
 
 def _pack_text(pack: dict, sec: dict) -> str:
-    soc = ", ".join(f"{float(x):g}" for x in pack.get("initial_soc") or [])
+    soc = ", ".join(f"{float(x):g}" for x in _soc_values(pack))
     heat = ""
     if sec.get("thermal"):
         th = sec["thermal"]
@@ -2089,10 +2330,16 @@ def page_run() -> None:
         if st.button("Stop private MATLAB engine (if one was started by this app)"):
             from bms_core.adapters import shutdown_engine
             st.info(shutdown_engine())
+        live_on = st.checkbox("Live: show the run while it runs, and let Stop end it", value=True, key="run_live",
+                              help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
+                                   "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
+        speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
         if st.button("Queue closed-loop selection",
                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)):
+            pace = LOAD_SPEEDS[speed]
+            live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
             for s in tier_b:
-                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs")
+                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live)
             st.success(f"{len(tier_b)} job(s) queued")
 
     @st.fragment(run_every=2)
@@ -2121,10 +2368,90 @@ def page_run() -> None:
                 runner.cancel(j["id"])
 
     _jobs()
+    _live_panel()
     if st.session_state.suite_results:
         last = st.session_state.suite_results[-1]
         st.subheader("Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else ""))
         st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, width="stretch")
+
+
+def _cell_capacity_ah(pack: dict) -> float | None:
+    """The capacity of one cell of the pack's stage, for the counted state of charge of a picture; None when unknown."""
+    try:
+        return float(load_stage_plant(str(pack.get("cell_stage") or default_stage())).capacity_ah)
+    except Exception:  # noqa: BLE001 - a picture without state of charge, never an error on the page
+        return None
+
+
+@st.fragment(run_every=1)
+def _live_panel() -> None:
+    """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
+    written to live.csv; the verdict comes from the logs when the run has ended, as for every run."""
+    runner = get_runner()
+    job = next((j for j in runner.jobs if j["status"] == "RUNNING" and j.get("live")), None)
+    if job is None:
+        return
+    st.subheader(f"Live: {job['spec'].id}")
+    out_dir = job.get("out_dir")
+    rows = None
+    if out_dir is not None:
+        from bms_core.adapters import read_live
+        rows = read_live(out_dir)
+    pack = job["spec"].pack or {}
+    view = live_view(rows, pack, _cell_capacity_ah(pack))
+    stopping = job["stop"].is_set()
+    c1, c2 = st.columns([1, 3])
+    if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
+                 help="Ends the run at the end of the piece it is in. What ran until then is recorded and judged."):
+        runner.stop(job["id"])
+        stopping = True
+    limit = float((job["spec"].stimulus or {}).get("stop_time_s") or 0.0)
+    if view is None:
+        c2.caption("MATLAB is starting and building the model: the first values come when the simulation runs "
+                   "(about a minute; the first run of new firmware takes longer)." + (" Stop is asked for." if stopping else ""))
+        return
+    state = state_at(view, -1)
+    c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
+               + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
+    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
+    tail = slice(-600, None)
+    c1, c2 = st.columns(2)
+    c1.line_chart(pd.DataFrame({"t [s]": view["t"][tail]} | {f"group {k + 1} [V]": view["v_group"][tail, k]
+                                                              for k in range(view["ns"])}), x="t [s]", height=180)
+    c2.line_chart(pd.DataFrame({"t [s]": view["t"][tail], "pack current [A]": view["i_pack_a"][tail],
+                                "requested [A]": view["i_cmd_a"][tail]}), x="t [s]", height=180)
+    st.caption("The picture and the two curves (the last 600 ticks) show what the engine wrote so far. The state of charge "
+               "is counted from the pack current; the plant does not log it.")
+
+
+@st.cache_data(show_spinner=False)
+def _run_view(run_dir: str, stamp: float) -> dict | None:
+    """The logs of a finished closed-loop run for its picture (bms_core.report.circuit.load_run_view)."""
+    return load_run_view(run_dir)
+
+
+def _show_circuit(run_dir: Path, rec: dict) -> None:
+    """Page ⑥: the closed loop of a finished run at a moment the reader chooses."""
+    try:
+        stamp = (run_dir / "signals.csv").stat().st_mtime
+    except OSError:
+        return
+    view = _run_view(str(run_dir), stamp)
+    if view is None or len(view["t"]) < 2:
+        return
+    ts = float(view["t"][1] - view["t"][0])
+    change = first_change(view)
+    start = float(view["t"][change]) if change is not None else float(view["t"][-1])
+    st.subheader("The closed loop at one moment")
+    moment = st.slider("Moment of the run [s]", 0.0, float(view["t"][-1]), start, step=ts, key=f"circuit_t_{run_dir.name}",
+                       help="Starts at the first moment at which a FET permission or a protection channel changes; "
+                            "at the end of the run when nothing changes.")
+    state = state_at(view, int(round(moment / ts)))
+    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}"), width="stretch")
+    st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
+               "and the permissions and trips it gave. The state of charge is counted from the pack current with equal "
+               "sharing among the Np cells; the plant does not log it. A picture is not a check: the verdict is the table "
+               "below.")
 
 
 def page_results() -> None:
@@ -2198,6 +2525,8 @@ def _show_run() -> None:
         with st.expander("Basis of the verdict (full text)"):
             for b in basis:
                 st.text(b)
+    if rec.get("tier") == "B":
+        _show_circuit(run_dir, rec)               # the closed loop as a picture first, the curves of the whole run below
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
     png = plot_run(run_dir, rec, rs_ctx)
     if png:
@@ -2209,6 +2538,11 @@ def _show_run() -> None:
     heat = (rec.get("engine") or {}).get("pack_thermal")
     if isinstance(heat, dict):
         _show_heat(run_dir, heat)
+    ended = (rec.get("engine") or {}).get("live")
+    if isinstance(ended, dict) and ended.get("stopped_on_request"):
+        st.caption(f"This run was ended with Stop at {float((rec.get('engine') or {}).get('stop_time_s') or 0):g} s; it could "
+                   f"have gone on to {float(ended.get('stop_time_requested_s') or 0):g} s. It is recorded and judged as the "
+                   "run of the same scenario with its stop time there: job.json in the run folder gives these logs again.")
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),

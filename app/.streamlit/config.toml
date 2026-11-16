@@ -11,3 +11,15 @@ enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
+
+[theme]
+# White pages with blue for what can be operated or needs attention (decision of the team lead, 2026-11-16). Without
+# this section the app follows the light or dark setting of the browser, so the same page looked different on two PCs.
+base = "light"
+primaryColor = "#0B4EA2"
+backgroundColor = "#FFFFFF"
+secondaryBackgroundColor = "#EAF2FB"
+textColor = "#16202E"
+borderColor = "#B7C9E2"
+showWidgetBorder = true
+baseRadius = "small"

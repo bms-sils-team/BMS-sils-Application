@@ -9,6 +9,7 @@ from typing import Optional
 
 from .batch import MatlabNotFound, run_job_batch  # noqa: F401
 from .engine import engine_available, run_job_engine, shared_sessions, shutdown_engine  # noqa: F401
+from .live import LIVE_CSV, STOP_REQUEST, live_options, read_live, request_stop  # noqa: F401
 
 # result.json fields that are run information (never verdicts), written by bms_engine.run_job from 2026-11-02 on
 WARNINGS_KEY = "warnings"
