@@ -855,7 +855,8 @@ def cmd_adapter_draft(args) -> int:
                              f"{where['account']}); pass --send-sources when the owner of the files agrees")
         print(f"adapter draft for {folder} -> {work}", flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
-                                  control_period_ms=args.period_ms, progress=lambda s: print(f"  {s}", flush=True))
+                                  control_period_ms=args.period_ms, flags=args.flags.split() if args.flags else None,
+                                  progress=lambda s: print(f"  {s}", flush=True))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
     except aa.AdapterError as e:
@@ -1130,6 +1131,10 @@ def main(argv=None) -> int:
     ad.add_argument("--period-ms", type=float, default=100.0,
                     help="the control period in ms that one call of the entry stands for (default 100, the tick of the "
                          "shipped requirement sets)")
+    ad.add_argument("--flags", metavar="\"FLAGS\"",
+                    help="compiler flags for every build of this adapter, in place of the builder's default optimisation "
+                         "flags (/O2 /fp:precise); the platform flags /W4 /WX /TC always apply. For sources saved as UTF-8 "
+                         "on a Windows with another code page: \"/O2 /fp:precise /utf-8\"")
     ad.set_defaults(fn=cmd_adapter_draft)
 
     ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "
