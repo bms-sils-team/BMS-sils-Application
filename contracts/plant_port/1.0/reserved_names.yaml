@@ -24,6 +24,14 @@ loop_variables:
 conditional_variables:
   dut_port: [dut_commands_ts]
 
+# Variables only the harness of a pack with heat paths has (job pack.thermal, 2026-11-16):
+# build_harness.m:assign_thermal_defaults sets their defaults and run_job.m:set_heat_variables overrides them per job.
+# The harness of a pack without heat paths has none of them. <k> = 1..Ns. They are pack variables (today's pack code in
+# the platform; they move to the pack plugin with it), so none starts with a reserved prefix.
+thermal_variables:
+  names: [cell_thermal_mass, cell_r_intercell, cell_r_intergroup, ambient_k, temp_source]
+  per_group: ["pack_r_amb_<k>", "pack_temp0_<k>"]
+
 # Prefixes reserved for the loop beyond today's names: sensing sources, injector parameters, DUT-port variables and
 # logged signals. A plugin variable never starts with one of them.
 reserved_prefixes: [syn_, inj_, dut_, log_]
@@ -32,7 +40,8 @@ reserved_prefixes: [syn_, inj_, dut_, log_]
 logged_signals: [log_vmax, log_vmin, log_i, log_temp, log_status, log_tripped, log_count, log_ce, log_de, log_mask,
                  log_v_group, log_i_pack, log_i_cmd,
                  log_telemetry,   # only in the harness of a DUT with the telemetry entry (2026-11-13)
-                 log_commands, log_report]   # only for a DUT with the command or the report entry (2026-11-14)
+                 log_commands, log_report,   # only for a DUT with the command or the report entry (2026-11-14)
+                 log_t_cells]   # only in the harness of a pack with heat paths (2026-11-16)
 
 # Model-level settings belong to the kernel (build_harness.m:build_model l.210-216 and run_job.m coverage settings);
 # a plugin may only declare needs in its manifest.

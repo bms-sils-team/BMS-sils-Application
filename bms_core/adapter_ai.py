@@ -1,0 +1,1070 @@
+"""Host MCU adapter drafted by a language model: firmware that does not build on the PC gets a bridge to the contract.
+
+Firmware written for a microcontroller often cannot be attached as it is: it includes headers of the MCU vendor's
+library (STM32 HAL, CMSIS, an RTOS), it has no function named ``bms_dut_step_v2``, or it reads its measurements from
+drivers instead of taking them as arguments. An *adapter* closes that gap without touching the firmware: stand-in
+headers for what the vendor library offers, and one C file that defines the entry of the contract
+(dut/interface/bms_dut_v2.h) by calling the firmware's own functions. dut/adapters/v1_to_v2.c is a hand-written one.
+
+This module asks a language model for a *draft* of such an adapter and keeps the platform's rules around it
+(PROJECT_DIRECTION.md: AI may suggest an adapter; it never judges):
+
+* The firmware's source files are never changed. The draft may only add files, in a folder of its own, and may name
+  firmware ``.c`` files to leave out of the build (a ``main.c`` with start-up code, a driver that only talks to
+  hardware). The SHA-256 of every firmware file is recorded before and checked after.
+* The adapter holds no protection logic. A static scan lists every line of the drafted C files that compares a
+  contract input or a threshold, as an aid for the person who reviews the draft; it proves nothing.
+* A person approves. A draft that builds is only a draft: ``approve`` makes the build that the platform runs, and
+  writes who approved it into the record.
+* Judging stays deterministic. The DLL built with an adapter is judged like any other DUT; a draft that does not
+  build is a DUT build problem (INCONCLUSIVE), never a FAIL of the firmware.
+* Sources leave this PC only with consent: ``draft_adapter`` refuses to call a backend without ``consent=True``.
+* The person who asks may add notes (``notes``): choices where the rules leave one open, such as the voltage of a
+  charger or how a command reaches firmware that has no input for it (rule 13). A note lifts no rule. The notes go
+  into the request as they are and into the record, so the person who approves reads what was asked for.
+
+Two backends, one interface (``draft(system, prompt, schema) -> (draft, info)``):
+
+* :class:`ClaudeCliBackend` runs the ``claude`` command line tool that is installed and logged in on this PC, without a
+  terminal (``claude -p``): no API key, the usage of the logged-in account. It is meant for the owner of this PC on
+  their own account; a product offered to others uses the API key backend.
+* :class:`AnthropicApiBackend` calls the Claude API through the ``anthropic`` package with an API key
+  (``ANTHROPIC_API_KEY``, or a profile of ``ant auth login``).
+
+The work folder of one adapter::
+
+    <work>/adapter/               the drafted files of the last attempt (stand-in headers, the bridge)
+    <work>/attempt_01.json ...    every answer of the backend with what the check and the build said
+    <work>/plain_build/           the build of the firmware alone (what the model is told about it)
+    <work>/draft_build/           the build of the last attempt (a draft: not for judging)
+    <work>/build/                 the approved build, written by approve(): the DLL, its build record, a copy of the
+                                  adapter record and descriptor.json for closed-loop runs
+    <work>/gauge_flash/<12>/      a data flash file of the virtual gauge, written by gauge_build() from a gauge export
+    <work>/build_gauge_<12>/      the approved adapter built with that file: what build/ holds, and gauge_flash.json
+    <work>/adapter_record.json    the record: backend, model, hashes, mapping, review items, approval
+
+What reaches Anthropic: the request text (the rules, the two contract headers, the example adapter, every .c and .h
+file of the firmware folder and the notes of the requester when there are any). The command line backend adds what that tool adds to every request of its own (the
+working folder, which is an empty temporary folder here, the platform and the account it is logged in with).
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path, PurePosixPath
+from typing import Callable, Optional, Sequence
+
+from bms_core import __version__
+from bms_core.dut_build import (DEFAULT_ENTRY, DEFAULT_INTERFACE_HEADER, DEFAULT_NAME, RESET_ENTRY, RESET_HEADER, BuildResult,
+                                build_dut, describe_folder)
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORD_SCHEMA = "bms_sils.adapter_record/1"
+RECORD_NAME = "adapter_record.json"
+DESCRIPTOR_NAME = "descriptor.json"         # the closed-loop descriptor of the approved build, next to its DLL
+ADAPTER_DIR, DRAFT_BUILD_DIR, BUILD_DIR = "adapter", "draft_build", "build"
+PLATFORM_DIR = "platform"                   # copies of the platform parts a draft builds with, next to the adapter folder
+#: builds of an approved adapter with the data flash of a gauge export (gauge_build): the written data flash files by
+#: the first 12 digits of their SHA-256, the builds with them, and the record of the values next to each DLL
+GAUGE_FLASH_DIR, GAUGE_BUILD_PREFIX, GAUGE_FLASH_RECORD = "gauge_flash", "build_gauge_", "gauge_flash.json"
+#: the headers of the optional entries of the contract that the request shows (rule 12)
+OPTIONAL_ENTRY_HEADERS = ("bms_dut_v2_command.h", "bms_dut_v2_telemetry.h", "bms_dut_v2_report.h")
+EXAMPLE_ADAPTER = ROOT / "dut" / "adapters" / "v1_to_v2.c"
+#: Platform code a drafted adapter may build with instead of writing a model of its own. The files are the platform's
+#: (reviewed with it, never drafted); a draft that names a part gets copies of them compiled with its own files.
+PLATFORM_PARTS = {
+    "virtual_gauge": {
+        "title": "the virtual gauge IC of the platform",
+        "files": ("dut/examples/gauge_host_smbus/sim/virtual_gauge.h", "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"),
+        "example": "dut/examples/gauge_host_smbus/sim/sim_entry.c",
+        "about": (
+            "A model of the gauge IC of a pack (register map, command codes and bit positions of the TI BQ41Z50). It runs "
+            "the six channel protections of the contract (COV, CUV, OCC, OCD, OT, UT) with the thresholds and delays of "
+            "the contract, switches its two FET pins and answers SMBus transfers. Use it when the firmware reads a gauge "
+            "IC over SMBus or I2C and leaves the channel protections to that IC. It answers the words Temperature 0x08, "
+            "Voltage 0x09, Current 0x0A, AverageCurrent 0x0B, RelativeStateOfCharge 0x0D, RemainingCapacity 0x0F and "
+            "FullChargeCapacity 0x10, the blocks SafetyStatus 0x51, PFStatus 0x53, OperationStatus 0x54, GaugingStatus "
+            "0x56, DAStatus1 0x71 and DAStatus2 0x72, and on ManufacturerAccess 0x00 the manual FET control, the "
+            "shutdown command 0x0010 and the manual permanent failure key. For the board around it, it has "
+            "VGauge_SetSeriesCells (the number of cells in series), VGauge_SetBusVoltage (what a charger holds at the "
+            "pack terminal), VGauge_InjectPermanentFail, VGauge_OperationStatus and VGauge_IsShutDown; its other data "
+            "flash values are build constants of its header."),
+    },
+}
+#: what is sent at most: files, bytes per file, bytes in all (a folder beyond these is refused, never cut short)
+MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES = 200, 256 * 1024, 800 * 1024
+MAX_DRAFT_FILES, MAX_DRAFT_FILE_BYTES = 24, 200 * 1024
+#: the notes of the requester (rule 13) at most, in bytes of UTF-8 (longer notes are refused, never cut short)
+MAX_NOTES_BYTES = 8 * 1024
+NOTES_FILE = "requester_notes.txt"          # the name the notes carry in the request
+DEFAULT_ATTEMPTS = 3
+DEFAULT_PERIOD_MS = 100.0           # the tick of the shipped requirement sets (ts_s = 0.1 s)
+CLI_MODEL, API_MODEL = "opus", "claude-opus-5-5"
+CLI_TIMEOUT_S = 900
+#: what a record and a result say about a DUT that runs behind a drafted adapter
+ADAPTER_NOTE = ("This DUT is built with an adapter that a language model drafted and a person approved. The adapter is not "
+                "part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the mapping in "
+                "the adapter record first.")
+
+SYSTEM_PROMPT = (
+    "You write adapter code in C that lets battery management firmware written for a microcontroller be compiled and run "
+    "on a PC by a verification platform. You never change or restate the firmware's own files, and you never put protection "
+    "logic into the adapter. You answer only through the structured output.")
+
+_ITEM = {"type": "object",
+         "properties": {"contract": {"type": "string"}, "firmware": {"type": "string"}, "how": {"type": "string"}},
+         "required": ["contract", "firmware", "how"], "additionalProperties": False}
+DRAFT_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string", "description": "Two or three sentences: what the firmware lacks on a PC and what the adapter adds."},
+        "mapping": {
+            "type": "object",
+            "properties": {
+                "step": {"type": "string", "description": "Which firmware functions one call of bms_dut_step_v2 runs, in which order."},
+                "inputs": {"type": "array", "items": _ITEM, "description": "Each contract input and where the firmware reads it."},
+                "outputs": {"type": "array", "items": _ITEM, "description": "Each contract output and where the firmware has it."},
+                "configuration": {"type": "array", "items": _ITEM, "description": "How thresholds and delays reach the firmware."},
+                "state": {"type": "string", "description": "Where the firmware keeps state between calls, and what the reset entry does."},
+                "stand_ins": {"type": "array", "items": {
+                    "type": "object",
+                    "properties": {"header": {"type": "string"}, "provides": {"type": "string"}, "why": {"type": "string"}},
+                    "required": ["header", "provides", "why"], "additionalProperties": False}},
+                "excluded_sources": {"type": "array", "items": {
+                    "type": "object", "properties": {"path": {"type": "string"}, "why": {"type": "string"}},
+                    "required": ["path", "why"], "additionalProperties": False}},
+                "assumptions": {"type": "array", "items": {"type": "string"}},
+                "open_questions": {"type": "array", "items": {"type": "string"}},
+            },
+            "required": ["step", "inputs", "outputs", "configuration", "state", "stand_ins", "excluded_sources", "assumptions",
+                         "open_questions"],
+            "additionalProperties": False},
+        "files": {"type": "array", "items": {
+            "type": "object",
+            "properties": {"path": {"type": "string", "description": "Relative path with forward slashes, .c or .h."},
+                           "purpose": {"type": "string"}, "content": {"type": "string"}},
+            "required": ["path", "purpose", "content"], "additionalProperties": False}},
+        "platform_parts": {"type": "array", "items": {"type": "string", "enum": sorted(PLATFORM_PARTS)},
+                           "description": "The platform parts the adapter builds with (rule 11); leave it out or empty for none."},
+    },
+    "required": ["summary", "mapping", "files"],
+    "additionalProperties": False,
+}
+
+RULES = """\
+Rules for the adapter (an answer that breaks one is not accepted):
+
+1. Add files only. Never change, copy or restate a firmware file. You may list firmware .c files to leave out of
+   the build ("excluded_sources"), each with the reason: a file that defines main() or start-up code, or a driver
+   that only talks to hardware and that a stand-in replaces. A file that holds protection or control logic stays in
+   the build.
+2. No protection logic in the adapter. It does not compare a measured value with a threshold, count a delay or
+   decide the state of a FET. It moves values: the inputs of the contract to where the firmware reads them, what the
+   firmware decides to the outputs of the contract, thresholds and delays to the firmware's own configuration.
+3. Do not add behaviour the firmware does not have. If the firmware cannot give something the contract asks for
+   (for example the fail-safe return value for an invalid input), map what exists and say so in "open_questions".
+4. Stand-ins for vendor headers (HAL, CMSIS, RTOS): declare only what the firmware uses. Keep them deterministic:
+   time is a counter that the adapter moves on by one control period per call; no real time, no threads, no files,
+   no console output, no dynamic memory.
+5. One call of bms_dut_step_v2 is one control period of the firmware. The signature is exactly that of the
+   contract header. The host build puts that header in front of every file, the closed-loop build does not: an
+   adapter file that uses a name of the contract includes "bms_dut_v2.h" itself (and "bms_dut_v2_reset.h" when it
+   defines the reset entry). Both headers have include guards and are on the include path of both builds.
+6. If the firmware keeps state in static or global variables, also define "void bms_dut_reset_v2(void)" (header
+   bms_dut_v2_reset.h): it puts the firmware and the adapter back to the state after power-on.
+7. C only, as MSVC compiles it with /W4 /WX /TC: no warning may remain (cast unused parameters to void, cast
+   narrowing conversions), include guards in headers, no #pragma, ASCII characters only.
+8. No personal data, no absolute paths, no dates and no author names in any file.
+9. File paths are relative with forward slashes, end in .c or .h, and are new names: no name of a firmware file.
+10. Give the complete content of every file you add, each time. Nothing of an earlier answer is kept.
+11. Platform parts. When the firmware reads a gauge IC over SMBus or I2C and leaves the channel protections to it,
+   do not write a model of that IC and never answer a status or protection register yourself: name the part
+   "virtual_gauge" in "platform_parts". Its two files (given below) are then compiled with yours and
+   "virtual_gauge.h" is on the include path; do not add files with these names. With the part:
+   - call VGauge_Step once per call of bms_dut_step_v2, before the firmware runs, with the thresholds, the delays and
+     the count and tripped arrays of the contract and the four inputs as the pack values, as the example entry
+     below does; count_out and tripped_out are the gauge's state;
+   - keep the firmware's own gauge driver in the build and let its bus transfers at the gauge's address reach
+     VGauge_ReadWord, VGauge_WriteWord and VGauge_ReadBlock (a stand-in for the bus functions of the vendor library
+     is the place for this); a transfer the gauge does not acknowledge is a failed transfer for the firmware;
+   - the FET permissions of the contract are the FET pins of the gauge (VGauge_ChargeFetOn, VGauge_DischargeFetOn),
+     which the firmware changes only through the gauge, combined with a FET or supply pin the firmware drives itself
+     when it has one;
+   - set the number of cells in series the firmware is written for with VGauge_SetSeriesCells (1 to 4) before the
+     first step, and in the reset entry too, and name it in "mapping.configuration". The gauge keeps the number
+     over VGauge_PowerOn. Its other data flash values (the settings of its permanent failures, flags, charge
+     termination and shutdown) are build constants of its header and stay at their defaults;
+   - the gauge answers the words 0x08, 0x09, 0x0A, 0x0B, 0x0D, 0x0F and 0x10, the blocks 0x51, 0x53, 0x54, 0x56,
+     0x71 and 0x72, and on ManufacturerAccess 0x00 the manual FET control, the shutdown command 0x0010 and the
+     manual permanent failure key; its header below says what each carries. A gauge that was shut down by that
+     command acknowledges nothing until a charger wakes it (VGauge_IsShutDown, VGauge_HasValidData);
+   - the voltage of a charger at the pack terminal is not part of the contract. When the firmware detects its
+     charger by the PACK voltage it reads from the gauge, the adapter hands a voltage to VGauge_SetBusVoltage (for
+     example while the command value BMS_DUT_V2_CMD_CHARGER_PRESENT of rule 12 is 1), states that voltage in
+     "mapping.inputs" and lists it under "open_questions". VGauge_InjectPermanentFail and VGauge_OperationStatus
+     are there for a board that injects a permanent failure or wires a flag pin of the gauge. With all of these
+     the adapter itself still answers no status register;
+   - for a command the firmware needs and the gauge does not acknowledge, the adapter may answer a measurement
+     register from the contract inputs in the gauge's units (a voltage, a current, a temperature), and lists every
+     such command in "assumptions". A status, safety or protection register is never answered by the adapter.
+   Without such an IC in the firmware, name no part.
+12. What reaches the pack from outside. The contract has an optional command entry (bms_dut_v2_command.h, below).
+   When the firmware waits for something from outside the pack before it lets current flow or changes its state (a
+   request of a system controller over a bus, the presence of a charger, a button, a heartbeat), define
+   bms_dut_command_v2, keep the values it gets, and hand them to the firmware in the form the firmware receives
+   them: for example as a frame the stand-in of the bus controller has received, or as the level of a pin. The
+   platform calls the entry before every step; its defaults are those of a pack that runs on its own (charging and
+   discharging are asked for, the controller is heard, nothing else). Translate only: what the firmware does with a
+   command is the firmware's decision. Name every command you deliver, and how, in "mapping.inputs"; a command the
+   firmware has no input for is left out and listed in "open_questions", unless a note of the requester says how it
+   reaches the firmware (rule 13). The optional telemetry and report entries (bms_dut_v2_telemetry.h,
+   bms_dut_v2_report.h, below) may be defined in the same way when the firmware has such values; they are run
+   information and no check reads them.
+13. Notes of the requester. The request may hold notes of the person who asks for this adapter (near its end, as
+   "requester_notes.txt"). They decide what these rules leave open: a value the contract does not carry (the voltage
+   of a charger, the number of cells in series), the wiring of the board around the MCU, or the way a command of
+   rule 12 reaches firmware that has no input for it (for example a function of the firmware that the adapter calls,
+   or a reset of the MCU). Follow such a note and list it in "assumptions", beginning with "requester note:". A note
+   lifts no rule: one that asks for protection logic in the adapter, for a changed firmware file or for a status or
+   protection register that the adapter answers is not followed and is listed in "open_questions" with the rule it
+   breaks. Without notes, this rule changes nothing.
+"""
+
+
+class AdapterError(Exception):
+    """The adapter could not be drafted, checked or approved; ``str(e)`` is one English sentence."""
+
+
+class ConsentRequired(AdapterError):
+    """A backend would receive source files, and nobody said that it may."""
+
+
+class BackendError(AdapterError):
+    """The backend did not give a usable answer (not installed, not logged in, refused, timed out)."""
+
+
+# ---------------------------------------------------------------------------------------------- the firmware
+def _sha256(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def collect_sources(folder) -> list:
+    """The .c and .h files of ``folder`` as [{path, kind, bytes, sha256, text}], paths relative with forward slashes.
+    AdapterError when the folder is larger than what is sent (MAX_FILES, MAX_FILE_BYTES, MAX_TOTAL_BYTES): nothing is
+    ever cut short."""
+    root = Path(os.path.abspath(folder))
+    d = describe_folder(root)
+    files, total = [], 0
+    for f in d["files"]:
+        p = Path(f["path"])
+        raw = p.read_bytes()
+        rel = p.relative_to(root).as_posix()
+        if len(raw) > MAX_FILE_BYTES:
+            raise AdapterError(f"{rel} has {len(raw)} bytes, more than the {MAX_FILE_BYTES} a file may have to be sent")
+        total += len(raw)
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            text = raw.decode("cp949", errors="replace")
+        files.append({"path": rel, "kind": f.get("kind") or p.suffix.lstrip("."), "bytes": len(raw), "sha256": _sha256(raw),
+                      "text": text.replace("\r\n", "\n")})
+    if not files:
+        raise AdapterError(f"{root} holds no .c or .h file")
+    if len(files) > MAX_FILES or total > MAX_TOTAL_BYTES:
+        raise AdapterError(f"{root} holds {len(files)} source files with {total} bytes; at most {MAX_FILES} files and "
+                           f"{MAX_TOTAL_BYTES} bytes are sent. Attach the folder of the protection layer, not the whole project")
+    return files
+
+
+def firmware_hashes(folder) -> dict:
+    """{relative path: sha256} of every .c and .h file of ``folder``."""
+    root = Path(os.path.abspath(folder))
+    return {Path(f["path"]).relative_to(root).as_posix(): f["sha256"] for f in describe_folder(root)["files"]}
+
+
+def _fenced(path: str, text: str) -> str:
+    return f"----- BEGIN {path} -----\n{text.rstrip()}\n----- END {path} -----\n"
+
+
+def requester_notes(text) -> Optional[str]:
+    """The notes of the person who asks for an adapter in the form they go into the request (rule 13): line ends as
+    ``\\n``, no blanks at the end of a line, no empty lines around them. None for no notes (None, or nothing but
+    blanks). AdapterError for notes that cannot be sent as they are: no text, a control character, a line that looks
+    like the frame of a file in the request, or more than MAX_NOTES_BYTES. Nothing is ever cut short."""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise AdapterError("the notes of the requester are not text")
+    clean = "\n".join(line.rstrip() for line in text.replace("\r\n", "\n").replace("\r", "\n").split("\n")).strip("\n")
+    if not clean.strip():
+        return None
+    control = sorted({f"U+{ord(ch):04X}" for ch in clean if ch not in "\n\t" and (ord(ch) < 32 or ord(ch) == 127)})
+    if control:
+        raise AdapterError(f"the notes of the requester hold a control character ({', '.join(control)})")
+    if re.search(r"^-{5} (BEGIN|END) ", clean, flags=re.MULTILINE):
+        raise AdapterError("a line of the notes of the requester begins like the frame of a file in the request "
+                           "('----- BEGIN', '----- END')")
+    size = len(clean.encode("utf-8"))
+    if size > MAX_NOTES_BYTES:
+        raise AdapterError(f"the notes of the requester have {size} bytes; at most {MAX_NOTES_BYTES} are sent")
+    return clean
+
+
+def build_prompt(folder, plain_build: Optional[BuildResult], previous: Optional[dict] = None, *,
+                 control_period_ms: float = DEFAULT_PERIOD_MS, notes: Optional[str] = None) -> str:
+    """The request for one attempt: the rules, the contract, an example, the firmware, what the plain build said, the
+    notes of the requester when there are any (``notes``, as requester_notes gives them) and, for a further attempt,
+    the previous answer with what was wrong with it."""
+    asked = requester_notes(notes)
+    root = Path(os.path.abspath(folder))
+    d = describe_folder(root)
+    parts = [
+        "Task: write the adapter files that are needed so that the firmware below builds on a PC into a DLL that exports "
+        f"{DEFAULT_ENTRY} with the signature of the contract header, and describe the mapping you chose.\n",
+        f"The platform calls {DEFAULT_ENTRY} once per control period of {control_period_ms:g} ms of simulated time. The "
+        "contract does not pass the period: firmware that needs time gets it from the adapter, as a constant of that "
+        "value.\n",
+        RULES,
+        "The contract header (on the include path of the build as bms_dut_v2.h):\n",
+        _fenced("bms_dut_v2.h", DEFAULT_INTERFACE_HEADER.read_text(encoding="utf-8")),
+        f"The optional reset entry ({RESET_ENTRY}):\n",
+        _fenced("bms_dut_v2_reset.h", RESET_HEADER.read_text(encoding="utf-8")),
+        "The optional entries for what reaches the pack from outside and for what the firmware has and sends "
+        "(rule 12; on the include path of the build):\n",
+        *[_fenced(name, (DEFAULT_INTERFACE_HEADER.parent / name).read_text(encoding="utf-8")) for name in OPTIONAL_ENTRY_HEADERS],
+        "An adapter written by hand for other firmware, as an example of the style (not for this firmware):\n",
+        _fenced("example/v1_to_v2.c", EXAMPLE_ADAPTER.read_text(encoding="utf-8")),
+        *_platform_parts_text(),
+        f"The firmware ({len(d['files'])} file(s); the build compiles every .c file that is not left out and searches these "
+        "folders for headers: " + ", ".join(Path(p).relative_to(root).as_posix() or "." for p in d["include_dirs"]) + "):\n",
+    ]
+    for f in collect_sources(root):
+        parts.append(_fenced(f["path"], f["text"]))
+    found = list(d.get("notes") or [])
+    if plain_build is not None:
+        found.append(f"the build of the firmware alone ended with status {plain_build.status}: {plain_build.reason}")
+        if plain_build.log_tail:
+            parts.append("The end of the build log of the firmware alone:\n" + _fenced("build.log", plain_build.log_tail[-4000:]))
+    if found:
+        parts.append("What the platform found:\n" + "".join(f"- {n}\n" for n in found))
+    if asked:
+        parts.append("Notes of the person who asks for this adapter (rule 13):\n" + _fenced(NOTES_FILE, asked))
+    if previous is not None:
+        parts.append("Your previous answer was not accepted. " + previous["problem"] + "\nIts files were:\n")
+        for f in previous.get("files") or []:
+            parts.append(_fenced(f["path"], f["content"]))
+        parts.append("Give the complete corrected set of files again.\n")
+    return "\n".join(parts)
+
+
+def _platform_parts_text() -> list:
+    """The part of the request that offers the platform parts (rule 11): what each is, its header and the entry of the
+    platform's own example that uses it."""
+    parts = []
+    for name, part in PLATFORM_PARTS.items():
+        header = next(f for f in part["files"] if f.endswith(".h"))
+        parts.append(f'Platform part "{name}" ({part["title"]}): {part["about"]}\nIts header:\n')
+        parts.append(_fenced(Path(header).name, (ROOT / header).read_text(encoding="utf-8")))
+        parts.append("How the platform's own example connects it to the contract (an example, not for this firmware; "
+                     "Host_Poll, Host_GetStatus and SimBoard_* belong to that example):\n")
+        parts.append(_fenced(f"example/{Path(part['example']).name}", (ROOT / part["example"]).read_text(encoding="utf-8")))
+    return parts
+
+
+def platform_part_names(draft: Optional[dict]) -> list:
+    """The platform parts a draft (or the draft block of a record) names, in a fixed order, each once."""
+    named = (draft or {}).get("platform_parts") or []
+    if named and isinstance(named[0], dict):                # the record keeps [{name, files}]
+        named = [n.get("name") for n in named]
+    return [n for n in sorted(PLATFORM_PARTS) if n in set(named)]
+
+
+# ---------------------------------------------------------------------------------------------- the backends
+@dataclass
+class ClaudeCliBackend:
+    """The ``claude`` command line tool of this PC, run without a terminal on the logged-in account (module docstring).
+
+    The call gives the tool no tools of its own, no saved session and none of the user's customisations
+    (``--tools "" --no-session-persistence --safe-mode --permission-mode dontAsk --strict-mcp-config``); the prompt goes
+    in through standard input, the answer comes back as one JSON object whose ``structured_output`` was checked against
+    the schema. An API key in the environment is not handed on: with one the tool would bill that key instead of using
+    the logged-in account."""
+
+    model: str = CLI_MODEL
+    effort: str = "high"
+    executable: Optional[str] = None
+    timeout_s: int = CLI_TIMEOUT_S
+    name: str = field(default="claude_cli", init=False)
+
+    def _exe(self) -> Optional[str]:
+        return self.executable or shutil.which("claude")
+
+    def problem(self) -> Optional[str]:
+        """None when the backend can be called, else one sentence that says what is missing."""
+        if not self._exe():
+            return "the claude command line tool is not installed on this PC (or not on the PATH)"
+        return None
+
+    def describe(self) -> dict:
+        return {"backend": self.name, "model": self.model, "effort": self.effort,
+                "account": "the account the claude command line tool is logged in with on this PC"}
+
+    def command(self, system: str, schema: dict) -> list:
+        return [self._exe() or "claude", "-p", "--output-format", "json", "--model", self.model, "--effort", self.effort,
+                "--tools", "", "--no-session-persistence", "--safe-mode", "--permission-mode", "dontAsk",
+                "--strict-mcp-config", "--system-prompt", system, "--json-schema", json.dumps(schema, separators=(",", ":"))]
+
+    def draft(self, system: str, prompt: str, schema: dict) -> tuple:
+        if self.problem():
+            raise BackendError(self.problem())
+        env = {k: v for k, v in os.environ.items() if k.upper() not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
+        env["NO_COLOR"] = "1"
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        with tempfile.TemporaryDirectory(prefix="bms_adapter_") as empty:     # a folder with nothing in it to look at
+            try:
+                done = subprocess.run(self.command(system, schema), input=prompt.encode("utf-8"), capture_output=True,
+                                      cwd=empty, env=env, timeout=self.timeout_s, creationflags=flags)
+            except subprocess.TimeoutExpired:
+                raise BackendError(f"the claude command line tool gave no answer within {self.timeout_s} s") from None
+            except OSError as e:
+                raise BackendError(f"the claude command line tool could not be started: {e}") from None
+        text = done.stdout.decode("utf-8", errors="replace").strip()
+        try:
+            answer = json.loads(text)
+        except ValueError:
+            tail = " ".join((done.stderr.decode("utf-8", errors="replace") or text).split())[-400:]
+            raise BackendError(f"the claude command line tool ended with exit code {done.returncode} and no JSON answer: {tail}") from None
+        if answer.get("is_error") or answer.get("subtype") not in (None, "success"):
+            raise BackendError("the claude command line tool reported an error: "
+                               + " ".join(str(answer.get("result") or answer.get("subtype") or "").split())[:400])
+        draft = answer.get("structured_output")
+        if not isinstance(draft, dict):
+            try:
+                draft = json.loads(answer.get("result") or "")
+            except ValueError:
+                raise BackendError("the answer of the claude command line tool holds no structured output (the model may "
+                                   "have declined): " + " ".join(str(answer.get("result") or "").split())[:300]) from None
+        info = {"duration_ms": answer.get("duration_ms"), "num_turns": answer.get("num_turns"),
+                "estimated_cost_usd": answer.get("total_cost_usd"), "models": sorted((answer.get("modelUsage") or {}).keys()),
+                "usage": {k: (answer.get("usage") or {}).get(k) for k in ("input_tokens", "output_tokens",
+                                                                          "cache_read_input_tokens", "cache_creation_input_tokens")}}
+        return draft, info
+
+
+@dataclass
+class AnthropicApiBackend:
+    """The Claude API through the ``anthropic`` package (``py -3.12 -m pip install --user anthropic``) with an API key.
+
+    The request streams (long output), thinks adaptively, asks for JSON of the schema (``output_config.format``) and
+    opts into the server-side refusal fallback (``fallbacks="default"``, beta ``server-side-fallback-2026-07-01``).
+    ``client`` is for tests; without it ``anthropic.Anthropic()`` reads the credentials from the environment."""
+
+    model: str = API_MODEL
+    effort: str = "high"
+    max_tokens: int = 64000
+    client: object = None
+    name: str = field(default="anthropic_api", init=False)
+
+    def problem(self) -> Optional[str]:
+        if self.client is not None:
+            return None
+        try:
+            import anthropic  # noqa: F401
+        except ImportError:
+            return "the anthropic package is not installed (py -3.12 -m pip install --user anthropic)"
+        if not (os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+                or os.environ.get("ANTHROPIC_PROFILE") or (Path.home() / ".config" / "anthropic").is_dir()):
+            return "no credentials for the Claude API were found (set ANTHROPIC_API_KEY, or log in with ant auth login)"
+        return None
+
+    def describe(self) -> dict:
+        return {"backend": self.name, "model": self.model, "effort": self.effort, "account": "the credentials of the Claude API"}
+
+    def request(self, system: str, prompt: str, schema: dict) -> dict:
+        """The arguments of the one request (kept apart so that a test can look at them)."""
+        return {"model": self.model, "max_tokens": self.max_tokens,
+                "betas": ["server-side-fallback-2026-07-01"], "fallbacks": "default",
+                "thinking": {"type": "adaptive"},
+                "output_config": {"effort": self.effort, "format": {"type": "json_schema", "schema": schema}},
+                "system": system, "messages": [{"role": "user", "content": prompt}]}
+
+    def draft(self, system: str, prompt: str, schema: dict) -> tuple:
+        if self.problem():
+            raise BackendError(self.problem())
+        client = self.client
+        if client is None:
+            import anthropic
+            client = anthropic.Anthropic()
+        try:
+            with client.beta.messages.stream(**self.request(system, prompt, schema)) as stream:
+                message = stream.get_final_message()
+        except Exception as e:  # noqa: BLE001 - the SDK's errors (authentication, rate limit, connection, bad request)
+            if type(e).__module__.split(".")[0] not in ("anthropic", "httpx", "httpx2"):
+                raise
+            raise BackendError(f"the Claude API request failed ({type(e).__name__}): {' '.join(str(e).split())[:400]}") from None
+        if message.stop_reason == "refusal":
+            raise BackendError("the model declined the request (stop reason refusal)")
+        if message.stop_reason == "max_tokens":
+            raise BackendError(f"the answer was cut off at {self.max_tokens} output tokens")
+        text = next((b.text for b in message.content if getattr(b, "type", None) == "text"), "")
+        try:
+            draft = json.loads(text)
+        except ValueError:
+            raise BackendError("the answer of the Claude API is no JSON object: " + " ".join(text.split())[:300]) from None
+        usage = getattr(message, "usage", None)
+        info = {"models": [getattr(message, "model", self.model)], "stop_reason": message.stop_reason,
+                "usage": {k: getattr(usage, k, None) for k in ("input_tokens", "output_tokens", "cache_read_input_tokens",
+                                                               "cache_creation_input_tokens")}}
+        return draft, info
+
+
+def backend_by_name(name: str, *, model: Optional[str] = None):
+    """``cli`` (the claude command line tool of this PC) or ``api`` (the Claude API with a key)."""
+    if name == "cli":
+        return ClaudeCliBackend(model=model or CLI_MODEL)
+    if name == "api":
+        return AnthropicApiBackend(model=model or API_MODEL)
+    raise AdapterError(f"unknown backend {name!r}: the backends are cli and api")
+
+
+# ---------------------------------------------------------------------------------------------- checking a draft
+_PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*){0,2}")
+_FORBIDDEN = (
+    (re.compile(r"#\s*pragma|__pragma|_Pragma"), "a #pragma (rule 7)"),
+    (re.compile(r"\b(system|popen|_popen|fopen|freopen|CreateFile\w*|CreateProcess\w*|WinExec|ShellExecute\w*|socket|connect|"
+                r"LoadLibrary\w*|GetProcAddress|getenv|remove|rename)\s*\("), "a call that reaches outside the program (rule 4)"),
+    (re.compile(r"#\s*include\s*<\s*(windows|process|winsock2?|direct|io|stdio|time)\.h\s*>"),
+     "an include of a system header for files, processes, the network, the console or real time (rule 4)"),
+    (re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A-Za-z]{2,}"), "an e-mail address (rule 8)"),
+    (re.compile(r"\b[A-Za-z]:\\\\?[A-Za-z0-9_]|/Users/|/home/"), "an absolute path (rule 8)"),
+)
+_COMPARES = re.compile(r"(<=|>=|==|!=|<|>)")
+_CONTRACT_WORDS = re.compile(r"\b(thresholds|delays|max_group_voltage_v|min_group_voltage_v|pack_current_a|temperature_c)\b")
+
+
+def _without_comments(text: str) -> str:
+    """The C text with comments and string literals blanked (line structure kept)."""
+    out, i, n = [], 0, len(text)
+    while i < n:
+        two = text[i:i + 2]
+        if two == "/*":
+            j = text.find("*/", i + 2)
+            j = n if j < 0 else j + 2
+            out.append(re.sub(r"[^\n]", " ", text[i:j]))
+            i = j
+        elif two == "//":
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            out.append(" " * (j - i))
+            i = j
+        elif text[i] in "\"'":
+            q, j = text[i], i + 1
+            while j < n and text[j] != q and text[j] != "\n":
+                j += 2 if text[j] == "\\" else 1
+            j = min(j + 1, n)
+            out.append(q + " " * max(j - i - 2, 0) + (q if j - i >= 2 else ""))
+            i = j
+        else:
+            out.append(text[i])
+            i += 1
+    return "".join(out)
+
+
+def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
+    """None when the draft may be written and built, else one sentence that says what is wrong with it (it goes back to
+    the model as it is). Checked: the schema, the file names, the size, forbidden content, and that the files left out
+    of the build are firmware .c files."""
+    import jsonschema
+    try:
+        jsonschema.validate(draft, DRAFT_SCHEMA)
+    except jsonschema.ValidationError as e:
+        return f"The answer does not have the asked form: {e.message} (at {'/'.join(str(p) for p in e.absolute_path) or 'the top'})."
+    files = draft["files"]
+    if not files and not draft["mapping"]["excluded_sources"]:
+        return "The answer neither adds a file nor leaves a firmware file out of the build."
+    if len(files) > MAX_DRAFT_FILES:
+        return f"The answer adds {len(files)} files; at most {MAX_DRAFT_FILES} are taken."
+    firmware_names = {PurePosixPath(f["path"]).name.lower() for f in firmware_files}
+    firmware_c = {f["path"] for f in firmware_files if f["path"].lower().endswith(".c")}
+    part_names = {Path(f).name.lower(): name for name in platform_part_names(draft) for f in PLATFORM_PARTS[name]["files"]}
+    clash = sorted(n for n in part_names if n in firmware_names)
+    if clash:
+        return (f"The platform part {part_names[clash[0]]!r} cannot be built with this firmware: the firmware has a file named "
+                f"{clash[0]} too. Name no platform part.")
+    seen = set()
+    for f in files:
+        path = f["path"]
+        if not _PATH_RE.fullmatch(path) or ".." in path or not path.lower().endswith((".c", ".h")):
+            return f"The path {path!r} is not accepted: relative, forward slashes, at most two folders, letters, digits, '_', '-', '.', ending in .c or .h (rule 9)."
+        if path.lower() in seen:
+            return f"The path {path!r} is given twice."
+        seen.add(path.lower())
+        if PurePosixPath(path).name.lower() in firmware_names:
+            return f"The file name of {path!r} is that of a firmware file; an adapter file needs a name of its own (rule 9)."
+        if PurePosixPath(path).name.lower() in part_names:
+            return (f"The file name of {path!r} is that of a file of the platform part "
+                    f"{part_names[PurePosixPath(path).name.lower()]!r}, which the platform adds itself (rule 11).")
+        content = f["content"]
+        if not content.strip():
+            return f"{path} is empty."
+        if len(content.encode("utf-8")) > MAX_DRAFT_FILE_BYTES:
+            return f"{path} is larger than {MAX_DRAFT_FILE_BYTES} bytes."
+        if not content.isascii():
+            return f"{path} holds characters that are not ASCII (rule 7)."
+        code = _without_comments(content)
+        for pattern, what in _FORBIDDEN:
+            m = pattern.search(code if "pragma" in what or "call" in what or "include" in what else content)
+            if m:
+                line = content.count("\n", 0, m.start()) + 1
+                return f"{path}, line {line}, holds {what}."
+    for e in draft["mapping"]["excluded_sources"]:
+        if e["path"] not in firmware_c:
+            return (f"excluded_sources names {e['path']!r}, which is no .c file of the firmware (the .c files are "
+                    f"{', '.join(sorted(firmware_c)) or 'none'}).")
+    if firmware_c and {e["path"] for e in draft["mapping"]["excluded_sources"]} >= firmware_c:
+        return "Every .c file of the firmware is left out of the build: then no firmware is under test (rule 1)."
+    return None
+
+
+def review_items(files: Sequence[dict]) -> list:
+    """Lines of the drafted C files that a reviewer should read first: every line that compares something and names a
+    contract input, the thresholds or the delays. The adapter must hold no protection logic; this scan finds
+    candidates and proves nothing either way."""
+    items = []
+    for f in files:
+        if not f["path"].lower().endswith(".c"):
+            continue
+        for number, (line, code) in enumerate(zip(f["content"].splitlines(), _without_comments(f["content"]).splitlines()), start=1):
+            if _COMPARES.search(code) and _CONTRACT_WORDS.search(code) and not code.lstrip().startswith("#"):
+                items.append({"path": f["path"], "line": number, "text": line.strip()[:200],
+                              "why": "compares a value and names a contract input, the thresholds or the delays"})
+    return items
+
+
+# ---------------------------------------------------------------------------------------------- drafting
+def _write_json(path: Path, obj) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(obj, indent=2, ensure_ascii=False), encoding="utf-8", newline="\n")
+    os.replace(tmp, path)
+
+
+def _write_adapter(adapter_dir: Path, files: Sequence[dict]) -> list:
+    """Write the drafted files into an emptied adapter folder; returns [{path, purpose, bytes, sha256}]."""
+    if adapter_dir.exists():
+        shutil.rmtree(adapter_dir)
+    adapter_dir.mkdir(parents=True)             # also for a draft that only leaves firmware files out
+    written = []
+    for f in files:
+        target = adapter_dir / PurePosixPath(f["path"])
+        resolved = Path(os.path.abspath(target))
+        if os.path.commonpath([str(resolved), str(Path(os.path.abspath(adapter_dir)))]) != str(Path(os.path.abspath(adapter_dir))):
+            raise AdapterError(f"the path {f['path']!r} leaves the adapter folder")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = (f["content"].replace("\r\n", "\n").rstrip("\n") + "\n").encode("ascii")
+        target.write_bytes(data)
+        written.append({"path": f["path"], "purpose": f["purpose"], "bytes": len(data), "sha256": _sha256(data)})
+    return written
+
+
+def _write_platform_parts(platform_dir: Path, names: Sequence[str]) -> list:
+    """Copy the files of the named platform parts into an emptied folder; returns [{name, files [{path, from, bytes,
+    sha256}]}]. The copies are what the builds compile, so a later change of the platform does not change this adapter."""
+    if platform_dir.exists():
+        shutil.rmtree(platform_dir)
+    parts = []
+    for name in names:
+        platform_dir.mkdir(parents=True, exist_ok=True)
+        files = []
+        for rel in PLATFORM_PARTS[name]["files"]:
+            data = (ROOT / rel).read_bytes()
+            (platform_dir / Path(rel).name).write_bytes(data)
+            files.append({"path": Path(rel).name, "from": rel, "bytes": len(data), "sha256": _sha256(data)})
+        parts.append({"name": name, "files": files})
+    return parts
+
+
+def build_inputs(folder, adapter_dir, excluded: Sequence[str], platform_dir=None) -> tuple:
+    """(sources, include_dirs) of the build of the firmware with its adapter: every firmware .c file that is not left
+    out, then the adapter's .c files, then those of the platform parts (``platform_dir``, when the draft builds with
+    one); the firmware's include folders, then every adapter folder that holds a header, then the folder of the parts."""
+    root = Path(os.path.abspath(folder))
+    d = describe_folder(root)
+    left_out = {(root / PurePosixPath(p)).resolve() for p in excluded}
+    sources = [s for s in d["sources"] if Path(s).resolve() not in left_out]
+    adapter_dir = Path(adapter_dir)
+    sources += [p.as_posix() for p in sorted(adapter_dir.rglob("*.c"))]
+    include_dirs = list(d["include_dirs"]) + sorted({p.parent.as_posix() for p in adapter_dir.rglob("*.h")})
+    if platform_dir is not None and Path(platform_dir).is_dir():
+        sources += [p.as_posix() for p in sorted(Path(platform_dir).glob("*.c"))]
+        include_dirs.append(Path(platform_dir).as_posix())
+    return sources, include_dirs
+
+
+def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attempts: int = DEFAULT_ATTEMPTS,
+                  control_period_ms: float = DEFAULT_PERIOD_MS, flags: Optional[Sequence[str]] = None,
+                  notes: Optional[str] = None, progress: Optional[Callable[[str], None]] = None) -> dict:
+    """Ask ``backend`` for an adapter for the firmware in ``folder`` until a draft passes the check and builds, at most
+    ``max_attempts`` times. Everything is written under ``work_dir`` (module docstring). Returns the record
+    (``adapter_record.json``); its ``status`` is "draft_built" when the last attempt built, "no_draft" when no attempt
+    did (``reason`` says what the last one lacked) and "backend_error" when the backend gave no answer (``reason``).
+
+    ``flags`` are the compiler flags of bms_core.dut_build.build_dut for every build of this adapter (the firmware
+    alone, each draft and the approval), in place of the builder's default optimisation flags; None keeps the default.
+    The platform flags (/W4 /WX /TC) always apply and the builder refuses a flag that would change them. A typical
+    use: ("/O2", "/fp:precise", "/utf-8") for sources saved as UTF-8 on a Windows with another code page, where the
+    compiler otherwise reports C4819 for every file with a non-ASCII comment.
+
+    ``notes`` are the notes of the person who asks (rule 13 of the request): text that every request of this draft
+    carries and that the record keeps under ``requester_notes`` ({"text", "bytes", "sha256"}; None without notes).
+
+    ``consent`` must be True: the .c and .h files of ``folder`` are sent to the backend. ConsentRequired otherwise.
+    BackendError when the backend cannot be called at all (nothing is sent and nothing is written then); AdapterError
+    for a folder that cannot be sent (no source file, too large), for notes that cannot be sent (requester_notes), for
+    flags the builder refuses, or for a folder that changed while the adapter was drafted."""
+    say = progress or (lambda _text: None)
+    root = Path(os.path.abspath(folder))
+    if not consent:
+        raise ConsentRequired(f"the .c and .h files of {root} would be sent to {backend.describe()['backend']}; "
+                              "this needs the consent of the person who owns them")
+    if backend.problem():
+        raise BackendError(backend.problem())
+    asked = requester_notes(notes)
+    sources = collect_sources(root)
+    before = {f["path"]: f["sha256"] for f in sources}
+    work = Path(os.path.abspath(work_dir))
+    work.mkdir(parents=True, exist_ok=True)
+    for old in list(work.glob("attempt_*.json")) + [work / RECORD_NAME]:
+        if old.is_file():
+            old.unlink()
+    for old in (work / DRAFT_BUILD_DIR, work / BUILD_DIR, work / ADAPTER_DIR, work / PLATFORM_DIR, work / GAUGE_FLASH_DIR,
+                *work.glob(f"{GAUGE_BUILD_PREFIX}*")):
+        if old.is_dir():
+            shutil.rmtree(old)
+    d = describe_folder(root)
+    say("building the firmware alone")
+    flags = None if flags is None else [str(f) for f in flags]
+    try:
+        plain = build_dut(d["sources"], d["include_dirs"], work / "plain_build", flags=flags)
+    except ValueError as e:                       # a flag the platform build rules do not let a caller set
+        raise AdapterError(str(e)) from None
+    record = {
+        "schema": RECORD_SCHEMA, "created_utc": datetime.now(timezone.utc).isoformat(), "status": "no_draft",
+        "note": ADAPTER_NOTE, "bms_core": __version__,
+        "firmware": {"folder": root.as_posix(), "files": [{k: f[k] for k in ("path", "bytes", "sha256")} for f in sources],
+                     "plain_build": {"status": plain.status, "reason": plain.reason}},
+        "backend": backend.describe(), "consent": {"given": True, "what": "the .c and .h files of the firmware folder were sent"},
+        "control_period_ms": float(control_period_ms), "flags": flags,
+        "requester_notes": None if asked is None else {"text": asked, "bytes": len(asked.encode("utf-8")),
+                                                        "sha256": _sha256(asked.encode("utf-8"))},
+        "reason": "", "attempts": [], "draft": None, "review_items": [], "build": None,
+        "approval": {"approved": False, "by": None, "utc": None},
+    }
+    previous = None
+    for number in range(1, max(1, int(max_attempts)) + 1):
+        prompt = build_prompt(root, plain, previous, control_period_ms=control_period_ms, notes=asked)
+        say(f"attempt {number}: asking {backend.describe()['backend']} ({backend.describe()['model']})")
+        attempt = {"number": number, "prompt_sha256": _sha256(prompt.encode("utf-8")), "prompt_bytes": len(prompt.encode("utf-8")),
+                   "backend_info": None, "draft": None, "check": None, "build": None, "backend_error": None}
+        try:
+            draft, info = backend.draft(SYSTEM_PROMPT, prompt, DRAFT_SCHEMA)
+        except BackendError as e:
+            attempt["backend_error"] = str(e)
+            record["attempts"].append(attempt)
+            record.update(status="backend_error", reason=str(e))
+            say(f"attempt {number}: the backend gave no answer")
+            break
+        attempt.update(backend_info=info, draft=draft)
+        problem = check_draft(draft, sources)
+        if problem is None:
+            written = _write_adapter(work / ADAPTER_DIR, draft["files"])
+            parts = _write_platform_parts(work / PLATFORM_DIR, platform_part_names(draft))
+            excluded = [e["path"] for e in draft["mapping"]["excluded_sources"]]
+            srcs, incs = build_inputs(root, work / ADAPTER_DIR, excluded, work / PLATFORM_DIR)
+            say(f"attempt {number}: building the firmware with the draft")
+            built = build_dut(srcs, incs, work / DRAFT_BUILD_DIR, flags=flags)
+            attempt["build"] = {"status": built.status, "reason": built.reason}
+            if built.ok:
+                after = firmware_hashes(root)
+                if after != before:
+                    raise AdapterError("a firmware file changed while the adapter was drafted; nothing of the draft is kept")
+                record.update(status="draft_built", reason="", review_items=review_items(draft["files"]),
+                              draft={"summary": draft["summary"], "mapping": draft["mapping"], "files": written,
+                                     "excluded_sources": excluded, "platform_parts": parts},
+                              build={"status": built.status, "dll": built.dll.name, "dll_sha256": _sha256(built.dll.read_bytes()),
+                                     "dll_path": built.dll.as_posix(), "sources": [Path(s).as_posix() for s in srcs],
+                                     "include_dirs": [Path(i).as_posix() for i in incs],
+                                     "folder": (work / DRAFT_BUILD_DIR).as_posix(),
+                                     "internal_state": (built.record.get("internal_state") or None)})
+                record["attempts"].append(attempt)
+                _write_json(work / f"attempt_{number:02d}.json", attempt)
+                break
+            problem = (f"The build with these files ended with status {built.status}: {built.reason}\n"
+                       f"The end of the build log:\n{(built.log_tail or '')[-3000:]}")
+            record["reason"] = f"attempt {number}: the build with the draft ended with status {built.status}: {built.reason}"
+        else:
+            attempt["check"] = problem
+            record["reason"] = f"attempt {number}: {problem}"
+        record["attempts"].append(attempt)
+        _write_json(work / f"attempt_{number:02d}.json", attempt)
+        say(f"attempt {number}: not accepted")
+        previous = {"problem": problem, "files": draft.get("files") if isinstance(draft, dict) else []}
+    record["attempts"] = [{k: a.get(k) for k in ("number", "prompt_sha256", "prompt_bytes", "backend_info", "check", "build",
+                                                 "backend_error")} for a in record["attempts"]]
+    _write_json(work / RECORD_NAME, record)
+    if record["status"] == "draft_built":
+        # next to the draft DLL too: whoever runs it anyway is told that this adapter is not approved
+        _write_json(work / DRAFT_BUILD_DIR / RECORD_NAME, record)
+    return record
+
+
+def read_record(work_dir) -> dict:
+    p = Path(work_dir) / RECORD_NAME
+    try:
+        record = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        raise AdapterError(f"{p} cannot be read as an adapter record: {e}") from None
+    if record.get("schema") != RECORD_SCHEMA:
+        raise AdapterError(f"{p} is no adapter record of this platform")
+    return record
+
+
+def changes_since_draft(work_dir, record: Optional[dict] = None) -> list:
+    """What is no longer as the draft was built from, as sentences (empty: nothing changed): the .c and .h files of
+    the firmware folder and the files of the adapter folder, by name and SHA-256. A record without a draft that built
+    gives one sentence that says so. The closed loop compiles these files from disk, so a run checks this too."""
+    work = Path(os.path.abspath(work_dir))
+    record = record if record is not None else read_record(work)
+    if record.get("status") not in ("draft_built", "approved") or not record.get("draft"):
+        return ["this work folder holds no draft that built"]
+    root = Path(record["firmware"]["folder"])
+    recorded = {f["path"]: f["sha256"] for f in record["firmware"]["files"]}
+    out = []
+    try:
+        now = firmware_hashes(root)              # the same listing the draft was made from
+    except OSError as e:
+        return [f"the firmware folder {root} cannot be read ({e.strerror or e})"]
+    if now != recorded:
+        odd = sorted(set(now) ^ set(recorded)) + sorted(p for p in set(now) & set(recorded) if now[p] != recorded[p])
+        out.append(f"the firmware files are not those the adapter was drafted for ({', '.join(odd[:5])})")
+    folder = work / ADAPTER_DIR
+    on_disk = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()} if folder.is_dir() else set()
+    drafted = {f["path"]: f["sha256"] for f in record["draft"]["files"]}
+    if on_disk != set(drafted):
+        out.append(f"the adapter folder does not hold exactly the drafted files ({', '.join(sorted(on_disk ^ set(drafted))[:5])})")
+    for path in sorted(on_disk & set(drafted)):
+        if _sha256((folder / PurePosixPath(path)).read_bytes()) != drafted[path]:
+            out.append(f"the adapter file {path} is not the one that was drafted")
+    copies = {f["path"]: f["sha256"] for part in record["draft"].get("platform_parts") or [] for f in part["files"]}
+    folder = work / PLATFORM_DIR
+    on_disk = {p.name for p in folder.iterdir() if p.is_file()} if folder.is_dir() else set()
+    if on_disk != set(copies):
+        out.append(f"the folder of the platform parts does not hold exactly their files ({', '.join(sorted(on_disk ^ set(copies))[:5])})")
+    for name in sorted(on_disk & set(copies)):
+        if _sha256((folder / name).read_bytes()) != copies[name]:
+            out.append(f"the platform part file {name} is not the one the draft was built with")
+    return out
+
+
+def approval_inputs(work_dir) -> tuple:
+    """(record, sources, include_dirs) of the build a person may approve. AdapterError when the work folder holds no
+    draft that built, or when a firmware file or a drafted file is not the one the draft was built from."""
+    work = Path(os.path.abspath(work_dir))
+    record = read_record(work)
+    changed = changes_since_draft(work, record)
+    if changed:
+        if record.get("status") not in ("draft_built", "approved") or not record.get("draft"):
+            raise AdapterError("this work folder holds no draft that built; there is nothing to approve")
+        raise AdapterError(f"{changed[0]}; draft the adapter again")
+    srcs, incs = build_inputs(Path(record["firmware"]["folder"]), work / ADAPTER_DIR, record["draft"]["excluded_sources"],
+                              work / PLATFORM_DIR)
+    return record, srcs, incs
+
+
+def approve_build(work_dir, by: str, *, out_dir=None) -> tuple:
+    """A person takes the draft: check that neither the firmware nor the drafted files changed since the draft was
+    built (:func:`approval_inputs`), build the firmware with the adapter into ``out_dir`` (default ``<work>/build``)
+    and write the approval into the record, in the work folder and next to the DLL. Returns (record, build result);
+    ``record["build"]["dll_path"]`` is the DLL to run. AdapterError when there is nothing to approve, something
+    changed, nobody is named or the build does not end ok (the record keeps its state then)."""
+    who = " ".join(str(by or "").split())
+    if not who:
+        raise AdapterError("an approval needs the name of the person who approves")
+    work = Path(os.path.abspath(work_dir))
+    record, srcs, incs = approval_inputs(work)
+    built = build_dut(srcs, incs, Path(out_dir) if out_dir else work / BUILD_DIR, flags=record.get("flags"))
+    if not built.ok:
+        raise AdapterError(f"the build for the approval ended with status {built.status}: {built.reason}")
+    record["status"] = "approved"
+    record["approval"] = {"approved": True, "by": who, "utc": datetime.now(timezone.utc).isoformat()}
+    record["build"] = dict(record["build"], folder=built.dll.parent.as_posix(), dll=built.dll.name,
+                           dll_sha256=_sha256(built.dll.read_bytes()), dll_path=built.dll.as_posix(),
+                           sources=[Path(s).as_posix() for s in srcs], include_dirs=[Path(i).as_posix() for i in incs],
+                           internal_state=(built.record.get("internal_state") or None))
+    _write_json(work / RECORD_NAME, record)
+    _write_json(built.dll.parent / RECORD_NAME, record)          # next to the DLL, where a run can find it
+    _write_json(built.dll.parent / DESCRIPTOR_NAME, {
+        "_comment": "DUT descriptor for closed-loop (Tier B) runs of firmware with an approved, drafted adapter; written "
+                    "by bms_core.adapter_ai with this build. The paths are absolute paths of this PC.",
+        **closed_loop_descriptor(record)})
+    return record, built
+
+
+def approve(work_dir, by: str, *, out_dir=None) -> dict:
+    """:func:`approve_build`, returning the record only."""
+    return approve_build(work_dir, by, out_dir=out_dir)[0]
+
+
+def uses_virtual_gauge(record: Optional[dict]) -> bool:
+    """Whether the draft of this record builds with the platform's virtual gauge (platform part ``virtual_gauge``)."""
+    parts = ((record or {}).get("draft") or {}).get("platform_parts") or []
+    return any(p.get("name") == "virtual_gauge" for p in parts)
+
+
+def gauge_build(work_dir, data_flash: Callable[[Path], dict], *, out_dir=None) -> tuple:
+    """Build an approved adapter again with the data flash of a gauge export: the values of the export that are build
+    constants of the virtual gauge go into one written C file that takes the place of the gauge's source file in the
+    list of sources.
+
+    ``data_flash`` is what the reader of gauge exports knows, as a function of the copy of the gauge's header this
+    adapter builds with (bms_core.gauge_gg.build_file(gg) for a parsed export): it returns {"flash", "source", "name",
+    "replaces"}, the constants with the rows they were read from, the text of the C file that defines them and
+    includes the gauge, the name of that file and the name of the source file it stands for. It raises ValueError
+    for an export that cannot be used.
+
+    The data flash is configuration of the DUT, as the thresholds and delays of the DUT configuration are: the adapter
+    that a person approved, its files and its mapping stay as they are, the approval stays, and the record of the work
+    folder is not written. The build goes into ``out_dir`` (default ``<work>/build_gauge_<12 digits of the SHA-256 of
+    the written file>``) with a copy of the record that describes this build and names the data flash
+    (``gauge_flash``), the descriptor for closed-loop runs and ``gauge_flash.json`` (every constant with its rows).
+
+    Returns (record of this build, build result). AdapterError when the adapter is not approved, a firmware file or a
+    drafted file changed since the draft was built, the adapter does not build with the virtual gauge, the export
+    cannot be used (the sentence of its reader) or the build does not end ok."""
+    work = Path(os.path.abspath(work_dir))
+    record = read_record(work)
+    if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+        raise AdapterError("only an approved adapter is built with the data flash of a gauge; approve the adapter first")
+    if not uses_virtual_gauge(record):
+        raise AdapterError("this adapter does not build with the virtual gauge of the platform (platform part virtual_gauge), "
+                           "so the data flash of a gauge has nothing to act on")
+    record, srcs, incs = approval_inputs(work)
+    part = [Path(rel).name for rel in PLATFORM_PARTS["virtual_gauge"]["files"]]
+    header, source = next(n for n in part if n.endswith(".h")), next(n for n in part if n.endswith(".c"))
+    try:
+        given = data_flash(work / PLATFORM_DIR / header)
+    except ValueError as e:                       # the sentence of the reader of the export
+        raise AdapterError(str(e)) from None
+    flash = given["flash"]
+    if given["replaces"] != source:
+        raise AdapterError(f"the data flash file stands for {given['replaces']}, the virtual gauge of this adapter is {source}")
+    gauge = (work / PLATFORM_DIR / source).resolve()
+    places = [k for k, s in enumerate(srcs) if Path(s).resolve() == gauge]
+    if len(places) != 1:
+        raise AdapterError(f"the sources of the approved build do not hold {PLATFORM_DIR}/{source} once")
+    text = str(given["source"]).encode("ascii")
+    sha = _sha256(text)
+    written = work / GAUGE_FLASH_DIR / sha[:12] / str(given["name"])
+    written.parent.mkdir(parents=True, exist_ok=True)
+    written.write_bytes(text)
+    srcs = list(srcs)
+    srcs[places[0]] = written.as_posix()
+    built = build_dut(srcs, incs, Path(out_dir) if out_dir else work / f"{GAUGE_BUILD_PREFIX}{sha[:12]}", flags=record.get("flags"))
+    if not built.ok:
+        raise AdapterError(f"the build with the data flash of the gauge ended with status {built.status}: {built.reason}")
+    record = json.loads(json.dumps(record))                 # a copy: the record of the work folder stays as it is
+    record["build"] = dict(record["build"], folder=built.dll.parent.as_posix(), dll=built.dll.name,
+                           dll_sha256=_sha256(built.dll.read_bytes()), dll_path=built.dll.as_posix(),
+                           sources=[Path(s).as_posix() for s in srcs], include_dirs=[Path(i).as_posix() for i in incs],
+                           internal_state=(built.record.get("internal_state") or None))
+    record["gauge_flash"] = {"file": flash.get("file"), "sha256": flash.get("sha256"), "source": written.as_posix(),
+                             "source_sha256": sha, "from_file": flash["from_file"], "from_header": flash["from_header"],
+                             "defines": dict(flash["defines"]), "notes": list(flash["notes"])}
+    _write_json(built.dll.parent / RECORD_NAME, record)
+    _write_json(built.dll.parent / GAUGE_FLASH_RECORD, flash)
+    _write_json(built.dll.parent / DESCRIPTOR_NAME, {
+        "_comment": "DUT descriptor for closed-loop (Tier B) runs of firmware with an approved, drafted adapter and the data "
+                    "flash of a gauge export; written by bms_core.adapter_ai with this build. The paths are absolute paths "
+                    "of this PC.",
+        **closed_loop_descriptor(record)})
+    return record, built
+
+
+def closed_loop_descriptor(record: dict, *, name: Optional[str] = None) -> dict:
+    """The DUT descriptor of a closed-loop (Tier B) run of the firmware with its approved adapter: the sources and
+    include folders of the approved build (absolute paths), with the platform's interface folder last, as the host
+    build appends it, and the compiler flags of the adapter's builds when it has some (``flags``; the pre-flight of
+    the closed loop builds with them, bms_core.tier_b.descriptor_flags). AdapterError for a record that is not
+    approved."""
+    if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+        raise AdapterError("only an approved adapter gets a descriptor for closed-loop runs")
+    b = record["build"]
+    desc = {"name": name or f"{Path(record['firmware']['folder']).name} with a drafted adapter", "entry": DEFAULT_ENTRY,
+            "sources": list(b["sources"]), "include_dirs": list(b["include_dirs"]) + [DEFAULT_INTERFACE_HEADER.parent.as_posix()]}
+    if record.get("flags"):
+        desc["flags"] = [str(f) for f in record["flags"]]
+    return desc
+
+
+def adapter_of(dll_path) -> Optional[dict]:
+    """The adapter record next to a DUT DLL, with ``matches_dll`` (the record names the SHA-256 of this very file).
+    None when there is no adapter record next to the DLL: it was not built with a drafted adapter."""
+    dll = Path(dll_path)
+    p = dll.parent / RECORD_NAME
+    if not p.is_file():
+        return None
+    try:
+        record = json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if record.get("schema") != RECORD_SCHEMA:
+        return None
+    try:
+        same = dll.is_file() and (record.get("build") or {}).get("dll_sha256") == _sha256(dll.read_bytes())
+    except OSError:
+        same = False
+    return dict(record, matches_dll=bool(same))
+
+
+def descriptor_note(descriptor_path) -> Optional[str]:
+    """:func:`adapter_note` for a closed-loop run, from the path of its DUT descriptor: the descriptor that
+    :func:`approve_build` writes lies next to the approved DLL and its adapter record. None for any other descriptor."""
+    folder = Path(descriptor_path).parent
+    try:
+        record = json.loads((folder / RECORD_NAME).read_text(encoding="utf-8"))
+        asked = json.loads(Path(descriptor_path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(record, dict) or record.get("schema") != RECORD_SCHEMA or not isinstance(asked, dict):
+        return None
+    if list(asked.get("sources") or []) != list((record.get("build") or {}).get("sources") or []):
+        return None             # another descriptor in that folder: it does not describe the adapter's build
+    return adapter_note(folder / str((record.get("build") or {}).get("dll") or f"{DEFAULT_NAME}.dll"))
+
+
+def adapter_note(dll_path) -> Optional[str]:
+    """The sentence a run of this DUT carries when it runs behind a drafted adapter (run information, no verdict). For
+    a build with the data flash of a gauge export (:func:`gauge_build`) it also names the export."""
+    record = adapter_of(dll_path)
+    if record is None:
+        return None
+    if not record["matches_dll"]:
+        return ("An adapter record lies next to this DUT DLL but describes another build of it: whether this DLL holds a "
+                "drafted adapter is not recorded. Approve the adapter again to get a DLL with its record.")
+    a = record.get("approval") or {}
+    who = f"approved by {a.get('by')}" if a.get("approved") else "NOT approved"
+    note = f"{ADAPTER_NOTE} (backend {record.get('backend', {}).get('backend')}, model {record.get('backend', {}).get('model')}, {who})"
+    flash = record.get("gauge_flash")
+    if isinstance(flash, dict):
+        # a build of gauge_build: the approval is of the adapter; the data flash of the gauge came after it
+        note += (f" The virtual gauge of this build takes {flash.get('from_file')} value(s) of its data flash from the gauge "
+                 f"export {flash.get('file')}; the build was made with them after the approval of the adapter.")
+    return note

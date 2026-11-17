@@ -1,0 +1,20 @@
+{
+  "schema": "bms-sils/thermal-parameters/draft",
+  "cell": "LG INR21700-M50T",
+  "mass_kg": 0.070,
+  "cp_j_per_kg_k": 1000.0,
+  "radius_m": 0.0105,
+  "height_m": 0.070,
+  "air_conductivity_w_per_m_k": 0.026,
+  "h_w_per_m2k": {"natural": 8.0, "forced": 30.0},
+  "provenance": {
+    "mass_kg": "LG INR21700-M50T product specification: maximum weight 70.0 g (tentative in the specification)",
+    "cp_j_per_kg_k": "assumed: a round value in the range reported for cylindrical lithium-ion cells; not measured for this cell",
+    "radius_m": "nominal 21700 format (21 mm diameter)",
+    "height_m": "nominal 21700 format (70 mm height)",
+    "air_conductivity_w_per_m_k": "still air near room temperature",
+    "h_w_per_m2k": "assumed typical values for natural and forced air convection; the user can set another value"
+  },
+  "thermal_validity": null,
+  "notes": "Assumed values and a layout model that is not validated against a measured pack. The electrical tables of the cell do not depend on temperature, so this model changes temperatures only."
+}

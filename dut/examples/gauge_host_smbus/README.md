@@ -60,6 +60,27 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
 - **폐루프(Tier B)에서도 같은 명령·보고가 동작합니다**(2026-11-14). 예제 시나리오
   `scenarios/SCN-EXAMPLE-CL-SHUTDOWN-REQUEST-01.yaml`: 팩이 5 A로 방전하는 중 3.0초에 셧다운 요청, 3.2초에 양쪽 FET
   차단, 3.3초에 팩 전류가 0이 되고 전원 유지 핀이 내려갑니다. 결과 그래프에 명령, 보고, 팩 전류, FET가 함께 나옵니다.
+- **가상 게이지 레지스터 확장**(2026-11-17 추가): 이 게이지 계열의 다른 호스트 펌웨어가 쓰는 레지스터와 명령을
+  더했습니다. 어댑터로 붙이는 실제 호스트 펌웨어를 위한 것이고, 이 예제의 호스트는 쓰지 않습니다.
+  - 워드: Voltage(0x09), AverageCurrent(0x0B, 최근 1초 평균), RemainingCapacity(0x0F), FullChargeCapacity(0x10).
+  - 블록: PFStatus(0x53), GaugingStatus(0x56), DAStatus2(0x72), 그리고 DAStatus1의 나머지 필드(셀 3·4 전압, BAT·PACK
+    전압, 셀 전류, 전력). 셀 3·4는 최고·최저 셀 전압의 평균입니다(플랫폼이 DUT에 주는 값이 그 둘뿐이기 때문).
+  - 영구 고장: SUV·SOV 검사는 빌드 상수(`/DVGAUGE_PF_ENABLE=1`)로 켤 때만 돌고, 수동 PF 키와 고장 주입 함수는 항상
+    동작합니다. 영구 고장 상태에서는 양쪽 FET이 꺼지고, 게이지가 셧다운했다가 깨어나도 남아 있으며, 시뮬레이션의
+    전원 켜기(초기화 함수)로만 지워집니다.
+  - 플래그: FD·TD는 RSOC로, FC·TC는 충전 종료(40초 구간 두 번 연속)로 서고 RSOC 95 %에서 지워집니다.
+  - 명령 셧다운(0x0010): [SDM]이 서고 10초 뒤 양쪽 FET 차단, 20초 뒤 게이지가 꺼집니다. 충전기가 팩 단자에 있으면
+    꺼지지 않고 기다립니다. 꺼진 게이지는 아무 통신에도 답하지 않고, 충전기 전압이 들어오면 초기화되어 깨어납니다.
+  - 보드 모델용 함수: 직렬 셀 수(`VGauge_SetSeriesCells`, 1~4, 전원을 다시 켜도 유지), 팩 단자의 충전기
+    전압(`VGauge_SetBusVoltage`), 영구 고장 주입, OperationStatus 읽기, 셧다운 여부.
+  - 그 밖의 데이터 플래시 값은 `sim/virtual_gauge.h`의 빌드 상수이고 기본값은 TI 설명서의 기본값입니다. 게이지 설정
+    파일(`.gg.csv`)의 값으로 빌드하려면 `python -m bms_core gauge-config`가 쓰는 파일(`virtual_gauge_flash.c`)을
+    `virtual_gauge.c` 자리에 넣어 빌드합니다(`docs/gauge_settings.md`).
+  - 주의할 점 하나: 거의 가득 찬 팩(최고 셀 4125 mV 이상, RSOC 95 % 초과)을 250 mA 미만으로 80초 동안 충전하면
+    게이지가 충전 종료로 보고 CHG FET을 끕니다(설명서의 FET Options 기본값). 요구사항 세트에는 이에 대한
+    요구사항이 없어서, 그런 실행에서는 고장 없이 충전 FET이 꺼진 것으로 보입니다. 저장소의 시나리오에는 그런 구간이
+    없으며, `/DVGAUGE_FET_OPTIONS_CHGFET=0`으로 빌드하면 FET을 끄지 않습니다.
+  - 게이지만 따로 시험합니다: `tests/python/test_virtual_gauge_registers.py`.
 - 아직 없는 것: 명령에 대한 반응을 판정하는 검사, RSOC 오차를 판정하는 검사.
 
 ## The two parts
@@ -84,18 +105,32 @@ One call of `bms_dut_step_v2` is one control period (100 ms, the tick of the M50
 ## The virtual gauge
 
 A model with the structure of a TI BQ41Z50 (technical reference manual SLUUCP8A: chapter 2 for the
-first-level protections, chapter 16 for commands and status bits, section 5.6 for the manual FET control).
-SMBus address 0x16.
+first-level protections, chapter 3 for the permanent failures, sections 4.6 and 4.7 for the charge
+termination and its flags, sections 5.4.2 and 16.1.11 for the shutdown by command, section 5.6 for the
+manual FET control, chapter 16 for commands and status bits). SMBus address 0x16. The header
+`sim/virtual_gauge.h` holds the complete description; this section is its short form.
+
+The host of this example reads 0x08, 0x0A, 0x0D, 0x51, 0x54 and the two cell voltages of 0x71, and writes
+the three words of the emergency FET shutdown. The other registers and commands (2026-11-17) are there for
+host firmware of this gauge family that a drafted adapter attaches to the same gauge
+([`docs/ai_adapter.md`](../../../docs/ai_adapter.md), platform part `virtual_gauge`).
 
 | command | name | transfer | content in this model |
 |---|---|---|---|
 | 0x08 | Temperature | read word | cell temperature, unit 0.1 K |
+| 0x09 | Voltage | read word | the sum of the cell voltages, in mV |
 | 0x0A | Current | read word, signed | pack current in mA, + charge; limited to -32768 ... 32767 |
+| 0x0B | AverageCurrent | read word, signed | the mean of Current over the ticks of the last second |
 | 0x0D | RelativeStateOfCharge | read word | state of charge in percent |
+| 0x0F | RemainingCapacity | read word | the state of charge times the design capacity, in mAh |
+| 0x10 | FullChargeCapacity | read word | the design capacity, in mAh |
 | 0x51 | SafetyStatus | read block, 4 bytes | CUV bit 0, COV bit 1, OCC1 bit 2, OCD1 bit 4, OTC bit 12, OTD bit 13, UTC bit 26, UTD bit 27 |
-| 0x54 | OperationStatus | read block, 4 bytes | DSG bit 1, CHG bit 2, EMSHUT bit 6, SDV bit 10, XDSG bit 13, XCHG bit 14 |
-| 0x71 | DAStatus1 | read block, 32 bytes | cell 1 = highest cell voltage, cell 2 = lowest, in mV; the other fields 0 |
-| 0x00 | ManufacturerAccess | write word | 0x270C, then within 4 s 0x043D: both FETs off (emergency FET shutdown); 0x23A7: leave it |
+| 0x53 | PFStatus | read block, 4 bytes | SUV bit 0, SOV bit 1, FORCE bit 25, and the bits a board model injected |
+| 0x54 | OperationStatus | read block, 4 bytes | DSG bit 1, CHG bit 2, EMSHUT bit 6, SDV bit 10, PF bit 12, XDSG bit 13, XCHG bit 14, SDM bit 16 |
+| 0x56 | GaugingStatus | read block, 4 bytes | FD bit 0, FC bit 1, TD bit 2, TC bit 3, DSG bit 6 |
+| 0x71 | DAStatus1 | read block, 32 bytes | 16 values of two bytes: cell voltage 1 to 4 in mV (1 = highest, 2 = lowest, 3 and 4 = their mean, 0 for a cell the gauge does not have), BAT voltage, PACK voltage, cell current 1 to 4, cell power 1 to 4, power, average power (powers in cW) |
+| 0x72 | DAStatus2 | read block, 26 bytes | 13 values of two bytes: eight temperatures (all of them Temperature), the user temperature (0), uncompensated cell voltage 1 to 4 |
+| 0x00 | ManufacturerAccess | write word | 0x270C, then within 4 s 0x043D: both FETs off (emergency FET shutdown); 0x23A7: leave it. 0x0010: shutdown. 0x2857, then within 4 s 0x2A98: permanent failure [FORCE] |
 
 Any other command, and any other address, is not acknowledged.
 
@@ -108,27 +143,80 @@ Any other command, and any other address, is not acknowledged.
 | OT, over-temperature | cell temperature | the direction in use: charging while charge current flows (status bit OTC), else discharging (OTD) |
 | UT, under-temperature | cell temperature | the direction in use (UTC or UTD) |
 
+Besides the protections:
+
+- **Permanent failure** (chapter 3). SUV (the lowest cell at or below 2200 mV for 5 s) and SOV (the highest
+  cell at or above 4500 mV for 5 s) run only in a build with `/DVGAUGE_PF_ENABLE=1`, as the checks of the IC are
+  off until they are enabled. The manual PF key and `VGauge_InjectPermanentFail` act in every build. While
+  PFStatus is not 0, both FETs are off and OperationStatus carries [PF], [XCHG] and [XDSG]; only a power-on
+  ends it.
+- **Flags of GaugingStatus** (sections 4.6 and 4.7). [TD] and [FD] follow the state of charge: set at 6 % and
+  0 %, cleared at 8 % and 5 %. [TC] and [FC] are set by a valid charge termination and cleared at 95 %. A valid
+  charge termination is the end of two 40-s periods in a row with charge current, AverageCurrent below 250 mA,
+  the highest cell at 4125 mV or above and more than 0.25 mAh of charge in each. SOC Flag Config A and B choose
+  the conditions, those on the cell voltages included. [DSG] is 1 without charge current.
+- **The CHG FET at [TC]**. While [TC] is set, the CHG FET is off and OperationStatus carries [XCHG]: FET Options
+  [CHGFET] is 1, as in the default of that word in the manual (0x0020; the description of the bit in the same
+  section of the manual names 0 as its default).
+- **Shutdown by command** (sections 16.1.11 and 5.4.2). The word 0x0010 sets [SDM]. Both FETs go off 10 s later,
+  and 20 s after the command the gauge enters SHUTDOWN, unless a charger holds the pack terminal at 3000 mV or
+  more: then it waits for the charger to go. In SHUTDOWN it acknowledges nothing and both FETs are off. A
+  charger wakes it with a full reset (PFStatus stays). A second command ends both times at once; a sealed gauge
+  (`/DVGAUGE_SEALED=1`) takes the command only twice within 4 s.
+- **Calls for a board model** (no bus transfers): `VGauge_SetSeriesCells` (1 to 4 cells in series, 3 before the
+  first call; the number stays over a power-on), `VGauge_SetBusVoltage` (the voltage a charger holds at the pack
+  terminal), `VGauge_InjectPermanentFail`, `VGauge_OperationStatus` and `VGauge_IsShutDown`.
+- **Data flash.** The settings above are build constants of `sim/virtual_gauge.h` with the defaults of the manual;
+  a build sets another value with `/DNAME=value`, or takes the values of a gauge export (`.gg.csv`) through one
+  written file that defines them and includes `virtual_gauge.c`, compiled in its place
+  (`python -m bms_core gauge-config`, [`docs/gauge_settings.md`](../../../docs/gauge_settings.md)).
+
+The host of this example sends none of the new commands, and the board of this example calls none of the new
+functions. One thing can still act on pack values alone: a pack held near full (the highest cell at 4125 mV or
+above, a state of charge above 95 %) on a charge current below 250 mA for 80 s gets its CHG FET switched off by
+the gauge. The M50T requirement set has no requirement for that, so such a run would show a charge FET that is
+off without a fault. No scenario of the repository holds such a current for 80 s; a build with
+`/DVGAUGE_FET_OPTIONS_CHGFET=0` leaves the FET on.
+
 Simplifications:
 
 - A register is the value of the virtual pack, rounded to the unit of the register and limited to its range.
   The measurement error and the update period of a real gauge are not modelled. The protections use the
-  values before rounding, so a trip comes in the tick the requirement expects.
-- Thresholds and delays are the DUT configuration of the platform (UI page ③, `dut/dut_params_v2.json`); it
-  plays the part of the data flash. Delays count ticks.
+  values before rounding, so a trip comes in the tick the requirement expects; the permanent failures, the
+  flags and the charge termination use the registers.
+- The thresholds and delays of the six protections are the DUT configuration of the platform (UI page ③,
+  `dut/dut_params_v2.json`); it plays that part of the data flash. Delays count ticks.
 - One over-temperature and one under-temperature setting serve both directions.
 - The manual FET control acts in the same tick (the manual's default, MFC Delay = 0).
+- The platform gives the DUT only the highest and the lowest cell voltage: cells 3 and 4 are their mean, every
+  cell current is the pack current, and the voltage at the BAT pin is the sum of the cells.
+- AverageCurrent is the mean over the ticks of the last second; the manual does not say how the IC averages.
 - State of charge: the first valid measurement sets it from the open-circuit-voltage table of the cell, with
   the lowest cell voltage; after that the gauge counts the charge of its current register against the design
   capacity. The table and the capacity (19440 mAh) are those of the shipped 3S4P M50T pack
   (`engine/plant`); for another pack they must be changed, as the data flash of a real gauge. No
-  temperature or load correction, no learning: a first measurement under load starts with an error.
+  temperature or load correction, no learning: a first measurement under load starts with an error. The
+  state of charge is not moved to 100 % at a valid charge termination either, so a termination at 95 % or
+  below sets neither [TC] nor [FC] (they are cleared at 95 %).
 - Of the voltage-based shutdown of the gauge (manual section 5.4.1) only the first step is modelled: while
   the register of the lowest cell is below the shutdown voltage (2700 mV, `VGAUGE_SHUTDOWN_VOLTAGE_MV`),
   OperationStatus carries [SDV]. The bit follows the register, without a delay and without a latch. The
-  gauge does not switch its discharge FET off after a shutdown time and never enters its own shutdown mode.
+  gauge does not switch its discharge FET off after a shutdown time, and it enters SHUTDOWN by the command
+  only.
 - With an implausible pack value, invalid settings or an invalid protection state the gauge goes to its
   safe state: every protection tripped, both FETs off, and no transfer is acknowledged in that tick.
-- No second protection level, no latches, no permanent failure.
+- The pack terminal is one voltage level that a board model sets. A level equal to the charger present
+  threshold counts as a charger, and the wake-up uses that threshold too. The PACK voltage of DAStatus1 is
+  the voltage at that terminal with ideal FETs and body diodes: the cell stack while the DSG FET is on, and
+  also while the CHG FET is on and the level is above the stack (a charger whose current the gauge lets in is
+  pulled to the cells); otherwise the level itself. So a charger whose current the gauge blocks shows with
+  its own voltage, and a terminal that nothing feeds reads 0.
+- Of the permanent failures only SUV, SOV and the manual one are modelled. The fuse, the black box and the
+  data flash log of a failure are not. PFStatus stays over a SHUTDOWN and its wake-up, as the data flash of the
+  IC keeps it; the power-on of the simulation (the reset entry) clears it.
+- The charging algorithm, ChargingStatus, BatteryStatus and the gauge modes with their current thresholds and
+  relax times are not modelled; charge current is any current above 0.
+- No second protection level and no latches.
 
 ## The host firmware (under test)
 
@@ -365,14 +453,19 @@ folder, so the result page and the report do not list it.
   of the command sequence, the silent gauge, both self power cuts with the conditions that start the count
   again, the pack that goes on with the gauge alone, the command entry, the report entry and the three
   policies for the system. It passes on the example and fails on both copies.
+- The gauge alone, with everything the host of this example does not use, is tested by
+  `tests/python/test_virtual_gauge_registers.py`: every word and block for one to four cells, the permanent
+  failures, the flags, the shutdown by command, and that what the gauge answered before is byte for byte what
+  the earlier gauge files answered.
 
 ## Not in this example
 
 - A comparison of the state of charge with the virtual pack as a check. The run plot of a closed-loop run draws
   the state of charge the host read next to the one derived for the pack; nothing judges the difference.
 - A check that judges the self power cut. It would need a requirement for it first.
-- The shutdown of the gauge itself after its shutdown time, and the wake-up of a board whose supply is off
-  (here only the next reset powers it on again).
+- The shutdown of the gauge itself after its shutdown time (the gauge model shuts down by command only, and
+  the host of this example sends no such command), and the wake-up of a board whose supply is off (here only
+  the next reset powers it on again).
 - A check that judges the answer to a command (a shutdown that comes in time, a report that fits the state
   of the pack). The platform records commands and reports and judges the run up to the first command.
 - Switching one FET alone on a request for one direction, a shutdown at boot, and the messages of a real

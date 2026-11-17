@@ -19,6 +19,11 @@ job/1은 폐루프(Tier B) 실행 하나를 MATLAB에 넘기는 `job.json` 형�
 명령의 시간표)가 생겼습니다. 명령 진입점이 없는 DUT에는 명령이 전달되지 않으며, 이 키들이 없는 job은 전과 바이트가
 같습니다.
 
+2026-11-16 추가: `pack`에 선택 키 `thermal`(팩의 열 모델)이 생겼습니다. 시나리오에는 선택 사항(셀 배치, 간격, 냉각,
+DUT가 받을 온도)을 적고, 작성기가 그것을 엔진이 읽는 숫자(셀 열용량, 셀마다의 주변 열저항, 셀 사이 열저항, 그룹 사이
+열 경로)로 바꿔 job에 씁니다. 셀 표는 온도에 따라 달라지지 않으므로 열 모델은 온도만 바꿉니다. 숫자는 배치 노출
+모델이라는 가정에서 나온 것이고 실측 팩과 비교한 적이 없습니다. 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -67,11 +72,48 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `initial_soc` | C07, INIT | per-cell value, SOC 0..1 | 0.5 | required |
 | `initial_hysteresis_state` | C07, INIT | per-cell value in [-1, 1] | not written (the scenario may give it) | optional: absent means the plant file's `hysteresis.initial_state`; on a stage without a hysteresis model the job still runs and `result.json` records `pack_initial_hysteresis_state_ignored: true` and a warning |
 | `temperature_c` | C07, INIT | number, degC | 25.0 | required: the fixed cell temperature |
+| `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
 stimulus has no temperature profile), the applicability temperature of the oracle, and, through the UI, the region of
 the derived DUT configuration. It stays in the initial-state partition: with a thermal model (job/1.1, later) it becomes
 the default initial and ambient temperature.
+
+### `pack.thermal`: the heat model (addition of 2026-11-16)
+
+Without this key the pack is what it was: every cell at `temperature_c`. With it every cell is one thermal mass that
+its own losses heat, with a thermal resistance to the ambient, to its neighbours in its group and to its neighbours
+in the next group. The cell tables do not depend on temperature, so the heat model changes temperatures only: no
+voltage and no current differs from the run without it (`engine/tests/test_pack_thermal.m`).
+
+A scenario gives the options; the writer (`bms_core/pack_thermal.py:job_thermal_section`, called by
+`scenario_to_job`) replaces them by the section below. Options with the model `none` give a job without the key.
+
+| key | in | type | meaning |
+|---|---|---|---|
+| `thermal_model` | scenario | `none` or `lumped` | `lumped` asks for the heat model |
+| `model` | job | `lumped` | the heat model the engine builds |
+| `topology` | both | `square` or `hexagonal` | layout of the cells: series group k is row k (default `square`) |
+| `cell_spacing_mm` | both | number 0..50 | gap between the surfaces of two neighbouring cells (default 2) |
+| `cooling` | both | `natural` or `forced` | which heat transfer coefficient of `engine/thermal/m50t_thermal.json` holds when none is given |
+| `h_w_per_m2k` | both | number 1..500 | heat transfer coefficient to the air; in the job always the number used |
+| `ambient_c` | both | number -40..85 | ambient temperature, constant in a run; in the job always a number (default `temperature_c`) |
+| `temperature_source` | both | `stimulus`, `pack_max` or `pack_min` | what the DUT gets as its temperature: the profile of the stimulus as before, or the hottest or the coldest cell |
+| `initial_temperature_c` | job | number | the temperature every cell starts at (`temperature_c`) |
+| `thermal_mass_j_per_k` | job | number > 0 | thermal mass of one cell |
+| `r_ambient_k_per_w` | job | Ns rows of Np numbers > 0 | thermal resistance of every cell to the ambient |
+| `r_intercell_k_per_w` | job | number > 0 | thermal resistance between two neighbouring cells of one group |
+| `r_intergroup_k_per_w` | job | number > 0 | the same between two neighbouring cells of two groups (the reader takes `r_intercell_k_per_w` when it is absent) |
+| `intergroup_paths` | job | list of `[k, a, b]` | a heat path between cell a of group k and cell b of group k + 1 |
+| `parameters_sha256` | job | 64 hex digits | the parameter file the numbers were computed from |
+| `assumptions` | job | string | what the numbers are |
+
+The numbers come from a layout exposure model (the docstring of `bms_core/pack_thermal.py`): a stated assumption of
+the project, not validated against a measured pack. `intergroup_paths` changes blocks of the harness, so it is part of
+the name key and of the build signature of the model; every other value is a variable of the run. `run_job.m` then
+also writes the cell temperatures to `plant.csv` (`../../plant_csv/1/`) and `pack_thermal` to `result.json`
+(`../../result_json/1/`). The planned 1.1 keys `pack.options`, `pack.initial_temperature_c`, `stimulus.ambient` and
+`sensing.temperature_source` stay a draft: when the pack becomes a plugin (step S3), this section is what moves there.
 
 ### Per-cell values and the shape rule
 

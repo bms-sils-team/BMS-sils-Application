@@ -51,6 +51,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from bms_core import run_ids, tier_b  # noqa: E402  (module attributes: the worker looks them up at call time)
+from bms_core import pack_thermal  # noqa: E402
 from bms_core.dut_config import derive_dut_config  # noqa: E402
 from bms_core.evidence import run_suite  # noqa: E402
 from bms_core.evidence.suite import latest_suite_file  # noqa: E402
@@ -62,7 +63,9 @@ from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEF
 from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
-from bms_core.scenarios import Fault, ScenarioSpec  # noqa: E402
+from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, Fault, ScenarioSpec, load_commands, load_request,  # noqa: E402
+                                load_scenario)
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
 
@@ -193,6 +196,9 @@ FW_MAX_ZIP_BYTES = 64 * 1024 * 1024
 FW_MAX_ENTRIES = 20000                        # folder entries scanned / zip members listed
 # build status of bms_core.dut_build.build_dut -> reason code of the runs of such a DUT
 DUT_REASON = {"build_failed": "DUT_BUILD_FAILED", "toolchain_missing": "DUT_BUILD_FAILED", "interface_failed": "DUT_INTERFACE"}
+# where a host MCU adapter is drafted (bms_core.adapter_ai.backend_by_name)
+ADAPTER_BACKENDS = {"Claude on this PC (the command line tool that is logged in here; no API key)": "cli",
+                    "Claude API (an API key in ANTHROPIC_API_KEY)": "api"}
 BUILD_STEPS = {   # status -> (build: compile + link, interface: signature + export)
     "ok": ("passed", "passed"),
     "build_failed": ("failed", "not reached"),
@@ -254,10 +260,14 @@ class JobRunner:
         self.lock = threading.Lock()
         self.thread: threading.Thread | None = None
 
-    def submit(self, spec: ScenarioSpec, reqset_path: Path, dut_desc: dict, dut_params: dict, out_root: Path) -> dict:
+    def submit(self, spec: ScenarioSpec, reqset_path: Path, dut_desc: dict, dut_params: dict, out_root: Path,
+               live: dict | None = None) -> dict:
+        """``live`` ({"chunk_s", "pace"}, bms_core/adapters/live.py) runs the job in pieces: the run folder gets live.csv
+        while it runs and stop() ends it at the end of its piece, with everything up to there recorded and judged."""
         job = {"id": f"{spec.id}@{datetime.now().strftime('%H%M%S')}", "spec": spec, "reqset": Path(reqset_path),
                "dut_desc": dut_desc, "dut_params": dut_params, "out_root": Path(out_root), "status": "QUEUED",
-               "cancel": threading.Event(), "record": None, "out_dir": None, "error": "", "submitted": time.time()}
+               "cancel": threading.Event(), "record": None, "out_dir": None, "error": "", "submitted": time.time(),
+               "live": live, "stop": threading.Event()}
         with self.lock:
             self.jobs.append(job)
             if self.thread is None or not self.thread.is_alive():
@@ -273,6 +283,18 @@ class JobRunner:
                     if j["status"] == "QUEUED":
                         j["status"] = "CANCELLED"
 
+    def stop(self, job_id: str) -> None:
+        """Ends a running job in pieces at the end of its piece (the run is kept and judged up to there); a queued job
+        in pieces is taken out of the queue. A job that does not run in pieces is left alone: cancel() is for it."""
+        with self.lock:
+            for j in self.jobs:
+                if j["id"] != job_id or not j.get("live"):
+                    continue
+                if j["status"] == "RUNNING":
+                    j["stop"].set()
+                elif j["status"] == "QUEUED":
+                    j["status"] = "CANCELLED"
+
     def _worker(self) -> None:
         while True:
             with self.lock:
@@ -287,12 +309,27 @@ class JobRunner:
                 rs = load_requirement_set(job["reqset"])
                 out_dir = run_ids.new_run_dir(job["out_root"])      # never reuses an id (bms_core/run_ids.py), as the CLI
                 job["out_dir"] = out_dir
-                rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"])
+                in_pieces = {}
+                if job.get("live"):
+                    in_pieces = {"live": job["live"], "stop": job["stop"], "timeout_s": _live_timeout_s(job["spec"], job["live"])}
+                rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"],
+                                        **in_pieces)
                 job["record"] = rec
                 job["status"] = "CANCELLED" if rec["engine"].get("engine_status") == "cancelled" else "DONE"
             except Exception as e:  # noqa: BLE001 - surfaced in the UI
                 job["status"] = "FAILED"
                 job["error"] = f"{type(e).__name__}: {e}"
+
+
+def _live_timeout_s(spec: ScenarioSpec, live: dict) -> int:
+    """How long a run in pieces may take on the clock: its simulated length at its pace (at real time when it runs as
+    fast as it can, which no pack so far was slower than), and a quarter of an hour for MATLAB to start and to end."""
+    try:
+        stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+    except (TypeError, ValueError):
+        stop = 0.0
+    pace = float((live or {}).get("pace") or 0.0)
+    return int(max(1200.0, stop / (pace if pace > 0 else 1.0) * 1.2 + 900.0))
 
 
 @st.cache_resource
@@ -308,7 +345,11 @@ def _init_state() -> None:
         spread = load_spread()
         s["pack"] = {"ns": 3, "np": 4, "temperature_c": 25.0, "initial_soc": [0.99, 0.93, 0.90], "cell_stage": default_stage(),
                      "seed": 1, "capacity_spread_pct": spread["capacity_pct_std"], "r0_spread_pct": spread["r0_pct_std"],
-                     "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"]}
+                     "rc_spread_pct": spread["rc_pct_std"], "tau_spread_pct": spread["tau_pct_std"],
+                     # the initial state of charge (page ①): a value of the pack with a random difference between the
+                     # groups, and the groups that have a value of their own. The three groups of the first pack keep
+                     # the values this page always started with, so a run queued without a change starts as before.
+                     "soc_base": 0.93, "soc_spread_mv": SOC_SPREAD_MV, "soc_seed": 1, "soc_set": {0: 0.99, 1: 0.93, 2: 0.90}}
     s.setdefault("dut_choice", DUT_OPTIONS[0])
     if s["dut_choice"] not in DUT_OPTIONS:
         s["dut_choice"] = DUT_OPTIONS[0]
@@ -319,7 +360,7 @@ def _init_state() -> None:
     s.setdefault("suite_results", [])
     s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
-    s.setdefault("pack_soc_typed", None)       # the text of page ①'s initial SOC field and the values in use after it
+    s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
 
 @st.cache_resource(show_spinner=False)
@@ -358,6 +399,47 @@ def _deviation_matrices(pack: dict) -> dict:
     return {"capacity_pct": cap, "r0_pct": r0, "ocv_pct": 0, "rc_pct": rc, "tau_pct": tau}
 
 
+SOC_SPREAD_MV = 15.0     # the difference between the rested voltages of the groups that the fill of page ① starts with
+
+
+def _filled_socs(pack: dict) -> list[float]:
+    """The initial SOC that every series group gets from the value of the pack: the state of charge whose rested voltage
+    lies a random amount within +/- soc_spread_mv from that of soc_base (the stage's OCV with the pack's hysteresis
+    state). The draw depends on soc_seed and the number of the group only, so the same settings give the same pack and
+    a larger Ns keeps the values of the first groups. A difference of 0 gives every group soc_base."""
+    import numpy as np
+    ns = int(pack["ns"])
+    base = float(pack.get("soc_base", 0.5))
+    spread = float(pack.get("soc_spread_mv", 0.0))
+    if not spread > 0:
+        return [base] * ns
+    plant = load_stage_plant(pack["cell_stage"], temperature_c=float(pack["temperature_c"]))
+    h = pack.get("initial_hysteresis_state")
+    grid = np.linspace(0.0, 1.0, 2001)
+    volts = np.maximum.accumulate(np.asarray(plant.ocv(grid, h), float))        # rises with the state of charge
+    target = float(plant.ocv(base, h)) + np.random.default_rng(int(pack.get("soc_seed", 1))).uniform(-spread, spread, ns) / 1000.0
+    return [round(float(s), 4) for s in np.clip(np.interp(target, volts, grid), 0.0, 1.0)]
+
+
+def _soc_values(pack: dict) -> list[float]:
+    """The initial SOC of each of the Ns series groups, as every closed-loop run of the app gets it: the value a group
+    has of its own (soc_set, page ①'s Override), else the value of the fill (_filled_socs). A pack without soc_set (made
+    before the table of page ①) has a list of values that is cycled over Ns (_group_socs)."""
+    ns = int(pack["ns"])
+    own = pack.get("soc_set")
+    if not isinstance(own, dict):
+        return _group_socs(pack["initial_soc"], ns)
+    filled = _filled_socs(pack)
+    return [float(own[k]) if k in own else filled[k] for k in range(ns)]
+
+
+def _rest_voltage(pack: dict, soc: float) -> float:
+    """The rested voltage of a cell at this state of charge: the OCV of the stage plus its hysteresis term at the
+    pack's initial hysteresis state (bms_core.generator_b.StagePlant.ocv)."""
+    plant = load_stage_plant(pack["cell_stage"], temperature_c=float(pack["temperature_c"]))
+    return float(plant.ocv(float(soc), pack.get("initial_hysteresis_state")))
+
+
 def _group_socs(values, ns: int) -> list[float]:
     """The initial SOC of each of the ns series groups from the per-group values of page ①: group k (from 0) gets value
     k mod the number of values, so a shorter list repeats from its first value and the values after the first ns of a
@@ -390,6 +472,8 @@ def _initial_soc_warning(pack: dict) -> str:
     happens to the list and the initial SOC every series group of a closed-loop (Tier B) run gets (_group_socs, written
     by _soc_value_text). Only the closed-loop runs use the pack of page ①; Tier A runs do not use the initial SOC. Both
     pages show the same text, so it says where the values are entered."""
+    if isinstance(pack.get("soc_set"), dict):
+        return ""                   # the table of page ① has a value for every group
     values = [float(x) for x in pack["initial_soc"]]
     ns, n = int(pack["ns"]), len(values)
     if not values or n == ns:
@@ -408,7 +492,7 @@ def _initial_soc_warning(pack: dict) -> str:
 
 def _pack_section(pack: dict) -> dict:
     ns, np_ = int(pack["ns"]), int(pack["np"])
-    soc = [[g] * np_ for g in _group_socs(pack["initial_soc"], ns)]
+    soc = [[g] * np_ for g in _soc_values(pack)]
     sec = {"ns": ns, "np": np_, "cell_stage": pack["cell_stage"], "initial_soc": soc,
            "temperature_c": float(pack["temperature_c"]), "deviation": _deviation_matrices(pack)}
     # initial hysteresis state: only for a stage with the hysteresis model (elsewhere the engine would ignore it with a
@@ -416,7 +500,116 @@ def _pack_section(pack: dict) -> dict:
     h0 = pack.get("initial_hysteresis_state")
     if h0 is not None and load_stage_plant(pack["cell_stage"]).has_hysteresis:
         sec["initial_hysteresis_state"] = float(h0)
+    # the heat model of the pack: its options go into the section only when it is on, so that a run without it keeps
+    # the pack section (and with it the evidence key of its scenario) it had
+    thermal = _thermal_options(pack)
+    if thermal["thermal_model"] == "lumped":
+        sec["thermal"] = thermal
     return sec
+
+
+def _thermal_options(pack: dict) -> dict:
+    """The options of the heat model as page ① holds them: every key of bms_core.pack_thermal.OPTION_DEFAULTS."""
+    stored = pack.get("thermal") if isinstance(pack.get("thermal"), dict) else {}
+    return {k: stored.get(k, default) for k, default in pack_thermal.OPTION_DEFAULTS.items()}
+
+
+TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
+                             "the hottest cell of the pack": "pack_max", "the coldest cell of the pack": "pack_min"}
+
+
+@st.cache_data(show_spinner=False)
+def _layout_picture(ns: int, np_: int, options_json: str, temperatures_json: str = "") -> bytes | None:
+    """The picture of the cell layout (bms_core.pack_thermal.layout_png), by group or by cell temperature."""
+    temperatures = json.loads(temperatures_json) if temperatures_json else None
+    try:
+        return pack_thermal.layout_png(ns, np_, json.loads(options_json), temperatures_c=temperatures)
+    except ValueError:
+        return None
+
+
+def _thermal_inputs(p: dict) -> None:
+    """Page ①: the layout of the cells by numbers, the heat model and what it gives the firmware."""
+    st.subheader("Cell layout and heat model")
+    st.caption("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
+               "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
+               "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
+               "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
+               "layout exposure model that is an assumption of this project and was not compared with a measured pack "
+               "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
+    ns, np_ = int(p["ns"]), int(p["np"])
+    t = p.setdefault("thermal", dict(pack_thermal.OPTION_DEFAULTS))
+    for key, default in pack_thermal.OPTION_DEFAULTS.items():
+        t.setdefault(key, default)
+    c1, c2, c3 = st.columns(3)
+    layouts = list(pack_thermal.TOPOLOGIES)
+    t["topology"] = c1.selectbox("Layout of the cells", layouts, index=layouts.index(t["topology"]) if t["topology"] in layouts else 0,
+                                 key="pack_topology", help="square: every row straight above the next; hexagonal: every second "
+                                                           "row shifted by half a cell, the rows closer together")
+    t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
+                                           key="pack_spacing")
+    on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] == "lumped", key="pack_thermal_on")
+    t["thermal_model"] = "lumped" if on else "none"
+    if on:
+        c1, c2, c3, c4 = st.columns(4)
+        coolings = list(pack_thermal.COOLING)
+        t["cooling"] = c1.selectbox("Cooling", coolings, index=coolings.index(t["cooling"]) if t["cooling"] in coolings else 0,
+                                    key="pack_cooling", help="natural: still air; forced: a fan. Each has a heat transfer "
+                                                             "coefficient h in engine/thermal/m50t_thermal.json")
+        try:
+            file_h = float(pack_thermal.load_thermal_parameters()["h_w_per_m2k"][t["cooling"]])
+        except ValueError as e:
+            st.error(f"Heat model: {e}.")
+            file_h = 8.0
+        own_h = c2.checkbox("Set h myself", value=t["h_w_per_m2k"] is not None, key="pack_h_own")
+        if own_h:
+            t["h_w_per_m2k"] = c2.number_input("h [W/(m²·K)]", 1.0, 500.0, float(t["h_w_per_m2k"] or file_h), step=1.0,
+                                               key="pack_h")
+        else:
+            t["h_w_per_m2k"] = None
+            c2.caption(f"h = {file_h:g} W/(m²·K) ({t['cooling']})")
+        same = c3.checkbox("Ambient at the cell temperature", value=t["ambient_c"] is None, key="pack_ambient_same")
+        if same:
+            t["ambient_c"] = None
+            c3.caption(f"ambient = {float(p['temperature_c']):g} °C")
+        else:
+            start = float(t["ambient_c"]) if t["ambient_c"] is not None else float(p["temperature_c"])
+            t["ambient_c"] = c3.number_input("Ambient temperature [°C]", -40.0, 85.0, start, step=1.0, key="pack_ambient")
+        labels = list(TEMPERATURE_SOURCE_LABELS)
+        now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
+        t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
+            "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
+            help="The sensor faults of page ④ act on this signal either way.")]
+    else:
+        t["temperature_source"] = "stimulus"
+    options = _thermal_options(p)
+    problems = pack_thermal.option_problems(options, ns, np_)
+    for msg in problems:
+        st.error(f"Heat model: {msg}.")
+    if problems:
+        return
+    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True))
+    if picture:
+        st.image(picture, caption=f"{ns}S{np_}P, {options['topology']} layout, gap {options['cell_spacing_mm']:g} mm "
+                                  "(one colour per series group)")
+    if not on:
+        st.caption("Heat model off: every cell stays at the cell temperature above, as before; the layout then changes nothing.")
+        return
+    try:
+        section = pack_thermal.job_thermal_section(options, ns, np_, float(p["temperature_c"]))
+    except ValueError as e:
+        st.error(f"Heat model: {e}.")
+        return
+    st.dataframe(pd.DataFrame(section["r_ambient_k_per_w"], index=[f"group {k + 1}" for k in range(ns)],
+                              columns=[f"cell {j + 1} to air [K/W]" for j in range(np_)]).round(1), width="stretch")
+    st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
+               f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
+               f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
+               f"{len(section['intergroup_paths'])} heat path(s) between groups. A larger number in the table is a cell "
+               "that gives its heat to the air worse (more neighbours around it).")
+    if np_ == 1:
+        st.caption("One cell per group: this model has no heat path between the cells of such a pack; each cell exchanges "
+                   "heat with the air only.")
 
 
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
@@ -810,15 +1003,33 @@ def _attach_firmware(read, origin: dict) -> None:
                + (f"; {info['n_skipped']} entr{'y' if info['n_skipped'] == 1 else 'ies'} not copied" if info["n_skipped"] else ""))
 
 
+def _source_flags(fw: dict) -> list | None:
+    """The compiler flags the builds of a copy need because of the encoding of its files
+    (bms_core.dut_build.utf8_source_flags over its .c and .h files): the default flags plus /utf-8 for files saved as
+    UTF-8 with characters outside ASCII, None when the builder's default flags fit. Worked out once per copy."""
+    if "source_flags" not in fw:
+        try:
+            from bms_core.dut_build import utf8_source_flags
+            fw["source_flags"] = utf8_source_flags([Path(fw["src"]) / f["path"] for f in fw["files"]])
+        except Exception:  # noqa: BLE001 - a builder module without the function, or a copy that cannot be read: the defaults
+            fw["source_flags"] = None
+    return fw["source_flags"]
+
+
 def _team_descriptor(fw: dict, sources: list[str], include_dirs: list[str]) -> dict:
     """Descriptor of the selected sources of a copy (repository-relative paths). The platform's interface folder comes
-    last, as the Tier A build appends it, so both tiers search the same include folders."""
+    last, as the Tier A build appends it, so both tiers search the same include folders. A copy whose files need
+    compiler flags for their encoding (_source_flags) names them, and both tiers build with them."""
     src = Path(fw["src"])
     origin = fw.get("origin") or {}
     where = origin.get("name") or Path(str(origin.get("path", ""))).name
-    return {"name": f"team firmware {fw['content_sha256'][:12]}" + (f" ({where})" if where else ""), "entry": ENTRY,
+    desc = {"name": f"team firmware {fw['content_sha256'][:12]}" + (f" ({where})" if where else ""), "entry": ENTRY,
             "sources": [_rel(src / s) for s in sources],
             "include_dirs": [_rel(src / i) for i in include_dirs] + [INTERFACE_DIR]}
+    flags = _source_flags(fw)
+    if flags:
+        desc["flags"] = list(flags)
+    return desc
 
 
 def _build_team(desc: dict, fw: dict) -> dict:
@@ -833,7 +1044,9 @@ def _build_team(desc: dict, fw: dict) -> dict:
     except ImportError as e:
         return {**base, "status": "build_failed", "reason": f"the DUT builder bms_core.dut_build is not available ({e})"}
     try:
-        r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"])
+        with_flags = {"flags": list(desc["flags"])} if desc.get("flags") else {}
+        r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"],
+                      **with_flags)
     except Exception as e:  # noqa: BLE001 - a builder that stops is a build problem of this DUT, shown as such
         return {**base, "status": "build_failed", "reason": f"the builder stopped with {type(e).__name__}: {e}"}
     status = str(r.status)
@@ -943,6 +1156,13 @@ def _active_dut() -> dict:
         why = f"files of the copy {_rel(fw['folder'])}/src are {what} since it was made ({code}); attach the firmware again"
         info.update(tier_a="blocked", code=code, why=why, tier_b="blocked", tier_b_why=why)
         return info
+    if b.get("adapter"):
+        changed = _adapter_changes(b)
+        if changed:
+            why = (f"{changed[0]} since the adapter of this build was approved (DUT_RECORD_MISMATCH); draft and approve "
+                   "the adapter again on page ②")
+            info.update(tier_a="blocked", code="DUT_RECORD_MISMATCH", why=why, tier_b="blocked", tier_b_why=why)
+            return info
     judged, code, why = _tier_a_precheck(dll)
     info.update(tier_a="run" if judged else "inconclusive", code=code, why=why)
     if not judged:
@@ -1073,6 +1293,58 @@ def _fault_tab(rs) -> None:
 
 
 # ----------------------------------------------------------------------------- pages
+def _soc_table(p: dict) -> None:
+    """Page ①: the initial state of charge. One value for the pack and a random difference between the series groups
+    fill a value for every group; a group can have a value of its own (Override). Every value is shown with the rested
+    cell voltage it stands for. The values in use go to every closed-loop run of the app (_soc_values)."""
+    st.subheader("Initial state of charge")
+    st.caption("Give a state of charge: the page shows the rested cell voltage it stands for (the OCV of the stage, with the "
+               "hysteresis state above). The groups of a real pack differ by some tens of millivolts, so every group gets "
+               "the value of the pack with a random difference of at most the given millivolts; the same seed gives the "
+               "same pack. A group with Override has the value you enter.")
+    if not isinstance(p.get("soc_set"), dict):          # a pack of an older session: its values become the groups' own
+        p["soc_set"] = dict(enumerate(_group_socs(p["initial_soc"], int(p["ns"]))))
+        p.setdefault("soc_base", float(p["initial_soc"][0]) if p.get("initial_soc") else 0.5)
+        p.setdefault("soc_spread_mv", SOC_SPREAD_MV)
+        p.setdefault("soc_seed", 1)
+    c1, c2, c3 = st.columns(3)
+    p["soc_base"] = c1.number_input("State of charge of the pack [%]", 0.0, 100.0, 100.0 * float(p["soc_base"]), step=1.0,
+                                    key="pack_soc_base") / 100.0
+    p["soc_spread_mv"] = c2.number_input("Difference between the groups ± [mV]", 0.0, 200.0, float(p["soc_spread_mv"]), step=5.0,
+                                         key="pack_soc_spread", help="0: every group without Override starts at the value of "
+                                                                     "the pack. The difference is one of rested voltage; the "
+                                                                     "page turns it into a state of charge with the OCV curve.")
+    p["soc_seed"] = c3.number_input("Seed of the difference", 0, 10_000, int(p["soc_seed"]), key="pack_soc_seed")
+    ns = int(p["ns"])
+    filled = _filled_socs(p)
+    own = p["soc_set"]
+    widths = [0.8, 1.5, 1.5, 1.2, 2.0, 1.6]
+    head = st.columns(widths)
+    for col, text in zip(head, ("Group", "From the pack value: SOC [%]", "rested voltage [V]", "Override", "Your SOC [%]",
+                                "In use: rested voltage [V]")):
+        col.markdown(f"**{text}**")
+    for k in range(ns):
+        row = st.columns(widths)
+        row[0].markdown(f"G{k + 1}")
+        row[1].markdown(f"{100.0 * filled[k]:.2f}")
+        row[2].markdown(f"{_rest_voltage(p, filled[k]):.3f}")
+        on = row[3].checkbox("override", value=k in own, key=f"pack_soc_override_{k}")
+        if on:
+            start = 100.0 * float(own.get(k, filled[k]))
+            own[k] = row[4].number_input(f"SOC of group {k + 1} [%]", 0.0, 100.0, start, step=0.5, key=f"pack_soc_value_{k}",
+                                         label_visibility="collapsed") / 100.0
+        else:
+            own.pop(k, None)
+        row[5].markdown(f"**{_rest_voltage(p, own.get(k, filled[k])):.3f}**")
+    values = _soc_values(p)
+    p["initial_soc"] = list(values)
+    volts = [_rest_voltage(p, s) for s in values]
+    st.caption(f"In use: {', '.join(f'G{k + 1} {100.0 * s:g} %' for k, s in enumerate(values))}. Rested pack voltage "
+               f"{sum(volts):.3f} V; highest group minus lowest group {1000.0 * (max(volts) - min(volts)):.0f} mV. The cells "
+               "of one group are in parallel and start at the same value; what differs between them is their capacity and "
+               "resistance (below).")
+
+
 def page_pack() -> None:
     st.header("① Pack & cell")
     st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
@@ -1102,28 +1374,7 @@ def page_pack() -> None:
                "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
                "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
     _hysteresis_input(p, stage_plant)
-    # The field keeps the text the user typed, also after another page was open (keyed widget state ends with the page):
-    # it comes back with that text while the values in use are still the ones it left. A change of Ns never changes it.
-    typed = st.session_state.pack_soc_typed
-    shown = (typed["text"] if typed and typed["values"] == p["initial_soc"]
-             else ",".join(str(x) for x in p["initial_soc"]))
-    soc_text = st.text_input("Initial SOC per group (comma separated, cycled over Ns)", shown, key="pack_soc")
-    try:
-        values = [float(x) for x in soc_text.split(",") if x.strip()]
-    except ValueError:
-        st.error("initial SOC must be numbers")
-    else:
-        if values:
-            p["initial_soc"] = values
-        else:   # empty, or only commas and spaces: the values in use stay, as after a non-number
-            ns = int(p["ns"])   # it asks for what the warning asks for: one value per series group
-            st.error("Initial SOC per group has no value, so the previous values stay in use: "
-                     f"{_socs_text(p['initial_soc'])}. Enter {_n_values(ns)} to set "
-                     f"{'each group' if ns > 1 else 'the group'}.")
-    st.session_state.pack_soc_typed = {"text": soc_text, "values": list(p["initial_soc"])}
-    soc_warning = _initial_soc_warning(p)
-    if soc_warning:
-        st.warning(soc_warning)
+    _soc_table(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -1133,6 +1384,7 @@ def page_pack() -> None:
                                          key="pack_rc_spread")
     p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
                                           key="pack_tau_spread")
+    _thermal_inputs(p)
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
@@ -1246,78 +1498,389 @@ def _show_build(b: dict) -> None:
 
 def _team_firmware() -> None:
     st.subheader("Team firmware")
-    st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
-               "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
-               "refused as a whole), into runs/ui/fw/<first 12 hex of their SHA-256>/src. The build compiles them with the "
-               f"platform flags plus /FI {INTERFACE_HEADER} /W4 /WX, so an entry with another signature fails the build, and "
-               f"checks the export of `{ENTRY}` after linking. Keep all state in the caller-owned count/tripped arrays and stub "
-               "HAL / AFE calls behind the entry (docs/dut_interface.md).")
+    st.caption("Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy is "
+               "built here, as it is or behind a host MCU adapter.")
+    with st.expander("What is copied and how it is built"):
+        st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
+                   "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
+                   "refused as a whole), into runs/ui/fw/<first 12 hex of their SHA-256>/src. The build compiles them with the "
+                   f"platform flags plus /FI {INTERFACE_HEADER} /W4 /WX, so an entry with another signature fails the build, and "
+                   f"checks the export of `{ENTRY}` after linking. Keep all state in the caller-owned count/tripped arrays and stub "
+                   "HAL / AFE calls behind the entry (docs/dut_interface.md).")
     allowed, not_here = _host_actions()
     if not allowed:
         st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
         return
     kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
+    # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
+    # everything after it, and the browser then opens the first tab again instead of the one the person was on.
     if kind == "folder on this PC":
         path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
-        if st.button("Copy the .c and .h files of this folder", disabled=not path.strip()):
-            _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+        copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
+        with st.container():
+            if copy_now:
+                _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
     else:
         up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
-        if st.button("Copy the .c and .h files of this zip", disabled=up is None) and up is not None:
-            data = up.getvalue()
-            _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name, "sha256": hashlib.sha256(data).hexdigest()})
+        copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
+        with st.container():
+            if copy_now and up is not None:
+                data = up.getvalue()
+                _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
+                                                            "sha256": hashlib.sha256(data).hexdigest()})
     fw = st.session_state.team_fw
     if fw is None:
         st.info("No team firmware attached yet.")
+        # what the page offers once a folder is attached, so that it can be found before one is
+        st.subheader("Host MCU adapter (drafted by a language model)")
+        st.caption("For firmware written for a microcontroller, which does not build on this PC as it is: it includes "
+                   f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
+                   "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval "
+                   "(docs/ai_adapter.md).")
         return
     sha12 = fw["content_sha256"][:12]
     origin = fw.get("origin") or {}
     st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
                 f"`{origin.get('name') or origin.get('path') or ''}`")
-    st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
-    if fw["n_skipped"]:
-        with st.expander(f"Not copied ({fw['n_skipped']})"):
-            st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
     prop = fw.get("proposal") or {}
-    if prop.get("error"):
-        st.warning(f"No descriptor proposal: {prop['error']}")
-    else:
-        raw = prop.get("raw") or {}
-        st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
-                    "folder; the name is the one the build and the runs use)")
-        st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
-                 "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
-        ed = prop.get("entry_defined")
-        if ed is not None:
-            st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
-                       "definition, not a declaration, a comment or a string). The interface status is the build result below.")
-        for note in raw.get("notes") or []:
-            st.caption(f"Note: {note}")
+    raw = {} if prop.get("error") else (prop.get("raw") or {})
     c_files = [f["path"] for f in fw["files"] if f["path"].lower().endswith(".c")]
     h_dirs = sorted({(Path(f["path"]).parent.as_posix() or ".") for f in fw["files"] if f["path"].lower().endswith(".h")})
     def_src = [p for p in prop.get("sources", []) if p in c_files] or c_files
     def_inc = [p for p in prop.get("include_dirs", []) if p in h_dirs] or h_dirs
-    sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
-    include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
-                                  default=def_inc, key=f"fw_includes_{sha12}")
-    desc = _team_descriptor(fw, sources, include_dirs)
-    st.code(json.dumps(desc, indent=2), language="json")
-    st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
-               f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
-               "editing your sources, copy them again (above), then build.")
-    if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
-        with st.spinner("building with MSVC..."):
-            fw["build"] = _build_team(desc, fw)
-            fw["build"]["origin_note"] = _origin_changes(fw)
-    b = fw.get("build")
-    if b is None:
-        st.info("Not built yet: runs of this firmware cannot start before it is built.")
+    # firmware that will not build as it is: the adapter comes first
+    why_adapter = ([f"`{ENTRY}` is not defined in its sources"] if prop.get("entry_defined") is False else []) \
+        + [str(n) for n in raw.get("notes") or [] if "MCU headers" in str(n)]
+    plain_ok = (fw.get("build") or {}).get("status") == "ok" and not (fw.get("build") or {}).get("adapter")
+    adapter_first = bool(why_adapter) and not plain_ok
+    if adapter_first:
+        st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
+                "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
+    labels = ["Host MCU adapter", "Build as it is", "Copied files"] if adapter_first else \
+        ["Build as it is", "Host MCU adapter", "Copied files"]
+    tabs = dict(zip(labels, st.tabs(labels)))
+    with tabs["Copied files"]:
+        st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
+        if fw["n_skipped"]:
+            with st.expander(f"Not copied ({fw['n_skipped']})"):
+                st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
+        if prop.get("error"):
+            st.warning(f"No descriptor proposal: {prop['error']}")
+        else:
+            st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
+                        "folder; the name is the one the build and the runs use)")
+            st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
+                     "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
+            ed = prop.get("entry_defined")
+            if ed is not None:
+                st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
+                           "definition, not a declaration, a comment or a string). The interface status is the build result "
+                           "in the tab \"Build as it is\".")
+            for note in raw.get("notes") or []:
+                st.caption(f"Note: {note}")
+    with tabs["Build as it is"]:
+        sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
+        include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
+                                      default=def_inc, key=f"fw_includes_{sha12}")
+        desc = _team_descriptor(fw, sources, include_dirs)
+        with st.expander("Descriptor of this selection"):
+            st.code(json.dumps(desc, indent=2), language="json")
+        if desc.get("flags"):
+            st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). "
+                       f"Every build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads "
+                       "the files as UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and "
+                       "the build fails.")
+        st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
+                   f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
+                   "editing your sources, copy them again (above), then build.")
+        if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
+            with st.spinner("building with MSVC..."):
+                fw["build"] = _build_team(desc, fw)
+                fw["build"]["origin_note"] = _origin_changes(fw)
+        b = fw.get("build")
+        if b is None:
+            st.info("Not built yet: runs of this firmware cannot start before it is built.")
+        else:
+            if b.get("adapter"):
+                st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (tab \"Host MCU "
+                        "adapter\"), not the selection above. Build for Tier A again to go back to the firmware alone.")
+                used = b.get("gauge_flash")
+                if used:
+                    st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
+                            f"value(s) from the file, {used['from_header']} of the gauge's header.")
+                if fw.get("gauge_flash_error"):
+                    st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
+            elif b["descriptor"] != desc:
+                st.warning("The selection above differs from the last build, which the runs use: build again to use the "
+                           "selection.")
+            if b.get("origin_note"):
+                st.warning(b["origin_note"])
+            _show_build(b)
+    with tabs["Host MCU adapter"]:
+        _adapter_section(fw)
+
+
+def _adapter_work(fw: dict) -> Path:
+    """The work folder of the drafted adapter of a team copy (bms_core.adapter_ai)."""
+    return Path(fw["folder"]) / "adapter_ai"
+
+
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "") -> dict:
+    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for and the notes the person
+    typed (rule 13 of the request; "" for none); returns {"record", "error"} (never raises). The builds of the adapter
+    get the compiler flags the copy needs for its encoding (_source_flags)."""
+    try:
+        from bms_core import adapter_ai as aa
+        record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
+                                  control_period_ms=period_ms, notes=notes or None, flags=_source_flags(fw))
+    except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
+        known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
+        return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
+    return {"record": record, "error": ""}
+
+
+def _approve_adapter(fw: dict, by: str) -> dict:
+    """Approve the drafted adapter of a copy (bms_core.adapter_ai.approve_build) and return its build in the form of
+    _build_team, so that both tiers run the firmware with the adapter: {"build", "error"} (never raises)."""
+    try:
+        from bms_core import adapter_ai as aa
+        work = _adapter_work(fw)
+        drafted, srcs, incs = aa.approval_inputs(work)
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter", "entry": ENTRY,
+                "sources": [_rel(s) for s in srcs], "include_dirs": [_rel(i) for i in incs] + [INTERFACE_DIR]}
+        if drafted.get("flags"):                 # the closed loop's pre-flight builds with the flags of the adapter's builds
+            desc["flags"] = [str(f) for f in drafted["flags"]]
+        dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
+        out_dir = Path(fw["folder"]) / "build" / f"adapter-{dsha[:12]}"
+        record, built = aa.approve_build(work, by, out_dir=out_dir)
+        note = aa.adapter_note(built.dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ == "AdapterError"
+        return {"build": None, "error": str(e) if known else f"the approval stopped with {type(e).__name__}: {e}"}
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(out_dir), "dll": str(built.dll),
+        "record_path": str(built.record_path), "record": dict(built.record or {}), "log_tail": str(built.log_tail or ""),
+        "status": "ok", "reason": "", "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note}}}
+
+
+def _gauge_flash_build(fw: dict, flash: dict) -> dict:
+    """Build the approved adapter of a copy again with the data flash of a gauge export
+    (bms_core.adapter_ai.gauge_build) and return its build in the form of _build_team: {"build", "error"} (never
+    raises). ``flash`` is the export chosen on page ③ ({"text", "name", "sha256"}). The adapter and its approval stay
+    as they are: the data flash is configuration of the DUT, as the thresholds and delays of page ③ are."""
+    try:
+        from bms_core import adapter_ai as aa
+        from bms_core import gauge_gg
+        work = _adapter_work(fw)
+        gg = {**gauge_gg.parse_gg(flash["text"]), "file": flash["name"], "sha256": flash["sha256"]}
+        record, built = aa.gauge_build(work, gauge_gg.build_file(gg))
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter and the data flash of {flash['name']}",
+                "entry": ENTRY, "sources": [_rel(s) for s in record["build"]["sources"]],
+                "include_dirs": [_rel(i) for i in record["build"]["include_dirs"]] + [INTERFACE_DIR]}
+        if record.get("flags"):
+            desc["flags"] = [str(f) for f in record["flags"]]
+        note = aa.adapter_note(built.dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ in ("AdapterError", "GaugeFileError")
+        return {"build": None, "error": str(e) if known else f"the build with the data flash stopped with {type(e).__name__}: {e}"}
+    used = record["gauge_flash"]
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest(),
+        "build_dir": str(built.dll.parent), "dll": str(built.dll), "record_path": str(built.record_path),
+        "record": dict(built.record or {}), "log_tail": str(built.log_tail or ""), "status": "ok", "reason": "",
+        "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note},
+        "gauge_flash": {"file": used["file"], "sha256": used["sha256"], "from_file": used["from_file"],
+                        "from_header": used["from_header"], "notes": list(used["notes"])}}}
+
+
+def _adapter_uses_gauge(fw: dict) -> bool:
+    """Whether the approved adapter of a copy builds with the virtual gauge of the platform, which a data flash acts on."""
+    approved = fw.get("approved_build") or {}
+    if not approved.get("adapter"):
+        return False
+    try:
+        from bms_core import adapter_ai as aa
+        return aa.uses_virtual_gauge(aa.read_record(approved["adapter"]["work"]))
+    except Exception:  # noqa: BLE001 - no record that can be read: nothing a data flash could act on
+        return False
+
+
+def _sync_gauge_flash(fw: dict | None) -> str:
+    """Make the build the runs use fit the gauge export of page ③: with an export in use and an approved adapter that
+    builds with the virtual gauge, the adapter built with the data flash of that export; without an export the approved
+    build itself. Nothing happens while the runs use the firmware alone, or without an approved adapter. Returns why
+    the build with the data flash could not be made ("" when there is nothing to say); the approved build is used then."""
+    if not fw or not fw.get("approved_build") or not (fw.get("build") or {}).get("adapter"):
+        return ""
+    flash = st.session_state.get("gauge_flash")
+    fw.pop("gauge_flash_error", None)
+    if flash is None or not _adapter_uses_gauge(fw):
+        fw["build"] = fw["approved_build"]
+        return ""
+    if (fw["build"].get("gauge_flash") or {}).get("sha256") == flash["sha256"]:
+        return ""
+    res = _gauge_flash_build(fw, flash)
+    if res["error"]:
+        fw["build"], fw["gauge_flash_error"] = fw["approved_build"], res["error"]
+        return res["error"]
+    fw["build"] = res["build"]
+    return ""
+
+
+def _adapter_changes(build: dict) -> list[str]:
+    """What changed since the adapter of this build was approved, as sentences; empty when nothing did: a file of the
+    firmware copy or of the adapter, or the adapter itself, when it was drafted again and nobody approved what its
+    folder holds now. The closed loop compiles those files from disk, so either blocks the runs: a build that a person
+    approved must not run with files that nobody approved."""
+    try:
+        from bms_core.adapter_ai import AdapterError, changes_since_draft, read_record
+    except ImportError as e:
+        return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
+    try:
+        record = read_record(build["adapter"]["work"])
+        if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+            return ["the adapter was drafted again, and nobody approved what its folder holds now,"]
+        return changes_since_draft(build["adapter"]["work"], record)
+    except AdapterError as e:
+        return [str(e)]
+
+
+def _show_adapter(record: dict, work: Path) -> None:
+    """What a person reads before approving: the mapping the model chose, what it left out, and its files."""
+    status = record.get("status")
+    draft = record.get("draft") or {}
+    n = len(record.get("attempts") or [])
+    who = f"{record['backend']['backend']}, model {record['backend']['model']}, {n} attempt{'' if n == 1 else 's'}"
+    if status == "approved":
+        a = record["approval"]
+        st.success(f"Approved by {a['by']} ({a['utc'][:19]} UTC). The runs use the firmware with this adapter ({who}).")
+    elif status == "draft_built":
+        st.success(f"A draft built ({who}). It is a draft: read the mapping and the files below, then approve it. Until "
+                   "then no run uses it.")
+    else:
+        st.error(f"No adapter ({who}): {record.get('reason') or status}. This is a DUT build problem (runs stay "
+                 "INCONCLUSIVE), not a FAIL of the firmware.")
+    attempts = [{"attempt": a["number"],
+                 "result": a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}: {a['build']['reason']}"
+                                                                         if a.get("build") else "")}
+                for a in record.get("attempts") or []]
+    if attempts and (status not in ("approved", "draft_built") or n > 1):
+        st.dataframe(pd.DataFrame(attempts), hide_index=True, width="stretch")
+    asked = record.get("requester_notes")
+    if asked:
+        with st.expander(f"Notes this draft was asked with ({asked['bytes']} bytes)"):
+            st.text(asked["text"])
+    if not draft:
         return
-    if b["descriptor"] != desc:
-        st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
-    if b.get("origin_note"):
-        st.warning(b["origin_note"])
-    _show_build(b)
+    m = draft.get("mapping") or {}
+    st.markdown(f"**What the adapter does.** {draft.get('summary', '')}")
+    st.markdown(f"**One step.** {m.get('step', '')}")
+    rows = [{"part": part, "contract": it["contract"], "firmware": it["firmware"], "how": it["how"]}
+            for part in ("inputs", "outputs", "configuration") for it in m.get(part) or []]
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    st.markdown(f"**State.** {m.get('state', '')}")
+    if m.get("stand_ins"):
+        st.markdown("**Stand-ins for vendor headers**")
+        st.dataframe(pd.DataFrame(m["stand_ins"]), hide_index=True, width="stretch")
+    if m.get("excluded_sources"):
+        st.markdown("**Firmware files left out of the build**")
+        st.dataframe(pd.DataFrame(m["excluded_sources"]), hide_index=True, width="stretch")
+    parts = draft.get("platform_parts") or []
+    if parts:
+        names = ", ".join(p["name"] for p in parts)
+        st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
+                "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
+                "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
+                "platform's (docs/ai_adapter.md, 'Platform parts').")
+        st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
+                                   for p in parts for f in p["files"]]), hide_index=True, width="stretch")
+    for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
+        if m.get(key):
+            st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
+    items = record.get("review_items") or []
+    st.markdown(f"**Lines to read first: {len(items)}** (a comparison in a drafted C file that names a contract input, the "
+                "thresholds or the delays; an adapter must hold no protection logic. The scan finds candidates and proves "
+                "nothing either way.)")
+    if items:
+        st.dataframe(pd.DataFrame(items)[["path", "line", "text"]], hide_index=True, width="stretch")
+    for f in draft.get("files") or []:
+        p = work / "adapter" / f["path"]
+        with st.expander(f"{f['path']} ({f['bytes']} bytes): {f['purpose']}"):
+            try:
+                st.code(p.read_text(encoding="ascii"), language="c")
+            except (OSError, UnicodeDecodeError) as e:
+                st.warning(f"{_rel(p)} cannot be shown ({e}).")
+    st.caption(f"Record: {_rel(work / 'adapter_record.json')}; every answer of the model: {_rel(work)}/attempt_<n>.json.")
+
+
+def _adapter_section(fw: dict) -> None:
+    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person."""
+    st.subheader("Host MCU adapter (drafted by a language model)")
+    st.caption("For firmware that does not build on this PC as it is: it includes headers of the MCU vendor's library (HAL, "
+               "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. A language "
+               "model drafts stand-in headers and a bridge to the contract entry. It never changes your files and it judges "
+               "nothing: the verdicts come from the same deterministic checks as for any other DUT. You read the mapping and "
+               "approve; from then on every run of this firmware names the adapter (docs/ai_adapter.md).")
+    try:
+        from bms_core import adapter_ai as aa
+    except ImportError as e:
+        st.warning(f"The adapter module bms_core.adapter_ai is not available ({e}).")
+        return
+    sha12 = fw["content_sha256"][:12]
+    work = _adapter_work(fw)
+    state = fw.setdefault("adapter", {"record": None, "error": ""})
+    if state["record"] is None and (work / aa.RECORD_NAME).is_file():
+        try:
+            state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
+        except aa.AdapterError:
+            pass
+    label = st.radio("Where the draft is made", list(ADAPTER_BACKENDS), key=f"adapter_backend_{sha12}")
+    backend = aa.backend_by_name(ADAPTER_BACKENDS[label])
+    problem = backend.problem()
+    if problem:
+        st.warning(f"This choice cannot be used now: {problem}.")
+    n_bytes = sum(int(f["size"]) for f in fw["files"])
+    notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
+                         help="Choices where the rules of the request leave one open: the voltage of a charger, the number of "
+                              "cells in series, the wiring of the board around the MCU, or how a command (a shutdown request, "
+                              "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
+                              "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
+                              "logic and changes no firmware file (docs/ai_adapter.md).")
+    consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) are sent "
+                          "to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent):
+        with st.spinner("asking the model and building its draft (one to three minutes)..."):
+            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes))
+        fw.pop("approved_build", None)          # the approval was of the draft before this one
+    if state.get("error"):
+        st.error(f"No draft: {state['error']}.")
+    record = state.get("record")
+    if record is None:
+        return
+    _show_adapter(record, work)
+    if record.get("status") not in ("draft_built", "approved"):
+        return
+    if aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
+        st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
+                   "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
+                   "(.gg.csv)\".")
+    by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
+    if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
+        with st.spinner("building with MSVC..."):
+            res = _approve_adapter(fw, by)
+        if res["error"]:
+            st.error(f"Not approved: {res['error']}.")
+        else:
+            fw["build"] = fw["approved_build"] = res["build"]
+            state.update(record=aa.read_record(work), error="")
+            with st.spinner("building with the data flash of the gauge..."):
+                _sync_gauge_flash(fw)           # a gauge export in use on page ③: the runs use the adapter built with it
+            st.rerun()
 
 
 def _origin_changes(fw: dict) -> str:
@@ -1343,10 +1906,25 @@ def _origin_changes(fw: dict) -> str:
             "build again.")
 
 
+#: page ②: what can be the DUT, as (title, text); the second and the third are both the choice "team firmware"
+DUT_PATHS = (
+    ("A shipped example", "Ready to run: the reference protection logic of the platform. Choose one of the two examples."),
+    ("Your C sources", f"A folder or zip with the entry `{ENTRY}`: copied, built with MSVC and checked against the contract. "
+                       "Choose team firmware."),
+    ("MCU firmware (vendor HAL, gauge IC)", "Firmware that does not build on a PC as it is. Choose team firmware and attach "
+                                            "the folder: a language model drafts a host adapter, you read and approve it. A "
+                                            "gauge settings file (.gg.csv) sets its gauge on page ③."),
+)
+
+
 def page_firmware() -> None:
     st.header("② Firmware (DUT)")
     st.caption("The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` (docs/dut_interface.md). "
                "HAL / AFE drivers are out of scope.")
+    for col, (title, text) in zip(st.columns(len(DUT_PATHS)), DUT_PATHS):
+        with col.container(border=True):
+            st.markdown(f"**{title}**")
+            st.caption(text)
     cur = st.session_state.dut_choice
     choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
     st.session_state.dut_choice = choice
@@ -1354,11 +1932,13 @@ def page_firmware() -> None:
         _team_firmware()
     else:
         _builtin_firmware(choice)
-    st.info("A DUT build or interface problem is never a PASS or a FAIL. A Tier A suite of a DUT whose DLL cannot be judged "
-            "(no DLL, a failed build or interface check, a DLL that differs from its build record) is recorded with every "
-            "scenario INCONCLUSIVE and a DUT_* reason (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH); a closed-loop run "
-            "checks the DUT sources before MATLAB starts and records a problem the same way. Closed-loop runs of team firmware "
-            "start only after its build on this page passed. The command line builds a team folder with bms_core.dut_build too.")
+    with st.expander("How a DUT build or interface problem is recorded"):
+        st.info("A DUT build or interface problem is never a PASS or a FAIL. A Tier A suite of a DUT whose DLL cannot be judged "
+                "(no DLL, a failed build or interface check, a DLL that differs from its build record) is recorded with every "
+                "scenario INCONCLUSIVE and a DUT_* reason (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH); a closed-loop "
+                "run checks the DUT sources before MATLAB starts and records a problem the same way. Closed-loop runs of team "
+                "firmware start only after its build on this page passed. The command line builds a team folder with "
+                "bms_core.dut_build too.")
 
 
 @st.cache_data(show_spinner=False)
@@ -1384,6 +1964,8 @@ def _selectable_reqsets() -> list[Path]:
 
 def page_requirements() -> None:
     st.header("③ Requirements & DUT thresholds")
+    st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
+                "[Gauge IC settings (.gg.csv)](#gauge-ic-settings)")
     files = _selectable_reqsets()
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
@@ -1399,7 +1981,7 @@ def page_requirements() -> None:
     st.caption(f"{rs.id} v{rs.version} · sha256 {rs.sha256[:12]} · {summ['count']} requirements · status {summ['by_status']}")
     st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], width="stretch", hide_index=True)
 
-    st.subheader("DUT configuration (thresholds and delays handed to the firmware)")
+    st.subheader("DUT configuration (thresholds and delays handed to the firmware)", anchor="dut-configuration")
     st.caption("Recommended values are derived from the requirement set at the pack temperature and Np, and derived again "
                "whenever Np, the temperature or the requirement set changes (edited values too: they belong to the conditions "
                "they were edited for). This is DUT data: the oracle never reads it. If you change a value away from the "
@@ -1408,6 +1990,9 @@ def page_requirements() -> None:
     note = st.session_state.dut_params_note
     if params is None:
         st.warning(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
+        st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
+        st.caption("A gauge settings file is read against the DUT configuration of these conditions, and there is none: "
+                   "see the warning above.")
         return
     if note:
         st.info(note)
@@ -1436,13 +2021,204 @@ def page_requirements() -> None:
         (UI_DIR / "dut_params_ui.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
         st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
+    _gauge_file_section(rs, params)
+
+
+GAUGE_EXAMPLE = ROOT / "dut" / "data_flash" / "m50t_3s4p_test.gg.csv"
+
+
+def _gauge_settings(rs, text: str, name: str) -> dict:
+    """The DUT configuration a gauge data flash export stands for (bms_core.gauge_gg), against the configuration
+    derived from the requirement set at the conditions of page ①: {"settings", "differences", "base", "error"}."""
+    from bms_core import gauge_gg
+
+    pack = st.session_state.pack
+    try:
+        base = derive_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
+        gg = {**gauge_gg.parse_gg(text), "file": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
+        settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
+        flash = gauge_gg.flash_constants(gg)         # the rest of the data flash: build constants of the virtual gauge
+        return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "flash": flash,
+                "error": ""}
+    except ValueError as e:           # GaugeFileError, or no configuration derivable at these conditions
+        return {"settings": None, "differences": [], "base": None, "flash": None, "error": str(e)}
+
+
+def _gauge_flash_state() -> None:
+    """Page ③: which gauge export the builds with a virtual gauge take their data flash from, and a way to stop that."""
+    used = st.session_state.get("gauge_flash")
+    if not used:
+        return
+    fw = st.session_state.team_fw
+    build = (fw or {}).get("build") or {}
+    if (build.get("gauge_flash") or {}).get("sha256") == used["sha256"]:
+        where = "The adapter build of page ② is built with it."
+    elif fw and fw.get("gauge_flash_error"):
+        where = f"The adapter build of page ② is not built with it: {fw['gauge_flash_error']}."
+    else:
+        where = ("No build uses it yet: it acts in an adapter of page ② that builds with the virtual gauge of the platform, "
+                 "from the approval of that adapter on.")
+    st.info(f"Data flash in use: {used['name']} ({used['from_file']} of {used['items']} values of the virtual gauge from the "
+            f"file). {where}")
+    if st.button("Stop using the data flash of this file", key="gauge_flash_stop"):
+        st.session_state.gauge_flash = None
+        _sync_gauge_flash(fw)
+        st.rerun()
+
+
+def _gauge_flash_table(flash: dict) -> None:
+    """Page ③: the values of a gauge export that are build constants of the virtual gauge, with where each comes from."""
+    st.markdown(f"**Data flash of the virtual gauge: {flash['from_file']} of {len(flash['items'])} values from the file.** "
+                "The flags FD, FC, TD and TC, the charge termination, the permanent failures SUV and SOV, the shutdown by "
+                "command, the cell count and the capacity are not part of the DUT configuration: the virtual gauge takes "
+                "them when it is built. An adapter of page ② that builds with the virtual gauge of the platform is built "
+                "again with them when you use these settings; the adapter and its approval stay as they are.")
+    show = lambda i, v: f"0x{v:04X}" if i["unit"] == "hex" else str(v)  # noqa: E731
+    st.dataframe(pd.DataFrame([{
+        "constant": i["constant"], "value": show(i, i["value"]), "unit": i["unit"], "from": i["source"],
+        "header": show(i, i["header"]),
+        "row of the file": "; ".join(f"line {r['line']}: {r['subclass']} / {r['name']} = {r['value']} {r['unit']}"
+                                     for r in i["rows"]) or i["note"]} for i in flash["items"]]),
+        hide_index=True, width="stretch")
+    for note in flash["notes"]:
+        st.caption(f"Note: {note}")
+    cells = next(i for i in flash["items"] if i["constant"] == "VGAUGE_SERIES_CELLS")
+    ns = int(st.session_state.pack["ns"])
+    if cells["source"] == "data flash" and cells["value"] != ns:
+        st.warning(f"The file sets the gauge to {cells['value']} cells in series (DA Configuration), the pack of page ① has "
+                   f"{ns}. A board model or an adapter that calls VGauge_SetSeriesCells sets the number that counts; "
+                   f"without such a call the gauge adds up {cells['value']} cells.")
+
+
+#: the gauge exports that were put to use on this PC, so that one can be chosen again without the file at hand (page ③)
+GAUGE_RECENT_DIR = UI_DIR / "gauge_files"
+GAUGE_RECENT_MAX = 8
+
+
+def _gauge_recent() -> list[dict]:
+    """The gauge exports that were used on this PC, the last one first: [{"name", "sha256", "used_local", "file"}].
+    They are copies in runs/ui/gauge_files, kept by "Use these settings"; an entry whose copy is gone is left out."""
+    try:
+        items = json.loads((GAUGE_RECENT_DIR / "recent.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    return [i for i in items
+            if isinstance(i, dict) and all(isinstance(i.get(k), str) for k in ("name", "sha256", "used_local", "file"))
+            and (GAUGE_RECENT_DIR / Path(i["file"]).name).is_file()]
+
+
+def _gauge_remember(text: str, name: str, sha256: str) -> None:
+    """Keep a copy of a gauge export that was put to use, at the head of the list of the ones used before. The list
+    holds the last GAUGE_RECENT_MAX exports, and the copy of one that drops out of it is removed. A PC that cannot
+    write the copy has no list; nothing else depends on it."""
+    try:
+        GAUGE_RECENT_DIR.mkdir(parents=True, exist_ok=True)
+        file = f"{sha256[:16]}.gg.csv"
+        (GAUGE_RECENT_DIR / file).write_bytes(text.encode("utf-8"))
+        items = [{"name": name, "sha256": sha256, "used_local": datetime.now().isoformat(timespec="seconds"), "file": file}] \
+            + [i for i in _gauge_recent() if i["sha256"] != sha256]
+        for old in items[GAUGE_RECENT_MAX:]:
+            (GAUGE_RECENT_DIR / Path(old["file"]).name).unlink(missing_ok=True)
+        (GAUGE_RECENT_DIR / "recent.json").write_text(json.dumps(items[:GAUGE_RECENT_MAX], indent=2, ensure_ascii=False),
+                                                      encoding="utf-8")
+    except OSError:
+        pass
+
+
+def _gauge_file_section(rs, params: dict) -> None:
+    """Page ③: the data flash export of a gauge IC (.gg.csv) as the DUT configuration and as the data flash of the
+    virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here."""
+    st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
+    st.caption("For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
+               "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
+               "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build of "
+               "page ②. The file is read by code; no model is involved.")
+    with st.expander("What is read from the file"):
+        st.caption("For a pack with a gauge IC and a host MCU (dut/examples/gauge_host_smbus): the DUT configuration plays "
+                   "the part of the data flash of the virtual gauge. The file is read by code, no model is involved, and "
+                   "only the main protection settings are mapped (COV, CUV, OCC, OCD and the temperature pair, with their "
+                   "delays); a slot the file has no row for keeps the value derived from the requirement set "
+                   "(docs/gauge_settings.md).")
+    with st.container():
+        _gauge_flash_state()
+        up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        recent, picked = _gauge_recent(), None
+        if recent:
+            labels = ["(none)"] + [f"{i['name']} · used {i['used_local'].replace('T', ' ')} · {i['sha256'][:12]}" for i in recent]
+            chosen = st.selectbox("Or a file that was used on this PC before", labels, key="gauge_recent",
+                                  help="A file put to use with the button below is kept in runs/ui/gauge_files on this PC "
+                                       f"(the last {GAUGE_RECENT_MAX}), so it can be chosen again without the file at hand.")
+            picked = recent[labels.index(chosen) - 1] if chosen in labels[1:] else None
+        use_example = st.checkbox(f"Use the test file of the example ({_rel(GAUGE_EXAMPLE)})", key="gauge_example")
+        if up is not None:
+            raw = up.getvalue()
+            try:
+                text = raw.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = raw.decode("cp1252", errors="replace")
+            name = up.name
+        elif picked is not None:
+            try:
+                text = (GAUGE_RECENT_DIR / Path(picked["file"]).name).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                st.error(f"Not used: the kept copy of {picked['name']} cannot be read ({e}).")
+                return
+            name = picked["name"]
+        elif use_example:
+            text, name = GAUGE_EXAMPLE.read_text(encoding="utf-8"), GAUGE_EXAMPLE.name
+        else:
+            st.caption("No file chosen.")
+            return
+        res = _gauge_settings(rs, text, name)
+        if res["error"]:
+            st.error(f"Not used: {res['error']}.")
+            return
+        s = res["settings"]
+        st.caption(f"{name}: {s['rows_in_file']} rows, {s['slots_from_file']} of 24 slots from the file, "
+                   f"{s['slots_from_base']} from {rs.id}.")
+        st.dataframe(pd.DataFrame([{"slot": i["slot"], "value": i["value"], "unit": i["unit"], "from": i["source"],
+                                    "row of the file": (f"line {i['row']['line']}: {i['row']['subclass']} / {i['row']['name']} = "
+                                                        f"{i['row']['value']} {i['row']['unit']}") if i["row"] else i["note"]}
+                                   for i in s["items"]]), hide_index=True, width="stretch")
+        for line in s["inconsistent"]:
+            st.error(f"Inconsistent settings: {line}. Firmware that checks its configuration answers with its fail-safe.")
+        for note in s["notes"]:
+            if not note.startswith("inconsistent settings: "):
+                st.caption(f"Note: {note}")
+        if res["differences"]:
+            st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
+                       + "; ".join(f"{d['slot']} {d['value']:g} {d['unit']} (requirement set {d['reference']:g})"
+                                   for d in res["differences"])
+                       + ". Runs judge the firmware with these settings against the requirement set.")
+        else:
+            st.success(f"Every slot equals the configuration derived from {rs.id} at these conditions.")
+        flash = res["flash"]
+        _gauge_flash_table(flash)
+        if st.button("Use these settings as the DUT configuration", key="gauge_use"):
+            new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
+                   "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
+                   "gauge_file": {"file": name, "sha256": s["sha256"], "slots_from_file": s["slots_from_file"]}}
+            st.session_state.dut_params = new
+            UI_DIR.mkdir(parents=True, exist_ok=True)
+            (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
+            if up is not None or picked is not None:        # the test file of the example is always there: not kept
+                _gauge_remember(text, name, s["sha256"])
+            # the rest of the file: the data flash of the virtual gauge, for the builds that have one
+            st.session_state.gauge_flash = {"text": text, "name": name, "sha256": s["sha256"],
+                                            "from_file": flash["from_file"], "items": len(flash["items"])}
+            with st.spinner("building the adapter with the data flash of the gauge..."):
+                _sync_gauge_flash(st.session_state.team_fw)
+            st.rerun()
 
 
 def page_scenarios() -> None:
     st.header("④ Scenarios")
     rs = _reqset()
     p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection"])
+    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection",
+                    "Load settings (your own closed-loop run)"])
     with tabs[0]:
         ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
         specs = [ScenarioSpec.load(f) for f in ex]
@@ -1451,6 +2227,7 @@ def page_scenarios() -> None:
         edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
         chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
         keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
+        # (a scenario of the load tab has the family LOAD, so it stays selected here)
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     with tabs[1]:
         fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"])
@@ -1463,6 +2240,8 @@ def page_scenarios() -> None:
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
         _fault_tab(rs)
+    with tabs[3]:
+        _load_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
@@ -1480,7 +2259,176 @@ def page_scenarios() -> None:
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
 
 
+LOAD_EXPECT_NONE = "none: the run must stay without a trip"
+LOAD_SPEEDS = {"as fast as this PC simulates": 0.0, "real time (1 s per second)": 1.0, "10 times real time": 10.0}
+LOAD_SHAPE_HELP = ("constant: the current from the start. step: nothing, then the current. square: the current for a part "
+                   "of every period, the rest current for the rest. sine: around the mean current; the curve is held from "
+                   "one sample to the next, at most 40 samples per period.")
+
+
+#: the commands of the load tab as the page names them (the names of the command entry, bms_core.scenarios.LOAD_COMMANDS)
+LOAD_COMMAND_LABELS = {
+    "charge_request": "charge request (1: the system allows charging)",
+    "discharge_request": "discharge request (1: the system allows discharging)",
+    "shutdown_request": "shutdown request (1: the system asks the pack to shut down)",
+    "charger_present": "charger present (1: a charger is connected)",
+    "button": "button (1: the button of the pack is pressed)",
+    "fault_reset": "fault reset (1: the system asks the pack to clear its faults)",
+    "heartbeat": "heartbeat (1: the system controller is heard)",
+}
+LOAD_COMMAND_ROWS = 8               # the most changes of commands the load tab takes
+
+
+def _load_command_changes() -> list:
+    """The changes of commands typed on the load tab, [{"t_s", "command", "value"}] in the order of the rows (for
+    bms_core.scenarios.load_commands); [] when none is asked for."""
+    with st.expander("Commands from outside the pack (a charger, a request of the system, the button)"):
+        st.caption("For firmware that waits for something from outside the pack before it lets current flow or changes its "
+                   "state. Without a change the system allows charging and discharging, is heard, and asks for nothing "
+                   "else, and no charger is connected. Each row changes one command from its time on. A DUT without the "
+                   "command entry is not given them. A run with a command that leaves its default is judged on the part "
+                   "before that command and recorded after it (commands.csv and the plots show it): the requirement set "
+                   "does not describe the answer to a command.")
+        count = int(st.number_input("How many changes", 0, LOAD_COMMAND_ROWS, 0, step=1, key="load_cmd_count"))
+        changes = []
+        for k in range(count):
+            c1, c2, c3 = st.columns(3)
+            t_s = c1.number_input(f"Change {k + 1}: at [s]", 0.0, 86400.0, 0.0, step=1.0, key=f"load_cmd_t_{k}")
+            name = c2.selectbox("Command", list(LOAD_COMMANDS), key=f"load_cmd_name_{k}",
+                                format_func=lambda n: LOAD_COMMAND_LABELS.get(n, n))
+            value = c3.selectbox("Value from then on", [1, 0], key=f"load_cmd_value_{k}")
+            changes.append({"t_s": float(t_s), "command": name, "value": int(value)})
+    return changes
+
+
+def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list, list[str]]:
+    """Of the requirements, those whose applicability covers a run of this request with the pack of page ① (the rule the
+    judge uses, bms_core/oracle/applicability.py), and for every other one a sentence that says why it does not apply. A
+    run verifies only requirements that apply to it: one that does not apply would make the run INCONCLUSIVE."""
+    from bms_core.oracle.applicability import assess_requirement, tier_b_conditions
+    try:
+        cond = tier_b_conditions(_pack_section(st.session_state.pack),
+                                 {"mode": "plant", "stop_time_s": float(stop_time), "request": request}, source="page ④")
+    except Exception:  # noqa: BLE001 - without conditions every requirement is kept and the judge decides
+        return list(reqs), []
+    keep, left_out = [], []
+    for r in reqs:
+        a = assess_requirement(oracle_view(r), cond)
+        if a["applicable"]:
+            keep.append(r)
+        else:
+            left_out.append(f"{r.id} ({'; '.join(a['violations'])}).")
+    return keep, left_out
+
+
+def _load_tab(rs) -> None:
+    """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
+    pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
+    st.caption("A closed-loop run of your own: choose the current that the load or the charger asks of the pack, and which "
+               "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
+               "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
+    ts = float(rs.ts_s)
+    c1, c2, c3 = st.columns(3)
+    shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
+    direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
+    sign = -1.0 if direction == "discharge" else 1.0
+    amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
+    base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
+    if shape == "step":
+        start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
+    elif shape == "square":
+        c1, c2, c3 = st.columns(3)
+        frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
+        duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
+        base = sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_base")
+    elif shape == "sine":
+        c1, c2 = st.columns(2)
+        frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
+        base = sign * c2.number_input("Mean current [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_mean",
+                                      help="0: the pack is charged and discharged in turn")
+    level = amount if shape == "sine" else sign * amount
+    c1, c2 = st.columns(2)
+    until_stop = c1.checkbox("Run until I press Stop", value=True, key="load_until_stop",
+                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                  "longest time on the right.")
+    if until_stop:
+        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 60.0, step=5.0, key="load_cap_min")
+    else:
+        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 60.0, step=10.0, key="load_duration")
+    trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
+    channels = sorted({str(r.channel) for r in trips})
+    expect_choice = st.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="load_expect",
+                                 help="none: every trip requirement of the set is verified, and the run passes when no "
+                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                      "trip requirements are verified, and a run in which its condition is never met is "
+                                      "INCONCLUSIVE, not a pass.")
+    if expect_choice == LOAD_EXPECT_NONE:
+        wanted, expect = trips, "no_trip"
+    else:
+        wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    changes = _load_command_changes()
+    default_id = f"SCN-LOAD-{shape.upper()}-01"
+    if st.session_state.get("load_id") in (None, *(f"SCN-LOAD-{s.upper()}-01" for s in LOAD_SHAPES)):
+        st.session_state["load_id"] = default_id            # the id follows the shape until an id of one's own is typed
+    scenario_id = st.text_input("Scenario id", key="load_id").strip().upper()
+    try:
+        request = load_request(shape, level_a=level, base_a=base, frequency_hz=frequency, start_s=start, duty=duty,
+                               stop_time_s=stop_time, ts_s=ts)
+        commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    applies, left_out = _load_applicable(wanted, request, stop_time)
+    verifies = [r.id for r in applies]
+    if not verifies:
+        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                 + (": " + " ".join(left_out) if left_out else "."))
+        return
+    try:
+        spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
+                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""),
+                             commands=commands)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    shown = min(stop_time, max(30.0, 3.0 / frequency if frequency > 0 else 30.0, 2.0 * start))
+    tt, ii = list(request["t"]), list(request["i_a"])
+    xs, ys = [], []
+    for k, (tk, ik) in enumerate(zip(tt, ii)):               # the held curve: a corner at every breakpoint
+        if tk > shown:
+            break
+        if xs:
+            xs.append(tk)
+            ys.append(ys[-1])
+        xs.append(tk)
+        ys.append(ik)
+    xs.append(shown)
+    ys.append(ys[-1])
+    st.line_chart(pd.DataFrame({"t [s]": xs, "requested current [A] (+ charge)": ys}), x="t [s]", height=200)
+    st.caption(f"The first {shown:g} s of {stop_time:g} s; {len(tt)} breakpoint(s), every one a whole number of ticks of "
+               f"{ts:g} s. Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+    if left_out:
+        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                   + " ".join(left_out))
+    if commands:
+        held = "; ".join(f"{name}: " + ", ".join(f"{v:g} from {t:g} s" for k, (t, v) in enumerate(zip(commands["t"], series))
+                                                 if k == 0 or v != series[k - 1])
+                         for name, series in commands["values"].items())
+        st.caption(f"Commands from outside the pack: {held}. Every other command keeps its default.")
+    if st.button("Add this run to the selection", type="primary", key="load_add"):
+        others = [s for s in st.session_state.selected_specs if s.id != spec.id]
+        st.session_state.selected_specs = others + [spec]
+        st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
+
+
 def _dut_banner(dut: dict) -> None:
+    adapter = (dut.get("build") or {}).get("adapter")
+    if adapter and adapter.get("note"):
+        st.info(adapter["note"])
+    used = (dut.get("build") or {}).get("gauge_flash")
+    if used:
+        st.caption(f"The virtual gauge of this DUT is built with the data flash of {used['file']}: {used['from_file']} "
+                   f"value(s) from the file, {used['from_header']} of the gauge's header.")
     if dut["tier_a"] == "run" and dut["tier_b"] == "run":
         st.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
                    f"{', '.join(dut['desc']['sources'])}.")
@@ -1531,9 +2479,15 @@ def _job_error(j: dict) -> str:
 
 
 def _pack_text(pack: dict, sec: dict) -> str:
-    soc = ", ".join(f"{float(x):g}" for x in pack.get("initial_soc") or [])
+    soc = ", ".join(f"{float(x):g}" for x in _soc_values(pack))
+    heat = ""
+    if sec.get("thermal"):
+        th = sec["thermal"]
+        gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == th.get("temperature_source")), "")
+        heat = (f", heat model on ({th.get('topology')} layout, gap {float(th.get('cell_spacing_mm', 0)):g} mm, "
+                f"{th.get('cooling')} cooling; the firmware gets {gets})")
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}")
 
 
 def _as_matrix(x, ns: int, np_: int):
@@ -1584,6 +2538,10 @@ def _pack_differences(own, ui: dict) -> list[str]:
         if own.get("initial_hysteresis_state") != ui.get("initial_hysteresis_state"):
             out.append(f"initial hysteresis state {own.get('initial_hysteresis_state', 'of the plant file')} "
                        f"(page ①: {ui.get('initial_hysteresis_state', 'of the plant file')})")
+    own_heat = own.get("thermal") if isinstance(own.get("thermal"), dict) else {}
+    own_on, ui_on = own_heat.get("thermal_model") == "lumped", bool(ui.get("thermal"))
+    if own_on != ui_on or (own_on and {**pack_thermal.OPTION_DEFAULTS, **own_heat} != ui.get("thermal")):
+        out.append(f"heat model {'with its own options' if own_on else 'off'} (page ①: {'on' if ui_on else 'off'})")
     return out
 
 
@@ -1714,10 +2672,16 @@ def page_run() -> None:
         if st.button("Stop private MATLAB engine (if one was started by this app)"):
             from bms_core.adapters import shutdown_engine
             st.info(shutdown_engine())
+        live_on = st.checkbox("Live: show the run while it runs, and let Stop end it", value=True, key="run_live",
+                              help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
+                                   "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
+        speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
         if st.button("Queue closed-loop selection",
                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)):
+            pace = LOAD_SPEEDS[speed]
+            live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
             for s in tier_b:
-                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs")
+                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live)
             st.success(f"{len(tier_b)} job(s) queued")
 
     @st.fragment(run_every=2)
@@ -1746,10 +2710,90 @@ def page_run() -> None:
                 runner.cancel(j["id"])
 
     _jobs()
+    _live_panel()
     if st.session_state.suite_results:
         last = st.session_state.suite_results[-1]
         st.subheader("Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else ""))
         st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, width="stretch")
+
+
+def _cell_capacity_ah(pack: dict) -> float | None:
+    """The capacity of one cell of the pack's stage, for the counted state of charge of a picture; None when unknown."""
+    try:
+        return float(load_stage_plant(str(pack.get("cell_stage") or default_stage())).capacity_ah)
+    except Exception:  # noqa: BLE001 - a picture without state of charge, never an error on the page
+        return None
+
+
+@st.fragment(run_every=1)
+def _live_panel() -> None:
+    """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
+    written to live.csv; the verdict comes from the logs when the run has ended, as for every run."""
+    runner = get_runner()
+    job = next((j for j in runner.jobs if j["status"] == "RUNNING" and j.get("live")), None)
+    if job is None:
+        return
+    st.subheader(f"Live: {job['spec'].id}")
+    out_dir = job.get("out_dir")
+    rows = None
+    if out_dir is not None:
+        from bms_core.adapters import read_live
+        rows = read_live(out_dir)
+    pack = job["spec"].pack or {}
+    view = live_view(rows, pack, _cell_capacity_ah(pack))
+    stopping = job["stop"].is_set()
+    c1, c2 = st.columns([1, 3])
+    if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
+                 help="Ends the run at the end of the piece it is in. What ran until then is recorded and judged."):
+        runner.stop(job["id"])
+        stopping = True
+    limit = float((job["spec"].stimulus or {}).get("stop_time_s") or 0.0)
+    if view is None:
+        c2.caption("MATLAB is starting and building the model: the first values come when the simulation runs "
+                   "(about a minute; the first run of new firmware takes longer)." + (" Stop is asked for." if stopping else ""))
+        return
+    state = state_at(view, -1)
+    c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
+               + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
+    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
+    tail = slice(-600, None)
+    c1, c2 = st.columns(2)
+    c1.line_chart(pd.DataFrame({"t [s]": view["t"][tail]} | {f"group {k + 1} [V]": view["v_group"][tail, k]
+                                                              for k in range(view["ns"])}), x="t [s]", height=180)
+    c2.line_chart(pd.DataFrame({"t [s]": view["t"][tail], "pack current [A]": view["i_pack_a"][tail],
+                                "requested [A]": view["i_cmd_a"][tail]}), x="t [s]", height=180)
+    st.caption("The picture and the two curves (the last 600 ticks) show what the engine wrote so far. The state of charge "
+               "is counted from the pack current; the plant does not log it.")
+
+
+@st.cache_data(show_spinner=False)
+def _run_view(run_dir: str, stamp: float) -> dict | None:
+    """The logs of a finished closed-loop run for its picture (bms_core.report.circuit.load_run_view)."""
+    return load_run_view(run_dir)
+
+
+def _show_circuit(run_dir: Path, rec: dict) -> None:
+    """Page ⑥: the closed loop of a finished run at a moment the reader chooses."""
+    try:
+        stamp = (run_dir / "signals.csv").stat().st_mtime
+    except OSError:
+        return
+    view = _run_view(str(run_dir), stamp)
+    if view is None or len(view["t"]) < 2:
+        return
+    ts = float(view["t"][1] - view["t"][0])
+    change = first_change(view)
+    start = float(view["t"][change]) if change is not None else float(view["t"][-1])
+    st.subheader("The closed loop at one moment")
+    moment = st.slider("Moment of the run [s]", 0.0, float(view["t"][-1]), start, step=ts, key=f"circuit_t_{run_dir.name}",
+                       help="Starts at the first moment at which a FET permission or a protection channel changes; "
+                            "at the end of the run when nothing changes.")
+    state = state_at(view, int(round(moment / ts)))
+    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}"), width="stretch")
+    st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
+               "and the permissions and trips it gave. The state of charge is counted from the pack current with equal "
+               "sharing among the Np cells; the plant does not log it. A picture is not a check: the verdict is the table "
+               "below.")
 
 
 def page_results() -> None:
@@ -1759,6 +2803,35 @@ def page_results() -> None:
         st.subheader("Tier A suites of this session")
         for sr in st.session_state.suite_results:
             st.write(f"`{sr['path']}` · {_counts_text(sr['counts'])}" + (f" · {sr['dut']}" if sr.get("dut") else ""))
+
+
+def _show_heat(run_dir: Path, heat: dict) -> None:
+    """Page ⑥: what the heat model of the pack did in a run: engine facts and a picture of the cells at their hottest
+    moment, never a verdict."""
+    gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == heat.get("temperature_source")), "")
+    st.caption(f"Heat model of the pack: the cells went from {float(heat.get('cell_temperature_min_c', 0)):.1f} to "
+               f"{float(heat.get('cell_temperature_max_c', 0)):.1f} °C (start {float(heat.get('initial_temperature_c', 0)):g} °C, "
+               f"ambient {float(heat.get('ambient_c', 0)):g} °C); the firmware got {gets}. These temperatures come from a "
+               "layout exposure model that was not compared with a measured pack; the cell tables do not depend on them, "
+               "and the plant validity map is that of the fixed pack temperature.")
+    try:
+        job = json.loads((run_dir / "job.json").read_text(encoding="utf-8-sig"))
+        ns, np_ = int(job["pack"]["ns"]), int(job["pack"]["np"])
+        section = job["pack"]["thermal"]
+        plant = pd.read_csv(run_dir / "plant.csv")
+        columns = [f"temp_cell_{k}_{j}_c" for k in range(1, ns + 1) for j in range(1, np_ + 1)]
+        cells = plant[columns]
+        row = int(cells.max(axis=1).idxmax())
+        temperatures = [[round(float(cells.iloc[row][f"temp_cell_{k}_{j}_c"]), 3) for j in range(1, np_ + 1)]
+                        for k in range(1, ns + 1)]
+        options = {"topology": section.get("topology", "square"), "cell_spacing_mm": float(section.get("cell_spacing_mm", 2.0))}
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        st.caption(f"No picture of the cell temperatures: the job or the plant log of this run cannot be read ({type(e).__name__}).")
+        return
+    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True), json.dumps(temperatures))
+    if picture:
+        st.image(picture, caption=f"Cell temperatures at t = {float(plant['t'].iloc[row]):.1f} s, when the hottest cell peaked "
+                                  f"({max(max(r) for r in temperatures):.2f} °C)")
 
 
 def _show_run() -> None:
@@ -1794,6 +2867,8 @@ def _show_run() -> None:
         with st.expander("Basis of the verdict (full text)"):
             for b in basis:
                 st.text(b)
+    if rec.get("tier") == "B":
+        _show_circuit(run_dir, rec)               # the closed loop as a picture first, the curves of the whole run below
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
     png = plot_run(run_dir, rec, rs_ctx)
     if png:
@@ -1802,6 +2877,14 @@ def _show_run() -> None:
             st.caption("Group SOC (third panel, when the run records the stage capacity): derived from the logged pack current "
                        "with equal current sharing among the Np cells, from the job's initial SOCs and the stage capacity, as "
                        "the plant validity gate computes it. The plant does not log SOC.")
+    heat = (rec.get("engine") or {}).get("pack_thermal")
+    if isinstance(heat, dict):
+        _show_heat(run_dir, heat)
+    ended = (rec.get("engine") or {}).get("live")
+    if isinstance(ended, dict) and ended.get("stopped_on_request"):
+        st.caption(f"This run was ended with Stop at {float((rec.get('engine') or {}).get('stop_time_s') or 0):g} s; it could "
+                   f"have gone on to {float(ended.get('stop_time_requested_s') or 0):g} s. It is recorded and judged as the "
+                   "run of the same scenario with its stop time there: job.json in the run folder gives these logs again.")
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
@@ -1891,6 +2974,8 @@ def _sidebar_summary() -> None:
     st.write(f"**{_params_caption(s.dut_params)}**")
     if s.dut_params is None and s.dut_params_note:
         st.caption(s.dut_params_note)
+    if s.get("gauge_flash"):
+        st.write(f"**Gauge settings:** {s.gauge_flash['name']}")
     st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
     if s.ui_faults:
         applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())

@@ -109,20 +109,29 @@ def shutdown_engine(timeout_s: float = 30.0) -> str:
     return f"quit ignored, pid {pid} tree ended after {timeout_s:.0f} s"
 
 
-def run_job_engine(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, cancel: Optional[threading.Event] = None) -> dict:
-    """Execute bms_engine.run_job in the engine session; returns the parsed result.json."""
+def run_job_engine(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, cancel: Optional[threading.Event] = None,
+                   live=None, stop: Optional[threading.Event] = None) -> dict:
+    """Execute bms_engine.run_job in the engine session; returns the parsed result.json. ``live`` and ``stop`` as for
+    bms_core.adapters.batch.run_job_batch: a run in pieces that ``stop`` ends at the end of its piece."""
+    from .live import clear_live_files, live_options, request_stop
+
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+    options = live_options(live)
+    clear_live_files(out_dir)
     eng, kind = get_engine()
     t0 = time.monotonic()
     # nargout=0: the result is read from result.json below. Returning the struct through the engine
     # fails ("only scalar structs can be returned") once it holds a struct array such as the plant
     # validity evidence list.
-    future = eng.bms_engine.run_job(Path(job_file).resolve().as_posix(), out_dir.resolve().as_posix(), nargout=0, background=True)
+    args = [Path(job_file).resolve().as_posix(), out_dir.resolve().as_posix()] + ([options] if options is not None else [])
+    future = eng.bms_engine.run_job(*args, nargout=0, background=True)
     while not future.done():
         if cancel is not None and cancel.is_set():
             future.cancel()
             return {"engine_status": "cancelled", "error": "cancelled by the user", "adapter": kind}
+        if options is not None and stop is not None and stop.is_set():
+            request_stop(out_dir)                 # the engine ends the run at the end of its piece and writes the logs
         if time.monotonic() - t0 > timeout_s:
             future.cancel()
             return {"engine_status": "timeout", "error": f"engine job exceeded {timeout_s} s", "adapter": kind}

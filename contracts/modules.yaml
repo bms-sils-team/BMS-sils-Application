@@ -38,6 +38,7 @@ resolution:   # how the boundary test maps code to modules (rules R-A1..R-A8 of 
 files:   # default owner of every Python file
   bms_core/__init__.py: CON
   bms_core/__main__.py: CLI
+  bms_core/adapter_ai.py: DUT                       # added 2026-11-16: host adapter drafted by a language model
   bms_core/adapters/**: LOOP
   bms_core/cli.py: CLI
   bms_core/dut_build.py: DUT
@@ -46,11 +47,13 @@ files:   # default owner of every Python file
   bms_core/evidence/kill_matrix.py: EVD
   bms_core/evidence/suite.py: EVD
   bms_core/evidence/trace.py: EVD
+  bms_core/gauge_gg.py: DCFG                        # added 2026-11-16: gauge data flash export -> DUT configuration (pure)
   bms_core/generator.py: GEN
   bms_core/generator_b.py: GEN
   bms_core/harness_a/**: DUT
   bms_core/long_run.py: RUN                         # added 2026-11-14: the long-run mode of the host runner
   bms_core/oracle/**: ORC
+  bms_core/pack_thermal.py: PHOST                   # added 2026-11-16: layout and heat numbers of the pack (pure)
   bms_core/recommend.py: SAF
   bms_core/report/**: RPT
   bms_core/requirements.py: REQ
@@ -119,12 +122,13 @@ names:   # top-level names of mixed files that belong to another module than the
     PHOST: [_deviation_matrices, _pack_section, _pack_text, _pack_differences, _same_values]
     INIT: [_group_socs, _as_matrix]
     FLT: [FAULT_SIGNALS, FAULT_TYPES, FAULT_VALUE, FAULT_LIMIT, _fault_problems, _fault_text, _effective_faults]
-    DCFG: [_conditions_of, _sync_dut_params, _dut_params]
+    DCFG: [_conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings]   # the last two added 2026-11-16
     DUT: [DUT_CHOICES, TEAM_DUT, DUT_OPTIONS, ENTRY, INTERFACE_HEADER, INTERFACE_DIR, FW_DIR, FW_EXTENSIONS,
           FW_MAX_TOTAL_BYTES, FW_MAX_FILES, FW_MAX_ZIP_BYTES, FW_MAX_ENTRIES, DUT_REASON, BUILD_STEPS, BUILD_FAILURE,
           _build_failure, FirmwareRejected, _WIN_RESERVED, _BAD_CHARS, _safe_relpath, _cap_text, _zip_files,
           _folder_files, _copy_intact, _store_firmware, _proposal, _attach_firmware, _team_descriptor, _build_team,
-          _tier_a_precheck, _copy_changes, _active_dut, _origin_changes]
+          _tier_a_precheck, _copy_changes, _active_dut, _origin_changes,
+          ADAPTER_BACKENDS, _adapter_work, _draft_adapter, _approve_adapter, _adapter_changes]   # added 2026-11-16
 
 split:   # names with one current owner (above) whose code goes to several modules; each is part of the named debt
   - {name: "bms_core/tier_b.py:run_tier_b", owner: RUN, parts: {EVD: run_record.json writer, LOOP: job build and engine call, DUT: pre-flight call}, debt: DEBT-01}
@@ -160,7 +164,8 @@ modules:
   LAYOUT: {name: layout editor (drag-and-drop housing and cell layout), owner: teammate, repo: pack,
           today: [], target: ["pack repo tools/layout_editor/**", "pack repo layouts/*.layout.json"], platform_reads: "layout/1 header only"}
   PHOST: {name: pack host (platform side of the pack, pure), owner: lead, repo: platform,
-          today: ["bms_core/tier_b.py: DEFAULT_PACK", "app/streamlit_app.py: the PHOST names above", "bms_core/generator_b.py: DEVIATION_ZERO"],
+          today: ["bms_core/tier_b.py: DEFAULT_PACK", "app/streamlit_app.py: the PHOST names above", "bms_core/generator_b.py: DEVIATION_ZERO",
+                  "bms_core/pack_thermal.py (layout, heat numbers and option checks of the pack's heat model, pure)"],
           target: [bms_core/pack_host.py, engine/+bms_engine/pack_root.m, "engine/conformance/** (MATLAB levels of the kit)", plugins.lock.json],
           allowed: [CON, CELL]}
   INIT:  {name: initial pack state, owner: lead, repo: platform,
@@ -173,10 +178,12 @@ modules:
                   "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340", "app/streamlit_app.py: the FLT names above"],
           target: ["bms_core/faults/**", contracts/testvectors/faults.json, "engine/+bms_engine/+loop/injector_v1.m"], allowed: [CON]}
   DCFG:  {name: DUT configuration, owner: lead, repo: platform,
-          today: [bms_core/dut_config.py, "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params"],
+          today: [bms_core/dut_config.py, "bms_core/gauge_gg.py (gauge data flash export -> DUT configuration, pure)",
+                  "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings"],
           target: [bms_core/dut/config.py], allowed: [CON, REQ]}
   DUT:   {name: DUT port, firmware build and Tier A execution, owner: lead, repo: platform,
-          today: ["dut/**", bms_core/dut_build.py, "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
+          today: ["dut/**", bms_core/dut_build.py, "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
+                  "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
                   "engine/+bms_engine/build_harness.m: build_model l.341-343, l.346-387, check_prototype, dut_identity",
                   "engine/+bms_engine/run_job.m: run_job l.156-158"],

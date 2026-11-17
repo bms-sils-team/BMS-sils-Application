@@ -21,8 +21,7 @@ How well the platform does its job is in [`performance_validation.md`](performan
   플랜트와 폐루프로 연결되어야 합니다. AFE IC + 호스트 MCU, 게이지 IC + 호스트 MCU 구성은 성립합니다.
   게이지 IC 단독 팩은 사용자에게 코드가 없어 성립하지 않습니다.
 - 제조사 라이브러리 차이는 펌웨어별 어댑터로 다룹니다. 1단은 API 없이 쓰는 내장 어댑터 키트, 2단은 Claude
-  API를 쓰는 AI 어댑터 도우미입니다. 둘 다 아직 구현하지 않았고, 시연 전에는 STM32 HAL 하나를 확인
-  실험으로만 해 봅니다.
+  API를 쓰는 AI 어댑터 도우미입니다. 2단은 2026-11-16 결정으로 들어갔고(9절), 1단은 아직 구현하지 않았습니다.
 - 완성 기준은 여섯 단계(팩 설정 → 펌웨어 첨부 → 판정 기준 확인 → 시나리오와 결함 주입 → 실행 → 판정·
   그래프·리포트)를 한 자리에서 마치고, 결함 있는 펌웨어를 잡아내는 것입니다. 이 흐름은 이미 동작하므로
   남은 일은 증명과 발표입니다.
@@ -41,6 +40,13 @@ How well the platform does its job is in [`performance_validation.md`](performan
 - 그다음 단계인 호스트 실행기의 장시간 실행 모드가 2026-11-14에 들어갔습니다. 며칠 분량의 시뮬레이션 시간을 모든
   틱에서 펌웨어를 실행하며 돌리고, 듬성듬성한 로그와 이벤트 목록을 남깁니다. 팩은 준정적 계산이고 판정은 하지
   않습니다([`docs/long_run.md`](long_run.md)).
+- 2026-11-16 결정(9절): 호스트 MCU 어댑터(2단)를 시연 전에 넣었습니다. 언어 모델이 어댑터 초안을 쓰고 사람이
+  승인하며, 판정은 그대로 결정적인 코드가 합니다([`docs/ai_adapter.md`](ai_adapter.md)). 게이지 IC 쪽은 데이터 플래시
+  내보내기(`.gg.csv`)를 코드로 읽어 주요 임계값만 가상 게이지 설정으로 옮깁니다
+  ([`docs/gauge_settings.md`](gauge_settings.md)).
+- 2026-11-16 결정(9절): 가상 팩 기능(셀 배치, 열 모델)을 시연 전에 플랫폼의 팩 코드에 직접 넣었습니다. 배치는 숫자로
+  입력하고 그림으로 확인합니다. 열 모델은 셀마다 온도 하나를 계산하며 전기 값은 바꾸지 않습니다. 숫자는 이 프로젝트의
+  가정이고 실측 팩과 비교하지 않았습니다([`docs/pack_thermal.md`](pack_thermal.md)).
 
 ## 1. What BMS SILS is
 
@@ -142,7 +148,7 @@ chip and can do SILS with it.
 
 ### 3.3 Vendor libraries: one adapter per firmware, in two tiers
 
-Planned, not implemented. Vendors differ in more than function names: the wiring, the scaling and the
+Tier 2 is in the platform since 2026-11-16 (section 9); tier 1 is planned. Vendors differ in more than function names: the wiring, the scaling and the
 timing differ too. That information is in the firmware code, so the answer is not a dictionary per
 vendor but **an adapter per firmware**. An adapter is one C file that implements the contract function,
 plus host stand-ins for the headers of the vendor library. A hand-written example exists:
@@ -204,8 +210,8 @@ into the demo would need S3 earlier.
 **After the demo:**
 
 - Tier-1 adapter kits in the app (a mapping screen), and the kits for TI and Infineon libraries.
-- The tier-2 AI adapter in the app: Claude API, an approval screen for the mapping, a compile loop,
-  sanity checks, records.
+- The tier-2 AI adapter in the app was moved before the demo on 2026-11-16 (section 9). What remains of it
+  for later: a run against the real Claude API, and the adapter in the HTML report.
 - Gauge-IC configurations: a charger model (CC-CV that follows the charge request). The rest of this item
   was moved before the demo on 2026-11-13 (section 8).
 - Verification of an RSOC estimation algorithm: a wider contract through which the firmware reports its
@@ -220,7 +226,7 @@ into the demo would need S3 earlier.
     resistance deviations and with a sensor offset are therefore mandatory, and the definition of the
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
-  profiles, a thermal model, the remaining UI items.
+  profiles, the remaining UI items. The thermal model was moved before the demo on 2026-11-16 (section 9).
 - A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
   attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
   assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
@@ -336,3 +342,37 @@ Decided by the team lead later on 2026-11-13:
   steps: first the stimulus, the record and the plot; then checks that judge how the firmware answers a
   command. The slots for a heater, a fan and cell balancing are reserved now, although the virtual pack has
   no model for them yet. After that comes a long-run mode of the host runner (a sparse log with events).
+
+## 9. Decisions of 2026-11-16: adapters and pack features before the demo
+
+Decided by the team lead on 2026-11-16, inside the freeze, as work on `lead/*` branches:
+
+- **The host MCU adapter (tier 2 of section 3.3) now.** Firmware that does not build on the PC as it is gets an
+  adapter that a language model drafts and a person approves ([`docs/ai_adapter.md`](ai_adapter.md)). The
+  model is reached in two ways: through the `claude` command line tool that is logged in on the PC (for the
+  owner of that PC on their own account, without an API key), and through the Claude API with a key (the way
+  for anyone else; not yet run against the real API). The rules of section 3.3 hold and are enforced around
+  the model: the firmware files are never changed, the adapter holds no protection logic, a person approves,
+  the verdicts come from deterministic code, a draft that does not build is a DUT problem and never a FAIL, and
+  no source file leaves the PC without consent.
+- **The settings of a gauge IC, in a small scope.** The adapter idea was split in two: the host MCU side
+  above, and the gauge side. For the gauge side the data flash export of the gauge (`.gg.csv`) is read by
+  code, without a model, and only the parts the host firmware uses and the main thresholds (COV, CUV, OCC,
+  OCD, with the temperature pair) are mapped onto the settings of the virtual gauge
+  ([`docs/gauge_settings.md`](gauge_settings.md)). The test file is written by hand with the settings of the
+  demo pack; material from outside the team stays outside the repository.
+- **The pack features are added to the pack code of the platform now**, by the lead. The pack repository
+  holds a skeleton only. The split of the pack code into a plugin (steps S3 to S5) stays after the demo; what
+  is added now moves with it.
+- **The cell layout is given by numbers, without drag and drop**: square or hexagonal, the gap between the
+  cells, shown as a picture.
+- **A heat model** ([`docs/pack_thermal.md`](pack_thermal.md)): every cell has a temperature of its own, is
+  warmed by its losses, gives heat to the air through the part of its surface that no neighbour blocks and
+  exchanges heat with its neighbours. The firmware can get the hottest or the coldest cell as its
+  temperature. The cell tables do not depend on temperature, so the electrical side of a run is unchanged,
+  and a job without the heat model runs in the harness it had. The heat numbers are an assumption of this
+  project and were not compared with a measured pack.
+- This changes one point of 2026-11-13 (section 8): the thermal model is no longer left to the pack
+  repository. The place the platform kept for it, the temperature panel of the run plot and the reserved
+  column names of `plant.csv`, is what the model now fills.
+- The safety concept is shown in a simplified form and is added last.

@@ -5,7 +5,19 @@
 job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰고 읽는 형식을 처음 문서와 스키마로 적었고, 코드와
 파일은 바뀌지 않았습니다. 2026-11-13에 `dut`의 선택 키 두 개(`reset_entry`, `telemetry_entry`)를 더했습니다. 이 키가
 없는 job은 전과 같습니다. 2026-11-14에 `dut`의 선택 키 두 개(`command_entry`, `report_entry`)와 `stimulus.commands`를
-더했습니다. 이 키들이 없는 job도 전과 같습니다.
+더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-16에 `pack`의 선택 키 `thermal`(팩의 열 모델)을 더했습니다.
+이 키가 없는 job도 전과 같습니다.
+
+## 1, addition of 2026-11-16 (additive)
+
+- One optional key in `pack`: `thermal`, the heat model of the pack. A scenario gives the options (`thermal_model`,
+  `topology`, `cell_spacing_mm`, `cooling`, `h_w_per_m2k`, `ambient_c`, `temperature_source`); `scenario_to_job`
+  writes the section `run_job.m` reads (`bms_core/pack_thermal.py:job_thermal_section`): the resolved options plus
+  `model`, `initial_temperature_c`, `thermal_mass_j_per_k`, `r_ambient_k_per_w`, `r_intercell_k_per_w`,
+  `r_intergroup_k_per_w`, `intergroup_paths`, `parameters_sha256` and `assumptions`.
+- `run_job.m` builds the pack with heat paths only for such a job (`build_harness.m` `Thermal`); the harness of a job
+  without the key has the name, the build signature and the blocks it had.
+- A job without the key keeps its bytes; every recorded job is unchanged. This is not the planned minor version 1.1.
 
 ## 1, addition of 2026-11-14 (additive)
 

@@ -336,6 +336,17 @@ mode (`README.md` of the example, "The system: commands and reports").
   status `ok`, the DLL's SHA-256, and the recorded sources and opened headers unchanged since the
   build (a source edited after the build makes the DLL stale: rebuild). For a folder whose last
   build failed it quotes that record's status and reason.
+- Sources saved as UTF-8 (2026-11-17). The compiler reads a file without a byte order mark in the
+  code page of the system. On a Windows with code page 949 a UTF-8 file with a character outside
+  ASCII, a comment in Korean for example, gives C4819, and `/WX` makes it an error: the copy does
+  not build although its code is correct. `utf8_source_flags(files)` chooses the flags for a set of
+  files: `/O2 /fp:precise /utf-8` when all of them are UTF-8 and one holds such a character, else
+  the defaults. Page ② uses it for every build of a team copy and shows the flags under the
+  descriptor; `adapter-draft` uses it when no `--flags` are given. The builder itself is unchanged
+  and builds with the flags it is handed: on the command line pass
+  `--flags "/O2 /fp:precise /utf-8"` to `bms_core.dut_build build`. A descriptor may name the
+  flags (`"flags": ["/O2", "/fp:precise", "/utf-8"]`); the pre-flight of a closed-loop run builds
+  with them.
 
 | build status | example (fixtures in `tests/fixtures/team_fw`) | reason code of every run |
 |---|---|---|
@@ -366,7 +377,7 @@ mode (`README.md` of the example, "The system: commands and reports").
   py -3.12 -m bms_core suite scenarios\generated\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml `
       --dut-params dut\dut_params_v2.json --dll <build folder>\bms_dut_v2.dll
   py -3.12 -m bms_core run-b scenarios\examples\SCN-COV-CL-301.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml `
-      --dut-desc <descriptor>.json                                   # {"entry", "sources", "include_dirs"}, paths absolute or repo-relative
+      --dut-desc <descriptor>.json                                   # {"entry", "sources", "include_dirs"[, "flags"]}, paths absolute or repo-relative
   ```
   `py -3.12 -m bms_core.dut_build verify <dll>` checks a DLL against the record next to it.
 

@@ -1,9 +1,23 @@
-function result = run_job(job_file, out_dir)
+function result = run_job(job_file, out_dir, live)
 %RUN_JOB Run one Tier B (closed-loop) job and export signals for the Python oracle.
 %   result = bms_engine.run_job("job.json", "runs/RUN-xxx")
+%   result = bms_engine.run_job("job.json", "runs/RUN-xxx", live)
 %
 %   MATLAB never judges: this function simulates, logs what the DUT saw and did, and
 %   writes signals.csv (tick grid), plant.csv (continuous), result.json (engine facts).
+%
+%   live (optional; without it the job is simulated in one call, as before): a struct that asks for a run in
+%   pieces, which can be watched while it runs and ended before stimulus.stop_time_s:
+%     chunk_s  simulated seconds per piece (default 1; made a whole number of ticks, at least one)
+%     pace     simulated seconds per second of the clock (default 0: as fast as this PC simulates)
+%   After every piece the rows of the ticks it logged are appended to live.csv in out_dir (t, what the DUT saw and
+%   did, the group voltages and the pack current of the plant at the tick; with the heat model also the hottest
+%   and the coldest cell), and the file stop.request in out_dir is looked for. When it is there the run ends at
+%   the end of that piece; a number in the file is a simulated time before which the run does not end. The
+%   simulation is the one of the job with stimulus.stop_time_s at that time: signals.csv and plant.csv are, byte
+%   for byte, what that job gives in one call, and result.json says stop_time_s (where the run ended) and
+%   live {chunk_s, pace, pieces, stop_time_requested_s, stopped_on_request}. live.csv is a view of the run while
+%   it runs: nothing reads it for a verdict.
 %
 %   Job JSON (paths relative to the repo root unless absolute):
 %     id, pack{ns, np, cell_stage, initial_soc (scalar | ns x np), temperature_c,
@@ -15,6 +29,19 @@ function result = run_job(job_file, out_dir)
 %           pack_initial_hysteresis_state_ignored = true and a sentence in warnings)},
 %       rc_pct applies to every RC resistance (R1 and R2), tau_pct to every RC time
 %       constant (Tau1 and Tau2) of the cell, in percent of the stage value.
+%       pack.thermal (optional; without it every cell stays at pack.temperature_c, as before): the heat
+%       model of the pack, {model "lumped", thermal_mass_j_per_k, r_ambient_k_per_w (scalar | ns x np),
+%       r_intercell_k_per_w (between neighbours of a group), r_intergroup_k_per_w (between neighbours of two
+%       groups; default r_intercell_k_per_w), intergroup_paths (list of [k a b]: cell a of group k with cell b
+%       of group k + 1; default none), ambient_c and initial_temperature_c (default pack.temperature_c),
+%       temperature_source "stimulus" | "pack_max" | "pack_min" (what the DUT gets as its temperature: the
+%       profile of the job as before, or the hottest or the coldest cell; default "stimulus")}. Every cell is
+%       one thermal mass heated by its own losses; the cell tables do not depend on temperature, so the heat
+%       model changes temperatures only. plant.csv then also has temp_cell_<k>_<j>_c and temp_amb_c, and
+%       result.json pack_thermal {model, temperature_source, ambient_c, initial_temperature_c,
+%       cell_temperature_min_c, cell_temperature_max_c, intergroup_paths (their number)}. A pack with one cell
+%       per group has no heat path between its cells in this model: paths the job names are left out, and
+%       result.json says so in warnings.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
 %       optional: reset_entry, telemetry_entry (the optional entries the sources define; with
 %       reset_entry the DUT is reset when the simulation starts, with telemetry_entry what the
@@ -64,6 +91,9 @@ function result = run_job(job_file, out_dir)
 %     engine_error        anything else (job content, simulation, MATLAB)
 %   error_class and error_reason are "" when engine_status is "ok".
 
+if nargin < 3
+    live = [];
+end
 t_wall = tic;
 repo = bms_engine.repo_root();
 job = jsondecode(fileread(job_file));
@@ -91,7 +121,12 @@ try
             dut.(optional(k)) = string(job.dut.(optional(k)));
         end
     end
-    hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true);   % checks the DUT files, names the harness
+    th = thermal_of_job(job, ns, np);   % the heat model of the pack, when the job has one
+    if th.on && th.paths_ignored > 0
+        warnings(end + 1, 1) = sprintf("pack.thermal names %d heat path(s) between groups, but a pack with one cell per " + ...
+            "group has none in this model: each cell exchanges heat with the ambient only.", th.paths_ignored);
+    end
+    hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true, Thermal = th.build);   % checks the DUT files, names the harness
     result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
         "include_dirs", {cellstr(hk.include_dirs)}, "dut_key", hk.dut_key, "dut_key_sha256", hk.dut_key_sha256, ...
         "source_files", {hk.source_files}, "headers", {hk.headers});
@@ -103,7 +138,7 @@ try
     result.harness = harness_info(hk, "failed");   % replaced once the harness is in place
     % the lock file keeps the cache bound of every MATLAB session from removing this harness while the job runs; it
     % is deleted when run_job ends (also after an error), and the sidecar is touched then as the harness's last use
-    h = bms_engine.build_harness(ns, np, dut, Lock = true);
+    h = bms_engine.build_harness(ns, np, dut, Lock = true, Thermal = th.build);
     lock_cleanup = onCleanup(@() release_harness(h.lock_file, h.sidecar)); %#ok<NASGU>
     result.harness = harness_info(h, h.status);
 
@@ -141,7 +176,11 @@ try
     in = sv(in, "cell_v_range", cell.v_range_v(:)');
     in = sv(in, "sim_temperature_k", job.pack.temperature_c + 273.15);
     % temperature seen by the DUT: fixed pack temperature, or a (t, c) profile in the stimulus
-    % (the plant itself stays at the fixed pack temperature: no thermal model, decision 2)
+    % (without pack.thermal the plant itself stays at the fixed pack temperature; with it every cell has a
+    % temperature of its own and the DUT can get the hottest or the coldest one instead of the profile)
+    if th.on
+        in = set_heat_variables(in, th, ns, np);
+    end
     soc = expand_pack(job.pack.initial_soc, ns, np);
     dev_fields = ["capacity_pct", "r0_pct", "ocv_pct", "rc_pct", "tau_pct"];
     dev = struct();
@@ -273,9 +312,13 @@ try
         in = sv_model(in, "CovSaveName", "covdata");
     end
 
-    % ---- simulate
+    % ---- simulate: in one call, or in pieces that can be watched and ended on request (live)
     t_sim = tic;
-    out = sim(in);
+    if isempty(live)
+        out = sim(in);
+    else
+        [out, result.live, stop_time] = simulate_live(in, live, stop_time, ts, out_dir, ns, th.on);
+    end
     sim_wall = toc(t_sim);
 
     % ---- export: tick grid (what the DUT saw and did)
@@ -339,6 +382,21 @@ try
     P.i_pack_a = interp1(ip.Time(:), ip.Data(:), vg.Time(:), "linear", "extrap");
     ic = out.get("log_i_cmd");
     P.i_cmd_a = interp1(ic.Time(:), ic.Data(:), vg.Time(:), "previous", "extrap");
+    if th.on
+        % the temperature of every cell (the heat model of the pack) and of the ambient, in degC
+        tc = out.get("log_t_cells");
+        tdata_c = interp1(tc.Time(:), channels(tc.Data, ns * np), vg.Time(:), "linear", "extrap") - 273.15;
+        for k = 1:ns
+            for j = 1:np
+                P.(sprintf("temp_cell_%d_%d_c", k, j)) = tdata_c(:, (k - 1) * np + j);
+            end
+        end
+        P.temp_amb_c = th.ambient_c * ones(height(P), 1);
+        result.pack_thermal = struct("model", "lumped", "temperature_source", th.source_name, ...
+            "ambient_c", th.ambient_c, "initial_temperature_c", th.initial_c, ...
+            "cell_temperature_min_c", min(tdata_c(:)), "cell_temperature_max_c", max(tdata_c(:)), ...
+            "intergroup_paths", size(th.paths, 1));
+    end
     writetable(P, fullfile(out_dir, "plant.csv"));
 
     if want_cov
@@ -425,6 +483,164 @@ end
 end
 
 
+function [out, info, t_end] = simulate_live(in, live, stop_time, ts, out_dir, ns, has_cells)
+% The simulation of the job in pieces of live.chunk_s. Between two pieces the simulation is paused, never ended:
+% the solver, the plant and the DUT keep their state, so the pieces together are the one simulation of the job.
+% A stop request makes the time of the pause the stop time of the simulation, which then takes its last step
+% there, as a job with that stop time does.
+chunk = 1;
+if isfield(live, "chunk_s") && ~isempty(live.chunk_s)
+    chunk = double(live.chunk_s);
+end
+assert(isfinite(chunk) && chunk > 0, "bms_engine:runJob:live", "live.chunk_s must be a positive number");
+n_chunk = max(1, round(chunk / ts));          % ticks per piece: every pause is at a tick, where the solver stops anyway
+pace = 0;
+if isfield(live, "pace") && ~isempty(live.pace)
+    pace = double(live.pace);
+end
+assert(isfinite(pace) && pace >= 0, "bms_engine:runJob:live", "live.pace must be 0 or a positive number");
+stop_file = fullfile(out_dir, "stop.request");
+live_file = fullfile(out_dir, "live.csv");
+if isfile(live_file)
+    delete(live_file);
+end
+n_end = round(stop_time / ts);                % the last tick of the job
+sm = simulation(in);
+ended = onCleanup(@() end_simulation(sm));
+state = struct("rows", 0, "plant_rows", 1);
+k = 0;
+pieces = 0;
+stopped = false;
+t_end = stop_time;
+t_clock = tic;
+while k < n_end
+    k = min(k + n_chunk, n_end);
+    step(sm, PauseTime = k * ts);             % returns with the simulation paused at that time
+    pieces = pieces + 1;
+    state = append_live(live_file, sm.SimulationOutput, state, ns, has_cells);
+    if k < n_end && stop_requested(stop_file, k * ts)
+        t_end = k * ts;
+        setModelParameter(sm, StopTime = sprintf("%.17g", t_end));
+        stopped = true;
+        break
+    end
+    if pace > 0
+        wait = k * ts / pace - toc(t_clock);
+        if wait > 0
+            pause(wait);
+        end
+    end
+end
+guard = 0;
+while ~any(strcmpi(string(sm.Status), ["inactive", "stopped"]))
+    step(sm);                                 % the step at the stop time, with which the simulation ends
+    guard = guard + 1;
+    assert(guard <= 1000, "bms_engine:runJob:live", "the simulation did not end at its stop time (status %s, time %g)", ...
+        string(sm.Status), sm.Time);
+end
+out = sm.SimulationOutput;
+append_live(live_file, out, state, ns, has_cells);
+info = struct("chunk_s", n_chunk * ts, "pace", pace, "pieces", pieces, "stop_time_requested_s", stop_time, ...
+    "stopped_on_request", stopped);
+end
+
+
+function end_simulation(sm)
+% A live simulation that an error left running or paused is ended, so the harness model is free again.
+try
+    if isvalid(sm) && ~any(strcmpi(string(sm.Status), ["inactive", "stopped"]))
+        stop(sm);
+    end
+catch
+end
+end
+
+
+function yes = stop_requested(stop_file, t)
+% The stop request of a live run: the file is there and, when it holds a number, the simulated time has reached it.
+yes = false;
+if ~isfile(stop_file)
+    return
+end
+not_before = str2double(strtrim(string(fileread(stop_file))));
+yes = isnan(not_before) || t >= not_before - 1e-9;
+end
+
+
+function state = append_live(live_file, out, state, ns, has_cells)
+% Appends to live.csv the rows of the ticks logged since the last call: what the DUT saw and did at the tick, and the
+% plant at the tick (the last sample of the continuous log at or before it).
+vmax = out.get("log_vmax");
+n = numel(vmax.Time);
+if n <= state.rows
+    return
+end
+idx = (state.rows + 1):n;
+tt = vmax.Time(idx);
+tt = tt(:);
+pick = @(name) reshape(double(squeeze(out.get(name).Data(:))), [], 1);
+seen = [pick("log_vmax"), pick("log_vmin"), pick("log_i"), pick("log_temp"), pick("log_ce"), pick("log_de"), pick("log_mask")];
+M = [tt, seen(idx, :)];
+names = ["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "charge_enable", ...
+    "discharge_enable", "fault_mask"];
+vg = out.get("log_v_group");
+tv = vg.Time(:);
+at = zeros(numel(tt), 1);
+p = state.plant_rows;
+for r = 1:numel(tt)
+    while p < numel(tv) && tv(p + 1) <= tt(r) + 1e-9
+        p = p + 1;
+    end
+    at(r) = p;
+end
+state.plant_rows = p;
+v = channels(vg.Data, ns);
+M = [M, v(at, :)];
+names = [names, "v_group_" + (1:ns)];
+ip = out.get("log_i_pack");
+ic = out.get("log_i_cmd");
+M = [M, sample_at(ip, tt), sample_at(ic, tt)];
+names = [names, "i_pack_a", "i_cmd_a"];
+if has_cells
+    tc = out.get("log_t_cells");
+    cells = channels(tc.Data, numel(tc.Data) / numel(tc.Time)) - 273.15;
+    row = last_at(tc.Time(:), tt);
+    M = [M, max(cells(row, :), [], 2), min(cells(row, :), [], 2)];
+    names = [names, "temp_cell_max_c", "temp_cell_min_c"];
+end
+new_file = ~isfile(live_file);
+fid = fopen(live_file, "a", "n", "UTF-8");
+assert(fid > 0, "bms_engine:runJob:live", "live.csv cannot be written in the output folder");
+closer = onCleanup(@() fclose(fid));
+if new_file
+    fprintf(fid, "%s\n", strjoin(names, ","));
+end
+fmt = [repmat('%.10g,', 1, size(M, 2) - 1), '%.10g\n'];
+fprintf(fid, fmt, M');
+state.rows = n;
+end
+
+
+function y = sample_at(logged, tt)
+% The value of a logged signal at each time of tt: its last sample at or before that time.
+data = reshape(double(squeeze(logged.Data(:))), [], 1);
+y = data(last_at(logged.Time(:), tt));
+end
+
+
+function row = last_at(tv, tt)
+% For each time of tt the index of the last sample time of tv at or before it (1 when there is none).
+row = ones(numel(tt), 1);
+p = 1;
+for r = 1:numel(tt)
+    while p < numel(tv) && tv(p + 1) <= tt(r) + 1e-9
+        p = p + 1;
+    end
+    row(r) = p;
+end
+end
+
+
 function F = slot_table(logged, n, names, rows)
 % The table of a logged vector signal with n values per tick: t and one column per name. A value
 % below -1e29 is a slot without a value (BMS_DUT_V2_CMD_NONE, BMS_DUT_V2_RPT_NONE) and is written NaN.
@@ -499,6 +715,89 @@ if isempty(info)
 else
     p = struct("executed", info(1), "total", info(2));
 end
+end
+
+
+function th = thermal_of_job(job, ns, np)
+% The heat model a job asks for (pack.thermal), checked: on, build (what bms_engine.build_harness needs: the
+% model and the paths between groups) and the values of the run. Without pack.thermal, or with model "none",
+% on is false and build is an empty struct: the job then runs exactly as before.
+th = struct("on", false, "build", struct(), "paths", zeros(0, 3), "paths_ignored", 0);
+if ~isfield(job.pack, "thermal") || isempty(job.pack.thermal) || ~isfield(job.pack.thermal, "model") ...
+        || string(job.pack.thermal.model) == "none"
+    return
+end
+t = job.pack.thermal;
+assert(string(t.model) == "lumped", "bms_engine:runJob:thermal", "pack.thermal.model '%s' is unknown (lumped | none)", string(t.model));
+th.on = true;
+th.mass_j_per_k = positive(t, "thermal_mass_j_per_k");
+th.r_intercell = positive(t, "r_intercell_k_per_w");
+th.r_intergroup = th.r_intercell;
+if isfield(t, "r_intergroup_k_per_w") && ~isempty(t.r_intergroup_k_per_w)
+    th.r_intergroup = positive(t, "r_intergroup_k_per_w");
+end
+assert(isfield(t, "r_ambient_k_per_w") && ~isempty(t.r_ambient_k_per_w), "bms_engine:runJob:thermal", ...
+    "pack.thermal needs r_ambient_k_per_w");
+r = double(t.r_ambient_k_per_w);
+assert(isscalar(r) || numel(r) == ns * np, "bms_engine:runJob:thermal", ...
+    "pack.thermal.r_ambient_k_per_w must be a scalar or %d x %d values", ns, np);
+th.r_ambient = expand_pack(r, ns, np);
+assert(all(isfinite(th.r_ambient(:))) && all(th.r_ambient(:) > 0), "bms_engine:runJob:thermal", ...
+    "pack.thermal.r_ambient_k_per_w must be positive");
+th.ambient_c = job.pack.temperature_c;
+if isfield(t, "ambient_c") && ~isempty(t.ambient_c)
+    th.ambient_c = double(t.ambient_c);
+end
+th.initial_c = job.pack.temperature_c;
+if isfield(t, "initial_temperature_c") && ~isempty(t.initial_temperature_c)
+    th.initial_c = double(t.initial_temperature_c);
+end
+assert(isscalar(th.ambient_c) && isfinite(th.ambient_c) && isscalar(th.initial_c) && isfinite(th.initial_c), ...
+    "bms_engine:runJob:thermal", "pack.thermal.ambient_c and initial_temperature_c must be numbers");
+th.source_name = "stimulus";
+if isfield(t, "temperature_source") && ~isempty(t.temperature_source)
+    th.source_name = string(t.temperature_source);
+end
+th.source = find(["stimulus", "pack_max", "pack_min"] == th.source_name, 1);
+assert(~isempty(th.source), "bms_engine:runJob:thermal", ...
+    "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min)", th.source_name);
+th.build = struct("model", "lumped", "paths", zeros(0, 3));
+if isfield(t, "intergroup_paths") && ~isempty(t.intergroup_paths)
+    th.build.paths = double(t.intergroup_paths);
+end
+th.paths = th.build.paths;
+if isvector(th.paths) && numel(th.paths) == 3
+    th.paths = reshape(th.paths, 1, 3);
+end
+th.paths_ignored = 0;
+if np == 1 && ~isempty(th.paths)
+    % the generated group of one cell has no port for heat paths between groups (bms_engine.build_harness)
+    th.paths_ignored = size(th.paths, 1);
+    th.paths = zeros(0, 3);
+    th.build.paths = zeros(0, 3);
+end
+end
+
+
+function in = set_heat_variables(in, th, ns, np)
+% The variables only the harness of a pack with heat paths has (build_harness.m:assign_thermal_defaults sets
+% their defaults; contracts/plant_port/1.0/reserved_names.yaml lists them as thermal_variables).
+in = sv(in, "cell_thermal_mass", th.mass_j_per_k);
+in = sv(in, "cell_r_intercell", th.r_intercell);
+in = sv(in, "cell_r_intergroup", th.r_intergroup);
+in = sv(in, "ambient_k", th.ambient_c + 273.15);
+in = sv(in, "temp_source", th.source);
+for k = 1:ns
+    in = sv(in, sprintf("pack_r_amb_%d", k), th.r_ambient(k, :));
+    in = sv(in, sprintf("pack_temp0_%d", k), (th.initial_c + 273.15) * ones(np, 1));
+end
+end
+
+
+function v = positive(t, name)
+assert(isfield(t, name) && ~isempty(t.(name)), "bms_engine:runJob:thermal", "pack.thermal needs %s", name);
+v = double(t.(name));
+assert(isscalar(v) && isfinite(v) && v > 0, "bms_engine:runJob:thermal", "pack.thermal.%s must be a positive number", name);
 end
 
 

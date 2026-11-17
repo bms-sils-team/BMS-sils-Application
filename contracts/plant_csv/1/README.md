@@ -9,6 +9,9 @@
 더할 수 있지만, 어떤 새 열도 `v_group_`으로 시작할 수 없습니다. 판정기와 보고서가 그 접두사로 그룹 전압을 고르기
 때문입니다.
 
+2026-11-16 추가: job에 `pack.thermal`(팩의 열 모델)이 있으면 `i_cmd_a` 뒤에 셀 온도 열 `temp_cell_<k>_<j>_c`(그룹
+순서대로 Ns × Np개)와 주변 온도 열 `temp_amb_c`가 붙습니다. 열 모델이 없는 실행의 파일은 전과 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -32,6 +35,10 @@
 - `i_pack_a`: the true pack current in A, +charge, interpolated linearly onto the `v_group` times.
 - `i_cmd_a`: the FET-gated current command in A (the actuator's output, before the pack), previous-value interpolation
   onto the same times.
+- Only in a run whose job has `pack.thermal` (addition of 2026-11-16), after `i_cmd_a`: `temp_cell_<k>_<j>_c` for
+  k = 1..Ns and j = 1..Np, group by group, the temperature of cell j of group k in degC from the heat model of the
+  pack, interpolated linearly onto the `v_group` times; then `temp_amb_c`, the ambient temperature of the heat model
+  (constant in a run). These are outputs of a model that was not compared with a measured pack.
 - Every value is a finite decimal number in every recorded run.
 - In synthetic mode the pack is still simulated with a zero request, so the file is written as in plant mode.
 - The oracle reads columns by name (`load_plant_csv`); `evaluate_outcome_bound` and `report/render.py:plot_run` take
@@ -41,6 +48,8 @@
 
 From job/1.1 the kernel may add columns for outputs a pack plugin declares (C26, C27), on the same time base and
 numeric only, with the reserved names `temp_cell_<k>_<j>_c`, `soc_cell_<k>_<j>`, `i_cell_<k>_<j>_a` and `temp_amb_c`.
+The two temperature names are in use since 2026-11-16 for the heat model of today's pack code (above); the other two
+stay reserved.
 No new column may start with `v_group_`. The kernel stays the only writer. Runs without the new columns re-judge
 unchanged.
 
