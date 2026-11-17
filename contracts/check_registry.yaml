@@ -18,6 +18,10 @@
 # Changes after the reference commit:
 # - 2026-11-14 (additive): CHK-COMMAND-RESPONSE, for a run whose scenario gives the DUT commands from outside the
 #   pack (host runner and closed loop). No recorded run holds it, and no other id, reason code or verdict changes.
+# - 2026-11-17 (additive): CHK-STARTUP-CONNECT with the reason codes STARTUP_LATE and STARTUP_PENDING, and
+#   STARTUP_PENDING on CHK-PHYS-RESUME, for a run that declares a pack that starts with its FETs off (initial_fets
+#   "off"). Only such a run can hold them: no recorded run does, and the checks of every other run keep their ids,
+#   their order and their reason texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -153,6 +157,14 @@ checks:
     sources: ["bms_core/oracle/reference_model.py:compare_trace"]
     what: ticks after an invalid input are undefined for the trace (REQ-FS-AFTER-01); the observation is recorded
     reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ a pack that starts with its FETs off
+  CHK-STARTUP-CONNECT:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/reference_model.py:startup_check", "bms_core/oracle/reference_model.py:compare_trace"]
+    what: only for a run that declares a pack that starts with its FETs off - whether each enable was turned on by the declared deadline (startup_s), or is held off there by a protection of the reference trace; it follows the trace check
+    reason_codes: {OK: [PASS], STARTUP_LATE: [FAIL], STARTUP_PENDING: [INCONCLUSIVE], REQ_UNDEFINED: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ commands from outside the pack
   CHK-COMMAND-RESPONSE:
     status: in force
@@ -174,8 +186,8 @@ checks:
     producers: [ORC, JDG]
     tiers: [B]
     sources: ["bms_core/oracle/physical.py:evaluate_physical_cutoff", "bms_core/evidence/suite.py:reconcile"]
-    what: after the recovery the current flows again in that direction when it is requested
-    reason_codes: {OK: [PASS], CURRENT_NOT_RESUMED: [FAIL], NOT_REQUESTED: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+    what: after the recovery the current flows again in that direction when it is requested (not judged when the recovery comes before a pack that starts with its FETs off has connected)
+    reason_codes: {OK: [PASS], CURRENT_NOT_RESUMED: [FAIL], NOT_REQUESTED: [INCONCLUSIVE], STARTUP_PENDING: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
   CHK-OUTCOME-BOUND:
     status: in force
     producers: [ORC, JDG]
@@ -301,6 +313,8 @@ reason_codes:   # every reason code of the checks above, with its meaning
   SIMULATION_TIMEOUT: the engine run exceeded its time limit
   CANCELLED: the run was cancelled by the user
   SCENARIO_INVALID: the closed-loop job cannot be built from the scenario
+  STARTUP_LATE: an enable of a pack that starts with its FETs off is still off at the declared deadline although the reference trace expects it on
+  STARTUP_PENDING: a pack that starts with its FETs off had not connected yet (the log ends before the deadline, or the event came before the connection), so the check is not judged
   REACTION_BUDGET_EXCEEDED: the measured reaction is longer than the reaction budget
   NO_ACTUATOR_MODEL: the requirement set has no usable actuator row for the reaction budget
   SETTING_OUTSIDE_ENVELOPE: a setting of the D-20 table lies on the unsafe side of its envelope bound

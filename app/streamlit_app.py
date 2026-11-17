@@ -57,6 +57,7 @@ from bms_core.evidence import run_suite  # noqa: E402
 from bms_core.evidence.suite import latest_suite_file  # noqa: E402
 from bms_core.generator import generate  # noqa: E402
 from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant, shipped_stage  # noqa: E402
+from bms_core.oracle.applicability import STARTUP_S_DEFAULT  # noqa: E402
 from bms_core.oracle.plant_validity import validity_text  # noqa: E402
 from bms_core.harness_a import DutConfig  # noqa: E402
 from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2  # noqa: E402
@@ -505,7 +506,48 @@ def _pack_section(pack: dict) -> dict:
     thermal = _thermal_options(pack)
     if thermal["thermal_model"] == "lumped":
         sec["thermal"] = thermal
+    # the state of the FETs at the start: in the section only for a pack that starts with its FETs off, for the same reason
+    sec.update(_start_state(pack))
     return sec
+
+
+START_STATES = {"on": "On: the pack is connected from the first tick",
+                "off": "Off: the pack connects by itself"}
+
+
+def _start_state(pack: dict) -> dict:
+    """The start condition of the FETs as page ① holds it, in the keys of a pack section and of the run conditions:
+    {} for a pack that starts connected, else {"initial_fets": "off", "startup_s": the time by which it has connected}."""
+    if pack.get("initial_fets") != "off":
+        return {}
+    return {"initial_fets": "off", "startup_s": float(pack.get("startup_s", STARTUP_S_DEFAULT))}
+
+
+def _start_state_input(p: dict) -> None:
+    """Page ①: the state of the FETs when a run starts, and for a pack that starts with its FETs off the time by which
+    it has connected. Both go to every run of the app: the closed loop through the pack section, Tier A through the
+    run conditions (_start_state)."""
+    st.subheader("State of the FETs at the start")
+    c1, c2 = st.columns([3, 2])
+    states = list(START_STATES)
+    current = p.get("initial_fets") if p.get("initial_fets") in START_STATES else "on"
+    p["initial_fets"] = c1.radio("FETs when a run starts", states, index=states.index(current), key="pack_initial_fets",
+                                 format_func=START_STATES.get, horizontal=True)
+    off = p["initial_fets"] == "off"
+    p["startup_s"] = c2.number_input("Connected by [s]", 0.0, 600.0, float(p.get("startup_s", STARTUP_S_DEFAULT)), step=0.5,
+                                     key="pack_startup_s", disabled=not off,
+                                     help="For a pack that starts with its FETs off: the time after the start by which the "
+                                          "firmware has turned its FETs on when no protection holds them off.")
+    if off:
+        st.caption(f"Both FETs are open when a run starts, and the firmware turns them on by itself. An enable that is still "
+                   f"off is not held against the firmware before it has connected, at most for {p['startup_s']:g} s; "
+                   "from then on every tick is judged as usual, and CHK-STARTUP-CONNECT says whether the pack connected in "
+                   "time. In the closed loop no current flows before the firmware has connected. A Tier A run holds the "
+                   f"inputs of a healthy pack at rest for {p['startup_s']:g} s in front of every scenario, so that the pack "
+                   "has connected when the scenario begins.")
+    else:
+        st.caption("Both FETs conduct from the first tick, and every tick of a run is judged against that. Choose Off for "
+                   "firmware that keeps its FETs off after a reset until it has decided to connect.")
 
 
 def _thermal_options(pack: dict) -> dict:
@@ -1375,6 +1417,7 @@ def page_pack() -> None:
                "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
     _hysteresis_input(p, stage_plant)
     _soc_table(p)
+    _start_state_input(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -2486,8 +2529,10 @@ def _pack_text(pack: dict, sec: dict) -> str:
         gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == th.get("temperature_source")), "")
         heat = (f", heat model on ({th.get('topology')} layout, gap {float(th.get('cell_spacing_mm', 0)):g} mm, "
                 f"{th.get('cooling')} cooling; the firmware gets {gets})")
+    start = (f", FETs off at the start (connected by {float(sec.get('startup_s', STARTUP_S_DEFAULT)):g} s)"
+             if sec.get("initial_fets") == "off" else "")
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}{heat}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}")
 
 
 def _as_matrix(x, ns: int, np_: int):
@@ -2542,13 +2587,20 @@ def _pack_differences(own, ui: dict) -> list[str]:
     own_on, ui_on = own_heat.get("thermal_model") == "lumped", bool(ui.get("thermal"))
     if own_on != ui_on or (own_on and {**pack_thermal.OPTION_DEFAULTS, **own_heat} != ui.get("thermal")):
         out.append(f"heat model {'with its own options' if own_on else 'off'} (page ①: {'on' if ui_on else 'off'})")
+    own_start, ui_start = own.get("initial_fets", "on"), ui.get("initial_fets", "on")
+    if own_start != ui_start:
+        out.append(f"FETs {own_start} at the start (page ①: {ui_start})")
+    elif own_start == "off" and own.get("startup_s", STARTUP_S_DEFAULT) != ui.get("startup_s", STARTUP_S_DEFAULT):
+        out.append(f"connected by {own.get('startup_s', STARTUP_S_DEFAULT)} s (page ①: {ui.get('startup_s', STARTUP_S_DEFAULT)} s)")
     return out
 
 
 def _run_conditions() -> dict:
-    """The run conditions the pack page declares, for the applicability guard of run_suite."""
+    """The run conditions the pack page declares, for the applicability guard of run_suite, and the start condition of
+    the FETs for a pack that starts with its FETs off (then a Tier A run also begins with its lead-in)."""
     p = st.session_state.pack
-    return {"ns": int(p["ns"]), "np": int(p["np"]), "temperature_c": float(p["temperature_c"]), "source": "UI pack page"}
+    return {"ns": int(p["ns"]), "np": int(p["np"]), "temperature_c": float(p["temperature_c"]), **_start_state(p),
+            "source": "UI pack page"}
 
 
 VERDICTS = ("PASS", "FAIL", "INCONCLUSIVE")
@@ -2638,6 +2690,11 @@ def page_run() -> None:
         st.subheader(f"Tier A ({len(tier_a)} scenarios, DUT DLL, instant)")
         if st.button("Run Tier A selection", disabled=not tier_a or params is None or dut["tier_a"] == "blocked"):
             _run_tier_a(tier_a, rs, params, dut)
+        start = _start_state(st.session_state.pack)
+        if start:
+            st.caption(f"Tier A runs declare the start of the pack of page ①: FETs off, connected by {start['startup_s']:g} s. "
+                       f"Every scenario begins with {start['startup_s']:g} s of nominal input, so that the pack has "
+                       "connected when the scenario's own ticks begin.")
     with c2:
         sessions, no_matlab = _matlab_status()
         if sessions:

@@ -52,6 +52,15 @@ channel whose (verified) requirement does not apply from the log, without judgin
 (``follow_logged_channels``), as the FET check "unchanged" does for the other channels, so a
 channel that is out of scope never produces a FAIL of the requirements that are in scope.
 
+The start condition of the FETs is declared with the run in the same places and is no applicability
+dimension: ``initial_fets`` (``on``, the default: the pack is connected from the first tick; ``off``:
+it starts with both FETs off and connects by itself) and ``startup_s`` (for ``off``: the time by
+which it has connected, default STARTUP_S_DEFAULT). In Tier B they are ``pack.initial_fets`` and
+``pack.startup_s`` of the job, in Tier A conditions declared for the run (CLI ``--initial-fets``,
+``--startup-s``). ``startup_of`` hands them to the checks that compare the enables
+(bms_core/oracle/reference_model.py, "Start condition of the FETs"). A run that declares neither is
+recorded and judged as before.
+
 Independence: this module reads requirements and the run's declared conditions only; it never
 reads DUT configuration, and from outside the oracle package it imports only the range rule
 ``bms_core.requirements.in_range`` (tests/python/test_oracle_poc_replay.py enforces the import ban).
@@ -85,6 +94,10 @@ RULE = ("a verified requirement is judged only when every applicability dimensio
         "INCONCLUSIVE NOT_APPLICABLE and none of its checks; when only a later current level lies outside the range, the "
         "requirement is judged on the run up to that level (judged_until_s); a dimension the run does not declare is not "
         "checked")
+# the start condition of the FETs a run can declare (module docstring)
+INITIAL_FETS = ("on", "off")
+STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
+STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
 
 
 @dataclass
@@ -102,12 +115,22 @@ class RunConditions:
     # the requested current in time order: [{"from_s", "a"}], one entry per level change on the tick grid (Tier B plant
     # mode with stop_time_s); None when the run gives no schedule (then every requested level counts)
     current_schedule: Optional[list] = None
+    # the start condition of the FETs: "on" | "off" and, for "off", the deadline of the connection in s
+    initial_fets: Optional[str] = None
+    startup_s: Optional[float] = None
+    # Tier A only: seconds of nominal input in front of every scenario, so that a pack that starts with its FETs off
+    # has connected before the scenario's first tick (by default the deadline startup_s of such a pack)
+    lead_in_s: Optional[float] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
 
     def to_dict(self) -> dict:
-        return asdict(self)
+        d = asdict(self)
+        for key in STARTUP_KEYS:              # recorded only when declared: a run without them keeps the keys it had
+            if d.get(key) is None:
+                d.pop(key, None)
+        return d
 
 
 def _num(x) -> Optional[float]:
@@ -135,10 +158,73 @@ def _values(x) -> Optional[list]:
     return vals or None
 
 
+def startup_condition(initial_fets, startup_s=None) -> tuple:
+    """The start condition of the FETs as a run may declare it, checked: ``(None, None)`` when neither is given,
+    ``("on", None)``, or ``("off", <deadline in s>)`` with STARTUP_S_DEFAULT when no deadline is given. Raises
+    ValueError for a state that is neither "on" nor "off", for a deadline that is no finite number >= 0, and for a
+    deadline given for a pack that does not start "off" (it would mean nothing)."""
+    if initial_fets is None and startup_s is None:
+        return None, None
+    state = "on" if initial_fets is None else initial_fets
+    if not isinstance(state, str) or state not in INITIAL_FETS:
+        raise ValueError(f"initial_fets must be 'on' or 'off', not {initial_fets!r}")
+    if startup_s is None:
+        return state, (STARTUP_S_DEFAULT if state == "off" else None)
+    deadline = None if isinstance(startup_s, bool) else _num(startup_s)
+    if deadline is None or deadline < 0:
+        raise ValueError(f"startup_s must be a number of seconds >= 0, not {startup_s!r}")
+    if state != "off":
+        raise ValueError("startup_s is the deadline of the connection of a pack that starts with initial_fets 'off'; "
+                         "it is given, but initial_fets is not 'off'")
+    return state, deadline
+
+
+def _declare_startup(c: RunConditions, holder: dict, where: dict) -> None:
+    """Fills the start condition of the FETs of ``c`` from ``holder`` (the declared conditions of a Tier A run or the
+    pack of a job); ``where`` {key: source text}. A run that gives neither key is left as it is: nothing is recorded.
+    Values that cannot be read are recorded as not declared with the reason, never raised: the writer of a job
+    (bms_core.tier_b.scenario_to_job) and the command line refuse them before a run."""
+    if holder.get("initial_fets") is None and holder.get("startup_s") is None:
+        return
+    try:
+        state, deadline = startup_condition(holder.get("initial_fets"), holder.get("startup_s"))
+    except ValueError as e:
+        c.not_declared["initial_fets"] = f"not read: {e}"
+        return
+    c.initial_fets = state
+    c.source["initial_fets"] = where["initial_fets"]
+    if deadline is not None:
+        c.startup_s = deadline
+        c.source["startup_s"] = (where["startup_s"] if holder.get("startup_s") is not None
+                                 else f"the default of {STARTUP_S_DEFAULT:g} s (no startup_s given)")
+
+
+def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """The start condition the enable checks need: ``{"startup_s": <deadline in s>}`` for a run whose pack starts with
+    its FETs off, None for every other run (the pack is connected from the first tick, as before)."""
+    if cond is None or cond.initial_fets != "off":
+        return None
+    return {"startup_s": float(STARTUP_S_DEFAULT if cond.startup_s is None else cond.startup_s)}
+
+
+def lead_in_ticks(cond: Optional[RunConditions], ts_s: float) -> int:
+    """The ticks of nominal input a Tier A run puts in front of every scenario (``lead_in_s`` of its conditions; 0
+    when it declares none): the whole ticks that fit into that time, so a lead-in as long as the deadline of the
+    connection ends on the deadline tick."""
+    if cond is None or cond.lead_in_s is None:
+        return 0
+    return max(0, int(np.floor(float(cond.lead_in_s) / float(ts_s) + 1e-9)))
+
+
 def tier_a_conditions(declared: Optional[dict] = None) -> RunConditions:
     """Run conditions of a Tier A run: the tier, plus what the caller declares for the run (``ns``, ``np``,
-    ``temperature_c``; e.g. the CLI's --ns / --np / --temperature). The stimulus values are DUT inputs and are
-    never read as conditions; the requested current and the SOC are not known in Tier A."""
+    ``temperature_c``; e.g. the CLI's --ns / --np / --temperature; and the start condition of the FETs,
+    ``initial_fets`` and ``startup_s``). The stimulus values are DUT inputs and are
+    never read as conditions; the requested current and the SOC are not known in Tier A.
+
+    ``lead_in_s`` is the time of nominal input the run puts in front of every scenario. A run whose pack starts with
+    its FETs off gets the deadline ``startup_s`` when it declares none: Tier A gives the DUT its inputs whatever the
+    FETs do, and a current or a fault before the pack has connected is an input no pack can have."""
     if isinstance(declared, RunConditions):
         return declared
     d = dict(declared or {})
@@ -153,6 +239,19 @@ def tier_a_conditions(declared: Optional[dict] = None) -> RunConditions:
     c.not_declared["current_a"] = "Tier A drives the DUT inputs directly: the stimulus current is a DUT input, not an operating condition"
     c.not_declared["soc"] = "Tier A has no plant: no SOC"
     c.source["tiers"] = "the judging tier"
+    declared_as = str(d.get("source") or "declared for the run")
+    _declare_startup(c, d, {key: declared_as for key in STARTUP_KEYS})
+    lead = d.get("lead_in_s")
+    if lead is not None:
+        seconds = None if isinstance(lead, bool) else _num(lead)
+        if seconds is None or seconds < 0:
+            c.not_declared["lead_in_s"] = f"not read: lead_in_s must be a number of seconds >= 0, not {lead!r}"
+        else:
+            c.lead_in_s = seconds
+            c.source["lead_in_s"] = declared_as
+    elif c.initial_fets == "off" and c.startup_s:
+        c.lead_in_s = c.startup_s
+        c.source["lead_in_s"] = "startup_s: nominal input until the deadline of the connection (no lead_in_s given)"
     return c
 
 
@@ -223,6 +322,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
         c.source["soc"] = f"{source} pack.initial_soc (every initial cell SOC)"
     else:
         c.not_declared["soc"] = f"{source} has no pack.initial_soc"
+    _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
     return c
 
 

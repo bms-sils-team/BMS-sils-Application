@@ -24,6 +24,11 @@ DUT가 받을 온도)을 적고, 작성기가 그것을 엔진이 읽는 숫자(
 열 경로)로 바꿔 job에 씁니다. 셀 표는 온도에 따라 달라지지 않으므로 열 모델은 온도만 바꿉니다. 숫자는 배치 노출
 모델이라는 가정에서 나온 것이고 실측 팩과 비교한 적이 없습니다. 이 키가 없는 job은 전과 바이트가 같습니다.
 
+2026-11-17 추가: `pack`에 선택 키 `initial_fets`(실행을 시작할 때 두 FET의 상태, `on` 또는 `off`)와 `startup_s`(FET을 꺼
+둔 채 시작하는 팩이 스스로 연결을 마치는 기한, 초)가 생겼습니다. `off`이면 엔진은 첫 틱에 두 FET을 열어 둔 채 시작해서,
+DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 엔진이 읽지 않고 판정기만 읽습니다. 작성기는 `off`일 때만
+두 키를 쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -72,12 +77,32 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `initial_soc` | C07, INIT | per-cell value, SOC 0..1 | 0.5 | required |
 | `initial_hysteresis_state` | C07, INIT | per-cell value in [-1, 1] | not written (the scenario may give it) | optional: absent means the plant file's `hysteresis.initial_state`; on a stage without a hysteresis model the job still runs and `result.json` records `pack_initial_hysteresis_state_ignored: true` and a warning |
 | `temperature_c` | C07, INIT | number, degC | 25.0 | required: the fixed cell temperature |
+| `initial_fets` | C07, INIT; addition of 2026-11-17 | `on` or `off` | not written unless the scenario says `off` | optional: absent or `on` means the pack is connected in the first tick; `off` means both FETs are open in the first tick (below) |
+| `startup_s` | C07, INIT; addition of 2026-11-17 | number >= 0, s | with `initial_fets` `off`: the scenario's value, else 5.0; otherwise not written | not read by `run_job.m`; the judge reads it (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
 stimulus has no temperature profile), the applicability temperature of the oracle, and, through the UI, the region of
 the derived DUT configuration. It stays in the initial-state partition: with a thermal model (job/1.1, later) it becomes
 the default initial and ambient temperature.
+
+### `pack.initial_fets` and `pack.startup_s`: the state of the FETs at the start (addition of 2026-11-17)
+
+The harness holds each enable of the DUT for one tick before it acts (REQ-ACT-DELAY-01), so the state of the FETs in
+the first tick is given by the run, not commanded by the DUT. Without `initial_fets`, or with `on`, the pack is
+connected: the requested current flows in the first tick, as in every job before. With `off` both FETs are open in the
+first tick, and no current flows before the DUT has turned a FET on. `run_job.m` gives the two unit delays of the FET
+model the initial value 0 for that simulation only: the harness model, its build signature and its cache key are the
+ones of the job without the key, and the next job on the same harness starts as its own key says
+(`engine/tests/test_initial_fets.m`). `result.json` then holds `pack_initial_fets` `off`.
+
+`startup_s` belongs to the same start condition and is read by the judge only: a pack that starts with its FETs off
+connects by itself, and `startup_s` is the time by which it has. `bms_core/oracle/applicability.py:tier_b_conditions`
+reads both keys from the job, and `bms_core/oracle/reference_model.py` judges with them: an enable that is still off
+is not compared before the first turn-on of the DUT, at most until the deadline, and CHK-STARTUP-CONNECT says whether
+the pack connected in time. The writer (`scenario_to_job`) refuses a state that is neither `on` nor `off`, a deadline
+that is no number >= 0 and a deadline for a pack that does not start `off` (the run ends as CHK-SCENARIO
+SCENARIO_INVALID before MATLAB); for `on` it writes neither key, so that job is the job of a scenario without them.
 
 ### `pack.thermal`: the heat model (addition of 2026-11-16)
 

@@ -15,6 +15,9 @@
 2026-11-14 추가: 같은 방식으로 `dut`에 `command_entry`, `report_entry`가, `artifacts`에 `commands_csv`, `report_csv`가
 들어갑니다.
 
+2026-11-17 추가: job이 `pack.initial_fets: off`이면 `pack_initial_fets: "off"`가 들어갑니다. 두 FET을 열어 둔 채
+시작했다는 엔진 사실이며, 그렇지 않은 실행의 결과는 전과 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -51,6 +54,10 @@ identifiers, never from the possibly localised message).
 
 Only when they apply: `warnings` (a JSON array of sentences, also for one) and `pack_initial_hysteresis_state_ignored`
 (true).
+
+Only for a job with `pack.initial_fets` `off` (addition of 2026-11-17): `pack_initial_fets` `off`. The run started with
+both FETs open, so no current flowed before the DUT had turned a FET on (`../../job/1/README.md`). It is written as
+soon as the job is read, so a result of such a job that ended in an error has it too.
 
 Only for a run in pieces (second addition of 2026-11-16; the third argument of `bms_engine.run_job`): `live` {`chunk_s`, `pace`, `pieces`, `stop_time_requested_s`, `stopped_on_request`}; `stop_time_s` is then where the run ended, which a stop request can put before `stimulus.stop_time_s` of the job (`docs/live_run.md`).
 

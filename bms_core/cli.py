@@ -24,6 +24,14 @@ written). A FAIL wins over 3. ``mutants``: 1 when a judged mutant survived, else
 judged (not run), else 0.
 ``run`` and ``suite`` take ``--ns / --np / --temperature``: the pack the Tier A run stands for, against which the
 applicability of every verified requirement is checked (not declared: not checked); Tier B reads them from the job.
+``run``, ``suite``, ``run-b`` and ``suite-b`` take ``--initial-fets on|off`` and ``--startup-s SECONDS``: the state of
+the FETs when the run starts. With ``off`` the pack starts with both FETs off and connects by itself: an enable that
+is still off is not held against the DUT before it connected or the deadline (default 5 s) is reached, and
+CHK-STARTUP-CONNECT judges the deadline. In the closed loop the pack then also starts without current (the job's
+``pack.initial_fets``); there the options replace what the scenario's pack section says. ``run`` and ``suite`` then
+put a lead-in of nominal input as long as the deadline in front of every scenario (``--lead-in-s`` sets another
+length, 0 none): Tier A gives the DUT its inputs whatever the FETs do, and a current before the pack has connected is
+an input no pack can have.
 ``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
 ``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
@@ -111,13 +119,50 @@ def _check_params(params: dict, path: Path, *, need: int | None = None) -> None:
         raise UsageError(f"DUT params {path}: the closed loop calls the v2 entry and needs 12 thresholds and delays, got {len(t)}")
 
 
+def _start_condition_args(args) -> dict:
+    """The start condition of the FETs given on the command line (--initial-fets, --startup-s), checked: {} when
+    neither is given, else {"initial_fets": "on"} or {"initial_fets": "off", "startup_s": <deadline>}. A deadline
+    without --initial-fets off, or one that is no number >= 0, is a usage error."""
+    from bms_core.oracle.applicability import startup_condition
+
+    try:
+        state, deadline = startup_condition(getattr(args, "initial_fets", None), getattr(args, "startup_s", None))
+    except ValueError as e:
+        raise UsageError(f"--initial-fets / --startup-s: {e}") from None
+    if state is None:
+        return {}
+    return {"initial_fets": state} if deadline is None else {"initial_fets": state, "startup_s": deadline}
+
+
 def _declared_conditions(args) -> dict:
-    """The pack a Tier A run stands for (--ns / --np / --temperature), for the applicability guard; empty = not declared."""
+    """The pack a Tier A run stands for (--ns / --np / --temperature), for the applicability guard, and the start
+    condition of its FETs (--initial-fets / --startup-s); empty = not declared."""
     out = {k: getattr(args, k, None) for k in ("ns", "np")}
     out["temperature_c"] = getattr(args, "temperature", None)
     out = {k: v for k, v in out.items() if v is not None}
+    out.update(_start_condition_args(args))
+    lead = getattr(args, "lead_in_s", None)
+    if lead is not None:
+        if not (lead >= 0 and lead != float("inf")):
+            raise UsageError(f"--lead-in-s must be a number of seconds >= 0, not {lead!r}")
+        out["lead_in_s"] = float(lead)
     if out:
         out["source"] = "declared on the command line"
+    return out
+
+
+def _with_start_condition(spec, args):
+    """A closed-loop scenario with the start condition of the FETs of the command line in its pack section
+    (--initial-fets / --startup-s of run-b and suite-b); the scenario itself when neither is given. 'on' takes the
+    keys out, so the job is the one of a pack that starts connected."""
+    given = _start_condition_args(args)
+    if not given:
+        return spec
+    out = ScenarioSpec.from_dict(spec.to_dict())
+    pack = {k: v for k, v in (out.pack or {}).items() if k not in ("initial_fets", "startup_s")}
+    if given["initial_fets"] == "off":
+        pack.update(given)
+    out.pack = pack
     return out
 
 
@@ -603,7 +648,7 @@ def cmd_suite_b(args) -> int:
     from bms_core.evidence.suite import ScenarioResult, SuiteResult
 
     rs = load_requirement_set(args.reqset)
-    specs = [s for s in _load_specs(args.scenarios) if s.tier == "B"]
+    specs = [_with_start_condition(s, args) for s in _load_specs(args.scenarios) if s.tier == "B"]
     if not specs:
         print("ERROR: no Tier B scenarios found", file=sys.stderr)
         return EXIT_USAGE
@@ -655,7 +700,7 @@ def cmd_run_b(args) -> int:
     every case; a DUT problem (pre-flight or engine) gives exit code 3."""
     from bms_core import tier_b
 
-    spec = ScenarioSpec.load(args.scenario)
+    spec = _with_start_condition(ScenarioSpec.load(args.scenario), args)
     rs = load_requirement_set(args.reqset)
     dut_params, dut_desc = _tier_b_inputs(args)
     out_root = Path(args.out) if args.out else ROOT / "runs"
@@ -1102,6 +1147,15 @@ def main(argv=None) -> int:
     gb.add_argument("--out")
     gb.set_defaults(fn=cmd_generate_b)
 
+    def _start_condition(sp, where: str) -> None:
+        sp.add_argument("--initial-fets", choices=["on", "off"],
+                        help="the state of the FETs when the run starts: 'on', the pack is connected from the first tick; 'off', "
+                             "it starts with both FETs off and connects by itself, so an enable that is still off is not held "
+                             f"against the DUT before it connected or --startup-s is reached ({where})")
+        sp.add_argument("--startup-s", type=float, metavar="SECONDS",
+                        help="with --initial-fets off: the time by which the pack has connected (default 5); "
+                             "CHK-STARTUP-CONNECT judges it")
+
     sb = sub.add_parser("suite-b", help="run a folder of closed-loop scenarios sequentially and write a Tier B suite result")
     sb.add_argument("scenarios", nargs="+")
     sb.add_argument("--reqset", required=True)
@@ -1112,6 +1166,7 @@ def main(argv=None) -> int:
     sb.add_argument("--no-coverage", action="store_true")
     sb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
                     help="as for run-b; engine = one private MATLAB engine for the whole suite (shut down at the end)")
+    _start_condition(sb, "default: what the pack section of each scenario says, else on")
     sb.set_defaults(fn=cmd_suite_b)
 
     rb = sub.add_parser("run-b", help="run one Tier B (closed-loop MATLAB) scenario and write a run record")
@@ -1124,6 +1179,7 @@ def main(argv=None) -> int:
     rb.add_argument("--no-coverage", action="store_true", help="skip Simulink Coverage instrumentation of the DUT source")
     rb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
                     help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch")
+    _start_condition(rb, "default: what the pack section of the scenario says, else on")
     rb.set_defaults(fn=cmd_run_b)
 
     cv = sub.add_parser("coverage", help="merge the Simulink Coverage of Tier B runs (union) into reports/coverage")
@@ -1152,6 +1208,11 @@ def main(argv=None) -> int:
         sp.add_argument("--ns", type=int, help="series groups of the pack this run stands for (applicability check; default: not declared)")
         sp.add_argument("--np", type=int, help="cells in parallel of the pack this run stands for (applicability check; default: not declared)")
         sp.add_argument("--temperature", type=float, help="cell temperature in degC this run stands for (applicability check; default: not declared)")
+        _start_condition(sp, "default: on")
+        sp.add_argument("--lead-in-s", type=float, metavar="SECONDS",
+                        help="seconds of nominal input (a healthy pack at rest, no current) in front of every scenario; default: "
+                             "with --initial-fets off the deadline --startup-s, so that the pack has connected before the "
+                             "scenario's first tick, else none. 0 runs the scenarios as they are")
 
     def _unverified(sp) -> None:
         sp.add_argument("--allow-unverified-dll", action="store_true",

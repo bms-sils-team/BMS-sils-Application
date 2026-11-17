@@ -12,6 +12,8 @@ JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여
 490개(`scenarios/` 481개와 기준선 추가 시나리오 9개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
 2026-11-14 추가: Tier A 구간에 선택 키 `commands`(팩 바깥에서 들어오는 명령)를 적을 수 있습니다. 명령 진입점이
 있는 DUT에만 전달되며, 이 키가 없는 시나리오의 증거 키는 그대로입니다.
+2026-11-17 추가: Tier B `pack`에 선택 키 `initial_fets`(시작할 때 FET의 상태)와 `startup_s`(FET을 꺼 둔 채 시작하는
+팩의 연결 기한)를 적을 수 있습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
 
 ## Status and identity
 
@@ -122,6 +124,14 @@ the evidence key as well.
 
 Addition of 2026-11-16: `pack.thermal` holds the options of the heat model of the pack (job/1, section
 `pack.thermal`); a scenario without it runs with every cell at `temperature_c`, as before.
+
+Addition of 2026-11-17: `pack.initial_fets` (`on` | `off`) and `pack.startup_s` (seconds) hold the state of the FETs
+when the run starts and, for a pack that starts with its FETs off, the time by which it has connected by itself
+(job/1, section `pack.initial_fets` and `pack.startup_s`). A scenario without them, or with `initial_fets: on`, runs
+and is judged with a pack that is connected from the first tick, as before. A Tier A scenario has no pack section:
+there the same two values are conditions declared for the run (`--initial-fets`, `--startup-s`), and such a run puts
+a lead-in of nominal input in front of the scenario (`bms_core/scenarios.py:with_lead_in`), which is no part of the
+scenario record or of its evidence key.
 
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults

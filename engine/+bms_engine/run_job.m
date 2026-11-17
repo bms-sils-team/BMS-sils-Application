@@ -42,6 +42,12 @@ function result = run_job(job_file, out_dir, live)
 %       cell_temperature_min_c, cell_temperature_max_c, intergroup_paths (their number)}. A pack with one cell
 %       per group has no heat path between its cells in this model: paths the job names are left out, and
 %       result.json says so in warnings.
+%       pack.initial_fets (optional, "on" | "off"; without it "on", as before): the state of the two FETs when
+%       the run starts. The enables of the DUT act one tick later (the actuator delay of the harness), so the
+%       state of the first tick is given, not commanded: "on", the pack is connected and the requested current
+%       flows in the first tick; "off", both FETs are open in the first tick and no current flows before the DUT
+%       has turned a FET on. result.json then says pack_initial_fets "off". pack.startup_s (the time by which
+%       such a pack has connected) is read by the judge only, never here.
 %     dut{sources[], include_dirs[], entry, params{thresholds[12], delays[12]}},
 %       optional: reset_entry, telemetry_entry (the optional entries the sources define; with
 %       reset_entry the DUT is reset when the simulation starts, with telemetry_entry what the
@@ -212,6 +218,22 @@ try
         in = sv(in, sprintf("pack_dev_ocv_%d", k), dev.ocv_pct(k, :)');
         in = sv(in, sprintf("pack_dev_rc_%d", k), dev.rc_pct(k, :)');
         in = sv(in, sprintf("pack_dev_tau_%d", k), dev.tau_pct(k, :)');
+    end
+
+    % ---- the state of the FETs when the run starts (pack.initial_fets; without it "on", as before). The harness
+    % holds each enable of the DUT for one tick before it acts (the unit delays "CE delay" and "DE delay", initial
+    % value 1: a connected pack). "off" gives both delays the initial value 0 for this simulation only: the model
+    % file, its build and the cache key stay as they are.
+    initial_fets = "on";
+    if isfield(job.pack, "initial_fets") && ~isempty(job.pack.initial_fets)
+        initial_fets = string(job.pack.initial_fets);
+    end
+    assert(isscalar(initial_fets) && any(initial_fets == ["on", "off"]), "bms_engine:runJob:initialFets", ...
+        "pack.initial_fets '%s' is unknown (on | off)", strjoin(initial_fets, " "));
+    if initial_fets == "off"
+        in = in.setBlockParameter(char(string(h.model) + "/CE delay"), "InitialCondition", "int32(0)");
+        in = in.setBlockParameter(char(string(h.model) + "/DE delay"), "InitialCondition", "int32(0)");
+        result.pack_initial_fets = "off";
     end
 
     % ---- DUT configuration (DUT data; passed through, never judged here)

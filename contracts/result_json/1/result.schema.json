@@ -96,7 +96,8 @@
                      "report_csv": {"const": "report.csv", "description": "Optional (addition of 2026-11-14): written only for a job whose DUT has the report entry."}}
     },
     "warnings": {"type": "array", "minItems": 1, "items": {"type": "string"}, "description": "Only when there is one: sentences of run information (a JSON array also for one sentence)."},
-    "pack_initial_hysteresis_state_ignored": {"const": true, "description": "Only when pack.initial_hysteresis_state was given for a stage without a hysteresis model."}
+    "pack_initial_hysteresis_state_ignored": {"const": true, "description": "Only when pack.initial_hysteresis_state was given for a stage without a hysteresis model."},
+    "pack_initial_fets": {"const": "off", "description": "Only for a job with pack.initial_fets 'off' (addition of 2026-11-17): the run started with both FETs open, so no current flowed before the DUT had turned a FET on. An engine fact, never a verdict."}
   },
   "allOf": [
     {
