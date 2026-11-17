@@ -28,7 +28,21 @@ configuration, and the result says so.
 Four settings are constants of the example's headers and not part of the DUT configuration: the shutdown voltage and
 the design capacity of the virtual gauge, and the two the host firmware depends on, the SMBus address it talks to and
 the delay of the manual FET control. The file's values are read and compared with those constants, and a difference
-is reported as not applied.
+is reported: the DUT configuration cannot carry it.
+
+The rest of the data flash that the virtual gauge has (dut/examples/gauge_host_smbus/sim/virtual_gauge.h: the flags
+FD, FC, TD and TC, the charge termination, the permanent failures SUV and SOV, the shutdown by command, the cell
+count, with the shutdown voltage and the design capacity) are build constants of its header. A build takes them from
+the file through one more source file:
+
+* :func:`flash_constants` maps the rows of the file onto those constants (the table :data:`FLASH_NUMBERS` and the
+  words of :data:`FLASH_WORDS`), checks every value against the range the manual gives for it and says for every
+  constant whether its value comes from the file or stays the one of the header;
+* :func:`flash_source` writes the C file that defines the constants the file has a row for and then includes
+  ``virtual_gauge.c``. In the list of sources of a build this file takes the place of ``virtual_gauge.c``; nothing of
+  the virtual gauge, the contract or the builder changes for it;
+* :func:`build_file` hands both to a build that compiles a copy of the gauge (an approved adapter:
+  bms_core.adapter_ai.gauge_build), which does not read exports itself.
 """
 
 from __future__ import annotations
@@ -37,9 +51,11 @@ import csv
 import hashlib
 import io
 import math
+import re
 from pathlib import Path
 from typing import Optional
 
+ROOT = Path(__file__).resolve().parents[1]
 SCHEMA = "bms_sils.gauge_settings/1"
 FAMILY = "TI BQ41Z50 family (parameter names of SLUUCP8A)"
 #: the slots of the DUT configuration, in the order of the contract (dut/interface/bms_dut_v2.h)
@@ -82,6 +98,9 @@ CONSTANT_ROWS = {"shutdown_voltage_mv": ("Power", "Shutdown", "Shutdown Voltage"
                  "design_capacity_mah": ("Gas Gauging", "Design", "Design Capacity mAh", "mAh", "number"),
                  "smbus_address": ("Settings", "SMBus", "Address", "-", "hex"),
                  "mfc_delay_quarter_s": ("Power", "Manual FET Control", "MFC Delay", "0.25s", "number")}
+#: the two of CONSTANT_ROWS that are build constants of the virtual gauge: a build with the data flash of the file
+#: (flash_constants, flash_source) sets them; the other two are constants of the host firmware
+FLASH_BUILD_CONSTANTS = ("shutdown_voltage_mv", "design_capacity_mah")
 #: slots without a data flash row in this family: the gauge recovers these protections without a delay of its own
 NO_ROW = ("COV recovery delay", "CUV recovery delay", "OT recovery delay", "UT recovery delay")
 #: the other temperature ranges of COV, which the one COV slot cannot hold
@@ -266,12 +285,18 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
         else:
             value = _number(row, unit, f"{cls} / {subclass} / {name}")
         same = abs(value - in_header) < 1e-9
+        by_build = key in FLASH_BUILD_CONSTANTS
         constants[key] = {"file": value, "virtual_gauge": in_header, "applied": same, "row": _row_ref(row),
-                          "note": "" if same else "a constant of the virtual gauge's header: the value of the file is not applied"}
+                          "note": "" if same else
+                          ("a build constant of the virtual gauge: the DUT configuration does not carry it, a build of the "
+                           "gauge with the data flash of the file does") if by_build else
+                          "a constant of the virtual gauge's header: the value of the file is not applied"}
         if not same:
             shown = (f"0x{int(value):02X}", f"0x{in_header:02X}") if written == "hex" else (f"{value:g} {unit}", f"{in_header} {unit}")
             notes.append(f"{name}: the file says {shown[0]}, the virtual gauge has {shown[1]} as a constant of its "
-                         "header (dut/examples/gauge_host_smbus/sim/virtual_gauge.h); the value of the file is not applied")
+                         "header (dut/examples/gauge_host_smbus/sim/virtual_gauge.h); "
+                         + ("the DUT configuration does not carry it, a build of the gauge with the data flash of the file "
+                            "does" if by_build else "the value of the file is not applied"))
     # a recovery threshold on the wrong side of its trip threshold: firmware that checks its configuration (the
     # example does) answers such settings with its fail-safe in every tick, so say it before any run
     inconsistent = []
@@ -321,3 +346,264 @@ def differences(settings: dict, reference: dict) -> list:
             out.append({"slot": slot, "unit": "ticks", "value": int(settings["delays"][index]), "reference": int(ref_dly[index]),
                         "source": by_slot[slot]["source"]})
     return out
+
+
+# ------------------------------------------------------------------------------------------- the data flash of a build
+FLASH_SCHEMA = "bms_sils.gauge_flash/1"
+#: the header whose build constants the data flash sets, the file a build compiles for them, and the name of the
+#: written file that takes its place in the list of sources
+VIRTUAL_GAUGE_HEADER = "dut/examples/gauge_host_smbus/sim/virtual_gauge.h"
+VIRTUAL_GAUGE_SOURCE = "virtual_gauge.c"
+FLASH_SOURCE_NAME = "virtual_gauge_flash.c"
+#: the class of the charging algorithm, as the manual and as the export of the tool spell it
+_CHARGING = ("Advanced Charging Algorithm", "Advanced Charge Algorithm")
+_FLAGS = ("FD", "FC", "TD", "TC")
+#: build constant -> (classes, subclass, names, unit of the file, lowest, highest): the value of one row. The range is
+#: the one the manual gives for the parameter (SLUUCP8A, chapter 17); a value outside it is refused.
+FLASH_NUMBERS = {
+    "VGAUGE_DESIGN_CAPACITY_MAH": (("Gas Gauging",), "Design", ("Design Capacity mAh",), "mAh", 100, 32767),
+    "VGAUGE_SHUTDOWN_VOLTAGE_MV": (("Power",), "Shutdown", ("Shutdown Voltage",), "mV", 0, 32767),
+    "VGAUGE_SUV_THRESHOLD_MV": (("Permanent Fail",), "SUV", ("Threshold",), "mV", 0, 32767),
+    "VGAUGE_SUV_DELAY_S": (("Permanent Fail",), "SUV", ("Delay",), "s", 0, 255),
+    "VGAUGE_SOV_THRESHOLD_MV": (("Permanent Fail",), "SOV", ("Threshold",), "mV", 0, 32767),
+    "VGAUGE_SOV_DELAY_S": (("Permanent Fail",), "SOV", ("Delay",), "s", 0, 255),
+    **{f"VGAUGE_{flag}_{kind.upper()}_VOLTAGE_MV": (("Gas Gauging",), flag, (f"{kind} Voltage Threshold",), "mV", 0, 5000)
+       for flag in _FLAGS for kind in ("Set", "Clear")},
+    **{f"VGAUGE_{flag}_{kind.upper()}_RSOC_PCT": (("Gas Gauging",), flag, (f"{kind} % RSOC Threshold",), "%", 0, 100)
+       for flag in _FLAGS for kind in ("Set", "Clear")},
+    "VGAUGE_CHARGE_TERM_TAPER_CURRENT_MA": (_CHARGING, "Termination Config", ("Charge Term Taper Current",), "mA", 0, 32767),
+    "VGAUGE_CHARGE_TERM_VOLTAGE_OFFSET_MV": (_CHARGING, "Termination Config", ("Charge Term Voltage Offset",), "mV", 0, 32767),
+    "VGAUGE_CHARGE_TERM_CHARGING_VOLTAGE_MV": (_CHARGING, "Termination Config", ("Charge Term Charging Voltage",), "mV", 0, 32767),
+    "VGAUGE_SHIP_FET_OFF_TIME_S": (("Power",), "Ship", ("FET Off Time",), "s", 0, 127),
+    "VGAUGE_SHIP_DELAY_S": (("Power",), "Ship", ("Delay",), "s", 0, 254),
+    "VGAUGE_CHARGER_PRESENT_THRESHOLD_MV": (("Power",), "Shutdown", ("Charger Present Threshold",), "mV", 0, 32767),
+}
+#: words of the data flash, written in hexadecimal digits: name -> (classes, subclass, names, highest value)
+FLASH_WORDS = {
+    "DA Configuration": (("Settings",), "Configuration", ("DA Configuration",), 0xFFFF),
+    "FET Options": (("Settings",), "Configuration", ("FET Options",), 0x00FF),
+    "SOC Flag Config A": (("Settings",), "Configuration", ("SOC Flag Config A",), 0x0FFF),
+    "SOC Flag Config B": (("Settings",), "Configuration", ("SOC Flag Config B",), 0x00FF),
+    "Enabled PF A": (("Settings",), "Permanent Failure", ("Enabled PF A",), 0x00FF),
+    "Mfg Status init": (("Settings",), "Manufacturing", ("Mfg Status init", "Manufacturing Status Init"), 0xFFFF),
+}
+#: build constant -> (the words it is read from, what of them, unit): the constants that come from words
+FLASH_FROM_WORDS = {
+    "VGAUGE_SERIES_CELLS": (("DA Configuration",), "[CC1, CC0], the cell count less one", "cells"),
+    "VGAUGE_PF_ENABLE": (("Mfg Status init", "Enabled PF A"), "[PF_EN] with [SUV] and [SOV]", "0 or 1"),
+    "VGAUGE_SOC_FLAG_CONFIG_A": (("SOC Flag Config A",), "the word", "hex"),
+    "VGAUGE_SOC_FLAG_CONFIG_B": (("SOC Flag Config B",), "the word", "hex"),
+    "VGAUGE_FET_OPTIONS_CHGFET": (("FET Options",), "[CHGFET]", "0 or 1"),
+}
+#: constants of the header that no row of an export stands for (the security mode, the two words of the manual
+#: permanent failure key): they stay what the header or the build says
+FLASH_NOT_IN_FILE = ("VGAUGE_SEALED", "VGAUGE_MANUAL_PF_KEY_1", "VGAUGE_MANUAL_PF_KEY_2")
+_FET_OPTIONS_BITS = {7: "PACK_FUSE", 6: "SLEEPCHG", 5: "CHGFET", 4: "CHGIN", 3: "CHGSU", 2: "OTFET", 0: "PCHG_COMM"}
+_ENABLED_PF_A_BITS = {7: "QIM", 6: "SOTF", 5: "COVL", 4: "SOT", 3: "SOCD", 2: "SOCC", 1: "SOV", 0: "SUV"}
+_PF_EN_BIT, _CHGFET_BIT = 6, 5
+_CONSTANT_RE = re.compile(r"^#ifndef (VGAUGE_[A-Z0-9_]+)[ \t]*\n#define \1[ \t]+(\S+)[ \t]*\n#endif", re.MULTILINE)
+_LITERAL_RE = re.compile(r"(0[xX][0-9A-Fa-f]+|[0-9]+)([uUlL]*)")
+_HEX_RE = re.compile(r"(0[xX])?[0-9A-Fa-f]+")
+
+
+def header_constants(header=None) -> dict:
+    """The build constants of the virtual gauge's header in its order: {name: {"literal", "value", "suffix", "hex"}}
+    for every ``#ifndef NAME / #define NAME value / #endif`` of it. ``header`` is the header file; without it the one
+    of the repository. GaugeFileError when the file cannot be read or a constant has a value that is no whole number."""
+    p = Path(header) if header is not None else ROOT / VIRTUAL_GAUGE_HEADER
+    try:
+        text = p.read_text(encoding="utf-8").replace("\r\n", "\n")
+    except (OSError, UnicodeDecodeError) as e:
+        raise GaugeFileError(f"the header of the virtual gauge {p} cannot be read ({e})") from None
+    out = {}
+    for name, literal in _CONSTANT_RE.findall(text):
+        m = _LITERAL_RE.fullmatch(literal)
+        if m is None:
+            raise GaugeFileError(f"the header of the virtual gauge gives {name} the value {literal!r}, which is no whole number")
+        is_hex = m.group(1).lower().startswith("0x")
+        out[name] = {"literal": literal, "value": int(m.group(1), 16 if is_hex else 10), "suffix": m.group(2), "hex": is_hex}
+    return out
+
+
+def _find(gg: dict, classes, subclass: str, names) -> Optional[dict]:
+    for cls in classes:
+        for name in names:
+            row = find_row(gg, cls, subclass, name)
+            if row is not None:
+                return row
+    return None
+
+
+def _whole(row: dict, unit: str, what: str, low: int, high: int) -> int:
+    """The value of a row as a whole number inside the range of its parameter."""
+    value = _number(row, unit, what)
+    if value != int(value):
+        raise GaugeFileError(f"{what} (line {row['line']}) has the value {row['value']!r}, which is no whole number")
+    if not low <= value <= high:
+        raise GaugeFileError(f"{what} (line {row['line']}) is {int(value)} {unit}, outside the range of the parameter "
+                             f"({low} to {high} {unit})")
+    return int(value)
+
+
+def _word(row: dict, what: str, high: int) -> int:
+    """The value of a row that holds a word in hexadecimal digits (with or without 0x)."""
+    if row["unit"].strip().lower() not in ("hex", "-", ""):
+        raise GaugeFileError(f"{what} (line {row['line']}) is given in {row['unit']!r}, the mapping expects a word in "
+                             "hexadecimal digits (hex)")
+    text = row["value"].strip()
+    if _HEX_RE.fullmatch(text) is None:
+        raise GaugeFileError(f"{what} (line {row['line']}) has the value {row['value']!r}, which is no hexadecimal number")
+    value = int(text, 16)
+    if value > high:
+        raise GaugeFileError(f"{what} (line {row['line']}) is 0x{value:X}, outside the range of the parameter (0 to 0x{high:X})")
+    return value
+
+
+def _literal(value: int, in_header: dict) -> str:
+    """A value as the header writes its own: the same suffix, and hexadecimal where the header's value is."""
+    return (f"0x{value:04X}" if in_header["hex"] else str(value)) + in_header["suffix"]
+
+
+def flash_constants(gg: dict, *, header=None) -> dict:
+    """The build constants of the virtual gauge that a data flash export stands for.
+
+    Returns {"items", "defines", "from_file", "from_header", "notes", ...}. ``items`` holds one entry per constant
+    that an export can set, in the order of the header: {"constant", "value", "header" (the value of the header),
+    "unit", "source" ("data flash" or "header"), "rows" (the rows it was read from), "note"}. ``defines`` holds the
+    constants whose value comes from the file, {name: value as C text}: what :func:`flash_source` writes. A constant
+    the file has no row for keeps the value of the header. ``notes`` says what of the file the virtual gauge has no
+    counterpart for. ``header`` is the header of the virtual gauge a build uses (default: the one of the repository).
+
+    GaugeFileError for a row in another unit than the mapping expects, a value that is no whole number or lies
+    outside the range the manual gives for the parameter, and a header without one of the constants."""
+    in_header = header_constants(header)
+    mapped = set(FLASH_NUMBERS) | set(FLASH_FROM_WORDS)
+    missing = sorted(mapped - set(in_header))
+    if missing:
+        raise GaugeFileError(f"the header of the virtual gauge has no build constant {missing[0]}")
+    words, word_rows = {}, {}
+    for word, (classes, subclass, names, high) in FLASH_WORDS.items():
+        row = _find(gg, classes, subclass, names)
+        if row is not None:
+            words[word] = _word(row, f"{classes[0]} / {subclass} / {names[0]}", high)
+            word_rows[word] = row
+    notes, values, used, item_notes = [], {}, {}, {}
+    for constant, (classes, subclass, names, unit, low, high) in FLASH_NUMBERS.items():
+        row = _find(gg, classes, subclass, names)
+        if row is not None:
+            values[constant] = _whole(row, unit, f"{classes[0]} / {subclass} / {names[0]}", low, high)
+            used[constant] = [row]
+    if "DA Configuration" in words:
+        values["VGAUGE_SERIES_CELLS"] = (words["DA Configuration"] & 0x3) + 1
+        used["VGAUGE_SERIES_CELLS"] = [word_rows["DA Configuration"]]
+        item_notes["VGAUGE_SERIES_CELLS"] = "a board model that calls VGauge_SetSeriesCells sets the number that counts"
+    for letter in ("A", "B"):
+        if f"SOC Flag Config {letter}" in words:
+            values[f"VGAUGE_SOC_FLAG_CONFIG_{letter}"] = words[f"SOC Flag Config {letter}"]
+            used[f"VGAUGE_SOC_FLAG_CONFIG_{letter}"] = [word_rows[f"SOC Flag Config {letter}"]]
+    if "FET Options" in words:
+        w = words["FET Options"]
+        values["VGAUGE_FET_OPTIONS_CHGFET"] = (w >> _CHGFET_BIT) & 1
+        used["VGAUGE_FET_OPTIONS_CHGFET"] = [word_rows["FET Options"]]
+        others = [f"[{name}]" for bit, name in sorted(_FET_OPTIONS_BITS.items(), reverse=True)
+                  if bit != _CHGFET_BIT and (w >> bit) & 1]
+        if others:
+            notes.append(f"FET Options: the virtual gauge has [CHGFET] only; the file also sets {', '.join(others)}")
+    # one switch of the virtual gauge stands for [PF_EN] and the two checks it has, SUV and SOV
+    pf_en = (words["Mfg Status init"] >> _PF_EN_BIT) & 1 if "Mfg Status init" in words else None
+    enabled = words.get("Enabled PF A")
+    pf_rows = [word_rows[w] for w in ("Mfg Status init", "Enabled PF A") if w in word_rows]
+    if pf_en == 0 or (enabled is not None and enabled & 0x3 == 0):
+        values["VGAUGE_PF_ENABLE"], used["VGAUGE_PF_ENABLE"] = 0, pf_rows
+    elif pf_en == 1 and enabled is not None:
+        both = enabled & 0x3 == 0x3
+        values["VGAUGE_PF_ENABLE"], used["VGAUGE_PF_ENABLE"] = (1 if both else 0), pf_rows
+        if not both:
+            only = "SUV" if enabled & 0x1 else "SOV"
+            item_notes["VGAUGE_PF_ENABLE"] = (f"the file enables {only} alone; the virtual gauge has one switch for both checks "
+                                              "and leaves both off")
+            notes.append(f"Permanent failure: {item_notes['VGAUGE_PF_ENABLE']}")
+    elif pf_rows:
+        have, lack = ("Mfg Status init [PF_EN]", "Enabled PF A") if pf_en is not None else ("Enabled PF A", "Mfg Status init")
+        item_notes["VGAUGE_PF_ENABLE"] = f"the file has {have} but no row {lack}: the value of the header stays"
+        notes.append(f"Permanent failure: {item_notes['VGAUGE_PF_ENABLE']}")
+    if enabled is not None:
+        others = [f"[{name}]" for bit, name in sorted(_ENABLED_PF_A_BITS.items(), reverse=True) if bit > 1 and (enabled >> bit) & 1]
+        if others:
+            notes.append(f"Enabled PF A: the virtual gauge has [SUV] and [SOV] only; the file also enables {', '.join(others)}")
+    items, defines = [], {}
+    for constant, known in in_header.items():
+        if constant not in mapped:
+            continue
+        unit = FLASH_NUMBERS[constant][3] if constant in FLASH_NUMBERS else FLASH_FROM_WORDS[constant][2]
+        from_file = constant in values
+        value = values[constant] if from_file else known["value"]
+        items.append({"constant": constant, "value": value, "header": known["value"], "unit": unit,
+                      "source": "data flash" if from_file else "header",
+                      "rows": [_row_ref(r) for r in used.get(constant, [])], "note": item_notes.get(constant, "")})
+        if from_file:
+            defines[constant] = _literal(value, known)
+    now = {i["constant"]: i["value"] for i in items}
+    if now["VGAUGE_SHIP_FET_OFF_TIME_S"] > now["VGAUGE_SHIP_DELAY_S"]:
+        notes.append(f"Ship: FET Off Time ({now['VGAUGE_SHIP_FET_OFF_TIME_S']} s) is longer than Delay "
+                     f"({now['VGAUGE_SHIP_DELAY_S']} s); the manual asks for a Delay that is the longer one, and the gauge "
+                     "enters SHUTDOWN when Delay is over")
+    header_path = Path(header) if header is not None else ROOT / VIRTUAL_GAUGE_HEADER
+    gauge_sha = {}
+    for key, path in (("header_sha256", header_path), ("source_sha256", header_path.with_name(VIRTUAL_GAUGE_SOURCE))):
+        try:
+            gauge_sha[key] = hashlib.sha256(path.read_bytes()).hexdigest()
+        except OSError:
+            gauge_sha[key] = None
+    return {"schema": FLASH_SCHEMA, "family": FAMILY, "file": gg.get("file"), "sha256": gg.get("sha256"),
+            "header": VIRTUAL_GAUGE_HEADER if header is None else header_path.as_posix(), **gauge_sha,
+            "items": items, "defines": defines, "from_file": len(defines), "from_header": len(items) - len(defines),
+            "not_in_file": list(FLASH_NOT_IN_FILE), "notes": notes}
+
+
+def build_file(gg: dict):
+    """What a build of a virtual gauge needs of an export, as a function of the header of the gauge it compiles (a
+    build may compile a copy of the gauge, with a header of its own): ``build_file(gg)(header)`` gives {"flash",
+    "source", "name", "replaces"}, the result of :func:`flash_constants` for that header, the text of
+    :func:`flash_source`, the name of the written file and the name of the source file it stands for.
+    GaugeFileError as :func:`flash_constants`. bms_core.adapter_ai.gauge_build takes such a function, so the builds of
+    an adapter need not know how an export is read."""
+    def for_header(header=None) -> dict:
+        flash = flash_constants(gg, header=header)
+        return {"flash": flash, "source": flash_source(flash), "name": FLASH_SOURCE_NAME, "replaces": VIRTUAL_GAUGE_SOURCE}
+
+    return for_header
+
+
+def _comment_text(text) -> str:
+    """Text that is safe inside a C comment of an ASCII file."""
+    return re.sub(r"[^A-Za-z0-9._%\[\],;/ +=()-]", "_", str(text))      # no '*': the text cannot end the comment
+
+
+def flash_source(flash: dict) -> str:
+    """The C file of a build with these data flash values (the result of :func:`flash_constants`): it defines the
+    build constants the file has a row for and then includes ``virtual_gauge.c``. In the list of sources of a build
+    it takes the place of ``virtual_gauge.c``, whose folder must be one of the include folders. ASCII, line ends LF,
+    and the same text for the same export and the same virtual gauge (it names the SHA-256 of both files of the
+    gauge, so a build cache that knows this file alone also sees a change of the gauge): its SHA-256 names the data
+    flash of a build."""
+    by_name = {i["constant"]: i for i in flash["items"]}
+    lines = ["/*",
+             " * Data flash of the virtual gauge for one build, written by the platform (bms_core.gauge_gg) from the",
+             f" * data flash export {_comment_text(flash.get('file') or 'without a name')}",
+             f" * (SHA-256 {_comment_text(flash.get('sha256') or 'not known')}),",
+             f" * for virtual_gauge.h with the SHA-256 {_comment_text(flash.get('header_sha256') or 'not known')}",
+             f" * and virtual_gauge.c with the SHA-256 {_comment_text(flash.get('source_sha256') or 'not known')}.",
+             " *",
+             " * It gives the build constants of virtual_gauge.h the values of the export and then compiles the",
+             " * virtual gauge. In the list of sources of a build this file takes the place of virtual_gauge.c, and",
+             " * the folder of virtual_gauge.c is one of the include folders. A constant that is not named here keeps",
+             " * the value of the header. Written by code: change the export and write this file again.",
+             " */",
+             ""]
+    for constant, literal in flash["defines"].items():
+        rows = by_name[constant]["rows"]
+        where = "; ".join(f"{r['class']} / {r['subclass']} / {r['name']} = {r['value']} {r['unit']}, line {r['line']}" for r in rows)
+        lines.append(f"#define {constant} {literal}  /* {_comment_text(where)} */")
+    lines += ["", f'#include "{VIRTUAL_GAUGE_SOURCE}"', ""]
+    return "\n".join(lines)

@@ -46,7 +46,13 @@ without touching the firmware. This page describes the adapter that a language m
   DAStatus2), ManufacturerAccess의 수동 FET 제어·셧다운(0x0010)·수동 영구 고장 키입니다. 어댑터는 펌웨어가 전제로 하는
   직렬 셀 수를 `VGauge_SetSeriesCells`로 정하고 매핑의 configuration에 적습니다. 충전기 전압은 계약에 없으므로, 펌웨어가
   PACK 전압으로 충전기를 감지한다면 어댑터가 `VGauge_SetBusVoltage`에 넘기는 값을 매핑의 inputs에 적고 open_questions에
-  올립니다. 나머지 데이터 플래시 값은 게이지 헤더의 빌드 상수이며 기본값 그대로입니다.
+  올립니다. 나머지 데이터 플래시 값은 게이지 헤더의 빌드 상수이며, 초안과 승인 빌드에서는 기본값입니다.
+- **게이지 설정 파일의 데이터 플래시로 다시 빌드(2026-11-17)**: 승인된 어댑터가 가상 게이지로 빌드된 것이면, 게이지 설정
+  파일(`.gg.csv`)의 나머지 값(플래그 임계값, 충전 종료, 영구 고장, 셧다운 시간, 셀 수, 용량)을 넣어 다시 빌드할 수
+  있습니다. 명령줄은 `adapter-gauge <작업 폴더> <파일>`, 앱은 ③ 화면의 "Use these settings as the DUT configuration"입니다.
+  데이터 플래시는 임계값·지연과 같은 DUT의 설정이므로 어댑터의 파일, 매핑, 승인 기록은 그대로입니다. 새 빌드는
+  `<작업 폴더>/build_gauge_<12자리>`에 자기 기록(`gauge_flash` 항목 포함)과 함께 생깁니다. 승인 전이거나 파일이 바뀐
+  어댑터, 가상 게이지가 없는 어댑터는 받지 않습니다. 자세한 내용은 [`gauge_settings.md`](gauge_settings.md).
 - **요청자 메모(2026-11-17)**: 초안을 요청하는 사람이 규칙이 정해 두지 않은 선택을 메모로 적을 수 있습니다. 예: 충전기
   전압, 직렬 셀 수, MCU 주변 보드의 배선, 펌웨어에 입력이 없는 명령(셧다운 요청, 고장 리셋)을 어떻게 전달할지. 앱은 ②
   화면의 "Notes for the draft (optional)" 입력란, 명령줄은 `--notes "글"` 또는 `--notes-file <파일>`입니다. 메모는
@@ -136,10 +142,30 @@ The adapter sets what the gauge cannot know from the contract, through calls tha
   permanent failure, wires a flag pin of the gauge or looks whether the gauge is off.
 
 The other data flash values of the gauge (permanent failure thresholds, flag thresholds, charge termination, ship
-times, security mode) are build constants of its header with the defaults of the manual. Another value needs a
-define among the compiler flags of the adapter's builds, for example
-`adapter-draft <folder> --send-sources --flags "/O2 /fp:precise /DVGAUGE_PF_ENABLE=1"`; the app has no field for
-compiler flags yet.
+times, cell count, capacity, security mode) are build constants of its header with the defaults of the manual, and
+the draft and the approved build use those defaults. Since 2026-11-17 an approved adapter is built again with the
+values of a gauge export:
+
+```
+py -3.12 -P -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out <dir>]
+```
+
+`bms_core.adapter_ai.gauge_build` is handed what the reader of gauge exports makes of the file for the copy of the
+header this adapter builds with (`bms_core.gauge_gg.build_file`: the constants, and one C file that defines those
+the export has a row for and includes `virtual_gauge.c`). It writes that file to
+`<work>/gauge_flash/<12 digits>/virtual_gauge_flash.c` and builds the approved sources with it in place of the copy
+of `virtual_gauge.c`. The adapter module does not read exports itself. The data flash is configuration of the DUT, as the
+thresholds and delays of the DUT configuration are, so nothing of the adapter changes: the drafted files and the
+copies of the part are checked against the record as for an approval, the record of the work folder is not
+written, and the approval stays. The build (`<work>/build_gauge_<12 digits>` unless `--out` names another folder)
+gets a record of its own that names the same approval, its own DLL and sources and the data flash (`gauge_flash`),
+the descriptor for closed-loop runs and `gauge_flash.json`. The command is refused for an adapter that is not
+approved, whose files changed since the draft was built or that does not build with the virtual gauge, and for an
+export with a row the gauge cannot take. A new draft in the same work folder removes these builds. In the app,
+"Use these settings as the DUT configuration" on page ③ does the same for the approved adapter of page ②
+([`gauge_settings.md`](gauge_settings.md), "The data flash of a build"). A single value can still be set by hand
+with a define among the compiler flags of the adapter's builds, for example
+`adapter-draft <folder> --send-sources --flags "/O2 /fp:precise /DVGAUGE_PF_ENABLE=1"`.
 
 This closes the path from the settings to the run: the pack of page ①, the DUT configuration of page ③ (derived
 from the requirement set or read from a gauge settings file, [`gauge_settings.md`](gauge_settings.md)), the
@@ -245,6 +271,9 @@ comment in Korean for example, and the platform flags turn that into an error.
 <work>/draft_build/           the build of the last attempt (a draft: not for judging)
 <work>/build/                 the approved build: the DLL, its build record, a copy of the adapter record and
                               descriptor.json for closed-loop runs
+<work>/gauge_flash/<12>/      a data flash file of the virtual gauge, written by adapter-gauge from a gauge export
+<work>/build_gauge_<12>/      the approved adapter built with that file: what build/ holds, with a record that
+                              names the data flash, and gauge_flash.json
 <work>/adapter_record.json    backend, model, hashes of the firmware and the drafted files, the notes of the
                               requester, the mapping, the lines to read first, the attempts and the approval
 ```

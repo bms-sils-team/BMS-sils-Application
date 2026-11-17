@@ -360,6 +360,7 @@ def _init_state() -> None:
     s.setdefault("suite_results", [])
     s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
+    s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
 
 @st.cache_resource(show_spinner=False)
@@ -1571,6 +1572,12 @@ def _team_firmware() -> None:
         if b.get("adapter"):
             st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (below), not the "
                     "selection above. Build for Tier A again to go back to the firmware alone.")
+            used = b.get("gauge_flash")
+            if used:
+                st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
+                        f"value(s) from the file, {used['from_header']} of the gauge's header.")
+            if fw.get("gauge_flash_error"):
+                st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
         elif b["descriptor"] != desc:
             st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
         if b.get("origin_note"):
@@ -1622,6 +1629,72 @@ def _approve_adapter(fw: dict, by: str) -> dict:
         "status": "ok", "reason": "", "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
         "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
                     "model": record["backend"]["model"], "note": note}}}
+
+
+def _gauge_flash_build(fw: dict, flash: dict) -> dict:
+    """Build the approved adapter of a copy again with the data flash of a gauge export
+    (bms_core.adapter_ai.gauge_build) and return its build in the form of _build_team: {"build", "error"} (never
+    raises). ``flash`` is the export chosen on page ③ ({"text", "name", "sha256"}). The adapter and its approval stay
+    as they are: the data flash is configuration of the DUT, as the thresholds and delays of page ③ are."""
+    try:
+        from bms_core import adapter_ai as aa
+        from bms_core import gauge_gg
+        work = _adapter_work(fw)
+        gg = {**gauge_gg.parse_gg(flash["text"]), "file": flash["name"], "sha256": flash["sha256"]}
+        record, built = aa.gauge_build(work, gauge_gg.build_file(gg))
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter and the data flash of {flash['name']}",
+                "entry": ENTRY, "sources": [_rel(s) for s in record["build"]["sources"]],
+                "include_dirs": [_rel(i) for i in record["build"]["include_dirs"]] + [INTERFACE_DIR]}
+        if record.get("flags"):
+            desc["flags"] = [str(f) for f in record["flags"]]
+        note = aa.adapter_note(built.dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ in ("AdapterError", "GaugeFileError")
+        return {"build": None, "error": str(e) if known else f"the build with the data flash stopped with {type(e).__name__}: {e}"}
+    used = record["gauge_flash"]
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest(),
+        "build_dir": str(built.dll.parent), "dll": str(built.dll), "record_path": str(built.record_path),
+        "record": dict(built.record or {}), "log_tail": str(built.log_tail or ""), "status": "ok", "reason": "",
+        "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note},
+        "gauge_flash": {"file": used["file"], "sha256": used["sha256"], "from_file": used["from_file"],
+                        "from_header": used["from_header"], "notes": list(used["notes"])}}}
+
+
+def _adapter_uses_gauge(fw: dict) -> bool:
+    """Whether the approved adapter of a copy builds with the virtual gauge of the platform, which a data flash acts on."""
+    approved = fw.get("approved_build") or {}
+    if not approved.get("adapter"):
+        return False
+    try:
+        from bms_core import adapter_ai as aa
+        return aa.uses_virtual_gauge(aa.read_record(approved["adapter"]["work"]))
+    except Exception:  # noqa: BLE001 - no record that can be read: nothing a data flash could act on
+        return False
+
+
+def _sync_gauge_flash(fw: dict | None) -> str:
+    """Make the build the runs use fit the gauge export of page ③: with an export in use and an approved adapter that
+    builds with the virtual gauge, the adapter built with the data flash of that export; without an export the approved
+    build itself. Nothing happens while the runs use the firmware alone, or without an approved adapter. Returns why
+    the build with the data flash could not be made ("" when there is nothing to say); the approved build is used then."""
+    if not fw or not fw.get("approved_build") or not (fw.get("build") or {}).get("adapter"):
+        return ""
+    flash = st.session_state.get("gauge_flash")
+    fw.pop("gauge_flash_error", None)
+    if flash is None or not _adapter_uses_gauge(fw):
+        fw["build"] = fw["approved_build"]
+        return ""
+    if (fw["build"].get("gauge_flash") or {}).get("sha256") == flash["sha256"]:
+        return ""
+    res = _gauge_flash_build(fw, flash)
+    if res["error"]:
+        fw["build"], fw["gauge_flash_error"] = fw["approved_build"], res["error"]
+        return res["error"]
+    fw["build"] = res["build"]
+    return ""
 
 
 def _adapter_changes(build: dict) -> list[str]:
@@ -1744,6 +1817,7 @@ def _adapter_section(fw: dict) -> None:
     if st.button("Draft an adapter", disabled=bool(problem) or not consent):
         with st.spinner("asking the model and building its draft (one to three minutes)..."):
             state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes))
+        fw.pop("approved_build", None)          # the approval was of the draft before this one
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")
@@ -1759,8 +1833,10 @@ def _adapter_section(fw: dict) -> None:
         if res["error"]:
             st.error(f"Not approved: {res['error']}.")
         else:
-            fw["build"] = res["build"]
+            fw["build"] = fw["approved_build"] = res["build"]
             state.update(record=aa.read_record(work), error="")
+            with st.spinner("building with the data flash of the gauge..."):
+                _sync_gauge_flash(fw)           # a gauge export in use on page ③: the runs use the adapter built with it
             st.rerun()
 
 
@@ -1896,9 +1972,57 @@ def _gauge_settings(rs, text: str, name: str) -> dict:
         base = derive_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
         gg = {**gauge_gg.parse_gg(text), "file": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
         settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
-        return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "error": ""}
+        flash = gauge_gg.flash_constants(gg)         # the rest of the data flash: build constants of the virtual gauge
+        return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "flash": flash,
+                "error": ""}
     except ValueError as e:           # GaugeFileError, or no configuration derivable at these conditions
-        return {"settings": None, "differences": [], "base": None, "error": str(e)}
+        return {"settings": None, "differences": [], "base": None, "flash": None, "error": str(e)}
+
+
+def _gauge_flash_state() -> None:
+    """Page ③: which gauge export the builds with a virtual gauge take their data flash from, and a way to stop that."""
+    used = st.session_state.get("gauge_flash")
+    if not used:
+        return
+    fw = st.session_state.team_fw
+    build = (fw or {}).get("build") or {}
+    if (build.get("gauge_flash") or {}).get("sha256") == used["sha256"]:
+        where = "The adapter build of page ② is built with it."
+    elif fw and fw.get("gauge_flash_error"):
+        where = f"The adapter build of page ② is not built with it: {fw['gauge_flash_error']}."
+    else:
+        where = ("No build uses it yet: it acts in an adapter of page ② that builds with the virtual gauge of the platform, "
+                 "from the approval of that adapter on.")
+    st.info(f"Data flash in use: {used['name']} ({used['from_file']} of {used['items']} values of the virtual gauge from the "
+            f"file). {where}")
+    if st.button("Stop using the data flash of this file", key="gauge_flash_stop"):
+        st.session_state.gauge_flash = None
+        _sync_gauge_flash(fw)
+        st.rerun()
+
+
+def _gauge_flash_table(flash: dict) -> None:
+    """Page ③: the values of a gauge export that are build constants of the virtual gauge, with where each comes from."""
+    st.markdown(f"**Data flash of the virtual gauge: {flash['from_file']} of {len(flash['items'])} values from the file.** "
+                "The flags FD, FC, TD and TC, the charge termination, the permanent failures SUV and SOV, the shutdown by "
+                "command, the cell count and the capacity are not part of the DUT configuration: the virtual gauge takes "
+                "them when it is built. An adapter of page ② that builds with the virtual gauge of the platform is built "
+                "again with them when you use these settings; the adapter and its approval stay as they are.")
+    show = lambda i, v: f"0x{v:04X}" if i["unit"] == "hex" else str(v)  # noqa: E731
+    st.dataframe(pd.DataFrame([{
+        "constant": i["constant"], "value": show(i, i["value"]), "unit": i["unit"], "from": i["source"],
+        "header": show(i, i["header"]),
+        "row of the file": "; ".join(f"line {r['line']}: {r['subclass']} / {r['name']} = {r['value']} {r['unit']}"
+                                     for r in i["rows"]) or i["note"]} for i in flash["items"]]),
+        hide_index=True, width="stretch")
+    for note in flash["notes"]:
+        st.caption(f"Note: {note}")
+    cells = next(i for i in flash["items"] if i["constant"] == "VGAUGE_SERIES_CELLS")
+    ns = int(st.session_state.pack["ns"])
+    if cells["source"] == "data flash" and cells["value"] != ns:
+        st.warning(f"The file sets the gauge to {cells['value']} cells in series (DA Configuration), the pack of page ① has "
+                   f"{ns}. A board model or an adapter that calls VGauge_SetSeriesCells sets the number that counts; "
+                   f"without such a call the gauge adds up {cells['value']} cells.")
 
 
 def _gauge_file_section(rs, params: dict) -> None:
@@ -1909,6 +2033,7 @@ def _gauge_file_section(rs, params: dict) -> None:
                    "only the main protection settings are mapped (COV, CUV, OCC, OCD and the temperature pair, with their "
                    "delays); a slot the file has no row for keeps the value derived from the requirement set "
                    "(docs/gauge_settings.md).")
+        _gauge_flash_state()
         up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
         use_example = st.checkbox(f"Use the test file of the example ({_rel(GAUGE_EXAMPLE)})", key="gauge_example")
         if up is not None:
@@ -1946,6 +2071,8 @@ def _gauge_file_section(rs, params: dict) -> None:
                        + ". Runs judge the firmware with these settings against the requirement set.")
         else:
             st.success(f"Every slot equals the configuration derived from {rs.id} at these conditions.")
+        flash = res["flash"]
+        _gauge_flash_table(flash)
         if st.button("Use these settings as the DUT configuration", key="gauge_use"):
             new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
                    "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
@@ -1953,6 +2080,11 @@ def _gauge_file_section(rs, params: dict) -> None:
             st.session_state.dut_params = new
             UI_DIR.mkdir(parents=True, exist_ok=True)
             (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
+            # the rest of the file: the data flash of the virtual gauge, for the builds that have one
+            st.session_state.gauge_flash = {"text": text, "name": name, "sha256": s["sha256"],
+                                            "from_file": flash["from_file"], "items": len(flash["items"])}
+            with st.spinner("building the adapter with the data flash of the gauge..."):
+                _sync_gauge_flash(st.session_state.team_fw)
             st.rerun()
 
 
@@ -2168,6 +2300,10 @@ def _dut_banner(dut: dict) -> None:
     adapter = (dut.get("build") or {}).get("adapter")
     if adapter and adapter.get("note"):
         st.info(adapter["note"])
+    used = (dut.get("build") or {}).get("gauge_flash")
+    if used:
+        st.caption(f"The virtual gauge of this DUT is built with the data flash of {used['file']}: {used['from_file']} "
+                   f"value(s) from the file, {used['from_header']} of the gauge's header.")
     if dut["tier_a"] == "run" and dut["tier_b"] == "run":
         st.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
                    f"{', '.join(dut['desc']['sources'])}.")

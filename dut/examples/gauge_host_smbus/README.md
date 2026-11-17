@@ -73,7 +73,9 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
     꺼지지 않고 기다립니다. 꺼진 게이지는 아무 통신에도 답하지 않고, 충전기 전압이 들어오면 초기화되어 깨어납니다.
   - 보드 모델용 함수: 직렬 셀 수(`VGauge_SetSeriesCells`, 1~4, 전원을 다시 켜도 유지), 팩 단자의 충전기
     전압(`VGauge_SetBusVoltage`), 영구 고장 주입, OperationStatus 읽기, 셧다운 여부.
-  - 그 밖의 데이터 플래시 값은 `sim/virtual_gauge.h`의 빌드 상수이고 기본값은 TI 설명서의 기본값입니다.
+  - 그 밖의 데이터 플래시 값은 `sim/virtual_gauge.h`의 빌드 상수이고 기본값은 TI 설명서의 기본값입니다. 게이지 설정
+    파일(`.gg.csv`)의 값으로 빌드하려면 `python -m bms_core gauge-config`가 쓰는 파일(`virtual_gauge_flash.c`)을
+    `virtual_gauge.c` 자리에 넣어 빌드합니다(`docs/gauge_settings.md`).
   - 주의할 점 하나: 거의 가득 찬 팩(최고 셀 4125 mV 이상, RSOC 95 % 초과)을 250 mA 미만으로 80초 동안 충전하면
     게이지가 충전 종료로 보고 CHG FET을 끕니다(설명서의 FET Options 기본값). 요구사항 세트에는 이에 대한
     요구사항이 없어서, 그런 실행에서는 고장 없이 충전 FET이 꺼진 것으로 보입니다. 저장소의 시나리오에는 그런 구간이
@@ -165,7 +167,9 @@ Besides the protections:
   first call; the number stays over a power-on), `VGauge_SetBusVoltage` (the voltage a charger holds at the pack
   terminal), `VGauge_InjectPermanentFail`, `VGauge_OperationStatus` and `VGauge_IsShutDown`.
 - **Data flash.** The settings above are build constants of `sim/virtual_gauge.h` with the defaults of the manual;
-  a build sets another value with `/DNAME=value`.
+  a build sets another value with `/DNAME=value`, or takes the values of a gauge export (`.gg.csv`) through one
+  written file that defines them and includes `virtual_gauge.c`, compiled in its place
+  (`python -m bms_core gauge-config`, [`docs/gauge_settings.md`](../../../docs/gauge_settings.md)).
 
 The host of this example sends none of the new commands, and the board of this example calls none of the new
 functions. One thing can still act on pack values alone: a pack held near full (the highest cell at 4125 mV or

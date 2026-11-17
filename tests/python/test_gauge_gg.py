@@ -202,10 +202,17 @@ def test_what_the_mapping_leaves_out_is_named():
     assert s["constants"]["shutdown_voltage_mv"] == {
         "file": 2400.0, "virtual_gauge": 2700, "applied": False,
         "row": {"class": "Power", "subclass": "Shutdown", "name": "Shutdown Voltage", "value": "2400", "unit": "mV", "line": 8},
-        "note": "a constant of the virtual gauge's header: the value of the file is not applied"}
+        "note": "a build constant of the virtual gauge: the DUT configuration does not carry it, a build of the gauge with "
+                "the data flash of the file does"}
+    assert ("Shutdown Voltage: the file says 2400 mV, the virtual gauge has 2700 mV as a constant of its header "
+            "(dut/examples/gauge_host_smbus/sim/virtual_gauge.h); the DUT configuration does not carry it, a build of the "
+            "gauge with the data flash of the file does") in s["notes"]
     assert s["constants"]["design_capacity_mah"]["file"] is None and s["constants"]["design_capacity_mah"]["applied"] is False
     other = _settings(_text(**{"Settings/SMBus/Address": ("0x18", "-"), "Power/Manual FET Control/MFC Delay": ("4", "0.25s")}))
     assert other["constants"]["smbus_address"]["file"] == 0x18 and other["constants"]["smbus_address"]["applied"] is False
+    # the two constants of the host firmware stay what its headers say: no build of the platform sets them
+    assert other["constants"]["smbus_address"]["note"] == "a constant of the virtual gauge's header: the value of the file is not applied"
+    assert all(n.endswith("; the value of the file is not applied") for n in other["notes"] if n.startswith(("Address:", "MFC Delay:")))
     assert any(n.startswith("Address: the file says 0x18, the virtual gauge has 0x16 as a constant") for n in other["notes"])
     assert any(n.startswith("MFC Delay: the file says 4 0.25s, the virtual gauge has 0 0.25s") for n in other["notes"])
     with pytest.raises(g.GaugeFileError, match="is no hexadecimal number"):

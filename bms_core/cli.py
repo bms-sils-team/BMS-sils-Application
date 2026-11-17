@@ -9,6 +9,7 @@
                                      [--notes "TEXT" | --notes-file <file>]
     python -m bms_core adapter-approve <work dir> --by <name>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
+    python -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out dir]
 
 ``run`` executes one Tier A scenario against the DUT DLL and writes a run record.
 ``suite`` runs a folder of scenarios and writes suite_result.json + .jsonl (one verdict per line).
@@ -27,7 +28,10 @@ applicability of every verified requirement is checked (not declared: not checke
 ``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
 ``gauge-config`` reads the data flash export of a gauge IC (.gg.csv) and writes the DUT configuration it stands for
-(bms_core/gauge_gg.py), with the slots that differ from the requirement set; it judges nothing and ends with 0.
+(bms_core/gauge_gg.py), with the slots that differ from the requirement set, and the data flash file of the virtual
+gauge for a build (the values that are build constants of its header); it judges nothing and ends with 0.
+``adapter-gauge`` builds an approved adapter again with that data flash (bms_core.adapter_ai.gauge_build): the adapter
+and its approval stay as they are; 0, or 2 when the adapter is not approved, has no virtual gauge or does not build.
 ``run``, ``suite`` and ``mutants`` load the DUT in a worker process (bms_core/harness_a/worker.py) and refuse a DLL that
 exports bms_dut_step_v2 without a build record that proves its signature check, unless ``--allow-unverified-dll``.
 """
@@ -927,6 +931,7 @@ def cmd_gauge_config(args) -> int:
         gg = gauge_gg.read_gg(args.file)
         settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
         differ = gauge_gg.differences(settings, base)
+        flash = gauge_gg.flash_constants(gg)
     except gauge_gg.GaugeFileError as e:
         raise UsageError(str(e)) from None
     out_dir = Path(args.out) if args.out else ROOT / "runs" / "_gauge" / Path(args.file).name.split(".")[0]
@@ -957,6 +962,72 @@ def cmd_gauge_config(args) -> int:
     else:
         print(f"  every slot equals the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}")
     print(f"  -> {out_dir / 'dut_params_gauge.json'} (--dut-params of run, suite, run-b, suite-b), {out_dir / 'gauge_settings.json'}")
+    # the rest of the data flash that the virtual gauge has: build constants of its header, set by one written C file
+    flash_path = out_dir / gauge_gg.FLASH_SOURCE_NAME
+    flash_path.write_text(gauge_gg.flash_source(flash), encoding="ascii", newline="\n")
+    (out_dir / "gauge_flash.json").write_text(json.dumps(flash, indent=2, ensure_ascii=False), encoding="utf-8")
+    example = json.loads((ROOT / "dut" / "dut_gauge_host_smbus_example.json").read_text(encoding="utf-8"))
+    try:
+        written = flash_path.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        written = flash_path.resolve().as_posix()
+    example_desc = out_dir / "dut_gauge_host_smbus_flash.json"
+    example_desc.write_text(json.dumps({
+        "_comment": "DUT descriptor for Tier B: the gauge IC + host MCU example (dut/dut_gauge_host_smbus_example.json) "
+                    "with the data flash of a gauge export in place of virtual_gauge.c; written by gauge-config. Paths are "
+                    "relative to the repo root or absolute.",
+        "name": f"{example['name']} with the data flash of {settings['file']}", "entry": example["entry"],
+        "sources": [written if Path(s).name == gauge_gg.VIRTUAL_GAUGE_SOURCE else s for s in example["sources"]],
+        "include_dirs": list(example["include_dirs"])}, indent=2), encoding="utf-8")
+    print(f"  data flash of the virtual gauge: {flash['from_file']} of {len(flash['items'])} build constants from the file, "
+          f"{flash['from_header']} keep the value of the header")
+    for item in flash["items"]:
+        if item["source"] != "data flash":
+            continue
+        show = (lambda v: f"0x{v:04X}") if item["unit"] == "hex" else str
+        rows = "; ".join(f"line {r['line']}: {r['name']} = {r['value']} {r['unit']}" for r in item["rows"])
+        was = "" if item["value"] == item["header"] else f"  (header: {show(item['header'])})"
+        print(f"    {item['constant']:<40} {show(item['value']):>8} {item['unit']:<7} {rows}{was}")
+    for note in flash["notes"]:
+        print(f"  note: {note}")
+    print(f"  -> {flash_path} (in a build it takes the place of {gauge_gg.VIRTUAL_GAUGE_SOURCE}), {out_dir / 'gauge_flash.json'}")
+    print(f"     the shipped example with it, closed loop: --dut-desc {example_desc}")
+    print(f"     an approved adapter with it: python -m bms_core adapter-gauge <work dir> {args.file}")
+    return EXIT_OK
+
+
+def cmd_adapter_gauge(args) -> int:
+    """An approved adapter built again with the data flash of a gauge export (bms_core.adapter_ai.gauge_build): the
+    values of the export that are build constants of the virtual gauge. The adapter, its files and its approval stay
+    as they are. Exit code 0; 2 when the export cannot be used, the adapter is not approved, a file changed since the
+    draft was built, the adapter has no virtual gauge or the build does not end ok."""
+    from bms_core import adapter_ai as aa
+    from bms_core import gauge_gg
+
+    try:
+        gg = gauge_gg.read_gg(args.file)
+    except gauge_gg.GaugeFileError as e:
+        raise UsageError(str(e)) from None
+    try:
+        record, built = aa.gauge_build(args.work, gauge_gg.build_file(gg), out_dir=args.out)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    dll = Path(record["build"]["dll_path"])
+    flash = record["gauge_flash"]
+    print(f"adapter built with the data flash of {flash['file']} (sha256 {str(flash['sha256'])[:12]}): {dll}")
+    print(f"  {flash['from_file']} build constants of the virtual gauge from the file, {flash['from_header']} keep the value of "
+          f"the header; the adapter and its approval by {record['approval']['by']} are unchanged")
+    for name, value in flash["defines"].items():
+        print(f"    {name:<40} {value}")
+    for note in flash["notes"]:
+        print(f"  note: {note}")
+    print(f"  {aa.adapter_note(dll)}")
+    _print_internal_state_note(built.record, "host")
+    print("  the thresholds and delays of the same file: python -m bms_core gauge-config <file> --reqset <set.yaml> "
+          "(its dut_params_gauge.json is the --dut-params of the runs)")
+    print(f"  Tier A: python -m bms_core suite <scenarios> --reqset <set.yaml> --dut-params <dut_params_gauge.json> --dll {dll}")
+    print(f"  closed loop: python -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc {dll.parent / aa.DESCRIPTOR_NAME}")
+    print(f"  -> {dll.parent / aa.RECORD_NAME}, {dll.parent / aa.GAUGE_FLASH_RECORD}")
     return EXIT_OK
 
 
@@ -1171,13 +1242,21 @@ def main(argv=None) -> int:
     ap.add_argument("--out", help="folder of the approved build (default: <work>/build)")
     ap.set_defaults(fn=cmd_adapter_approve)
 
+    ag = sub.add_parser("adapter-gauge", help="build an approved adapter again with the data flash of a gauge export "
+                        "(.gg.csv): the values that are build constants of the virtual gauge")
+    ag.add_argument("work", help="the work folder of adapter-draft, with an approved adapter")
+    ag.add_argument("file", help="the data flash export of the gauge (.gg.csv)")
+    ag.add_argument("--out", help="folder of the build (default: <work>/build_gauge_<12 digits of the SHA-256 of the data flash file>)")
+    ag.set_defaults(fn=cmd_adapter_gauge)
+
     gc = sub.add_parser("gauge-config", help="read the data flash export of a gauge IC (.gg.csv) and write the DUT "
                         "configuration it stands for, with the slots that differ from the requirement set")
     gc.add_argument("file", help="the export (comment lines with *, then \"Class\",\"Subclass\",\"Parameter\",\"Value\",\"Units\")")
     gc.add_argument("--reqset", required=True, help="the requirement set: its tick, and the base of the slots the file has no row for")
     gc.add_argument("--temperature", type=float, default=25.0, help="pack temperature in degC of the base configuration (default 25)")
     gc.add_argument("--np", type=int, default=4, help="cells in parallel of the base configuration (default 4)")
-    gc.add_argument("--out", help="folder for dut_params_gauge.json and gauge_settings.json (default runs/_gauge/<file name>)")
+    gc.add_argument("--out", help="folder for dut_params_gauge.json, gauge_settings.json and the data flash file of the virtual "
+                                   "gauge (default runs/_gauge/<file name>)")
     gc.set_defaults(fn=cmd_gauge_config)
 
     rp = sub.add_parser("replay", help="evaluate an existing tick log against one requirement")

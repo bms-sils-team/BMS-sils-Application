@@ -39,6 +39,8 @@ The work folder of one adapter::
     <work>/draft_build/           the build of the last attempt (a draft: not for judging)
     <work>/build/                 the approved build, written by approve(): the DLL, its build record, a copy of the
                                   adapter record and descriptor.json for closed-loop runs
+    <work>/gauge_flash/<12>/      a data flash file of the virtual gauge, written by gauge_build() from a gauge export
+    <work>/build_gauge_<12>/      the approved adapter built with that file: what build/ holds, and gauge_flash.json
     <work>/adapter_record.json    the record: backend, model, hashes, mapping, review items, approval
 
 What reaches Anthropic: the request text (the rules, the two contract headers, the example adapter, every .c and .h
@@ -71,6 +73,9 @@ RECORD_NAME = "adapter_record.json"
 DESCRIPTOR_NAME = "descriptor.json"         # the closed-loop descriptor of the approved build, next to its DLL
 ADAPTER_DIR, DRAFT_BUILD_DIR, BUILD_DIR = "adapter", "draft_build", "build"
 PLATFORM_DIR = "platform"                   # copies of the platform parts a draft builds with, next to the adapter folder
+#: builds of an approved adapter with the data flash of a gauge export (gauge_build): the written data flash files by
+#: the first 12 digits of their SHA-256, the builds with them, and the record of the values next to each DLL
+GAUGE_FLASH_DIR, GAUGE_BUILD_PREFIX, GAUGE_FLASH_RECORD = "gauge_flash", "build_gauge_", "gauge_flash.json"
 #: the headers of the optional entries of the contract that the request shows (rule 12)
 OPTIONAL_ENTRY_HEADERS = ("bms_dut_v2_command.h", "bms_dut_v2_telemetry.h", "bms_dut_v2_report.h")
 EXAMPLE_ADAPTER = ROOT / "dut" / "adapters" / "v1_to_v2.c"
@@ -740,8 +745,9 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     for old in list(work.glob("attempt_*.json")) + [work / RECORD_NAME]:
         if old.is_file():
             old.unlink()
-    for old in (work / DRAFT_BUILD_DIR, work / BUILD_DIR, work / ADAPTER_DIR, work / PLATFORM_DIR):
-        if old.exists():
+    for old in (work / DRAFT_BUILD_DIR, work / BUILD_DIR, work / ADAPTER_DIR, work / PLATFORM_DIR, work / GAUGE_FLASH_DIR,
+                *work.glob(f"{GAUGE_BUILD_PREFIX}*")):
+        if old.is_dir():
             shutil.rmtree(old)
     d = describe_folder(root)
     say("building the firmware alone")
@@ -915,6 +921,81 @@ def approve_build(work_dir, by: str, *, out_dir=None) -> tuple:
 def approve(work_dir, by: str, *, out_dir=None) -> dict:
     """:func:`approve_build`, returning the record only."""
     return approve_build(work_dir, by, out_dir=out_dir)[0]
+
+
+def uses_virtual_gauge(record: Optional[dict]) -> bool:
+    """Whether the draft of this record builds with the platform's virtual gauge (platform part ``virtual_gauge``)."""
+    parts = ((record or {}).get("draft") or {}).get("platform_parts") or []
+    return any(p.get("name") == "virtual_gauge" for p in parts)
+
+
+def gauge_build(work_dir, data_flash: Callable[[Path], dict], *, out_dir=None) -> tuple:
+    """Build an approved adapter again with the data flash of a gauge export: the values of the export that are build
+    constants of the virtual gauge go into one written C file that takes the place of the gauge's source file in the
+    list of sources.
+
+    ``data_flash`` is what the reader of gauge exports knows, as a function of the copy of the gauge's header this
+    adapter builds with (bms_core.gauge_gg.build_file(gg) for a parsed export): it returns {"flash", "source", "name",
+    "replaces"}, the constants with the rows they were read from, the text of the C file that defines them and
+    includes the gauge, the name of that file and the name of the source file it stands for. It raises ValueError
+    for an export that cannot be used.
+
+    The data flash is configuration of the DUT, as the thresholds and delays of the DUT configuration are: the adapter
+    that a person approved, its files and its mapping stay as they are, the approval stays, and the record of the work
+    folder is not written. The build goes into ``out_dir`` (default ``<work>/build_gauge_<12 digits of the SHA-256 of
+    the written file>``) with a copy of the record that describes this build and names the data flash
+    (``gauge_flash``), the descriptor for closed-loop runs and ``gauge_flash.json`` (every constant with its rows).
+
+    Returns (record of this build, build result). AdapterError when the adapter is not approved, a firmware file or a
+    drafted file changed since the draft was built, the adapter does not build with the virtual gauge, the export
+    cannot be used (the sentence of its reader) or the build does not end ok."""
+    work = Path(os.path.abspath(work_dir))
+    record = read_record(work)
+    if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+        raise AdapterError("only an approved adapter is built with the data flash of a gauge; approve the adapter first")
+    if not uses_virtual_gauge(record):
+        raise AdapterError("this adapter does not build with the virtual gauge of the platform (platform part virtual_gauge), "
+                           "so the data flash of a gauge has nothing to act on")
+    record, srcs, incs = approval_inputs(work)
+    part = [Path(rel).name for rel in PLATFORM_PARTS["virtual_gauge"]["files"]]
+    header, source = next(n for n in part if n.endswith(".h")), next(n for n in part if n.endswith(".c"))
+    try:
+        given = data_flash(work / PLATFORM_DIR / header)
+    except ValueError as e:                       # the sentence of the reader of the export
+        raise AdapterError(str(e)) from None
+    flash = given["flash"]
+    if given["replaces"] != source:
+        raise AdapterError(f"the data flash file stands for {given['replaces']}, the virtual gauge of this adapter is {source}")
+    gauge = (work / PLATFORM_DIR / source).resolve()
+    places = [k for k, s in enumerate(srcs) if Path(s).resolve() == gauge]
+    if len(places) != 1:
+        raise AdapterError(f"the sources of the approved build do not hold {PLATFORM_DIR}/{source} once")
+    text = str(given["source"]).encode("ascii")
+    sha = _sha256(text)
+    written = work / GAUGE_FLASH_DIR / sha[:12] / str(given["name"])
+    written.parent.mkdir(parents=True, exist_ok=True)
+    written.write_bytes(text)
+    srcs = list(srcs)
+    srcs[places[0]] = written.as_posix()
+    built = build_dut(srcs, incs, Path(out_dir) if out_dir else work / f"{GAUGE_BUILD_PREFIX}{sha[:12]}", flags=record.get("flags"))
+    if not built.ok:
+        raise AdapterError(f"the build with the data flash of the gauge ended with status {built.status}: {built.reason}")
+    record = json.loads(json.dumps(record))                 # a copy: the record of the work folder stays as it is
+    record["build"] = dict(record["build"], folder=built.dll.parent.as_posix(), dll=built.dll.name,
+                           dll_sha256=_sha256(built.dll.read_bytes()), dll_path=built.dll.as_posix(),
+                           sources=[Path(s).as_posix() for s in srcs], include_dirs=[Path(i).as_posix() for i in incs],
+                           internal_state=(built.record.get("internal_state") or None))
+    record["gauge_flash"] = {"file": flash.get("file"), "sha256": flash.get("sha256"), "source": written.as_posix(),
+                             "source_sha256": sha, "from_file": flash["from_file"], "from_header": flash["from_header"],
+                             "defines": dict(flash["defines"]), "notes": list(flash["notes"])}
+    _write_json(built.dll.parent / RECORD_NAME, record)
+    _write_json(built.dll.parent / GAUGE_FLASH_RECORD, flash)
+    _write_json(built.dll.parent / DESCRIPTOR_NAME, {
+        "_comment": "DUT descriptor for closed-loop (Tier B) runs of firmware with an approved, drafted adapter and the data "
+                    "flash of a gauge export; written by bms_core.adapter_ai with this build. The paths are absolute paths "
+                    "of this PC.",
+        **closed_loop_descriptor(record)})
+    return record, built
 
 
 def closed_loop_descriptor(record: dict, *, name: Optional[str] = None) -> dict:
