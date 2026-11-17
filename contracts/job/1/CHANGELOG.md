@@ -6,7 +6,18 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 파일은 바뀌지 않았습니다. 2026-11-13에 `dut`의 선택 키 두 개(`reset_entry`, `telemetry_entry`)를 더했습니다. 이 키가
 없는 job은 전과 같습니다. 2026-11-14에 `dut`의 선택 키 두 개(`command_entry`, `report_entry`)와 `stimulus.commands`를
 더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-16에 `pack`의 선택 키 `thermal`(팩의 열 모델)을 더했습니다.
-이 키가 없는 job도 전과 같습니다.
+이 키가 없는 job도 전과 같습니다. 2026-11-17에 `pack`의 선택 키 두 개(`initial_fets`, `startup_s`: 실행을 시작할 때 FET의
+상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는 job도 전과 같습니다.
+
+## 1, addition of 2026-11-17 (additive)
+
+- Two optional keys in `pack` (initial-state partition C07): `initial_fets` (`on` | `off`) and `startup_s` (a number
+  of seconds >= 0). `scenario_to_job` writes them only for a scenario whose pack says `initial_fets: off`, the
+  deadline with its default 5.0 when the scenario names none; for `on` it writes neither.
+- `run_job.m` reads `initial_fets`: for `off` the two unit delays of the FET model start at 0 in that simulation, so
+  no current flows before the DUT has turned a FET on. The harness model, its build signature and its cache key do
+  not change. `startup_s` is read by the judge only (`bms_core/oracle/applicability.py:tier_b_conditions`).
+- A job without the keys keeps its bytes; every recorded job is unchanged. This is not the planned minor version 1.1.
 
 ## 1, addition of 2026-11-16 (additive)
 

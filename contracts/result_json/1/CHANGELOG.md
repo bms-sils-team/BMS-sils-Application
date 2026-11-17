@@ -7,7 +7,14 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 더했습니다. 2026-11-14에 선택 키 네 개(`dut.command_entry`, `dut.report_entry`, `artifacts.commands_csv`,
 `artifacts.report_csv`)를 더했습니다. 2026-11-16에 선택 키 `pack_thermal`(열 모델이 있는 실행의 엔진 사실)을
 더했습니다. 같은 날 선택 키 `live`(구간 단위로 돌린 실행의 엔진 사실)를 더했고, `stop_time_s`는 Stop 요청으로 끝난
-실행에서는 실제로 끝난 시각입니다.
+실행에서는 실제로 끝난 시각입니다. 2026-11-17에 선택 키 `pack_initial_fets`(FET을 열어 둔 채 시작한 실행의 엔진
+사실)를 더했습니다.
+
+## 1, addition of 2026-11-17 (additive)
+
+- Optional key `pack_initial_fets` with the one value `off`, written only for a job with `pack.initial_fets` `off`:
+  the run started with both FETs open (`../../job/1/README.md`, section `pack.initial_fets` and `pack.startup_s`).
+- A result of a job without that key, or with `on`, has no such key; every recorded file is unchanged.
 
 ## 1, second addition of 2026-11-16 (additive)
 

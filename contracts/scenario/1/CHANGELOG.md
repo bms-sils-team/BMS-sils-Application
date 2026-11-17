@@ -6,7 +6,21 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 스키마로 적었고, 코드와 파일은 바뀌지 않았습니다. 2026-11-14에 Tier A 구간(segment)의 선택 키 `commands`를
 더했습니다. 팩 바깥에서 들어오는 명령(충·방전 요청, 셧다운 요청, 하트비트 등)을 구간별로 적는 자리입니다. 이 키가
 없는 시나리오는 전과 같고 증거 키도 그대로입니다. 2026-11-16에 Tier B `pack`의 선택 키 `thermal`(팩 열 모델의 선택
-사항)을 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
+사항)을 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다. 2026-11-17에 Tier B `pack`의 선택 키 두
+개(`initial_fets`, `startup_s`: 시작할 때 FET의 상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는
+시나리오도 전과 같고 증거 키도 그대로입니다.
+
+## 1, addition of 2026-11-17 (additive)
+
+- Two optional keys in the `pack` of a Tier B scenario: `initial_fets` (`on` | `off`) and `startup_s` (seconds), the
+  state of the FETs when the run starts and the time by which a pack that starts with its FETs off has connected
+  ([`../../job/1/README.md`](../../job/1/README.md), section `pack.initial_fets` and `pack.startup_s`).
+  `scenario_to_job` checks them and writes them into the job for `off`; values it cannot use end the run as
+  CHK-SCENARIO SCENARIO_INVALID before MATLAB.
+- The keys are part of the scenario record, so a scenario with them has an evidence key of its own. A scenario
+  without them keeps its bytes and its key; no committed scenario file changes.
+- A Tier A scenario has no pack section and no new key: the same start condition is declared for the run, and the
+  lead-in such a run puts in front of the scenario is not written into the scenario.
 
 ## 1, addition of 2026-11-16 (additive)
 

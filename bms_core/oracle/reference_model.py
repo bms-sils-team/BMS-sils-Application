@@ -18,6 +18,17 @@ Model (from the requirement set):
 * an invalid input tick (REQ-FS-INPUT-01) yields status -1, all channels tripped,
   both FETs off, mask 0xF | bit31; valid ticks *after* an invalid tick are REQ-FS-AFTER-01
   (undefined) and are masked out of the comparison; further invalid ticks stay defined.
+
+Start condition of the FETs (a condition the run declares, not a row of the requirement set). The
+model above is a pack that is connected from the first tick: without a fault both enables are 1
+from tick 0. A run can declare that its pack starts with its FETs off and connects by itself
+within a deadline (``startup``, bms_core.oracle.applicability.startup_of). Then an enable that is
+still 0 is not compared before the DUT turned it on for the first time, at most until the
+deadline tick (checks.startup_not_compared); from there on every tick is compared as above, so an
+enable that goes on while the model holds it off, or goes off again without a fault, is a
+mismatch. One more check, CHK-STARTUP-CONNECT, says whether each enable met the deadline
+(startup_window, startup_check). Trip flags, status and mask are compared on every tick in both
+cases.
 """
 
 from __future__ import annotations
@@ -27,7 +38,8 @@ from typing import Optional
 
 import numpy as np
 
-from .checks import CHANNELS, FAIL, INCONCLUSIVE, PASS, CheckResult, SignalLog, input_invalid
+from .checks import (CHANNELS, FAIL, FET_ENABLES, INCONCLUSIVE, PASS, CheckResult, SignalLog, input_invalid,
+                     startup_deadline_tick, startup_not_compared)
 
 INVALID_BIT = 1 << 31
 MASK_BIT = {"COV": 0, "CUV": 1, "OCC": 2, "OCD": 3, "OT": 4, "UT": 5}
@@ -162,15 +174,112 @@ def reference_trace(rules: dict[str, ChannelRule], log: SignalLog, *, ts_s: Opti
             "status": status, "fault_mask": mask, "undefined": undefined, "channel_bits": all_bits}
 
 
-def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_ticks: int = 0) -> list[CheckResult]:
+def startup_window(ref: dict, log: SignalLog, startup: Optional[dict]) -> Optional[dict]:
+    """What a run whose pack starts with its FETs off shows about its connection, per enable; None for a pack that
+    starts connected (``startup`` None).
+
+    ``startup`` is ``{"startup_s": <deadline in s>}``. Returns ``{"startup_s", "deadline_tick", "ticks", "enables":
+    {enable: {"state", "first_on_tick", "first_on_s", "not_compared_ticks", "held_off_by"}}}``. The state of an enable:
+
+    * ``connected``: its first 1 is at or before the deadline tick;
+    * ``pending``: it was not turned on, and the log ends before the deadline tick (nothing is owed yet);
+    * ``undefined``: not on at the deadline tick, which follows an invalid input (REQ-FS-AFTER-01: undefined);
+    * ``held_off``: not on at the deadline tick, where the reference trace holds it off (``held_off_by``: the tripped
+      channels of that enable, or ``invalid input``): nothing is owed while a protection inhibits it;
+    * ``late``: not on at the deadline tick although the reference trace expects it on.
+    """
+    if not startup:
+        return None
+    n = len(log.t)
+    last = startup_deadline_tick(startup["startup_s"], log.ts_s)
+    waiting = startup_not_compared(log, startup)
+    inhibit = {"charge_enable": CHARGE_INHIBIT, "discharge_enable": DISCHARGE_INHIBIT}
+    enables = {}
+    for name in FET_ENABLES:
+        on = np.flatnonzero(np.asarray(getattr(log, name)) == 1)
+        first_on = int(on[0]) if len(on) else None
+        held_by: list = []
+        if first_on is not None and first_on <= last:
+            state = "connected"
+        elif n <= last:
+            state = "pending"
+        elif bool(ref["undefined"][last]):
+            state = "undefined"
+        elif int(ref[name][last]) == 0:
+            state = "held_off"
+            if int(ref["status"][last]) == -1:
+                held_by = ["invalid input"]
+            else:
+                held_by = [ch for ch in inhibit[name] if ch in ref["tripped"] and int(ref["tripped"][ch][last]) == 1]
+        else:
+            state = "late"
+        enables[name] = {"state": state, "first_on_tick": first_on,
+                         "first_on_s": None if first_on is None else round(first_on * log.ts_s, 9),
+                         "not_compared_ticks": int(waiting[name]), "held_off_by": held_by}
+    return {"startup_s": float(startup["startup_s"]), "deadline_tick": int(last), "ticks": int(n), "enables": enables}
+
+
+def startup_check(window: dict, rid: str, ts_s: float) -> CheckResult:
+    """CHK-STARTUP-CONNECT for a run whose pack starts with its FETs off (``window``: startup_window): FAIL
+    (STARTUP_LATE) when an enable is still off at the deadline tick although the reference trace expects it on; else
+    INCONCLUSIVE when an enable was not turned on and nothing can be said about it: the tick of the deadline follows an
+    invalid input (REQ_UNDEFINED), or the log ends before the deadline (STARTUP_PENDING); else PASS: every enable
+    was turned on in time, or a protection holds it off at the deadline."""
+    last, enables = window["deadline_tick"], window["enables"]
+    by_state: dict = {}
+    for name in FET_ENABLES:
+        by_state.setdefault(enables[name]["state"], []).append(name)
+
+    def tell(name: str) -> str:
+        e = enables[name]
+        if e["state"] == "connected":
+            return f"{name} on from tick {e['first_on_tick']} ({e['first_on_s']:g} s)"
+        if e["state"] == "held_off":
+            return f"{name} held off at the deadline by {', '.join(e['held_off_by']) or 'the reference trace'}"
+        if e["state"] == "late":
+            later = "never on in this log" if e["first_on_tick"] is None else \
+                f"first on at tick {e['first_on_tick']} ({e['first_on_s']:g} s)"
+            return f"{name} still off at the deadline although nothing holds it off ({later})"
+        if e["state"] == "undefined":
+            return f"{name} not on at the deadline, which follows an invalid input (not specified)"
+        return f"{name} not turned on before the log ends"
+
+    told = "; ".join(tell(name) for name in FET_ENABLES)
+    deadline = f"deadline {window['startup_s']:g} s (tick {last})"
+    if "late" in by_state:
+        verdict, code = FAIL, "STARTUP_LATE"
+        reason = f"the pack starts with its FETs off and did not connect in time: {told}; {deadline}"
+    elif "undefined" in by_state:
+        verdict, code = INCONCLUSIVE, "REQ_UNDEFINED"
+        reason = f"the connection of a pack that starts with its FETs off is not judged here: {told}; {deadline}"
+    elif "pending" in by_state:
+        verdict, code = INCONCLUSIVE, "STARTUP_PENDING"
+        reason = (f"the log ends at tick {window['ticks'] - 1} ({(window['ticks'] - 1) * ts_s:g} s), before the {deadline}, "
+                  f"and the pack had not connected: {told}; what its FETs do after the connection was not shown")
+    else:
+        verdict, code = PASS, "OK"
+        reason = f"the pack starts with its FETs off: {told}; {deadline}"
+    return CheckResult("CHK-STARTUP-CONNECT", rid, verdict,
+                       expected={"initial_fets": "off", "connected_by_s": window["startup_s"], "deadline_tick": last},
+                       measured={name: {k: enables[name][k] for k in ("state", "first_on_tick", "first_on_s", "held_off_by")}
+                                 for name in FET_ENABLES},
+                       reason_code=code, reason=reason)
+
+
+def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_ticks: int = 0,
+                  startup: Optional[dict] = None) -> list[CheckResult]:
     """CHK-TRACE-REFMODEL: compare expected vs logged outputs on every defined tick.
 
     Mismatches within +/- latency_ticks of a transition are tolerated; ticks flagged
     undefined (after an invalid input) are reported separately as INCONCLUSIVE.
+    ``startup`` (the start condition of a run whose pack starts with its FETs off, see the module
+    docstring): an enable is not compared on its leading ticks of startup_not_compared, and
+    CHK-STARTUP-CONNECT follows the trace check. None: every tick is compared, as before.
     """
     out: list[CheckResult] = []
     defined = ~ref["undefined"]
     rid = ",".join(req_ids) if req_ids else "REQ-TRACE"
+    window = startup_window(ref, log, startup)
 
     def _mismatch(exp: np.ndarray, got: np.ndarray) -> np.ndarray:
         bad = (exp != got) & defined
@@ -196,6 +305,8 @@ def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_tick
             detail[f"first_mismatch_{ch}"] = {"tick": k, "expected": int(ref["tripped"][ch][k]), "logged": int(log.tripped[ch][k])}
     for name in ("charge_enable", "discharge_enable", "status"):
         bad = _mismatch(ref[name], getattr(log, name))
+        if window is not None and name in window["enables"]:
+            bad[: window["enables"][name]["not_compared_ticks"]] = False     # the pack has not connected yet
         detail[name] = int(bad.sum())
         total_bad += int(bad.sum())
     # the channel mask bits are a function of the trip flags, so compare them with the same tolerance
@@ -204,11 +315,20 @@ def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_tick
     detail["fault_mask_channel_bits"] = int(bad_mask.sum())
     total_bad += int(bad_mask.sum())
 
+    reason = f"{total_bad} mismatching samples on {int(defined.sum())} defined ticks"
+    if window is not None:
+        left_out = {name: window["enables"][name]["not_compared_ticks"] for name in FET_ENABLES}
+        detail["startup_not_compared_ticks"] = left_out
+        reason += ("; the pack starts with its FETs off, so an enable that is still off is not compared before its first "
+                   f"turn-on or the deadline tick {window['deadline_tick']}: "
+                   + ", ".join(f"{name} on its first {k} ticks" for name, k in left_out.items()))
     out.append(CheckResult("CHK-TRACE-REFMODEL", rid, PASS if total_bad == 0 else FAIL,
                            expected="reference trace from requirements", measured=detail,
                            tolerance={"latency_ticks": latency_ticks},
                            reason_code="OK" if total_bad == 0 else "TRACE_MISMATCH",
-                           reason=f"{total_bad} mismatching samples on {int(defined.sum())} defined ticks"))
+                           reason=reason))
+    if window is not None:
+        out.append(startup_check(window, rid, log.ts_s))
     if ref["undefined"].any():
         out.append(CheckResult("CHK-TRACE-AFTER-INVALID", "REQ-FS-AFTER-01", INCONCLUSIVE,
                                measured={"undefined_ticks": int(ref["undefined"].sum()),

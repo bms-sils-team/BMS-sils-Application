@@ -54,7 +54,7 @@ from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSIN
 from bms_core.harness_a.dll_runner import command_onset
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
-                                           not_applicable_check, tier_b_conditions)
+                                           not_applicable_check, startup_condition, startup_of, tier_b_conditions)
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
@@ -96,6 +96,14 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     pack = {**DEFAULT_PACK, **(spec.pack or {})}
     pack["cell_stage"] = pack.get("cell_stage") or default_stage()
     pack["deviation"] = {**DEFAULT_PACK["deviation"], **(pack.get("deviation") or {})}
+    # the start condition of the FETs: a pack that starts connected (no key, or "on") gives the job it gave before; one
+    # that starts with its FETs off gives the job both keys, the deadline of the connection with its default
+    try:
+        fets, deadline = startup_condition(pack.pop("initial_fets", None), pack.pop("startup_s", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if fets == "off":
+        pack["initial_fets"], pack["startup_s"] = "off", deadline
     # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
     # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
     thermal_options = pack.pop("thermal", None)
@@ -281,9 +289,15 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     the part before the first such command, the DUT log and the plant log alike, and one CHK-COMMAND-RESPONSE
     INCONCLUSIVE (REQ_UNDEFINED) says that the rest is recorded and not judged: the requirement set does not describe
     the answer to a command (bms_core/evidence/suite.py, command_response_check).
+
+    A run whose pack starts with its FETs off (``pack.initial_fets`` "off" with ``pack.startup_s`` in the job) is
+    judged with that start condition: an enable that is still off is not compared before the pack has connected or
+    its deadline is reached, and CHK-STARTUP-CONNECT says whether it connected in time
+    (bms_core/oracle/reference_model.py, "Start condition of the FETs").
     """
     out_dir = Path(out_dir)
     cond = conditions if conditions is not None else run_conditions_b(spec, out_dir)
+    startup = startup_of(cond)                    # None unless the run declares a pack that starts with its FETs off
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     slog = SignalLog.from_csv(out_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(out_dir / "plant.csv") if (out_dir / "plant.csv").exists() else None
@@ -316,9 +330,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
         first = len(checks)
         if r["kind"] == "trip":
             trip_reqs.append(r)
-            checks += evaluate_trip_requirement(r, log_r, tier="B")
+            checks += evaluate_trip_requirement(r, log_r, tier="B", startup=startup)
             if plant_r is not None and act is not None:
-                checks += evaluate_physical_cutoff(r, act, log_r, plant_r)
+                checks += evaluate_physical_cutoff(r, act, log_r, plant_r, startup=startup)
             if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier B form
                 checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=plant_r)
             if k_until is not None:
@@ -344,7 +358,8 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
             checks.append(CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
                                       reason_code="REQ_AMBIGUOUS", reason=str(e)))
         else:
-            checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, latency_ticks=lat, follow_from=follow_from)
+            checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, latency_ticks=lat, follow_from=follow_from,
+                                   startup=startup)
     if command is not None:
         checks.append(command_response_check(spec.verifies, command[0], command[1], ticks))
     env = run_plant_envelope(out_dir, plant)

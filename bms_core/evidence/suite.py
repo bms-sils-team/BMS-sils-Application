@@ -65,13 +65,13 @@ from bms_core.harness_a.dll_runner import (DutRuntimeError, command_onset, comma
                                            to_signal_log)
 from bms_core.oracle import FAIL, INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (applicability_record, assess, assess_requirement, follow_logged_channels,
-                                           not_applicable_check, tier_a_conditions)
+                                           lead_in_ticks, not_applicable_check, startup_of, tier_a_conditions)
 from bms_core.oracle.checks import CheckResult, evaluate_fail_safe_requirement
 from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.safety_vocab import DEV11_LABEL
-from bms_core.scenarios import ScenarioSpec, realise_tier_a
+from bms_core.scenarios import ScenarioSpec, realise_tier_a, with_lead_in
 
 from .trace import TRACE_BASIS, traceability_matrix
 
@@ -780,11 +780,14 @@ def latest_suite_file(runs_root: Path) -> Optional[Path]:
 
 
 def trace_checks(trip_reqs: list[dict], slog, *, out_of_scope: Iterable[str] = (), latency_ticks: Optional[int] = None,
-                 follow_from: Optional[dict] = None) -> list[CheckResult]:
+                 follow_from: Optional[dict] = None, startup: Optional[dict] = None) -> list[CheckResult]:
     """CHK-TRACE-REFMODEL over the applicable trip requirements of a scenario. The trip flags of ``out_of_scope``
     channels (verified requirements that do not apply to the run) are taken from the log, not judged
     (bms_core.oracle.applicability.follow_logged_channels); ``follow_from`` {channel: tick} does the same from that tick
-    on for a requirement judged on the leading part of the run only. With neither, this is the trace as before."""
+    on for a requirement judged on the leading part of the run only. With neither, this is the trace as before.
+    ``startup`` (bms_core.oracle.applicability.startup_of): the start condition of a run whose pack starts with its FETs
+    off; the trace then leaves an enable that is still off uncompared until the pack has connected or its deadline is
+    reached, and CHK-STARTUP-CONNECT follows it (bms_core.oracle.reference_model.compare_trace)."""
     if not trip_reqs:
         return []
     try:
@@ -794,6 +797,8 @@ def trace_checks(trip_reqs: list[dict], slog, *, out_of_scope: Iterable[str] = (
             starts[ch] = min(int(k), starts.get(ch, int(k)))
         ref = follow_logged_channels(ref, slog, starts)
         kw = {} if latency_ticks is None else {"latency_ticks": latency_ticks}
+        if startup:
+            kw["startup"] = startup
         return compare_trace(ref, slog, req_ids=[r["id"] for r in trip_reqs], **kw)
     except ValueError as e:
         return [CheckResult("CHK-TRACE-REFMODEL", ",".join(r["id"] for r in trip_reqs), INCONCLUSIVE,
@@ -832,14 +837,22 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
     its checks. A scenario can give a DUT with the command entry commands from outside the pack (the ``commands`` of
     its segments). The requirement set does not describe how the pack answers them, so the checks judge the ticks
     before the first command that leaves its default, and one CHK-COMMAND-RESPONSE INCONCLUSIVE (REQ_UNDEFINED) says
-    that the ticks from there on are recorded and not judged. A call into the DUT that does not complete is a
+    that the ticks from there on are recorded and not judged. Conditions that declare a pack that starts with its
+    FETs off (``initial_fets`` "off", ``startup_s``) change what the enables are compared with at the start of the
+    run and add CHK-STARTUP-CONNECT (bms_core/oracle/reference_model.py); the run then begins with a lead-in of nominal
+    input as long as the deadline (conditions ``lead_in_s``, bms_core.scenarios.with_lead_in), which is part of the
+    log that is returned and judged. A call into the DUT that does not complete is a
     DutCallError, never a FAIL: one that raised
     (ctypes OSError, e.g. an access violation inside the DUT) gives DUT_INTERFACE, a DUT that ended its worker process
     or did not return in time gives DUT_RUNTIME. Any other error is the harness's own and is raised as it is."""
-    stim = realise_tier_a(spec, req_by_id)
+    cond = tier_a_conditions(conditions)
+    # the lead-in of the run (conditions lead_in_s; none: the scenario as it is): nominal input in front of the scenario,
+    # so that a pack that starts with its FETs off has connected before the scenario's first tick. The log holds it.
+    run_spec = with_lead_in(spec, lead_in_ticks(cond, ts_s))
+    stim = realise_tier_a(run_spec, req_by_id)
     if getattr(stim, "ndim", 0) != 2 or not len(stim):
         raise ValueError(f"{spec.id}: the scenario realises no Tier A ticks")
-    commands = commands_from_segments(spec.segments)     # None: no segment sets a command (the DUT gets the defaults)
+    commands = commands_from_segments(run_spec.segments)     # None: no segment sets a command (the DUT gets the defaults)
     try:
         log = run_sequence(dll, cfg, stim, ts_s=ts_s, **({} if commands is None else {"commands": commands}))
     except DutRuntimeError as e:          # the worker reported it, or the call did not complete there
@@ -852,7 +865,7 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
                                       {"exception": type(e).__name__, "scenario": spec.id})) from e
     command = command_onset(log)                   # (tick, names) when the DUT was given a command, else None
     slog = to_signal_log(log if command is None else log_before(log, command[0]))
-    cond = tier_a_conditions(conditions)
+    startup = startup_of(cond)                     # None unless the run declares a pack that starts with its FETs off
     checks: list[CheckResult] = []
     trip_reqs = []
     out_of_scope: set = set()
@@ -871,7 +884,7 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
             continue
         if r["kind"] == "trip":
             trip_reqs.append(r)
-            checks += evaluate_trip_requirement(r, slog, tier="A")
+            checks += evaluate_trip_requirement(r, slog, tier="A", startup=startup)
             if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier A form
                 checks += evaluate_reaction_budget(r, actuator_view(rs), slog, tier="A")
         elif r["kind"] == "fail_safe":
@@ -879,7 +892,7 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
         else:
             checks.append(CheckResult("CHK-KIND", rid, INCONCLUSIVE, reason_code="KIND_NOT_EVALUATED",
                                       reason=f"kind '{r['kind']}' has no Tier A check yet", basis=lr.effective_status))
-    checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope)
+    checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, startup=startup)
     if command is not None:
         checks.append(command_response_check(spec.verifies, command[0], command[1], len(log["t"])))
     checks = reconcile(checks, spec.expect)

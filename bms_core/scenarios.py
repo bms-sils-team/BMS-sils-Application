@@ -308,6 +308,28 @@ def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:
     return out
 
 
+def with_lead_in(spec: ScenarioSpec, ticks: int) -> ScenarioSpec:
+    """A Tier A scenario with a lead-in of ``ticks`` ticks in front of it: every input at its nominal value (a healthy
+    pack at rest, no current) and every command at its default, then the scenario as it is; its faults are moved by the
+    same number of ticks, and ``generator.lead_in_ticks`` says how many. The scenario itself for 0 ticks.
+
+    A pack that starts with its FETs off connects by itself some time after it was switched on. Until then no current
+    can flow through it, so a stimulus that already drives a current or a fault during that time would give the DUT
+    inputs no pack can have. The lead-in lets the pack connect first (bms_core.evidence.suite.evaluate_scenario,
+    run conditions ``lead_in_s``)."""
+    n = int(ticks)
+    if n <= 0:
+        return spec
+    if spec.tier != "A":
+        raise ValueError(f"{spec.id}: a lead-in is for a Tier A scenario (the closed loop keeps its inputs consistent by itself)")
+    out = ScenarioSpec.from_dict(spec.to_dict())
+    out.segments = [Segment(ticks=n, values={})] + out.segments
+    for f in out.faults:
+        f.t0_tick, f.t1_tick = int(f.t0_tick) + n, int(f.t1_tick) + n
+    out.generator = {**out.generator, "lead_in_ticks": n}
+    return out
+
+
 # ------------------------------------------------------------------ symbolic resolution
 def _ulp_step(x: float, direction: float) -> float:
     x32 = np.float32(x)

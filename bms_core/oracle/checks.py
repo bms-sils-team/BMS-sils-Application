@@ -146,13 +146,49 @@ def _ticks(spec: dict, ts_s: float) -> int:
 
 
 # --------------------------------------------------------------------------
+# a pack that starts with its FETs off
+# --------------------------------------------------------------------------
+FET_ENABLES = ("charge_enable", "discharge_enable")
+
+
+def startup_deadline_tick(startup_s: float, ts_s: float) -> int:
+    """The last tick at which a first turn-on is still in time for the deadline ``startup_s``: tick k is at
+    ``k * ts_s``, and it is in time when ``k * ts_s <= startup_s``."""
+    return int(np.floor(float(startup_s) / float(ts_s) + 1e-9))
+
+
+def startup_not_compared(log: SignalLog, startup: Optional[dict]) -> dict:
+    """{enable: n} for a run whose pack starts with its FETs off: the number of leading ticks of ``log`` on which that
+    enable is not compared with what the requirements expect.
+
+    ``startup`` is the start condition the run declares, ``{"startup_s": <deadline in s>}``
+    (bms_core.oracle.applicability.startup_of); None is a pack that starts connected, and the result is then empty: every
+    tick is compared, as before. A pack that starts with its FETs off connects by itself: an enable that is still off
+    is not held against the DUT before the DUT turned it on for the first time, and at most until the deadline. So an
+    enable is not compared on the ticks before its first 1, and never on the deadline tick or after it. On those ticks
+    the logged value is 0 by construction, so nothing the DUT switched on is left out. Reads the log only."""
+    if not startup:
+        return {}
+    n = len(log.t)
+    last = startup_deadline_tick(startup["startup_s"], log.ts_s)
+    out = {}
+    for name in FET_ENABLES:
+        on = np.flatnonzero(np.asarray(getattr(log, name)) == 1)
+        first_on = int(on[0]) if len(on) else n
+        out[name] = max(0, min(first_on, last, n))
+    return out
+
+
+# --------------------------------------------------------------------------
 # checks
 # --------------------------------------------------------------------------
-def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B") -> list[CheckResult]:
+def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", startup: Optional[dict] = None) -> list[CheckResult]:
     """Evaluate one ``kind: trip`` requirement (with optional ``recovery``).
 
     ``req`` is a validated requirement from the requirement set. The DUT's own
-    configuration is deliberately not an input.
+    configuration is deliberately not an input. ``startup``: the start condition of a run whose pack starts with its
+    FETs off (startup_not_compared); the enables while tripped are then compared from the tick on at which the pack
+    has connected or its deadline is reached. None: every tick, as before.
     """
     rid = req["id"]
     ch = req["channel"]
@@ -235,6 +271,7 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B") -> 
     if k_trip is not None and while_tripped:
         k_rec_any = _first_index(tripped, 0, k_trip)
         end = len(tripped) if k_rec_any is None else k_rec_any
+        waiting = startup_not_compared(log, startup)      # empty for a pack that starts connected
         for name, want in while_tripped.items():
             if name not in ("charge_enable", "discharge_enable"):
                 continue
@@ -249,12 +286,19 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B") -> 
                 for other in pair:
                     if other in log.tripped:
                         formula &= (log.tripped[other] == 0).astype(np.int64)
-                ok = bool(np.all(seg == formula[k_trip:end]))
+                differs = seg != formula[k_trip:end]
             else:
-                ok = bool(np.all(seg == int(want)))
+                differs = seg != int(want)
+            # a pack that starts with its FETs off: before it has connected its enable is 0, and that is not held
+            # against it (never for a pack that starts connected: waiting is empty)
+            excused = differs & (np.arange(k_trip, k_trip + len(seg)) < waiting.get(name, 0))
+            ok = not bool(np.any(differs & ~excused))
+            measured = {name: sorted({int(v) for v in seg})}
+            if np.any(excused):
+                measured["not_compared_before_tick"] = int(waiting[name])
             out.append(CheckResult(f"CHK-FET-{name.upper()}-DURING", rid, PASS if ok else FAIL,
                                    expected={name: want},
-                                   measured={name: sorted({int(v) for v in seg})},
+                                   measured=measured,
                                    reason_code="OK" if ok else "FET_MISMATCH", basis=basis))
         bit = while_tripped.get("fault_mask_bit")
         if bit is not None:
