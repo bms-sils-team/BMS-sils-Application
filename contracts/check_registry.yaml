@@ -22,6 +22,10 @@
 #   STARTUP_PENDING on CHK-PHYS-RESUME, for a run that declares a pack that starts with its FETs off (initial_fets
 #   "off"). Only such a run can hold them: no recorded run does, and the checks of every other run keep their ids,
 #   their order and their reason texts.
+# - 2026-11-18 (additive): CHK-PACK-RESPONSE with the reason codes RESPONSE_LATE and RESPONSE_PENDING, and
+#   PACK_HELD_OFF on CHK-PHYS-RESUME, for a run that declares response rules of its pack (responses). Only such a run
+#   can hold them: no recorded run does, and the checks of every other run keep their ids, their order and their
+#   reason texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -171,8 +175,16 @@ checks:
     producers: [RUN, JDG]
     tiers: [A, B]
     sources: ["bms_core/evidence/suite.py:command_response_check"]
-    what: the scenario gives the DUT commands from outside the pack; no requirement describes the answer to them, so the ticks from the first such command on are recorded and not judged
+    what: the scenario gives the DUT commands from outside the pack; no requirement (and no declared response rule of the pack) describes the answer to them, so the ticks from the first such command on are recorded and not judged
     reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ responses the run declares for its pack
+  CHK-PACK-RESPONSE:
+    status: in force
+    producers: [ORC]
+    tiers: [A, B]
+    sources: ["bms_core/oracle/responses.py:_response_check", "bms_core/oracle/responses.py:response_checks"]
+    what: only for a run that declares response rules of its pack - one per trigger that happened (a command from outside with the value of a rule, or a pack condition that held for its time) - whether each enable of the rule was in its declared state by the deadline of the rule; it follows the trace check
+    reason_codes: {OK: [PASS], RESPONSE_LATE: [FAIL], RESPONSE_PENDING: [INCONCLUSIVE], REQ_UNDEFINED: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ plant-side checks (Tier B, plant.csv)
   CHK-PHYS-CUTOFF:
     status: in force
@@ -186,8 +198,8 @@ checks:
     producers: [ORC, JDG]
     tiers: [B]
     sources: ["bms_core/oracle/physical.py:evaluate_physical_cutoff", "bms_core/evidence/suite.py:reconcile"]
-    what: after the recovery the current flows again in that direction when it is requested (not judged when the recovery comes before a pack that starts with its FETs off has connected)
-    reason_codes: {OK: [PASS], CURRENT_NOT_RESUMED: [FAIL], NOT_REQUESTED: [INCONCLUSIVE], STARTUP_PENDING: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
+    what: after the recovery the current flows again in that direction when it is requested (not judged when the recovery comes before a pack that starts with its FETs off has connected, or while a declared response of the pack holds the FET off)
+    reason_codes: {OK: [PASS], CURRENT_NOT_RESUMED: [FAIL], NOT_REQUESTED: [INCONCLUSIVE], STARTUP_PENDING: [INCONCLUSIVE], PACK_HELD_OFF: [INCONCLUSIVE], NOT_REACHED_BY_DESIGN: [PASS]}
   CHK-OUTCOME-BOUND:
     status: in force
     producers: [ORC, JDG]
@@ -315,6 +327,9 @@ reason_codes:   # every reason code of the checks above, with its meaning
   SCENARIO_INVALID: the closed-loop job cannot be built from the scenario
   STARTUP_LATE: an enable of a pack that starts with its FETs off is still off at the declared deadline although the reference trace expects it on
   STARTUP_PENDING: a pack that starts with its FETs off had not connected yet (the log ends before the deadline, or the event came before the connection), so the check is not judged
+  RESPONSE_LATE: an enable was not in the state a declared response rule of the pack names when the deadline of the rule was reached
+  RESPONSE_PENDING: the log ends before the deadline of a declared response rule and the pack had not answered yet, so the answer is not judged
+  PACK_HELD_OFF: a declared response rule of the pack holds the FET off, or its answer is still due, at the time the check looks at, so the check is not judged
   REACTION_BUDGET_EXCEEDED: the measured reaction is longer than the reaction budget
   NO_ACTUATOR_MODEL: the requirement set has no usable actuator row for the reaction budget
   SETTING_OUTSIDE_ENVELOPE: a setting of the D-20 table lies on the unsafe side of its envelope bound

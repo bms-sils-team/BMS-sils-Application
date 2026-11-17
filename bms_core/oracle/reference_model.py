@@ -29,6 +29,12 @@ enable that goes on while the model holds it off, or goes off again without a fa
 mismatch. One more check, CHK-STARTUP-CONNECT, says whether each enable met the deadline
 (startup_window, startup_check). Trip flags, status and mask are compared on every tick in both
 cases.
+
+Responses the run declares (bms_core/oracle/responses.py): what the enables do after a command from
+outside or a pack condition, each with a deadline. A rule that turns an enable off makes 0 the
+expected value from the answer of the DUT on; a rule that turns it on is the start condition again,
+from its trigger. CHK-PACK-RESPONSE judges each deadline. From the answer of a rule that shuts the
+pack down, trip flags, status and mask are not compared any more.
 """
 
 from __future__ import annotations
@@ -38,8 +44,9 @@ from typing import Optional
 
 import numpy as np
 
-from .checks import (CHANNELS, FAIL, FET_ENABLES, INCONCLUSIVE, PASS, CheckResult, SignalLog, input_invalid,
+from .checks import (CHANNELS, FAIL, FET_ENABLES, INCONCLUSIVE, PASS, CheckResult, SignalLog, enable_masks, input_invalid,
                      startup_deadline_tick, startup_not_compared)
+from .responses import response_checks
 
 INVALID_BIT = 1 << 31
 MASK_BIT = {"COV": 0, "CUV": 1, "OCC": 2, "OCD": 3, "OT": 4, "UT": 5}
@@ -174,7 +181,7 @@ def reference_trace(rules: dict[str, ChannelRule], log: SignalLog, *, ts_s: Opti
             "status": status, "fault_mask": mask, "undefined": undefined, "channel_bits": all_bits}
 
 
-def startup_window(ref: dict, log: SignalLog, startup: Optional[dict]) -> Optional[dict]:
+def startup_window(ref: dict, log: SignalLog, startup: Optional[dict], *, held_off: Optional[dict] = None) -> Optional[dict]:
     """What a run whose pack starts with its FETs off shows about its connection, per enable; None for a pack that
     starts connected (``startup`` None).
 
@@ -187,6 +194,9 @@ def startup_window(ref: dict, log: SignalLog, startup: Optional[dict]) -> Option
     * ``held_off``: not on at the deadline tick, where the reference trace holds it off (``held_off_by``: the tripped
       channels of that enable, or ``invalid input``): nothing is owed while a protection inhibits it;
     * ``late``: not on at the deadline tick although the reference trace expects it on.
+
+    ``held_off`` {enable: bool array}: the ticks on which a declared response of the pack holds the enable off
+    (checks.enable_masks); such an enable is ``held_off`` at the deadline, by ``a declared response``.
     """
     if not startup:
         return None
@@ -203,6 +213,8 @@ def startup_window(ref: dict, log: SignalLog, startup: Optional[dict]) -> Option
             state = "connected"
         elif n <= last:
             state = "pending"
+        elif held_off is not None and bool(held_off[name][last]):
+            state, held_by = "held_off", ["a declared response"]
         elif bool(ref["undefined"][last]):
             state = "undefined"
         elif int(ref[name][last]) == 0:
@@ -267,19 +279,26 @@ def startup_check(window: dict, rid: str, ts_s: float) -> CheckResult:
 
 
 def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_ticks: int = 0,
-                  startup: Optional[dict] = None) -> list[CheckResult]:
+                  startup: Optional[dict] = None, responses: Optional[dict] = None) -> list[CheckResult]:
     """CHK-TRACE-REFMODEL: compare expected vs logged outputs on every defined tick.
 
     Mismatches within +/- latency_ticks of a transition are tolerated; ticks flagged
     undefined (after an invalid input) are reported separately as INCONCLUSIVE.
     ``startup`` (the start condition of a run whose pack starts with its FETs off, see the module
     docstring): an enable is not compared on its leading ticks of startup_not_compared, and
-    CHK-STARTUP-CONNECT follows the trace check. None: every tick is compared, as before.
+    CHK-STARTUP-CONNECT follows the trace check. ``responses`` (the plan of the response rules the
+    run declares, bms_core.oracle.responses.response_plan): an enable a rule holds off is expected
+    off, one whose answer is still due is not compared, trip flags, status and mask are not compared
+    from the tick a rule shut the pack down, and one CHK-PACK-RESPONSE per trigger follows. None for
+    both: every tick is compared, as before.
     """
     out: list[CheckResult] = []
     defined = ~ref["undefined"]
     rid = ",".join(req_ids) if req_ids else "REQ-TRACE"
-    window = startup_window(ref, log, startup)
+    masks = enable_masks(log, None, responses)             # empty without declared responses
+    expected = {name: np.where(masks[name][0], 0, ref[name]) if name in masks else ref[name] for name in FET_ENABLES}
+    down = responses.get("shutdown_tick") if responses else None      # the pack is shut down from this tick on
+    window = startup_window({**ref, **expected}, log, startup, held_off={name: m[0] for name, m in masks.items()} or None)
 
     def _mismatch(exp: np.ndarray, got: np.ndarray) -> np.ndarray:
         bad = (exp != got) & defined
@@ -298,20 +317,28 @@ def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_tick
         if ch not in log.tripped or ch not in ref["tripped"]:
             continue
         bad = _mismatch(ref["tripped"][ch], log.tripped[ch])
+        if down is not None:
+            bad[down:] = False                             # a pack that is shut down does not watch its cells
         detail[f"tripped_{ch}"] = int(bad.sum())
         total_bad += int(bad.sum())
         if bad.any():
             k = int(np.argmax(bad))
             detail[f"first_mismatch_{ch}"] = {"tick": k, "expected": int(ref["tripped"][ch][k]), "logged": int(log.tripped[ch][k])}
     for name in ("charge_enable", "discharge_enable", "status"):
-        bad = _mismatch(ref[name], getattr(log, name))
+        bad = _mismatch(expected.get(name, ref[name]), getattr(log, name))
         if window is not None and name in window["enables"]:
             bad[: window["enables"][name]["not_compared_ticks"]] = False     # the pack has not connected yet
+        if name in masks:
+            bad &= ~(masks[name][1] & (np.asarray(getattr(log, name)) == 0))     # the answer of a response is still due
+        elif down is not None:
+            bad[down:] = False                             # the status of a pack that is shut down
         detail[name] = int(bad.sum())
         total_bad += int(bad.sum())
     # the channel mask bits are a function of the trip flags, so compare them with the same tolerance
     bits = int(ref.get("channel_bits", 0xF))
     bad_mask = _mismatch(ref["fault_mask"] & bits, log.fault_mask & bits)
+    if down is not None:
+        bad_mask[down:] = False
     detail["fault_mask_channel_bits"] = int(bad_mask.sum())
     total_bad += int(bad_mask.sum())
 
@@ -322,6 +349,16 @@ def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_tick
         reason += ("; the pack starts with its FETs off, so an enable that is still off is not compared before its first "
                    f"turn-on or the deadline tick {window['deadline_tick']}: "
                    + ", ".join(f"{name} on its first {k} ticks" for name, k in left_out.items()))
+    if responses:
+        detail["declared_responses"] = {"triggers": len(responses["events"]), "shutdown_tick": down,
+                                        "held_off_ticks": {name: int(np.sum(masks[name][0])) for name in FET_ENABLES}}
+        if responses["events"]:
+            reason += (f"; {len(responses['events'])} trigger(s) of the declared responses of the pack: an enable a rule holds "
+                       "off is expected off, and one whose answer is still due is not compared")
+        else:
+            reason += "; no trigger of the declared responses of the pack happened in this run"
+        if down is not None:
+            reason += f"; the pack is shut down from tick {down}, so trip flags, status and mask are not compared from there"
     out.append(CheckResult("CHK-TRACE-REFMODEL", rid, PASS if total_bad == 0 else FAIL,
                            expected="reference trace from requirements", measured=detail,
                            tolerance={"latency_ticks": latency_ticks},
@@ -329,6 +366,7 @@ def compare_trace(ref: dict, log: SignalLog, *, req_ids: list[str], latency_tick
                            reason=reason))
     if window is not None:
         out.append(startup_check(window, rid, log.ts_s))
+    out += response_checks(responses, expected, ref["undefined"], log, rid)
     if ref["undefined"].any():
         out.append(CheckResult("CHK-TRACE-AFTER-INVALID", "REQ-FS-AFTER-01", INCONCLUSIVE,
                                measured={"undefined_ticks": int(ref["undefined"].sum()),

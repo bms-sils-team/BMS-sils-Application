@@ -78,6 +78,7 @@ from bms_core.requirements import in_range
 
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
+from .responses import response_rules
 
 CHECK_ID = "CHK-APPLICABILITY"
 NOT_APPLICABLE = "NOT_APPLICABLE"
@@ -98,6 +99,7 @@ RULE = ("a verified requirement is judged only when every applicability dimensio
 INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
+DECLARED_KEYS = STARTUP_KEYS + ("responses",)        # the keys a run record holds only when the run declares them
 
 
 @dataclass
@@ -121,13 +123,16 @@ class RunConditions:
     # Tier A only: seconds of nominal input in front of every scenario, so that a pack that starts with its FETs off
     # has connected before the scenario's first tick (by default the deadline startup_s of such a pack)
     lead_in_s: Optional[float] = None
+    # the response rules the run declares: what the enables do after a command from outside or a pack condition
+    # (bms_core/oracle/responses.py); in Tier B pack.responses of the job, in Tier A conditions declared for the run
+    responses: Optional[list] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
 
     def to_dict(self) -> dict:
         d = asdict(self)
-        for key in STARTUP_KEYS:              # recorded only when declared: a run without them keeps the keys it had
+        for key in DECLARED_KEYS:             # recorded only when declared: a run without them keeps the keys it had
             if d.get(key) is None:
                 d.pop(key, None)
         return d
@@ -165,6 +170,8 @@ def startup_condition(initial_fets, startup_s=None) -> tuple:
     deadline given for a pack that does not start "off" (it would mean nothing)."""
     if initial_fets is None and startup_s is None:
         return None, None
+    if isinstance(initial_fets, bool):       # YAML reads an unquoted on / off as true / false
+        initial_fets = "on" if initial_fets else "off"
     state = "on" if initial_fets is None else initial_fets
     if not isinstance(state, str) or state not in INITIAL_FETS:
         raise ValueError(f"initial_fets must be 'on' or 'off', not {initial_fets!r}")
@@ -197,6 +204,26 @@ def _declare_startup(c: RunConditions, holder: dict, where: dict) -> None:
         c.startup_s = deadline
         c.source["startup_s"] = (where["startup_s"] if holder.get("startup_s") is not None
                                  else f"the default of {STARTUP_S_DEFAULT:g} s (no startup_s given)")
+
+
+def _declare_responses(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the response rules of ``c`` from ``holder`` (the declared conditions of a Tier A run or the pack of a
+    job). A run that gives none is left as it is. Rules that cannot be read are recorded as not declared with the
+    reason, never raised: the writer of a job and the command line refuse them before a run."""
+    raw = holder.get("responses")
+    if not raw:
+        return
+    try:
+        c.responses = response_rules(raw)
+    except ValueError as e:
+        c.not_declared["responses"] = f"not read: {e}"
+        return
+    c.source["responses"] = where
+
+
+def responses_of(cond: Optional[RunConditions]) -> list:
+    """The response rules a run declares (bms_core/oracle/responses.py); an empty list for a run that declares none."""
+    return list(cond.responses) if cond is not None and cond.responses else []
 
 
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
@@ -252,6 +279,7 @@ def tier_a_conditions(declared: Optional[dict] = None) -> RunConditions:
     elif c.initial_fets == "off" and c.startup_s:
         c.lead_in_s = c.startup_s
         c.source["lead_in_s"] = "startup_s: nominal input until the deadline of the connection (no lead_in_s given)"
+    _declare_responses(c, d, declared_as)
     return c
 
 
@@ -323,6 +351,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
     else:
         c.not_declared["soc"] = f"{source} has no pack.initial_soc"
     _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
+    _declare_responses(c, pack, f"{source} pack.responses")
     return c
 
 

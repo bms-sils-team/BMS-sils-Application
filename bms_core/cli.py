@@ -31,7 +31,8 @@ CHK-STARTUP-CONNECT judges the deadline. In the closed loop the pack then also s
 ``pack.initial_fets``); there the options replace what the scenario's pack section says. ``run`` and ``suite`` then
 put a lead-in of nominal input as long as the deadline in front of every scenario (``--lead-in-s`` sets another
 length, 0 none): Tier A gives the DUT its inputs whatever the FETs do, and a current before the pack has connected is
-an input no pack can have.
+an input no pack can have. The same four commands take ``--responses FILE``, the response rules of the pack: what its
+enables do after a command from outside or a pack condition, each with a deadline (bms_core/oracle/responses.py).
 ``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
 ``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
@@ -134,13 +135,47 @@ def _start_condition_args(args) -> dict:
     return {"initial_fets": state} if deadline is None else {"initial_fets": state, "startup_s": deadline}
 
 
+def _response_rules_arg(args) -> list:
+    """The response rules of the pack given on the command line (--responses FILE: a YAML or JSON file that holds a
+    list of rules, or a map with the key ``responses``), checked (bms_core/oracle/responses.py); an empty list without
+    the option. A file that cannot be read or a rule that is not one is a usage error."""
+    path = getattr(args, "responses", None)
+    if not path:
+        return []
+    import yaml
+
+    from bms_core.dut_build import COMMAND_NAMES
+    from bms_core.oracle.responses import response_rules
+
+    p = Path(path)
+    try:
+        text = p.read_text(encoding="utf-8-sig")
+        raw = json.loads(text) if p.suffix.lower() == ".json" else yaml.safe_load(text)
+    except FileNotFoundError:
+        raise UsageError(f"--responses: file not found: {p}") from None
+    except (OSError, ValueError, yaml.YAMLError) as e:
+        raise UsageError(f"--responses: {p} cannot be read: {e}") from None
+    if isinstance(raw, dict) and "responses" in raw:
+        raw = raw["responses"]
+    try:
+        rules = response_rules(raw, commands=COMMAND_NAMES)
+    except ValueError as e:
+        raise UsageError(f"--responses {p}: {e}") from None
+    if not rules:
+        raise UsageError(f"--responses {p}: the file holds no rule")
+    return rules
+
+
 def _declared_conditions(args) -> dict:
-    """The pack a Tier A run stands for (--ns / --np / --temperature), for the applicability guard, and the start
-    condition of its FETs (--initial-fets / --startup-s); empty = not declared."""
+    """The pack a Tier A run stands for (--ns / --np / --temperature), for the applicability guard, the start
+    condition of its FETs (--initial-fets / --startup-s) and its response rules (--responses); empty = not declared."""
     out = {k: getattr(args, k, None) for k in ("ns", "np")}
     out["temperature_c"] = getattr(args, "temperature", None)
     out = {k: v for k, v in out.items() if v is not None}
     out.update(_start_condition_args(args))
+    rules = _response_rules_arg(args)
+    if rules:
+        out["responses"] = rules
     lead = getattr(args, "lead_in_s", None)
     if lead is not None:
         if not (lead >= 0 and lead != float("inf")):
@@ -152,16 +187,20 @@ def _declared_conditions(args) -> dict:
 
 
 def _with_start_condition(spec, args):
-    """A closed-loop scenario with the start condition of the FETs of the command line in its pack section
-    (--initial-fets / --startup-s of run-b and suite-b); the scenario itself when neither is given. 'on' takes the
-    keys out, so the job is the one of a pack that starts connected."""
-    given = _start_condition_args(args)
-    if not given:
+    """A closed-loop scenario with the start condition of the FETs and the response rules of the command line in its
+    pack section (--initial-fets / --startup-s / --responses of run-b and suite-b); the scenario itself when none is
+    given. 'on' takes the keys of the start condition out, so the job is the one of a pack that starts connected."""
+    given, rules = _start_condition_args(args), _response_rules_arg(args)
+    if not given and not rules:
         return spec
     out = ScenarioSpec.from_dict(spec.to_dict())
-    pack = {k: v for k, v in (out.pack or {}).items() if k not in ("initial_fets", "startup_s")}
-    if given["initial_fets"] == "off":
-        pack.update(given)
+    pack = dict(out.pack or {})
+    if given:
+        pack = {k: v for k, v in pack.items() if k not in ("initial_fets", "startup_s")}
+        if given["initial_fets"] == "off":
+            pack.update(given)
+    if rules:                                   # --responses replaces the rules of the scenario's pack section
+        pack["responses"] = rules
     out.pack = pack
     return out
 
@@ -1155,6 +1194,11 @@ def main(argv=None) -> int:
         sp.add_argument("--startup-s", type=float, metavar="SECONDS",
                         help="with --initial-fets off: the time by which the pack has connected (default 5); "
                              "CHK-STARTUP-CONNECT judges it")
+        sp.add_argument("--responses", metavar="FILE",
+                        help="response rules of the pack (a YAML or JSON list): what its enables do, and by when, after a "
+                             "command from outside or a pack condition (signal, threshold, time). A command a rule names "
+                             "does not end the judged part of the run, and CHK-PACK-RESPONSE judges each answer "
+                             "(docs/pack_responses.md)")
 
     sb = sub.add_parser("suite-b", help="run a folder of closed-loop scenarios sequentially and write a Tier B suite result")
     sb.add_argument("scenarios", nargs="+")

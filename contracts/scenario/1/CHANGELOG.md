@@ -8,7 +8,17 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 없는 시나리오는 전과 같고 증거 키도 그대로입니다. 2026-11-16에 Tier B `pack`의 선택 키 `thermal`(팩 열 모델의 선택
 사항)을 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다. 2026-11-17에 Tier B `pack`의 선택 키 두
 개(`initial_fets`, `startup_s`: 시작할 때 FET의 상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는
-시나리오도 전과 같고 증거 키도 그대로입니다.
+시나리오도 전과 같고 증거 키도 그대로입니다. 2026-11-18에 Tier B `pack`의 선택 키 `responses`(팩의 응답 규칙)를
+더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다.
+
+## 1, addition of 2026-11-18 (additive)
+
+- One optional key in the `pack` of a Tier B scenario: `responses`, the response rules of the pack
+  ([`../../job/1/README.md`](../../job/1/README.md), section `pack.responses`). `scenario_to_job` checks them and
+  writes them into the job; rules it cannot use end the run as CHK-SCENARIO SCENARIO_INVALID before MATLAB.
+- The key is part of the scenario record, so a scenario with it has an evidence key of its own. A scenario without it
+  keeps its bytes and its key; no committed scenario file changes.
+- A Tier A scenario has no pack section and no new key: the rules are declared for the run.
 
 ## 1, addition of 2026-11-17 (additive)
 

@@ -29,6 +29,10 @@ DUT가 받을 온도)을 적고, 작성기가 그것을 엔진이 읽는 숫자(
 DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 엔진이 읽지 않고 판정기만 읽습니다. 작성기는 `off`일 때만
 두 키를 쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
 
+2026-11-18 추가: `pack`에 선택 키 `responses`(팩의 응답 규칙 목록)가 생겼습니다. 팩 밖에서 온 명령이나 팩 자체의 조건
+(임계값과 지속 시간) 뒤에 두 FET이 어떤 상태가 되는지와 그 기한을 사용자가 선언한 것입니다. 엔진은 읽지 않고 판정기만
+읽습니다. 시나리오에 규칙이 있을 때만 쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -79,6 +83,7 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `temperature_c` | C07, INIT | number, degC | 25.0 | required: the fixed cell temperature |
 | `initial_fets` | C07, INIT; addition of 2026-11-17 | `on` or `off` | not written unless the scenario says `off` | optional: absent or `on` means the pack is connected in the first tick; `off` means both FETs are open in the first tick (below) |
 | `startup_s` | C07, INIT; addition of 2026-11-17 | number >= 0, s | with `initial_fets` `off`: the scenario's value, else 5.0; otherwise not written | not read by `run_job.m`; the judge reads it (below) |
+| `responses` | addition of 2026-11-18 | list of response rules (below) | the scenario's rules, checked; not written when it has none | not read by `run_job.m`; the judge reads it (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
@@ -103,6 +108,30 @@ is not compared before the first turn-on of the DUT, at most until the deadline,
 the pack connected in time. The writer (`scenario_to_job`) refuses a state that is neither `on` nor `off`, a deadline
 that is no number >= 0 and a deadline for a pack that does not start `off` (the run ends as CHK-SCENARIO
 SCENARIO_INVALID before MATLAB); for `on` it writes neither key, so that job is the job of a scenario without them.
+
+### `pack.responses`: the response rules of the pack (addition of 2026-11-18)
+
+What a pack does after a command from outside (a shutdown request, a charger) or at a condition of its own (below a
+voltage for a time, as a gauge IC shuts down) is no row of the requirement set, and it differs from one gauge IC and
+one firmware to the next. The person who runs the pack declares it as rules; the job carries them for the judge, as
+it carries `startup_s`. `run_job.m` does not read them.
+
+| key | type | meaning |
+|---|---|---|
+| `id` | string of lower-case letters, digits and hyphens | a short name of the rule, unique in the list |
+| `when.command`, `when.value` | a command name of `stimulus.commands`, a number | the trigger is the tick in which the command takes the value |
+| `when.signal`, `when.operator`, `when.threshold`, `when.for_s` | a DUT input (`max_group_voltage_v`, `min_group_voltage_v`, `pack_current_a`, `temperature_c`), `>=` or `<=`, a number, seconds >= 0 | the trigger is the tick in which the input has been beyond the threshold for `for_s` without a break (at least one tick) |
+| `then.charge_enable`, `then.discharge_enable` | `on` or `off` | the state of the enable after the answer; an enable the rule does not name is not its business |
+| `then.shut_down` | `true` | the pack stops working with this answer (both enables `off`): from then on only the enables are judged |
+| `within_s` | seconds >= 0 | the time after the trigger by which the pack has answered |
+
+A rule has either a command or a signal as its trigger. The writer (`scenario_to_job`, with
+`bms_core/oracle/responses.py:response_rules`) checks the rules and writes them in this one form: `when.value` is
+always there (default 1), `when.for_s` too (default 0), and an unquoted YAML `on` / `off` (which YAML reads as true /
+false) becomes the string. Rules it cannot use end the run as CHK-SCENARIO SCENARIO_INVALID before MATLAB. Judging:
+`bms_core/oracle/applicability.py:tier_b_conditions` reads the rules from the job; a command whose value a rule
+names does not end the judged part of the run, CHK-PACK-RESPONSE judges each answer, and the reference trace expects
+what the rules say of the enables (`docs/pack_responses.md`).
 
 ### `pack.thermal`: the heat model (addition of 2026-11-16)
 

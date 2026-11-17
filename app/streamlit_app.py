@@ -58,6 +58,10 @@ from bms_core.evidence.suite import latest_suite_file  # noqa: E402
 from bms_core.generator import generate  # noqa: E402
 from bms_core.generator_b import available_stages, default_stage, load_spread, load_stage_plant, shipped_stage  # noqa: E402
 from bms_core.oracle.applicability import STARTUP_S_DEFAULT  # noqa: E402
+from bms_core.oracle.responses import MAX_RULES as RESPONSE_MAX_RULES  # noqa: E402
+from bms_core.oracle.responses import OPERATORS as RESPONSE_OPERATORS  # noqa: E402
+from bms_core.oracle.responses import SIGNALS as RESPONSE_SIGNALS  # noqa: E402
+from bms_core.oracle.responses import response_rules, trigger_text  # noqa: E402
 from bms_core.oracle.plant_validity import validity_text  # noqa: E402
 from bms_core.harness_a import DutConfig  # noqa: E402
 from bms_core.harness_a.dll_runner import CHANNELS_V2, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2  # noqa: E402
@@ -508,7 +512,24 @@ def _pack_section(pack: dict) -> dict:
         sec["thermal"] = thermal
     # the state of the FETs at the start: in the section only for a pack that starts with its FETs off, for the same reason
     sec.update(_start_state(pack))
+    # the response rules of the pack (page ③): in the section only when there are some, for the same reason
+    if _response_rules(pack):
+        sec["responses"] = _response_rules(pack)
     return sec
+
+
+def _response_rules(pack: dict) -> list:
+    """The response rules of the pack as page ③ holds them (bms_core/oracle/responses.py), checked when they were added."""
+    rules = pack.get("responses")
+    return [dict(r) for r in rules] if isinstance(rules, list) else []
+
+
+def _response_text(rule: dict) -> str:
+    then = rule["then"]
+    fets = ", ".join(f"{label} {then[name]}" for name, label in (("charge_enable", "charge FET"), ("discharge_enable", "discharge FET"))
+                     if name in then)
+    return (f"{rule['id']}: when {trigger_text(rule)}, then {fets} within {rule['within_s']:g} s"
+            + ("; the pack shuts down" if then.get("shut_down") else ""))
 
 
 START_STATES = {"on": "On: the pack is connected from the first tick",
@@ -2008,7 +2029,7 @@ def _selectable_reqsets() -> list[Path]:
 def page_requirements() -> None:
     st.header("③ Requirements & DUT thresholds")
     st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
-                "[Gauge IC settings (.gg.csv)](#gauge-ic-settings)")
+                "[Gauge IC settings (.gg.csv)](#gauge-ic-settings) · [Responses of the pack](#responses-of-the-pack)")
     files = _selectable_reqsets()
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
@@ -2036,6 +2057,7 @@ def page_requirements() -> None:
         st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
         st.caption("A gauge settings file is read against the DUT configuration of these conditions, and there is none: "
                    "see the warning above.")
+        _responses_section()
         return
     if note:
         st.info(note)
@@ -2065,6 +2087,83 @@ def page_requirements() -> None:
         st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
     _gauge_file_section(rs, params)
+    _responses_section()
+
+
+RESPONSE_TRIGGERS = {"command": "a command from outside", "condition": "a condition of the pack (threshold and time)"}
+RESPONSE_STATES = ("not part of the rule", "off", "on")
+
+
+def _responses_section() -> None:
+    """Page ③: the response rules of the pack (bms_core/oracle/responses.py). What the pack does after a command from
+    outside or at a condition of its own is no row of the requirement set and differs from one gauge IC and one firmware
+    to the next, so a person declares it here: when this happens, these FETs are in this state within this time. The
+    rules are kept with the pack of page ① and go to every run of the app. The last section of the page: adding or
+    removing a rule moves nothing below it."""
+    st.subheader("Responses of the pack (commands and pack conditions)", anchor="responses-of-the-pack")
+    st.caption("The requirement set says when a protection trips. What the pack does after a command from outside (a "
+               "shutdown request, a charger) or at a condition of its own (below a voltage for a time, as a gauge IC shuts "
+               "down) is different for every gauge IC and firmware, so it is declared here as rules: when this happens, "
+               "these FETs are in this state within this time. A rule is written for what the pack shows from outside; the "
+               "thresholds and times of a chip are the numbers of its rules, and a chip with two stages gets two rules. "
+               "With a rule, the run is judged after the command too, and CHK-PACK-RESPONSE judges each answer. Without "
+               "one, a run is judged up to its first command and recorded after it, as before.")
+    pack = st.session_state.pack
+    rules = _response_rules(pack)
+    c1, c2 = st.columns([2, 3])
+    rule_id = c1.text_input("Name of the rule", "shutdown-request", key="response_id",
+                            help="Lower-case letters, digits and hyphens; it names the rule in the results.")
+    kind = c2.radio("When", list(RESPONSE_TRIGGERS), format_func=RESPONSE_TRIGGERS.get, horizontal=True, key="response_kind")
+    is_command = kind == "command"
+    c1, c2, c3, c4, c5, c6 = st.columns([2, 1, 2, 1, 1, 1])
+    commands = list(LOAD_COMMANDS)
+    command = c1.selectbox("Command", commands, index=commands.index("shutdown_request"), key="response_command",
+                           disabled=not is_command)
+    value = c2.number_input("has the value", value=1.0, step=1.0, key="response_value", disabled=not is_command)
+    signal = c3.selectbox("Signal the firmware gets", list(RESPONSE_SIGNALS), index=1, key="response_signal", disabled=is_command)
+    operator = c4.selectbox("is", list(RESPONSE_OPERATORS), index=1, key="response_operator", disabled=is_command)
+    threshold = c5.number_input("Threshold", value=2.30, step=0.05, format="%.3f", key="response_threshold", disabled=is_command)
+    hold = c6.number_input("for [s]", 0.0, 3600.0, 2.0, step=0.5, key="response_for", disabled=is_command)
+    c1, c2, c3, c4 = st.columns([2, 2, 1, 2])
+    charge = c1.selectbox("Then the charge FET is", RESPONSE_STATES, index=1, key="response_charge")
+    discharge = c2.selectbox("and the discharge FET is", RESPONSE_STATES, index=1, key="response_discharge")
+    within = c3.number_input("within [s]", 0.0, 3600.0, 2.0, step=0.5, key="response_within")
+    down = c4.checkbox("The pack shuts down with it", value=True, key="response_shut_down",
+                       help="From its answer on only the FETs are judged: a pack that is shut down does not watch its "
+                            "cells. Both FETs must then be off.")
+    with st.container():                    # always there: a message under the button moves nothing below it
+        if st.button("Add rule", key="response_add", disabled=len(rules) >= RESPONSE_MAX_RULES):
+            when = ({"command": command, "value": float(value)} if is_command
+                    else {"signal": signal, "operator": operator, "threshold": float(threshold), "for_s": float(hold)})
+            then = {name: state for name, state in (("charge_enable", charge), ("discharge_enable", discharge))
+                    if state in ("on", "off")}
+            if down:
+                then["shut_down"] = True
+            try:
+                checked = response_rules(rules + [{"id": rule_id.strip(), "when": when, "then": then, "within_s": float(within)}],
+                                         commands=tuple(LOAD_COMMANDS))
+            except ValueError as e:
+                st.error(f"Rule not added: {e}.")
+            else:
+                pack["responses"] = checked
+                st.success(f"Added: {_response_text(checked[-1])}")
+                rules = checked
+    if not rules:
+        st.caption("No rule: a run is judged up to its first command from outside and recorded after it.")
+        return
+    st.markdown(f"**Rules of this pack ({len(rules)})**: they go to every Tier A suite and closed-loop run of page ⑤.")
+    for k, rule in enumerate(rules):
+        ca, cb = st.columns([6, 1])
+        ca.write(_response_text(rule))
+        if cb.button("Remove", key=f"response_remove_{rule['id']}"):
+            pack["responses"] = rules[:k] + rules[k + 1:]
+            st.rerun()
+    c1, c2 = st.columns(2)
+    if c1.button("Remove all rules", key="response_remove_all"):
+        pack["responses"] = []
+        st.rerun()
+    c2.download_button("Download the rules (for --responses of the command line)", json.dumps(rules, indent=2),
+                       file_name="pack_responses.json", key="response_download")
 
 
 GAUGE_EXAMPLE = ROOT / "dut" / "data_flash" / "m50t_3s4p_test.gg.csv"
@@ -2531,8 +2630,10 @@ def _pack_text(pack: dict, sec: dict) -> str:
                 f"{th.get('cooling')} cooling; the firmware gets {gets})")
     start = (f", FETs off at the start (connected by {float(sec.get('startup_s', STARTUP_S_DEFAULT)):g} s)"
              if sec.get("initial_fets") == "off" else "")
+    n_rules = len(sec.get("responses") or [])
+    rules = f", {n_rules} response rule{'' if n_rules == 1 else 's'} of page ③" if n_rules else ""
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}")
 
 
 def _as_matrix(x, ns: int, np_: int):
@@ -2592,6 +2693,8 @@ def _pack_differences(own, ui: dict) -> list[str]:
         out.append(f"FETs {own_start} at the start (page ①: {ui_start})")
     elif own_start == "off" and own.get("startup_s", STARTUP_S_DEFAULT) != ui.get("startup_s", STARTUP_S_DEFAULT):
         out.append(f"connected by {own.get('startup_s', STARTUP_S_DEFAULT)} s (page ①: {ui.get('startup_s', STARTUP_S_DEFAULT)} s)")
+    if (own.get("responses") or []) != (ui.get("responses") or []):
+        out.append(f"{len(own.get('responses') or [])} response rule(s) of its own (page ③: {len(ui.get('responses') or [])})")
     return out
 
 
@@ -2599,7 +2702,8 @@ def _run_conditions() -> dict:
     """The run conditions the pack page declares, for the applicability guard of run_suite, and the start condition of
     the FETs for a pack that starts with its FETs off (then a Tier A run also begins with its lead-in)."""
     p = st.session_state.pack
-    return {"ns": int(p["ns"]), "np": int(p["np"]), "temperature_c": float(p["temperature_c"]), **_start_state(p),
+    rules = {"responses": _response_rules(p)} if _response_rules(p) else {}
+    return {"ns": int(p["ns"]), "np": int(p["np"]), "temperature_c": float(p["temperature_c"]), **_start_state(p), **rules,
             "source": "UI pack page"}
 
 

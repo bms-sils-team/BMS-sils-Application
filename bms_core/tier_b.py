@@ -51,13 +51,15 @@ from bms_core.dut_build import COMMAND_NAMES
 from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSING_SOURCE, DUT_RUNTIME, ENTRY_V2, DutProblem,
                                      command_response_check, designed_outcome_met, dut_problem_check, reconcile,
                                      run_record_blocks, trace_checks)
-from bms_core.harness_a.dll_runner import command_onset
+from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, given_commands
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
-                                           not_applicable_check, startup_condition, startup_of, tier_b_conditions)
+                                           not_applicable_check, responses_of, startup_condition, startup_of,
+                                           tier_b_conditions)
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
+from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
 from bms_core.scenarios import ScenarioSpec, stopped_at
@@ -104,6 +106,14 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: pack.{e}") from None
     if fets == "off":
         pack["initial_fets"], pack["startup_s"] = "off", deadline
+    # the response rules of the pack: what its enables do after a command or a pack condition. They are for the judge
+    # (the engine does not read them); the job carries them, checked and in one form, only when the scenario has some
+    try:
+        rules = response_rules(pack.pop("responses", None), commands=COMMAND_NAMES)
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if rules:
+        pack["responses"] = rules
     # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
     # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
     thermal_options = pack.pop("thermal", None)
@@ -203,10 +213,9 @@ def optional_dut_entries(host_build: Optional[dict]) -> dict:
     return out
 
 
-def run_command_onset(out_dir: Path) -> Optional[tuple]:
-    """(first tick, names) of the commands a closed-loop run gave its DUT away from their defaults, read from the run's
-    commands.csv (the engine writes it only for a DUT with the command entry). None without that file, or when every
-    command stayed at its default."""
+def _command_columns(out_dir: Path) -> Optional[dict]:
+    """The command columns of a closed-loop run's commands.csv, {"cmd_<name>": its value in every tick} (the engine
+    writes the file only for a DUT with the command entry); None without that file or without a row."""
     path = Path(out_dir) / "commands.csv"
     if not path.is_file():
         return None
@@ -214,7 +223,22 @@ def run_command_onset(out_dir: Path) -> Optional[tuple]:
         rows = list(csv.DictReader(fh))
     if not rows:
         return None
-    return command_onset({name: np.array([float(r[name]) for r in rows]) for name in rows[0] if name.startswith("cmd_")})
+    return {name: np.array([float(r[name]) for r in rows]) for name in rows[0] if name.startswith("cmd_")}
+
+
+def run_command_onset(out_dir: Path) -> Optional[tuple]:
+    """(first tick, names) of the commands a closed-loop run gave its DUT away from their defaults, read from the run's
+    commands.csv (the engine writes it only for a DUT with the command entry). None without that file, or when every
+    command stayed at its default."""
+    columns = _command_columns(out_dir)
+    return None if columns is None else command_onset(columns)
+
+
+def run_commands(out_dir: Path) -> Optional[dict]:
+    """{command: its value in every tick} of a closed-loop run, from its commands.csv; None when the DUT was given no
+    command (no such file)."""
+    columns = _command_columns(out_dir)
+    return None if columns is None else given_commands(columns)
 
 
 def scenario_conditions(spec: ScenarioSpec) -> RunConditions:
@@ -294,6 +318,11 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     judged with that start condition: an enable that is still off is not compared before the pack has connected or
     its deadline is reached, and CHK-STARTUP-CONNECT says whether it connected in time
     (bms_core/oracle/reference_model.py, "Start condition of the FETs").
+
+    A run whose pack declares response rules (``pack.responses`` in the job; bms_core/oracle/responses.py) is judged
+    with them: a command whose value a rule names does not end the judged part, each trigger gets a
+    CHK-PACK-RESPONSE, and from the answer of a rule that shuts the pack down the checks of the single requirements
+    see the logs before it only (the trace still compares the enables to the end).
     """
     out_dir = Path(out_dir)
     cond = conditions if conditions is not None else run_conditions_b(spec, out_dir)
@@ -301,10 +330,18 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
     slog = SignalLog.from_csv(out_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(out_dir / "plant.csv") if (out_dir / "plant.csv").exists() else None
-    command = run_command_onset(out_dir)
+    rules = responses_of(cond)                    # the response rules the run declares; none: as before
+    given = run_commands(out_dir) if rules else None
+    # (tick, names) of the first command nothing describes: one that leaves its default, or with declared rules one
+    # that takes a value no rule names
+    command = uncovered_commands(given, COMMAND_DEFAULT_OF, rules) if rules else run_command_onset(out_dir)
     ticks = len(slog.t)
     if command is not None:
         slog, plant = _leading_part(slog, plant, command[0])
+    plan = response_plan(slog, rules, given=given, defaults=COMMAND_DEFAULT_OF) if rules else None
+    down = plan["shutdown_tick"] if plan else None
+    # what the checks of the single requirements see: the logs before the pack is shut down
+    part, plant_part = (slog, plant) if down is None else _leading_part(slog, plant, down)
     act = next((req_by_id[r.id] for r in rs.requirements if r.kind == "actuator" and r.usable), None)
     checks: list[CheckResult] = []
     trip_reqs = []
@@ -325,14 +362,14 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
                 out_of_scope.add(r["channel"])
             continue
         # a requested current that leaves the requirement's range later in the run: judged on the leading part only
-        k_until = judged_until_tick(app, slog.t)
-        log_r, plant_r = (slog, plant) if k_until is None else _leading_part(slog, plant, k_until)
+        k_until = judged_until_tick(app, part.t)
+        log_r, plant_r = (part, plant_part) if k_until is None else _leading_part(part, plant_part, k_until)
         first = len(checks)
         if r["kind"] == "trip":
             trip_reqs.append(r)
-            checks += evaluate_trip_requirement(r, log_r, tier="B", startup=startup)
+            checks += evaluate_trip_requirement(r, log_r, tier="B", startup=startup, responses=plan)
             if plant_r is not None and act is not None:
-                checks += evaluate_physical_cutoff(r, act, log_r, plant_r, startup=startup)
+                checks += evaluate_physical_cutoff(r, act, log_r, plant_r, startup=startup, responses=plan)
             if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier B form
                 checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=plant_r)
             if k_until is not None:
@@ -359,9 +396,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
                                       reason_code="REQ_AMBIGUOUS", reason=str(e)))
         else:
             checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, latency_ticks=lat, follow_from=follow_from,
-                                   startup=startup)
+                                   startup=startup, responses=plan)
     if command is not None:
-        checks.append(command_response_check(spec.verifies, command[0], command[1], ticks))
+        checks.append(command_response_check(spec.verifies, command[0], command[1], ticks, declared=bool(rules)))
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)

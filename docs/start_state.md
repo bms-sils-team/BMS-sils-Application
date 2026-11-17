@@ -33,7 +33,8 @@ loop) and page ① of `app/streamlit_app.py`.
   기한은 요구사항 세트가 아니라 실행 조건입니다(출하 세트 파일은 바뀌지 않습니다).
 - **한계**: 기한은 사용자가 선언한 값이라, 길게 잡으면 늦은 연결을 봐주게 됩니다. 값은 모든 결과에 기록됩니다.
   펌웨어의 FET 정책이 요구사항 세트와 다르면(예: 한 방향 고장에 두 FET을 모두 끔) 그 차이는 전과 같이 FAIL로 나옵니다.
-  팩 밖에서 오는 명령(셧다운 요청, 충전기 연결)에 대한 응답 판정은 아직 없습니다(다음 단계).
+  팩 밖에서 오는 명령(셧다운 요청, 충전기 연결)이나 팩 조건에 대한 응답은 응답 규칙으로 선언해 같은 방식으로 판정합니다
+  ([`pack_responses.md`](pack_responses.md), 2026-11-18).
 
 ## Why
 
@@ -127,8 +128,10 @@ Example, a DUT that turns both FETs on at 3.0 s, deadline 5 s, tick 0.1 s:
 
 - The deadline is a value the user declares. A long deadline excuses a late connection up to it; the value is in the
   run conditions of every result.
-- Only the start is covered. How the pack answers a command from outside (a shutdown request, a charger) is still
-  recorded and not judged (CHK-COMMAND-RESPONSE); judging it as "event, expected state, time" is the next step.
+- This document covers the start. How the pack answers a command from outside (a shutdown request, a charger) or a
+  condition of its own is declared as response rules and judged the same way, as "event, expected state, time"
+  ([`pack_responses.md`](pack_responses.md), 2026-11-18); a command no rule names is still recorded and not judged
+  (CHK-COMMAND-RESPONSE).
 - Firmware whose FET policy differs from the requirement set stays FAIL where it differs, as it should: for example
   firmware that turns both FETs off for a fault of one direction, where REQ-FET-LOGIC-01 and -02 keep the other on.
 - The lead-in of Tier A is nominal input. A test of what firmware does when a fault is already there at power-up is a

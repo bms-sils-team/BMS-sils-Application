@@ -8,7 +8,8 @@ CHK-PHYS-RESUME : after the channel recovers (if it does), current in that direc
                   stimulus still requests it; otherwise INCONCLUSIVE). In a run whose pack
                   starts with its FETs off, a recovery that comes before the pack has
                   connected is not held against it: no current then is INCONCLUSIVE
-                  (STARTUP_PENDING), not FAIL.
+                  (STARTUP_PENDING), not FAIL. The same holds while a declared response of the
+                  pack holds the FET off or its answer is still due (PACK_HELD_OFF).
 Both read only the requirement set and the logs; never the DUT or the harness config.
 """
 
@@ -20,7 +21,7 @@ from typing import Optional
 
 import numpy as np
 
-from .checks import FAIL, INCONCLUSIVE, PASS, CheckResult, SignalLog, _first_index, startup_not_compared
+from .checks import FAIL, INCONCLUSIVE, PASS, CheckResult, SignalLog, _first_index, enable_masks, startup_not_compared
 
 INHIBITS = {"COV": "charge", "OCC": "charge", "CUV": "discharge", "OCD": "discharge", "OT": "both", "UT": "both"}
 DIRECTION_ENABLES = {"charge": ("charge_enable",), "discharge": ("discharge_enable",),
@@ -45,10 +46,11 @@ def _direction_current(i: np.ndarray, direction: str) -> np.ndarray:
 
 
 def evaluate_physical_cutoff(trip_req: dict, act_req: dict, log: SignalLog, plant: dict,
-                             *, startup: Optional[dict] = None) -> list[CheckResult]:
+                             *, startup: Optional[dict] = None, responses: Optional[dict] = None) -> list[CheckResult]:
     """Physical consequence of a trip of ``trip_req``'s channel, judged with ``act_req`` (kind actuator).
     ``startup``: the start condition of a run whose pack starts with its FETs off (checks.startup_not_compared);
-    None for a pack that starts connected, which is judged as before."""
+    ``responses``: the plan of the response rules the run declares (checks.enable_masks). None for both: a pack that
+    is connected from the first tick and answers nothing, judged as before."""
     rid, ch = trip_req["id"], trip_req["channel"]
     basis = act_req.get("status", "assumed")
     delay = int(act_req.get("delay_ticks", 1))
@@ -94,6 +96,16 @@ def evaluate_physical_cutoff(trip_req: dict, act_req: dict, log: SignalLog, plan
                                        measured={"max_current_a": round(float(np.max(_direction_current(i[win2], direction))), 4)},
                                        reason=f"the channel recovered at tick {k_rec}, before the pack, which starts with its "
                                               "FETs off, had connected: no current is owed yet", basis=basis))
+                return out
+            declared = enable_masks(log, None, responses)     # empty for a run without response rules
+            if not resumed and any(name in declared and (declared[name][0][k_rec] or declared[name][1][k_rec])
+                                   for name in DIRECTION_ENABLES[direction]):
+                out.append(CheckResult("CHK-PHYS-RESUME", rid, INCONCLUSIVE, reason_code="PACK_HELD_OFF",
+                                       expected={"direction": direction, "within_s": [round(t_r0, 4), round(t_r1, 4)]},
+                                       measured={"max_current_a": round(float(np.max(_direction_current(i[win2], direction))), 4)},
+                                       reason=f"the channel recovered at tick {k_rec}, while a declared response of the pack "
+                                              "holds the FET of that direction off or its answer is still due: no current is "
+                                              "owed", basis=basis))
                 return out
             out.append(CheckResult("CHK-PHYS-RESUME", rid, PASS if resumed else FAIL,
                                    expected={"direction": direction, "within_s": [round(t_r0, 4), round(t_r1, 4)]},
