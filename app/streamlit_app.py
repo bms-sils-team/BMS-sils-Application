@@ -1498,12 +1498,15 @@ def _show_build(b: dict) -> None:
 
 def _team_firmware() -> None:
     st.subheader("Team firmware")
-    st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
-               "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
-               "refused as a whole), into runs/ui/fw/<first 12 hex of their SHA-256>/src. The build compiles them with the "
-               f"platform flags plus /FI {INTERFACE_HEADER} /W4 /WX, so an entry with another signature fails the build, and "
-               f"checks the export of `{ENTRY}` after linking. Keep all state in the caller-owned count/tripped arrays and stub "
-               "HAL / AFE calls behind the entry (docs/dut_interface.md).")
+    st.caption("Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy is "
+               "built here, as it is or behind a host MCU adapter.")
+    with st.expander("What is copied and how it is built"):
+        st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
+                   "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
+                   "refused as a whole), into runs/ui/fw/<first 12 hex of their SHA-256>/src. The build compiles them with the "
+                   f"platform flags plus /FI {INTERFACE_HEADER} /W4 /WX, so an entry with another signature fails the build, and "
+                   f"checks the export of `{ENTRY}` after linking. Keep all state in the caller-owned count/tripped arrays and stub "
+                   "HAL / AFE calls behind the entry (docs/dut_interface.md).")
     allowed, not_here = _host_actions()
     if not allowed:
         st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
@@ -1521,69 +1524,93 @@ def _team_firmware() -> None:
     fw = st.session_state.team_fw
     if fw is None:
         st.info("No team firmware attached yet.")
+        # what the page offers once a folder is attached, so that it can be found before one is
+        st.subheader("Host MCU adapter (drafted by a language model)")
+        st.caption("For firmware written for a microcontroller, which does not build on this PC as it is: it includes "
+                   f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
+                   "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval "
+                   "(docs/ai_adapter.md).")
         return
     sha12 = fw["content_sha256"][:12]
     origin = fw.get("origin") or {}
     st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
                 f"`{origin.get('name') or origin.get('path') or ''}`")
-    st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
-    if fw["n_skipped"]:
-        with st.expander(f"Not copied ({fw['n_skipped']})"):
-            st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
     prop = fw.get("proposal") or {}
-    if prop.get("error"):
-        st.warning(f"No descriptor proposal: {prop['error']}")
-    else:
-        raw = prop.get("raw") or {}
-        st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
-                    "folder; the name is the one the build and the runs use)")
-        st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
-                 "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
-        ed = prop.get("entry_defined")
-        if ed is not None:
-            st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
-                       "definition, not a declaration, a comment or a string). The interface status is the build result below.")
-        for note in raw.get("notes") or []:
-            st.caption(f"Note: {note}")
+    raw = {} if prop.get("error") else (prop.get("raw") or {})
     c_files = [f["path"] for f in fw["files"] if f["path"].lower().endswith(".c")]
     h_dirs = sorted({(Path(f["path"]).parent.as_posix() or ".") for f in fw["files"] if f["path"].lower().endswith(".h")})
     def_src = [p for p in prop.get("sources", []) if p in c_files] or c_files
     def_inc = [p for p in prop.get("include_dirs", []) if p in h_dirs] or h_dirs
-    sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
-    include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
-                                  default=def_inc, key=f"fw_includes_{sha12}")
-    desc = _team_descriptor(fw, sources, include_dirs)
-    st.code(json.dumps(desc, indent=2), language="json")
-    if desc.get("flags"):
-        st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). Every "
-                   f"build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads the files as "
-                   "UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and the build fails.")
-    st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
-               f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
-               "editing your sources, copy them again (above), then build.")
-    if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
-        with st.spinner("building with MSVC..."):
-            fw["build"] = _build_team(desc, fw)
-            fw["build"]["origin_note"] = _origin_changes(fw)
-    b = fw.get("build")
-    if b is None:
-        st.info("Not built yet: runs of this firmware cannot start before it is built.")
-    else:
-        if b.get("adapter"):
-            st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (below), not the "
-                    "selection above. Build for Tier A again to go back to the firmware alone.")
-            used = b.get("gauge_flash")
-            if used:
-                st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
-                        f"value(s) from the file, {used['from_header']} of the gauge's header.")
-            if fw.get("gauge_flash_error"):
-                st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
-        elif b["descriptor"] != desc:
-            st.warning("The selection above differs from the last build, which the runs use: build again to use the selection.")
-        if b.get("origin_note"):
-            st.warning(b["origin_note"])
-        _show_build(b)
-    _adapter_section(fw)
+    # firmware that will not build as it is: the adapter comes first
+    why_adapter = ([f"`{ENTRY}` is not defined in its sources"] if prop.get("entry_defined") is False else []) \
+        + [str(n) for n in raw.get("notes") or [] if "MCU headers" in str(n)]
+    plain_ok = (fw.get("build") or {}).get("status") == "ok" and not (fw.get("build") or {}).get("adapter")
+    adapter_first = bool(why_adapter) and not plain_ok
+    if adapter_first:
+        st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
+                "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
+    labels = ["Host MCU adapter", "Build as it is", "Copied files"] if adapter_first else \
+        ["Build as it is", "Host MCU adapter", "Copied files"]
+    tabs = dict(zip(labels, st.tabs(labels)))
+    with tabs["Copied files"]:
+        st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
+        if fw["n_skipped"]:
+            with st.expander(f"Not copied ({fw['n_skipped']})"):
+                st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
+        if prop.get("error"):
+            st.warning(f"No descriptor proposal: {prop['error']}")
+        else:
+            st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
+                        "folder; the name is the one the build and the runs use)")
+            st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
+                     "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
+            ed = prop.get("entry_defined")
+            if ed is not None:
+                st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
+                           "definition, not a declaration, a comment or a string). The interface status is the build result "
+                           "in the tab \"Build as it is\".")
+            for note in raw.get("notes") or []:
+                st.caption(f"Note: {note}")
+    with tabs["Build as it is"]:
+        sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
+        include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
+                                      default=def_inc, key=f"fw_includes_{sha12}")
+        desc = _team_descriptor(fw, sources, include_dirs)
+        with st.expander("Descriptor of this selection"):
+            st.code(json.dumps(desc, indent=2), language="json")
+        if desc.get("flags"):
+            st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). "
+                       f"Every build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads "
+                       "the files as UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and "
+                       "the build fails.")
+        st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
+                   f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
+                   "editing your sources, copy them again (above), then build.")
+        if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
+            with st.spinner("building with MSVC..."):
+                fw["build"] = _build_team(desc, fw)
+                fw["build"]["origin_note"] = _origin_changes(fw)
+        b = fw.get("build")
+        if b is None:
+            st.info("Not built yet: runs of this firmware cannot start before it is built.")
+        else:
+            if b.get("adapter"):
+                st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (tab \"Host MCU "
+                        "adapter\"), not the selection above. Build for Tier A again to go back to the firmware alone.")
+                used = b.get("gauge_flash")
+                if used:
+                    st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
+                            f"value(s) from the file, {used['from_header']} of the gauge's header.")
+                if fw.get("gauge_flash_error"):
+                    st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
+            elif b["descriptor"] != desc:
+                st.warning("The selection above differs from the last build, which the runs use: build again to use the "
+                           "selection.")
+            if b.get("origin_note"):
+                st.warning(b["origin_note"])
+            _show_build(b)
+    with tabs["Host MCU adapter"]:
+        _adapter_section(fw)
 
 
 def _adapter_work(fw: dict) -> Path:
@@ -1831,6 +1858,10 @@ def _adapter_section(fw: dict) -> None:
     _show_adapter(record, work)
     if record.get("status") not in ("draft_built", "approved"):
         return
+    if aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
+        st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
+                   "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
+                   "(.gg.csv)\".")
     by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
     if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
         with st.spinner("building with MSVC..."):
@@ -1868,10 +1899,25 @@ def _origin_changes(fw: dict) -> str:
             "build again.")
 
 
+#: page ②: what can be the DUT, as (title, text); the second and the third are both the choice "team firmware"
+DUT_PATHS = (
+    ("A shipped example", "Ready to run: the reference protection logic of the platform. Choose one of the two examples."),
+    ("Your C sources", f"A folder or zip with the entry `{ENTRY}`: copied, built with MSVC and checked against the contract. "
+                       "Choose team firmware."),
+    ("MCU firmware (vendor HAL, gauge IC)", "Firmware that does not build on a PC as it is. Choose team firmware and attach "
+                                            "the folder: a language model drafts a host adapter, you read and approve it. A "
+                                            "gauge settings file (.gg.csv) sets its gauge on page ③."),
+)
+
+
 def page_firmware() -> None:
     st.header("② Firmware (DUT)")
     st.caption("The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` (docs/dut_interface.md). "
                "HAL / AFE drivers are out of scope.")
+    for col, (title, text) in zip(st.columns(len(DUT_PATHS)), DUT_PATHS):
+        with col.container(border=True):
+            st.markdown(f"**{title}**")
+            st.caption(text)
     cur = st.session_state.dut_choice
     choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
     st.session_state.dut_choice = choice
@@ -1879,11 +1925,13 @@ def page_firmware() -> None:
         _team_firmware()
     else:
         _builtin_firmware(choice)
-    st.info("A DUT build or interface problem is never a PASS or a FAIL. A Tier A suite of a DUT whose DLL cannot be judged "
-            "(no DLL, a failed build or interface check, a DLL that differs from its build record) is recorded with every "
-            "scenario INCONCLUSIVE and a DUT_* reason (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH); a closed-loop run "
-            "checks the DUT sources before MATLAB starts and records a problem the same way. Closed-loop runs of team firmware "
-            "start only after its build on this page passed. The command line builds a team folder with bms_core.dut_build too.")
+    with st.expander("How a DUT build or interface problem is recorded"):
+        st.info("A DUT build or interface problem is never a PASS or a FAIL. A Tier A suite of a DUT whose DLL cannot be judged "
+                "(no DLL, a failed build or interface check, a DLL that differs from its build record) is recorded with every "
+                "scenario INCONCLUSIVE and a DUT_* reason (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_RECORD_MISMATCH); a closed-loop "
+                "run checks the DUT sources before MATLAB starts and records a problem the same way. Closed-loop runs of team "
+                "firmware start only after its build on this page passed. The command line builds a team folder with "
+                "bms_core.dut_build too.")
 
 
 @st.cache_data(show_spinner=False)
@@ -1909,6 +1957,8 @@ def _selectable_reqsets() -> list[Path]:
 
 def page_requirements() -> None:
     st.header("③ Requirements & DUT thresholds")
+    st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
+                "[Gauge IC settings (.gg.csv)](#gauge-ic-settings)")
     files = _selectable_reqsets()
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
@@ -1924,7 +1974,7 @@ def page_requirements() -> None:
     st.caption(f"{rs.id} v{rs.version} · sha256 {rs.sha256[:12]} · {summ['count']} requirements · status {summ['by_status']}")
     st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], width="stretch", hide_index=True)
 
-    st.subheader("DUT configuration (thresholds and delays handed to the firmware)")
+    st.subheader("DUT configuration (thresholds and delays handed to the firmware)", anchor="dut-configuration")
     st.caption("Recommended values are derived from the requirement set at the pack temperature and Np, and derived again "
                "whenever Np, the temperature or the requirement set changes (edited values too: they belong to the conditions "
                "they were edited for). This is DUT data: the oracle never reads it. If you change a value away from the "
@@ -1933,6 +1983,9 @@ def page_requirements() -> None:
     note = st.session_state.dut_params_note
     if params is None:
         st.warning(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
+        st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
+        st.caption("A gauge settings file is read against the DUT configuration of these conditions, and there is none: "
+                   "see the warning above.")
         return
     if note:
         st.info(note)
@@ -2030,16 +2083,67 @@ def _gauge_flash_table(flash: dict) -> None:
                    f"without such a call the gauge adds up {cells['value']} cells.")
 
 
+#: the gauge exports that were put to use on this PC, so that one can be chosen again without the file at hand (page ③)
+GAUGE_RECENT_DIR = UI_DIR / "gauge_files"
+GAUGE_RECENT_MAX = 8
+
+
+def _gauge_recent() -> list[dict]:
+    """The gauge exports that were used on this PC, the last one first: [{"name", "sha256", "used_local", "file"}].
+    They are copies in runs/ui/gauge_files, kept by "Use these settings"; an entry whose copy is gone is left out."""
+    try:
+        items = json.loads((GAUGE_RECENT_DIR / "recent.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return []
+    if not isinstance(items, list):
+        return []
+    return [i for i in items
+            if isinstance(i, dict) and all(isinstance(i.get(k), str) for k in ("name", "sha256", "used_local", "file"))
+            and (GAUGE_RECENT_DIR / Path(i["file"]).name).is_file()]
+
+
+def _gauge_remember(text: str, name: str, sha256: str) -> None:
+    """Keep a copy of a gauge export that was put to use, at the head of the list of the ones used before. The list
+    holds the last GAUGE_RECENT_MAX exports, and the copy of one that drops out of it is removed. A PC that cannot
+    write the copy has no list; nothing else depends on it."""
+    try:
+        GAUGE_RECENT_DIR.mkdir(parents=True, exist_ok=True)
+        file = f"{sha256[:16]}.gg.csv"
+        (GAUGE_RECENT_DIR / file).write_bytes(text.encode("utf-8"))
+        items = [{"name": name, "sha256": sha256, "used_local": datetime.now().isoformat(timespec="seconds"), "file": file}] \
+            + [i for i in _gauge_recent() if i["sha256"] != sha256]
+        for old in items[GAUGE_RECENT_MAX:]:
+            (GAUGE_RECENT_DIR / Path(old["file"]).name).unlink(missing_ok=True)
+        (GAUGE_RECENT_DIR / "recent.json").write_text(json.dumps(items[:GAUGE_RECENT_MAX], indent=2, ensure_ascii=False),
+                                                      encoding="utf-8")
+    except OSError:
+        pass
+
+
 def _gauge_file_section(rs, params: dict) -> None:
-    """Page ③: the data flash export of a gauge IC (.gg.csv) as the DUT configuration."""
-    with st.expander("Settings of a gauge IC: use a data flash export (.gg.csv) as the DUT configuration"):
+    """Page ③: the data flash export of a gauge IC (.gg.csv) as the DUT configuration and as the data flash of the
+    virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here."""
+    st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
+    st.caption("For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
+               "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
+               "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build of "
+               "page ②. The file is read by code; no model is involved.")
+    with st.expander("What is read from the file"):
         st.caption("For a pack with a gauge IC and a host MCU (dut/examples/gauge_host_smbus): the DUT configuration plays "
                    "the part of the data flash of the virtual gauge. The file is read by code, no model is involved, and "
                    "only the main protection settings are mapped (COV, CUV, OCC, OCD and the temperature pair, with their "
                    "delays); a slot the file has no row for keeps the value derived from the requirement set "
                    "(docs/gauge_settings.md).")
+    with st.container():
         _gauge_flash_state()
         up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        recent, picked = _gauge_recent(), None
+        if recent:
+            labels = ["(none)"] + [f"{i['name']} · used {i['used_local'].replace('T', ' ')} · {i['sha256'][:12]}" for i in recent]
+            chosen = st.selectbox("Or a file that was used on this PC before", labels, key="gauge_recent",
+                                  help="A file put to use with the button below is kept in runs/ui/gauge_files on this PC "
+                                       f"(the last {GAUGE_RECENT_MAX}), so it can be chosen again without the file at hand.")
+            picked = recent[labels.index(chosen) - 1] if chosen in labels[1:] else None
         use_example = st.checkbox(f"Use the test file of the example ({_rel(GAUGE_EXAMPLE)})", key="gauge_example")
         if up is not None:
             raw = up.getvalue()
@@ -2048,6 +2152,13 @@ def _gauge_file_section(rs, params: dict) -> None:
             except UnicodeDecodeError:
                 text = raw.decode("cp1252", errors="replace")
             name = up.name
+        elif picked is not None:
+            try:
+                text = (GAUGE_RECENT_DIR / Path(picked["file"]).name).read_bytes().decode("utf-8")
+            except (OSError, UnicodeDecodeError) as e:
+                st.error(f"Not used: the kept copy of {picked['name']} cannot be read ({e}).")
+                return
+            name = picked["name"]
         elif use_example:
             text, name = GAUGE_EXAMPLE.read_text(encoding="utf-8"), GAUGE_EXAMPLE.name
         else:
@@ -2085,6 +2196,8 @@ def _gauge_file_section(rs, params: dict) -> None:
             st.session_state.dut_params = new
             UI_DIR.mkdir(parents=True, exist_ok=True)
             (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
+            if up is not None or picked is not None:        # the test file of the example is always there: not kept
+                _gauge_remember(text, name, s["sha256"])
             # the rest of the file: the data flash of the virtual gauge, for the builds that have one
             st.session_state.gauge_flash = {"text": text, "name": name, "sha256": s["sha256"],
                                             "from_file": flash["from_file"], "items": len(flash["items"])}
@@ -2854,6 +2967,8 @@ def _sidebar_summary() -> None:
     st.write(f"**{_params_caption(s.dut_params)}**")
     if s.dut_params is None and s.dut_params_note:
         st.caption(s.dut_params_note)
+    if s.get("gauge_flash"):
+        st.write(f"**Gauge settings:** {s.gauge_flash['name']}")
     st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
     if s.ui_faults:
         applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())

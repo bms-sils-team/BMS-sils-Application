@@ -4,7 +4,7 @@ A pack with a gauge IC and a host MCU keeps its protection settings in the data 
 describes how the platform reads an export of that data flash (`.gg.csv`) and uses it as the settings of the virtual
 gauge (decision of the team lead of 2026-11-16: the main thresholds and what the host firmware uses, not every
 parameter). Code: [`bms_core/gauge_gg.py`](../bms_core/gauge_gg.py), command `python -m bms_core gauge-config`, and
-the expander "Settings of a gauge IC" on page ③ of the app. It is the gauge-side companion of the host MCU adapter
+the section "Gauge IC settings (.gg.csv)" on page ③ of the app. It is the gauge-side companion of the host MCU adapter
 ([`ai_adapter.md`](ai_adapter.md)); unlike that one it uses no language model.
 
 The export reaches the virtual gauge on two paths. The thresholds and delays of the six protections are the DUT
@@ -46,8 +46,11 @@ build").
 - **시험용 파일**: `dut/data_flash/m50t_3s4p_test.gg.csv`. 같은 형식으로 **새로 쓴** 파일이며
   장치에서 내보낸 것이 아닙니다. 값은 3S4P M50T 시연 팩의 설정(`dut/dut_params_v2.json`)이고, 매핑하면 그 설정과 칸마다
   같습니다.
-- **쓰는 법**: 앱 ③ 페이지 아래쪽 펼침 구역에서 파일을 올리거나 시험용 파일을 고른 뒤 "Use these settings as the DUT
-  configuration". 같은 버튼이 DUT 설정과 빌드의 데이터 플래시를 함께 적용합니다. 명령줄은
+- **쓰는 법**: 앱 ③ 페이지의 "Gauge IC settings (.gg.csv)" 구역(페이지 맨 위의 링크로 바로 갑니다. 접혀 있지 않습니다)에서
+  파일을 올리거나 시험용 파일을 고른 뒤 "Use these settings as the DUT configuration". 같은 버튼이 DUT 설정과 빌드의
+  데이터 플래시를 함께 적용합니다. 이렇게 쓴 파일은 이 PC의 `runs/ui/gauge_files`에 사본으로 남아(최근 8개), 다음부터는
+  파일을 다시 찾지 않고 "Or a file that was used on this PC before" 목록에서 고를 수 있습니다. 다른 파일을 올리면 그
+  파일로 바뀝니다. 명령줄은
   `gauge-config <파일> --reqset <세트>`(DUT 설정, 데이터 플래시 파일, 예제용 디스크립터를 씀)와
   `adapter-gauge <작업 폴더> <파일>`.
 - **한계**: 파라미터 이름은 BQ41Z50 계열 기준입니다. 다른 계열은 이름이 다를 수 있고, 그러면 그 칸은 "행 없음"으로
@@ -196,8 +199,12 @@ py -3.12 -P -m bms_core adapter-gauge <work dir of an approved adapter> <file.gg
 The first line runs the shipped example in the closed loop with the data flash of the file. The second builds an
 approved adapter with it and prints the DLL for Tier A and the descriptor for the closed loop.
 
-On page ③ of the app: open "Settings of a gauge IC", upload the export or tick the test file of the example, read
-the two tables and the notes, and press "Use these settings as the DUT configuration".
+On page ③ of the app: go to "Gauge IC settings (.gg.csv)" (a link at the top of the page leads there; the section
+is not folded), upload the export or tick the test file of the example, read the two tables and the notes, and press
+"Use these settings as the DUT configuration". A file that was put to use this way is kept as a copy in
+`runs/ui/gauge_files` on this PC (the last 8, the last one first) and offered under "Or a file that was used on this
+PC before", so a later session needs no file at hand; another upload takes its place as the file in use. The folder
+`runs/` is not part of the repository.
 
 ## The test file
 

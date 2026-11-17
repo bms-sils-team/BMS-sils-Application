@@ -3,7 +3,7 @@
 Firmware written for a microcontroller often does not build on a PC as it is. A host MCU adapter closes that gap
 without touching the firmware. This page describes the adapter that a language model drafts and a person approves
 (decision of the team lead of 2026-11-16). Code: [`bms_core/adapter_ai.py`](../bms_core/adapter_ai.py), commands
-`python -m bms_core adapter-draft` and `adapter-approve`, and the section "Host MCU adapter" on page ② of the app.
+`python -m bms_core adapter-draft` and `adapter-approve`, and the tab "Host MCU adapter" on page ② of the app.
 
 ## 한국어 요약
 
@@ -30,7 +30,8 @@ without touching the firmware. This page describes the adapter that a language m
 - **무엇이 전송되는가**: 요청문(규칙, 계약 헤더 2개, 손으로 쓴 예제 어댑터, 펌웨어 폴더의 모든 `.c`·`.h` 파일, 적었다면
   요청자 메모)이 Anthropic으로 갑니다. `cli` 경로에서는 그 도구가 모든 요청에 덧붙이는 정보(작업 폴더, 운영체제, 로그인 계정)도 함께
   갑니다. 작업 폴더는 빈 임시 폴더로 지정합니다.
-- **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 아래쪽 "Host MCU adapter" 구역에서 동의 → 초안 → 매핑과 파일
+- **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 "Host MCU adapter" 탭에서(그대로는 빌드되지 않을 펌웨어면 이 탭이
+  맨 앞에 옵니다) 동의 → 초안 → 매핑과 파일
   검토 → 이름을 적고 승인. 명령줄은 `adapter-draft <폴더> --send-sources` 다음 `adapter-approve <작업 폴더> --by <이름>`.
 - **2026-11-16에 확인한 것**(실제 모델 호출, `cli` 경로): 저장소의 두 시험용 펌웨어에서 첫 시도에 빌드되는 초안이
   나왔습니다. 계약 함수가 없는 펌웨어는 어댑터를 붙여 Tier A 스위트 174건에서 167 PASS / 7 INCONCLUSIVE / 0 FAIL(기준
@@ -226,7 +227,8 @@ with.
 
 ## Use
 
-On page ② of the app: attach the team firmware, then in the section "Host MCU adapter" choose where the draft is
+On page ② of the app: attach the team firmware, then in the tab "Host MCU adapter" (it comes first for a copy that
+will not build as it is: a vendor header, or no entry of the contract) choose where the draft is
 made, write notes if the firmware needs a choice the rules leave open, tick the consent, press "Draft an adapter",
 read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press "Approve
 and build with the adapter". The run page then names the adapter.
