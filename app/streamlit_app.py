@@ -1512,15 +1512,22 @@ def _team_firmware() -> None:
         st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
         return
     kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
+    # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
+    # everything after it, and the browser then opens the first tab again instead of the one the person was on.
     if kind == "folder on this PC":
         path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
-        if st.button("Copy the .c and .h files of this folder", disabled=not path.strip()):
-            _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+        copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
+        with st.container():
+            if copy_now:
+                _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
     else:
         up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
-        if st.button("Copy the .c and .h files of this zip", disabled=up is None) and up is not None:
-            data = up.getvalue()
-            _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name, "sha256": hashlib.sha256(data).hexdigest()})
+        copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
+        with st.container():
+            if copy_now and up is not None:
+                data = up.getvalue()
+                _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
+                                                            "sha256": hashlib.sha256(data).hexdigest()})
     fw = st.session_state.team_fw
     if fw is None:
         st.info("No team firmware attached yet.")
