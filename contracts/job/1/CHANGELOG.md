@@ -7,7 +7,19 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 없는 job은 전과 같습니다. 2026-11-14에 `dut`의 선택 키 두 개(`command_entry`, `report_entry`)와 `stimulus.commands`를
 더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-16에 `pack`의 선택 키 `thermal`(팩의 열 모델)을 더했습니다.
 이 키가 없는 job도 전과 같습니다. 2026-11-17에 `pack`의 선택 키 두 개(`initial_fets`, `startup_s`: 실행을 시작할 때 FET의
-상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는 job도 전과 같습니다.
+상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-18에 `pack`의 선택
+키 `responses`(팩의 응답 규칙: 명령이나 조건 뒤의 FET 상태와 기한)를 더했습니다. 이 키가 없는 job도 전과 같습니다.
+
+## 1, addition of 2026-11-18 (additive)
+
+- One optional key in `pack`: `responses`, a list of response rules `{id, when, then, within_s}` (schema
+  `$defs.response_rule`). A rule says what the enables of the pack do, and by when, after a command from outside
+  (`when.command`, `when.value`) or at a pack condition (`when.signal`, `when.operator`, `when.threshold`,
+  `when.for_s`). `scenario_to_job` checks the rules of the scenario's pack and writes them in one form; a scenario
+  without rules gives a job without the key.
+- `run_job.m` does not read the key. The judge does (`bms_core/oracle/applicability.py:tier_b_conditions`,
+  `bms_core/oracle/responses.py`).
+- A job without the key keeps its bytes; every recorded job is unchanged. This is not the planned minor version 1.1.
 
 ## 1, addition of 2026-11-17 (additive)
 

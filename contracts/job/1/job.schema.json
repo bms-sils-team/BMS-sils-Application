@@ -29,6 +29,32 @@
     }
   },
   "$defs": {
+    "response_rule": {
+      "type": "object",
+      "description": "One response rule of the pack (addition of 2026-11-18; bms_core/oracle/responses.py): when the trigger happens, the named enables are in the named state within within_s. Judged by CHK-PACK-RESPONSE and by the reference trace; never read by run_job.m.",
+      "required": ["id", "when", "then", "within_s"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,39}$", "description": "A short name of the rule, unique in the list."},
+        "when": {
+          "description": "The trigger: a command from outside that takes a value, or a DUT input that is beyond a threshold for a time without a break.",
+          "oneOf": [
+            {"type": "object", "required": ["command", "value"], "additionalProperties": false,
+             "properties": {"command": {"enum": ["charge_request", "discharge_request", "shutdown_request", "charger_present", "button", "fault_reset", "heartbeat", "heater_request", "fan_request", "balancing_request", "spare_10", "spare_11", "spare_12", "spare_13", "spare_14", "spare_15"]}, "value": {"type": "number"}}},
+            {"type": "object", "required": ["signal", "operator", "threshold", "for_s"], "additionalProperties": false,
+             "properties": {"signal": {"enum": ["max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c"]},
+                            "operator": {"enum": [">=", "<="]}, "threshold": {"type": "number"},
+                            "for_s": {"type": "number", "minimum": 0}}}
+          ]
+        },
+        "then": {
+          "type": "object", "minProperties": 1, "additionalProperties": false,
+          "description": "The state of the enables after the answer; an enable the rule does not name is not its business. shut_down true: the pack stops working with this answer (both enables off), and from then on only the enables are judged.",
+          "properties": {"charge_enable": {"enum": ["on", "off"]}, "discharge_enable": {"enum": ["on", "off"]}, "shut_down": {"const": true}}
+        },
+        "within_s": {"type": "number", "minimum": 0, "description": "The time after the trigger by which the pack has answered."}
+      }
+    },
     "number_rows": {
       "description": "A value per cell: one number for every cell, or Ns rows of Np numbers (row k = series group k = v_group_k, column j = parallel position). run_job.m:expand_pack also reshapes any list of Ns x Np numbers in MATLAB column order; the shape rule and today's readers are in contracts/testvectors/initial_state_shapes.json.",
       "anyOf": [
@@ -87,6 +113,13 @@
         "temperature_c": {"type": "number", "description": "Fixed cell temperature in degC (C07). Today it is also the default DUT temperature, the applicability temperature and, through the UI, the DUT calibration region. Writer default 25.0."},
         "initial_fets": {"enum": ["on", "off"], "description": "Optional state of the two FETs when the run starts (C07; addition of 2026-11-17). Absent or 'on': the pack is connected in the first tick, as before. 'off': both FETs are open in the first tick, and no current flows before the DUT has turned a FET on (its enable of a tick acts one tick later). The writer writes the key only for 'off'; result.json then says pack_initial_fets 'off'."},
         "startup_s": {"type": "number", "minimum": 0, "description": "Only with initial_fets 'off' (addition of 2026-11-17): the time in s by which the pack has connected by itself. The writer always writes it then (default 5.0). run_job.m does not read it; the judge does (bms_core/oracle/reference_model.py: an enable that is still off is not compared before the first turn-on of the DUT or this deadline, and CHK-STARTUP-CONNECT judges the deadline)."},
+        "responses": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 32,
+          "description": "Optional response rules of the pack (addition of 2026-11-18): what its enables do, and by when, after a command from outside or a pack condition. Declared by the person who runs the pack; run_job.m does not read them, the judge does (bms_core/oracle/responses.py). The writer checks them and writes them only when the scenario has some.",
+          "items": {"$ref": "#/$defs/response_rule"}
+        },
         "thermal": {
           "type": "object",
           "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. The cell tables do not depend on temperature, so the heat model changes temperatures only.",

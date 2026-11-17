@@ -84,6 +84,12 @@ class SignalLog:
             fault_mask=col("fault_mask").astype(np.int64),
         )
 
+    def head(self, k: int) -> "SignalLog":
+        """The first ``k`` ticks of the log."""
+        return SignalLog(t=self.t[:k], ts_s=self.ts_s, signals={n: v[:k] for n, v in self.signals.items()},
+                         tripped={ch: v[:k] for ch, v in self.tripped.items()}, charge_enable=self.charge_enable[:k],
+                         discharge_enable=self.discharge_enable[:k], status=self.status[:k], fault_mask=self.fault_mask[:k])
+
     def check_grid(self) -> Optional[str]:
         if len(self.t) < 2:
             return "fewer than 2 ticks"
@@ -179,16 +185,44 @@ def startup_not_compared(log: SignalLog, startup: Optional[dict]) -> dict:
     return out
 
 
+def enable_masks(log: SignalLog, startup: Optional[dict] = None, responses: Optional[dict] = None) -> dict:
+    """{enable: (held_off, excused_off)} for a run that declares how its pack connects and answers: two bool arrays
+    over the ticks of ``log``. ``held_off``: a declared response expects the enable off there, whatever the protections
+    say. ``excused_off``: an enable that is off there is not held against the DUT (the pack has not connected yet after
+    its start, or the answer of a response that turns the enable on is still due).
+
+    ``startup``: the start condition (startup_not_compared); ``responses``: the plan of the declared response rules
+    for this log or for a longer log it is the head of (bms_core.oracle.responses.response_plan). Empty when the run
+    declares neither: every tick is compared with what the requirements expect, as before."""
+    if not startup and not responses:
+        return {}
+    n = len(log.t)
+    waiting = startup_not_compared(log, startup)
+    out = {}
+    for name in FET_ENABLES:
+        held = np.zeros(n, dtype=bool)
+        excused = np.zeros(n, dtype=bool)
+        excused[: waiting.get(name, 0)] = True
+        if responses:
+            held |= np.asarray(responses["held_off"][name][:n], dtype=bool)
+            excused |= np.asarray(responses["excused_off"][name][:n], dtype=bool)
+        out[name] = (held, excused)
+    return out
+
+
 # --------------------------------------------------------------------------
 # checks
 # --------------------------------------------------------------------------
-def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", startup: Optional[dict] = None) -> list[CheckResult]:
+def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", startup: Optional[dict] = None,
+                              responses: Optional[dict] = None) -> list[CheckResult]:
     """Evaluate one ``kind: trip`` requirement (with optional ``recovery``).
 
     ``req`` is a validated requirement from the requirement set. The DUT's own
     configuration is deliberately not an input. ``startup``: the start condition of a run whose pack starts with its
     FETs off (startup_not_compared); the enables while tripped are then compared from the tick on at which the pack
-    has connected or its deadline is reached. None: every tick, as before.
+    has connected or its deadline is reached. ``responses``: the plan of the response rules the run declares
+    (enable_masks); an enable a rule holds off is expected off while tripped, and one whose answer is still due is
+    not compared. None for both: every tick, as before.
     """
     rid = req["id"]
     ch = req["channel"]
@@ -272,6 +306,7 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
         k_rec_any = _first_index(tripped, 0, k_trip)
         end = len(tripped) if k_rec_any is None else k_rec_any
         waiting = startup_not_compared(log, startup)      # empty for a pack that starts connected
+        declared = enable_masks(log, None, responses)     # empty for a run without response rules
         for name, want in while_tripped.items():
             if name not in ("charge_enable", "discharge_enable"):
                 continue
@@ -286,16 +321,23 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
                 for other in pair:
                     if other in log.tripped:
                         formula &= (log.tripped[other] == 0).astype(np.int64)
-                differs = seg != formula[k_trip:end]
+                wanted = formula[k_trip:end]
             else:
-                differs = seg != int(want)
+                wanted = np.full(len(seg), int(want), dtype=np.int64)
+            held, due = (m[k_trip:end] for m in declared[name]) if name in declared else (None, None)
+            if held is not None:                           # a declared response holds the enable off
+                wanted = np.where(held, 0, wanted)
+            differs = seg != wanted
             # a pack that starts with its FETs off: before it has connected its enable is 0, and that is not held
             # against it (never for a pack that starts connected: waiting is empty)
             excused = differs & (np.arange(k_trip, k_trip + len(seg)) < waiting.get(name, 0))
-            ok = not bool(np.any(differs & ~excused))
+            answering = differs & due & (seg == 0) if due is not None else np.zeros(len(seg), dtype=bool)
+            ok = not bool(np.any(differs & ~excused & ~answering))
             measured = {name: sorted({int(v) for v in seg})}
             if np.any(excused):
                 measured["not_compared_before_tick"] = int(waiting[name])
+            if held is not None and (np.any(held) or np.any(answering)):
+                measured["declared_responses"] = {"held_off_ticks": int(np.sum(held)), "answer_due_ticks": int(np.sum(answering))}
             out.append(CheckResult(f"CHK-FET-{name.upper()}-DURING", rid, PASS if ok else FAIL,
                                    expected={name: want},
                                    measured=measured,

@@ -87,6 +87,8 @@ REPORT_ENTRY_V2 = "bms_dut_report_v2"           # optional, see bms_core.dut_bui
 #: a scenario that sets none gives the DUT (NaN: the slot has no value)
 COMMAND_DEFAULTS = tuple(float("nan") if v is None else float(v) for v in _COMMAND_DEFAULTS)
 COMMAND_COLUMNS = tuple("cmd_" + name for name in COMMAND_NAMES)
+#: {command: the value it has before a run and where a scenario sets none} (None: the slot has no value)
+COMMAND_DEFAULT_OF = dict(zip(COMMAND_NAMES, _COMMAND_DEFAULTS))
 #: log columns of the sixteen report values, in the order of the entry (dut/interface/bms_dut_v2_report.h)
 REPORT_COLUMNS = tuple("rpt_" + name for name in REPORT_NAMES)
 VALUE_NONE = -1.0e30                    # BMS_DUT_V2_CMD_NONE / BMS_DUT_V2_RPT_NONE: a slot without a value
@@ -716,6 +718,14 @@ def command_onset(log: dict) -> Optional[tuple]:
             first = k if first is None else min(first, k)
             names.append(column[len("cmd_"):])
     return None if first is None else (first, names)
+
+
+def given_commands(log: dict) -> Optional[dict]:
+    """{command: its value in every tick} from the command columns of a run log (COMMAND_COLUMNS; the rows of
+    commands.csv read the same way), in the order of COMMAND_NAMES. None when the log has no command column: the DUT
+    has no command entry, so it was given none."""
+    out = {column[len("cmd_"):]: np.asarray(log[column], dtype=np.float64) for column in COMMAND_COLUMNS if column in log}
+    return out or None
 
 
 def log_before(log: dict, tick: int) -> dict:

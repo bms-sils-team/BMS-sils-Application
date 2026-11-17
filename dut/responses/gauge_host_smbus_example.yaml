@@ -1,0 +1,19 @@
+# Response rules of the gauge IC + host MCU example with SMBus (dut/examples/gauge_host_smbus), for --responses of the
+# command line and for the rule form of page 3 of the app (docs/pack_responses.md).
+#
+# A rule says what the enables of the pack do after a trigger, and by when. It is a statement of the person who runs
+# the pack, written for what the pack shows from outside: the judge does not know how a gauge IC or a firmware gets
+# there. Without rules a run is judged up to its first command from outside and recorded after it.
+#
+# The host of the example answers a shutdown request of the system in its third poll with the request: 0.2 s after
+# the request it opens both FETs through the gauge, and one poll later it lets the supply of its board go
+# (README of the example, "The system: commands and reports"). The rule gives it 0.5 s.
+#
+#   py -3.12 -P -m bms_core run dut/examples/gauge_host_smbus/scenarios/SCN-EXAMPLE-SHUTDOWN-REQUEST-01.yaml
+#       --reqset requirements/REQSET-M50T-3S4P-V0.yaml --dut-params dut/dut_params_v2.json --dll <DLL of the example>
+#       --responses dut/responses/gauge_host_smbus_example.yaml
+responses:
+  - id: shutdown-request
+    when: {command: shutdown_request, value: 1}
+    then: {charge_enable: "off", discharge_enable: "off", shut_down: true}
+    within_s: 0.5
