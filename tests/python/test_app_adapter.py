@@ -198,6 +198,49 @@ def test_draft_review_approve_and_run(tmp_path, ui, msvc, monkeypatch):
     assert next(x for x in at.button if x.label == "Run Tier A selection").disabled
 
 
+def test_a_later_draft_blocks_the_runs_of_the_build_approved_before_until_it_is_approved(tmp_path, ui, msvc, monkeypatch):
+    """The folder of the adapter holds the files the closed loop compiles. A new draft after an approval replaces them:
+    the build approved before is kept, but no run of it starts until a person approved what the folder holds now."""
+    backend = Canned([_draft(), _draft(HAL_HEADER + "/* a second draft */\n")])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    first = dict(at.session_state["team_fw"]["build"])
+    assert first["status"] == "ok" and first["adapter"]["approved_by"] == "Kim Lead"
+
+    _button(at, "Draft an adapter").click().run()                     # the same page: the consent is still ticked
+    assert not at.exception, at.exception
+    fw = at.session_state["team_fw"]
+    assert fw["adapter"]["record"]["status"] == "draft_built" and len(backend.prompts) == 2
+    assert fw["build"]["dll"] == first["dll"] and Path(first["dll"]).is_file()      # the approved build is still there
+    work = Path(fw["folder"]) / "adapter_ai"
+    assert "a second draft" in (work / "adapter" / "stand_ins" / "stm32f4xx_hal.h").read_text(encoding="ascii")
+    at.sidebar.radio[0].set_value("④ Scenarios").run()
+    _button(at, "Generate from the requirement set").click().run()
+    at.sidebar.radio[0].set_value("⑤ Run").run()
+    assert not at.exception, at.exception
+    shown = _texts(at.warning)
+    assert "the adapter was drafted again, and nobody approved what its folder holds now, since the adapter of this build was approved" in shown
+    assert "DUT_RECORD_MISMATCH" in shown
+    assert next(x for x in at.button if x.label == "Run Tier A selection").disabled
+
+    at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    second = at.session_state["team_fw"]["build"]
+    assert second["status"] == "ok" and at.session_state["team_fw"]["adapter"]["record"]["status"] == "approved"
+    assert aa.adapter_of(Path(second["dll"]))["matches_dll"] is True
+    at.sidebar.radio[0].set_value("⑤ Run").run()
+    assert not at.exception, at.exception
+    assert "drafted again" not in _texts(at.warning)
+    assert not next(x for x in at.button if x.label == "Run Tier A selection").disabled
+
+
 def test_notes_typed_on_the_page_go_into_the_request_and_are_shown_with_the_draft(tmp_path, ui, msvc, monkeypatch):
     notes = "1. Cells in series: 4.\n2. A charger holds 16.8 V at the pack terminal while it is present."
     backend = Canned([_draft()])

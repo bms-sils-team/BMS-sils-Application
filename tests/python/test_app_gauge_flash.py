@@ -161,6 +161,8 @@ def test_an_approved_adapter_with_the_virtual_gauge_is_built_again_with_the_data
     at.sidebar.radio[0].set_value("⑤ Run").run()
     assert not at.exception, at.exception
     assert "approved by Kim Lead" in _texts(at.info)
+    assert ("The virtual gauge of this build takes 11 value(s) of its data flash from the gauge export pack.gg.csv; the build "
+            "was made with them after the approval of the adapter.") in _texts(at.info)
     assert "The virtual gauge of this DUT is built with the data flash of pack.gg.csv: 11 value(s) from the file" in _texts(at.caption)
     assert not [w for w in at.warning if "No run is started" in str(w.value) or "cannot judge" in str(w.value)]
 

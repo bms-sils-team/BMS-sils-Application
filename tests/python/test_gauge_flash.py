@@ -507,6 +507,11 @@ def test_an_approved_adapter_is_built_again_with_the_data_flash(approved, tmp_pa
     desc = json.loads((folder / aa.DESCRIPTOR_NAME).read_text(encoding="utf-8"))
     assert desc["sources"] == sources and desc["entry"] == "bms_dut_step_v2" and "data flash of a gauge export" in desc["_comment"]
     assert "approved by a person" in aa.adapter_note(built.dll) and aa.descriptor_note(folder / aa.DESCRIPTOR_NAME) == aa.adapter_note(built.dll)
+    # the note of a run says which export the gauge of this build has its data flash from; the approved build has none
+    assert aa.adapter_note(built.dll).endswith("approved by a person) The virtual gauge of this build takes 11 value(s) of its data "
+                                               "flash from the gauge export pack.gg.csv; the build was made with them after the "
+                                               "approval of the adapter.")
+    assert aa.adapter_note(first.dll).endswith("approved by a person)") and "data flash" not in aa.adapter_note(first.dll)
     assert [Path(s["path"]).name for s in built.record["sources"]][-1] == g.FLASH_SOURCE_NAME
     # the same export again is the same build folder, and another one lies next to it
     again, _ = aa.gauge_build(work, g.build_file(_gg()))

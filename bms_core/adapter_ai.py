@@ -1051,7 +1051,8 @@ def descriptor_note(descriptor_path) -> Optional[str]:
 
 
 def adapter_note(dll_path) -> Optional[str]:
-    """The sentence a run of this DUT carries when it runs behind a drafted adapter (run information, no verdict)."""
+    """The sentence a run of this DUT carries when it runs behind a drafted adapter (run information, no verdict). For
+    a build with the data flash of a gauge export (:func:`gauge_build`) it also names the export."""
     record = adapter_of(dll_path)
     if record is None:
         return None
@@ -1060,4 +1061,10 @@ def adapter_note(dll_path) -> Optional[str]:
                 "drafted adapter is not recorded. Approve the adapter again to get a DLL with its record.")
     a = record.get("approval") or {}
     who = f"approved by {a.get('by')}" if a.get("approved") else "NOT approved"
-    return f"{ADAPTER_NOTE} (backend {record.get('backend', {}).get('backend')}, model {record.get('backend', {}).get('model')}, {who})"
+    note = f"{ADAPTER_NOTE} (backend {record.get('backend', {}).get('backend')}, model {record.get('backend', {}).get('model')}, {who})"
+    flash = record.get("gauge_flash")
+    if isinstance(flash, dict):
+        # a build of gauge_build: the approval is of the adapter; the data flash of the gauge came after it
+        note += (f" The virtual gauge of this build takes {flash.get('from_file')} value(s) of its data flash from the gauge "
+                 f"export {flash.get('file')}; the build was made with them after the approval of the adapter.")
+    return note

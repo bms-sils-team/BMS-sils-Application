@@ -97,7 +97,7 @@ stay as they are.
 | judging stays deterministic | the DLL built with an adapter is judged like any other DUT; the model never sees a verdict and gives none |
 | no draft is a DUT problem | when no answer builds, runs of the firmware stay INCONCLUSIVE for a DUT reason, never FAIL |
 | consent | nothing is sent without `--send-sources` on the command line or the checkbox on page ② |
-| what was approved is what runs | a firmware file or an adapter file that changes after the approval blocks the runs of that build |
+| what was approved is what runs | a firmware file or an adapter file that changes after the approval blocks the runs of that build. So does a new draft in the same work folder: the closed loop compiles the files of that folder, and the page starts no run of the build approved before until a person approved what the folder holds now (since 2026-11-17; before, such a build still ran, with the files of the new draft in the closed loop) |
 | a draft is not run | drafting compiles and links the draft and reads the export table of the file; nothing loads the DLL before a person approved. The draft DLL has the record next to it, so a run someone starts on it by hand says that the adapter is not approved |
 
 ## Platform parts
@@ -159,7 +159,8 @@ thresholds and delays of the DUT configuration are, so nothing of the adapter ch
 copies of the part are checked against the record as for an approval, the record of the work folder is not
 written, and the approval stays. The build (`<work>/build_gauge_<12 digits>` unless `--out` names another folder)
 gets a record of its own that names the same approval, its own DLL and sources and the data flash (`gauge_flash`),
-the descriptor for closed-loop runs and `gauge_flash.json`. The command is refused for an adapter that is not
+the descriptor for closed-loop runs and `gauge_flash.json`. The note that every run of such a build carries names
+the export and says that the build was made with it after the approval of the adapter. The command is refused for an adapter that is not
 approved, whose files changed since the draft was built or that does not build with the virtual gauge, and for an
 export with a row the gauge cannot take. A new draft in the same work folder removes these builds. In the app,
 "Use these settings as the DUT configuration" on page ③ does the same for the approved adapter of page ②

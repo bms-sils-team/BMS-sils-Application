@@ -1698,14 +1698,19 @@ def _sync_gauge_flash(fw: dict | None) -> str:
 
 
 def _adapter_changes(build: dict) -> list[str]:
-    """What changed since the adapter of this build was drafted (firmware copy or adapter files), as sentences; empty
-    when nothing did. The closed loop compiles those files from disk, so a changed file blocks the runs."""
+    """What changed since the adapter of this build was approved, as sentences; empty when nothing did: a file of the
+    firmware copy or of the adapter, or the adapter itself, when it was drafted again and nobody approved what its
+    folder holds now. The closed loop compiles those files from disk, so either blocks the runs: a build that a person
+    approved must not run with files that nobody approved."""
     try:
-        from bms_core.adapter_ai import AdapterError, changes_since_draft
+        from bms_core.adapter_ai import AdapterError, changes_since_draft, read_record
     except ImportError as e:
         return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
     try:
-        return changes_since_draft(build["adapter"]["work"])
+        record = read_record(build["adapter"]["work"])
+        if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+            return ["the adapter was drafted again, and nobody approved what its folder holds now,"]
+        return changes_since_draft(build["adapter"]["work"], record)
     except AdapterError as e:
         return [str(e)]
 
