@@ -37,6 +37,7 @@ from bms_core import adapter_docs as ad
 from bms_core import dut_build as db
 from bms_core import gauge_gg
 from bms_core.cli import main
+from bms_core.harness_a.dll_runner import DutConfig, DutDll, TickStepper
 
 ROOT = Path(__file__).resolve().parents[2]
 PARAMS = ROOT / "dut" / "dut_params_v2.json"
@@ -1036,6 +1037,26 @@ def test_seconds_become_ticks_and_settings_that_contradict_themselves_are_said()
         gauge_gg.drafted_settings(SETTINGS, ts_s=0, base=BASE)
 
 
+#: the settings of an IC that releases an over-current protection on a current in the other direction: the recovery
+#: threshold of OCC is a discharge current, that of OCD a charge current
+REVERSE_RECOVERY = [dict(e, value={"OCC recovery": -0.2, "OCD recovery": 0.2}.get(e["slot"], e["value"])) for e in SETTINGS]
+
+
+def test_a_recovery_threshold_on_the_other_side_of_zero_is_passed_on_and_named(tmp_path):
+    """Such entries are a faithful reading of their export, so the check of a draft takes them and the configuration
+    holds them as they are. The configuration checks of the C code take neither, and the settings say so before any
+    run: the approval of the adapter is no word about what a run with its settings will do."""
+    assert aa.check_draft(settings_draft(REVERSE_RECOVERY), aa.collect_sources(firmware(tmp_path))) is None
+    s = gauge_gg.drafted_settings(REVERSE_RECOVERY, ts_s=0.1, base=BASE)
+    takes = "the checks of the virtual gauge and of the example firmware take a threshold of this protection at or"
+    assert s["inconsistent"] == [f"OCC: the recovery threshold -0.2 A is below 0; {takes} above 0 only",
+                                 f"OCD: the recovery threshold 0.2 A is above 0; {takes} below 0 only"]
+    assert s["notes"] == [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
+                          for line in s["inconsistent"]]
+    assert (s["thresholds"][5], s["thresholds"][7]) == (-0.2, 0.2) and s["slots_from_draft"] == 18
+    assert gauge_gg.drafted_dut_params(s)["thresholds"][4:8] == [12.22, -0.2, -26.19, 0.2]
+
+
 @needs_msvc
 def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_with_them(tmp_path, capsys, monkeypatch):
     fw, work = firmware(tmp_path), tmp_path / "work"
@@ -1083,6 +1104,12 @@ def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_
     result = json.loads(suite.read_text(encoding="utf-8"))
     failed = [r for r in result["results"] if r["verdict"] == "FAIL"]
     assert code == 1 and failed and all("REQ-COV-TRIP-01" in r["verifies"] for r in failed), result["counts"]
+    # what the settings name before a run is what this build answers: the virtual gauge inside it has the
+    # configuration check of the example firmware, and settings that it does not take are a fail-safe from the first tick
+    for entries, named in ((SETTINGS, 0), (REVERSE_RECOVERY, 2)):
+        s = gauge_gg.drafted_settings(entries, ts_s=0.1, base=BASE)
+        stepper = TickStepper(DutDll(built.dll), DutConfig.from_flat(s["thresholds"], s["delays"]))
+        assert len(s["inconsistent"]) == named and (stepper.step(3.7, 3.7, 0.0, 25.0) == -1) == bool(named), s["inconsistent"]
     # an adapter that lists no settings: the command says what to attach
     plain = tmp_path / "plain"
     aa.draft_adapter(fw, plain, Canned([front_draft()]), consent=True, documents=[data_sheet()])

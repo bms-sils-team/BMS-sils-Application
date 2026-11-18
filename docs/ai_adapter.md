@@ -111,7 +111,13 @@ without touching the firmware. This page describes the adapter that a language m
     방향 값이 다른 OT의 임계값·복귀값은 선택이 필요해 비워 두었습니다.
   - ①의 초안은 팀장이 승인해 실행했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL. 승인된
     18칸으로 만든 DUT 설정은 요구사항 세트와 한 칸(COV 트립 4.25 V, 세트는 4.2 V)이 다르고, 그 설정으로는 147 PASS /
-    20 FAIL / 7 INCONCLUSIVE이며 FAIL은 전부 COV 요구사항 시나리오입니다. ②의 초안은 승인 전이라 실행하지 않았습니다.
+    20 FAIL / 7 INCONCLUSIVE이며 FAIL은 전부 COV 요구사항 시나리오입니다.
+  - ②의 초안도 팀장이 승인해 실행했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL입니다. 승인된
+    22칸으로 만든 DUT 설정으로는 **174건 전부 FAIL**인데, 보호 판정이 아닙니다. 이 IC는 과전류 보호를 반대 방향 전류로
+    풀기 때문에 OCC 복귀 임계값이 -0.2 A, OCD 복귀 임계값이 +0.2 A입니다. 가상 게이지의 설정 검사는 0의 반대편에 있는
+    이 두 값을 받지 않아 매 틱 페일세이프로 답했습니다. 초안은 파일을 맞게 읽었고, 빠진 것은 플랫폼이 실행 전에 알려
+    주는 말이었습니다. 이제 `adapter-settings`와 ③ 화면이 이런 칸을 실행 전에 표시합니다. 가상 게이지가 실제 IC처럼 이
+    값을 받게 할지는 아직 정하지 않았습니다.
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -531,7 +537,24 @@ The draft of the first row was approved by the team lead and run:
   REQ-COV-TRIP-01 with a missed trip at 4.2 V: the runs judge the firmware with the settings of its gauge against
   the requirement set, and fail where the two differ.
 
-The draft of the second row is not approved: no configuration was written from it and it was not run.
+The draft of the second row was approved by the team lead and run as well:
+
+- with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` wrote the configuration from the approved entries: 22 slots from the draft, 2 from the
+  requirement set, all 22 unlike the requirement set, four trip delays rounded to ticks (250.8 ms to 3 ticks, 19.8 ms
+  and 9.9 ms to 1 tick);
+- with that configuration the suite gave 174 FAIL, and none of them is a judgement of a protection. Two of the
+  approved entries are values that the configuration check of the virtual gauge does not take: the recovery
+  threshold of OCC is -0.2 A and that of OCD is +0.2 A, because this IC releases an over-current protection on a
+  current in the other direction. The virtual gauge answered every tick with the fail-safe. With one of the two
+  slots at 0 the answer stays the fail-safe; with both at 0 the first ticks are ordinary ones.
+
+The two entries are a faithful reading of the export, and the draft had listed the value of OCD under its open
+questions. What was missing is the word of the platform before the run: `adapter-settings` and page ③ named a
+recovery threshold on the wrong side of its trip threshold and nothing else. They now also name a threshold on
+the wrong side of 0 ([`gauge_settings.md`](gauge_settings.md), "What it tells before a run"), and for these settings
+they name both slots. Whether the virtual gauge should take such a threshold, as the IC does, is not decided
+(Limits).
 
 ## Limits
 
@@ -560,6 +583,11 @@ The draft of the second row is not approved: no configuration was written from i
   export needs a new draft and a new approval.
 - The settings of a draft set the thresholds and delays of the six protections and nothing else. What else the IC
   has in its settings (levels, latches, a shutdown voltage, balancing) is not part of the DUT configuration.
+- The recovery threshold of an over-current protection can lie on the other side of 0 in the settings of an IC: the
+  protection is then released by a current in the other direction (the defaults of the BQ76952 and of the family
+  of the virtual gauge). A draft lists such a value as the export has it. The virtual gauge does not take it, so a
+  run with these settings is a fail-safe in every tick and every scenario fails; page ③ and `adapter-settings` name
+  the slots before the run. Whether the virtual gauge takes such a threshold, as the IC does, is not decided.
 - The text of a PDF is what the PDF gives: the columns of a table can come out in an order of their own, a figure
   (a timing diagram, a bit field drawn as a picture) has no text, and a scan has none at all. The text as it was
   sent lies in `<work>/documents/` for the reviewer. PyMuPDF, which reads the PDF, is an optional package under its
