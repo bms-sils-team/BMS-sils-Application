@@ -39,8 +39,9 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   - 그림의 SOC는 팩 전류를 적산한 값입니다(Np 셀이 전류를 똑같이 나눈다고 봄). 플랜트는 SOC를 기록하지 않습니다.
   - 배선 저항, 프리차지 경로, DC 링크는 팩 모델에 없어서 그림에도 없습니다.
   - 그림과 실시간 화면은 실행 정보입니다. 판정은 실행이 끝난 뒤 로그로 하며, 그림을 읽는 검사는 없습니다.
-  - 공유 MATLAB 세션(엔진 어댑터)으로 도는 구간 실행은 이 PC에서 아직 돌려 보지 않았습니다. `matlab -batch` 경로는
-    실제로 돌려 확인했습니다.
+  - 공유 MATLAB 세션(엔진 어댑터)으로 도는 구간 실행은 2026-11-18에 이 PC에서 한 번 확인했습니다: 정지 요청으로
+    끝난 실행의 로그가, 기록된 시나리오를 같은 세션에서 한 번에 돌린 것과 바이트까지 같았습니다. 앱이 부르는 함수
+    (`run_tier_b`)로 한 확인이고, ⑤ 화면에서 공유 세션을 켜 둔 채 Stop 버튼을 누르는 것은 아직 해 보지 않았습니다.
 
 ## Load settings (page ④)
 
@@ -144,6 +145,20 @@ A run through `run_tier_b` with `matlab -batch` (3S4P, 25 A discharge, stop time
 `live.csv` came 65 s after the start, the stop was asked for at 66 s of simulated time, the run ended at 72 s with
 721 ticks, and the record and `job.json` hold the scenario with the stop time 72 s.
 
+### What was checked on 2026-11-18 (a shared MATLAB session)
+
+A run through `run_tier_b` with the engine adapter and a MATLAB R2026a that shares its engine as `BMS_SILS` (the
+shipped v2 example, 3S4P, 25 A discharge, stop time 1800 s, pieces of 2 s as fast as the PC simulates; the script
+is kept outside this repository):
+
+- The first rows of `live.csv` came 106 s after the start: the session had just been started and had not built
+  the model yet, and 24 s were simulated by then. The stop was asked for at once, and the run ended at 28.0 s
+  with 281 ticks in 14 pieces (122 s of the clock in all).
+- The record, `job.json` and `engine.live` hold the scenario with the stop time 28 s, the stop time that was asked
+  for before (1800 s) and that the run was ended on request.
+- The scenario of the record, run in one call through the same session (8.5 s of the clock), gave `signals.csv`,
+  `plant.csv` and `job.json` byte for byte the same.
+
 ## The picture of the closed loop (pages ⑤ and ⑥)
 
 `bms_core.report.circuit.circuit_svg` draws one tick: the voltage and the counted state of charge of every series
@@ -162,5 +177,6 @@ The picture shows logged values. No check reads it.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
 - The pack model has no wire resistance, no precharge path and no DC link, so the picture has none.
-- A run in pieces through a shared MATLAB session (the engine adapter) has not been run on this PC yet; the
-  `matlab -batch` path has.
+- A run in pieces through a shared MATLAB session (the engine adapter) was run once on this PC, through
+  `run_tier_b`, the call the app makes (2026-11-18, above). Stop on page ⑤ with a shared session open has not
+  been pressed yet.
