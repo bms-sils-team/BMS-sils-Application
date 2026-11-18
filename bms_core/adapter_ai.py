@@ -1196,6 +1196,33 @@ def uses_virtual_gauge(record: Optional[dict]) -> bool:
     return any(p.get("name") == "virtual_gauge" for p in parts)
 
 
+def platform_parts_behind(record: Optional[dict]) -> list:
+    """The files of the platform parts of this draft that the platform no longer has as they were copied, by name
+    (empty: every copy is the platform's file of today). An adapter builds with its copies, so a change of the
+    platform after the draft does not reach it: what the virtual gauge of today does is then not what this adapter's
+    builds do. The adapter is drafted again to build with the platform as it is."""
+    out = []
+    for part in ((record or {}).get("draft") or {}).get("platform_parts") or []:
+        for f in part.get("files") or []:
+            try:
+                same = _sha256((ROOT / f["from"]).read_bytes()) == f["sha256"]
+            except (OSError, KeyError, TypeError):
+                same = False
+            if not same:
+                out.append(str(f.get("path")))
+    return out
+
+
+def platform_parts_note(record: Optional[dict]) -> Optional[str]:
+    """The sentence about :func:`platform_parts_behind`, or None when no copy is behind."""
+    behind = platform_parts_behind(record)
+    if not behind:
+        return None
+    return ("This adapter builds with its own copies of the platform parts as they were when it was drafted, and the "
+            f"platform has changed {', '.join(behind)} since: what the platform's code of today does is not what this "
+            "build does. Draft the adapter again to build with the platform as it is.")
+
+
 def gauge_build(work_dir, data_flash: Callable[[Path], dict], *, out_dir=None) -> tuple:
     """Build an approved adapter again with the data flash of a gauge export: the values of the export that are build
     constants of the virtual gauge go into one written C file that takes the place of the gauge's source file in the
@@ -1334,4 +1361,7 @@ def adapter_note(dll_path) -> Optional[str]:
         # a build of gauge_build: the approval is of the adapter; the data flash of the gauge came after it
         note += (f" The virtual gauge of this build takes {flash.get('from_file')} value(s) of its data flash from the gauge "
                  f"export {flash.get('file')}; the build was made with them after the approval of the adapter.")
+    behind = platform_parts_note(record)
+    if behind:
+        note += " " + behind
     return note

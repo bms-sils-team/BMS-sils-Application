@@ -72,11 +72,18 @@ THRESHOLD_SLOTS = tuple(f"{c} {kind}" for c in CHANNELS for kind in ("trip", "re
 DELAY_SLOTS = tuple(f"{c} {kind} delay" for c in CHANNELS for kind in ("trip", "recovery"))
 #: the protections whose recovery threshold lies above the trip threshold (the others recover below it)
 RECOVERY_ABOVE_TRIP = ("CUV", "OCD", "UT")
-#: the side of 0 both thresholds of a protection lie on: +1 at or above 0 (cell voltages, charge current), -1 at or
-#: below 0 (discharge current); a temperature has either sign. It is the rule of the configuration checks in C:
+#: the side of 0 the trip threshold of a protection lies on: +1 at or above 0 (cell voltages, charge current), -1 at
+#: or below 0 (discharge current); a temperature has either sign. It is the rule of the configuration checks in C:
 #: PROTECTION_SIGN of the virtual gauge (dut/examples/gauge_host_smbus/sim/virtual_gauge.c) and CHANNEL_SIGN of the
 #: example firmware (dut/examples/protection_v2/bms_protection_v2.c)
 THRESHOLD_SIGN = {"COV": 1, "CUV": 1, "OCC": 1, "OCD": -1}
+#: the protections whose recovery threshold has either sign for the virtual gauge (RECOVERY_HAS_THE_SIGN in
+#: virtual_gauge.c, since 2026-11-18): an over-current protection, which its IC releases at or below (OCC) or at or
+#: above (OCD) the recovery threshold, by default on a current in the other direction. The example firmware keeps
+#: to the contract and takes the recovery threshold on the side of its trip threshold only
+RECOVERY_EITHER_SIGN = ("OCC", "OCD")
+#: how the note about a recovery threshold on the other side of 0 begins
+REVERSE_RECOVERY_NOTE = "recovery by a current in the other direction: "
 #: constants of dut/examples/gauge_host_smbus/sim/virtual_gauge.h that a data flash also holds
 VIRTUAL_GAUGE_CONSTANTS = {"shutdown_voltage_mv": 2700, "design_capacity_mah": 19440, "smbus_address": 0x16,
                            "mfc_delay_quarter_s": 0}
@@ -227,7 +234,9 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
     per slot with its value, its unit, ``source`` ("data flash" or "base") and the row it was read from; ``constants``
     the two settings of the virtual gauge that are constants of its header, with the value of the file and whether it
     is applied; ``inconsistent`` what the configuration checks of the C code refuse in the thresholds (a recovery
-    threshold on the wrong side of its trip threshold, a threshold on the wrong side of 0);
+    threshold on the wrong side of its trip threshold, a threshold on the wrong side of 0); ``reverse_recovery`` the
+    over-current protections whose recovery threshold lies on the other side of 0, which the virtual gauge takes and
+    the example firmware does not;
     ``notes`` all of that and what the mapping left out or rounded. GaugeFileError for a row in another unit than the mapping expects,
     a value that is no number, a delay that is not positive, or a base that is no DUT configuration."""
     if not (isinstance(ts_s, (int, float)) and ts_s > 0):
@@ -311,23 +320,24 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
                          "header (dut/examples/gauge_host_smbus/sim/virtual_gauge.h); "
                          + ("the DUT configuration does not carry it, a build of the gauge with the data flash of the file "
                             "does" if by_build else "the value of the file is not applied"))
-    inconsistent = _inconsistent(thresholds, items)
+    inconsistent, reverse = _inconsistent(thresholds, items), _reverse_recovery(thresholds, items)
     notes += [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
               for line in inconsistent]
+    notes += [REVERSE_RECOVERY_NOTE + line for line in reverse]
     mapped = sum(1 for i in items if i["source"] == "data flash")
     return {"schema": SCHEMA, "family": FAMILY, "file": gg.get("file"), "sha256": gg.get("sha256"), "ts_s": float(ts_s),
             "rows_in_file": len(gg["rows"]), "slots_from_file": mapped, "slots_from_base": len(items) - mapped,
             "thresholds": thresholds, "delays": [int(d) for d in delays], "items": items, "constants": constants,
-            "inconsistent": inconsistent, "notes": notes}
+            "inconsistent": inconsistent, "reverse_recovery": reverse, "notes": notes}
 
 
 def _inconsistent(thresholds, items) -> list:
-    """What the configuration checks of the C code refuse in these thresholds, as sentences: a recovery threshold on
-    the wrong side of its trip threshold, and a threshold of a voltage or a current protection on the wrong side of
-    0 (THRESHOLD_SIGN). The second is what an export holds when its gauge releases an over-current protection on a
-    current in the other direction: the recovery threshold of OCC is then a discharge current, that of OCD a charge
-    current. The virtual gauge and firmware that checks its configuration (the examples do) answer such settings
-    with the fail-safe in every tick, so the settings say it before any run."""
+    """What the configuration checks of the C code refuse in these thresholds, the one of the virtual gauge and the
+    one of the example firmware alike, as sentences: a recovery threshold on the wrong side of its trip threshold,
+    a threshold of a cell voltage below 0, and the trip threshold of an over-current protection on the wrong side of
+    0 (THRESHOLD_SIGN). The virtual gauge and firmware that checks its configuration (the examples do) answer such
+    settings with the fail-safe in every tick, so the settings say it before any run. The recovery threshold of an
+    over-current protection on the other side of 0 is not in this list: :func:`_reverse_recovery`."""
     out = []
     for k, channel in enumerate(CHANNELS):
         trip, recovery = float(thresholds[2 * k]), float(thresholds[2 * k + 1])
@@ -337,11 +347,34 @@ def _inconsistent(thresholds, items) -> list:
             out.append(f"{channel}: the recovery threshold {recovery:g} {unit} is not {'above' if above else 'below'} the "
                        f"trip threshold {trip:g} {unit}")
         sign = THRESHOLD_SIGN.get(channel, 0)
+        either = channel in RECOVERY_EITHER_SIGN
         for kind, value in (("trip", trip), ("recovery", recovery)):
+            if either and kind == "recovery":
+                continue
             if (sign > 0 and value < 0) or (sign < 0 and value > 0):
                 out.append(f"{channel}: the {kind} threshold {value:g} {unit} is {'below' if sign > 0 else 'above'} 0; the "
-                           "checks of the virtual gauge and of the example firmware take a threshold of this protection "
-                           f"at or {'above' if sign > 0 else 'below'} 0 only")
+                           f"checks of the virtual gauge and of the example firmware take {'the trip' if either else 'a'} "
+                           f"threshold of this protection at or {'above' if sign > 0 else 'below'} 0 only")
+    return out
+
+
+def _reverse_recovery(thresholds, items) -> list:
+    """The over-current protections whose recovery threshold lies on the other side of 0, as sentences: the recovery
+    threshold of OCC is then a discharge current and that of OCD a charge current, and a current in the other
+    direction releases the protection. It is what an export holds whose gauge works that way (the defaults of the
+    family of the virtual gauge: -200 mA and 200 mA). The virtual gauge takes such settings and recovers as the IC
+    does; the example firmware keeps to the contract and answers them with its fail-safe in every tick. Which of
+    the two a run meets depends on its DUT, so the settings say both."""
+    out = []
+    for k, channel in enumerate(CHANNELS):
+        if channel not in RECOVERY_EITHER_SIGN:
+            continue
+        recovery, sign = float(thresholds[2 * k + 1]), THRESHOLD_SIGN[channel]
+        if (sign > 0 and recovery < 0) or (sign < 0 and recovery > 0):
+            out.append(f"{channel}: the recovery threshold {recovery:g} {items[2 * k]['unit']} is a "
+                       f"{'discharge' if sign > 0 else 'charge'} current, so a current in the other direction releases "
+                       "the protection. The virtual gauge takes it, as the IC does; firmware with the configuration check "
+                       "of the example firmware answers it with its fail-safe")
     return out
 
 
@@ -400,9 +433,9 @@ def drafted_settings(entries, *, ts_s: float, base: dict, origin: Optional[dict]
     which documents): this function does not check it.
 
     Returns what gauge_settings returns, as far as it applies: {"thresholds", "delays", "items", "inconsistent",
-    "notes", ...}. An item has ``source`` "adapter draft" with its ``entry``, or "base". An entry that is a faithful
-    reading of the export can still be a value the C code refuses (the recovery threshold of an over-current
-    protection on the other side of 0): it is passed on as it is and named in ``inconsistent``. GaugeFileError for entries
+    "reverse_recovery", "notes", ...}. An item has ``source`` "adapter draft" with its ``entry``, or "base". An entry
+    that is a faithful reading of the export can still be a value that a DUT does not take: it is passed on as it is
+    and named in ``inconsistent`` or ``reverse_recovery``. GaugeFileError for entries
     that are no list of entries, a slot that does not exist or is given twice, a value in another unit than its slot
     has, a value that is no finite number, a negative delay, or a base that is no DUT configuration."""
     if not (isinstance(ts_s, (int, float)) and not isinstance(ts_s, bool) and ts_s > 0):
@@ -452,13 +485,14 @@ def drafted_settings(entries, *, ts_s: float, base: dict, origin: Optional[dict]
         delays[index] = ticks
         items.append({"slot": slot, "value": ticks, "unit": "ticks", "source": "adapter draft", "row": None,
                       "entry": {key: entry[key] for key in _ENTRY_TEXTS}, "seconds": seconds, "note": note})
-    inconsistent = _inconsistent(thresholds, items)
+    inconsistent, reverse = _inconsistent(thresholds, items), _reverse_recovery(thresholds, items)
     notes += [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
               for line in inconsistent]
+    notes += [REVERSE_RECOVERY_NOTE + line for line in reverse]
     return {"schema": DRAFTED_SCHEMA, "family": DRAFTED_FAMILY, "ts_s": float(ts_s), "entries": len(given),
             "slots_from_draft": len(given), "slots_from_base": len(items) - len(given),
             "thresholds": thresholds, "delays": [int(d) for d in delays], "items": items, "inconsistent": inconsistent,
-            "notes": notes, "origin": dict(origin or {})}
+            "reverse_recovery": reverse, "notes": notes, "origin": dict(origin or {})}
 
 
 def drafted_dut_params(settings: dict) -> dict:

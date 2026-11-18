@@ -121,8 +121,17 @@
 
 /* 1: trips at or above the threshold (COV, OCC, OT), 0: at or below it (CUV, OCD, UT). */
 static const int PROTECTION_IS_HIGH[VGAUGE_PROTECTIONS] = {1, 0, 1, 0, 1, 0};
-/* +1: both thresholds must be >= 0, -1: both <= 0 (discharge current), 0: any sign (temperatures). */
+/* The side of 0 of the trip threshold. +1: >= 0, -1: <= 0 (discharge current), 0: any sign (temperatures). */
 static const int PROTECTION_SIGN[VGAUGE_PROTECTIONS] = {1, 1, 1, -1, 0, 0};
+/*
+ * 1: the recovery threshold lies on the same side of 0 as the trip threshold (the cell voltages). 0: it has
+ * any sign. For the two over-current protections that is the IC: OCC recovers at or below OCC / Recovery
+ * Threshold and OCD at or above OCD / Recovery Threshold, and the defaults of the manual are -200 mA and
+ * 200 mA (17.10.6.1, 17.10.9.1): a current in the other direction releases the protection. The contract of
+ * the platform names the recovery threshold of OCD as at or below 0 (dut/interface/bms_dut_v2.h); the gauge
+ * takes what its data flash can hold.
+ */
+static const int RECOVERY_HAS_THE_SIGN[VGAUGE_PROTECTIONS] = {1, 1, 0, 0, 0, 0};
 
 /*
  * Data flash: open-circuit voltage of one cell at 25 degC against its state of charge. The values are
@@ -248,7 +257,7 @@ static int is_finite_float(float value)
     return value >= -FLT_MAX && value <= FLT_MAX;
 }
 
-static int setting_is_valid(const VGaugeProtectionSetting *s, int high, int sign)
+static int setting_is_valid(const VGaugeProtectionSetting *s, int high, int sign, int recovery_has_the_sign)
 {
     if (!is_finite_float(s->trip) || !is_finite_float(s->recovery)) {
         return 0;
@@ -265,10 +274,10 @@ static int setting_is_valid(const VGaugeProtectionSetting *s, int high, int sign
             return 0;
         }
     }
-    if (sign > 0 && (s->trip < 0.0f || s->recovery < 0.0f)) {
+    if (sign > 0 && (s->trip < 0.0f || (recovery_has_the_sign != 0 && s->recovery < 0.0f))) {
         return 0;
     }
-    if (sign < 0 && (s->trip > 0.0f || s->recovery > 0.0f)) {
+    if (sign < 0 && (s->trip > 0.0f || (recovery_has_the_sign != 0 && s->recovery > 0.0f))) {
         return 0;
     }
     return 1;
@@ -897,7 +906,8 @@ void VGauge_Step(const VGaugeSettings *settings,
     valid = pack_values_are_plausible(pack);
     for (i = 0U; i < VGAUGE_PROTECTIONS; ++i) {
         valid = valid &&
-                setting_is_valid(&settings->protection[i], PROTECTION_IS_HIGH[i], PROTECTION_SIGN[i]) &&
+                setting_is_valid(&settings->protection[i], PROTECTION_IS_HIGH[i], PROTECTION_SIGN[i],
+                                 RECOVERY_HAS_THE_SIGN[i]) &&
                 state_is_valid(state->count[i], state->tripped[i], &settings->protection[i]);
     }
     if (!valid) {

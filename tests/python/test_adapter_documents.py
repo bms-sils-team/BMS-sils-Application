@@ -1042,19 +1042,21 @@ def test_seconds_become_ticks_and_settings_that_contradict_themselves_are_said()
 REVERSE_RECOVERY = [dict(e, value={"OCC recovery": -0.2, "OCD recovery": 0.2}.get(e["slot"], e["value"])) for e in SETTINGS]
 
 
-def test_a_recovery_threshold_on_the_other_side_of_zero_is_passed_on_and_named(tmp_path):
+def test_a_recovery_threshold_on_the_other_side_of_zero_is_passed_on_and_said(tmp_path):
     """Such entries are a faithful reading of their export, so the check of a draft takes them and the configuration
-    holds them as they are. The configuration checks of the C code take neither, and the settings say so before any
-    run: the approval of the adapter is no word about what a run with its settings will do."""
+    holds them as they are. The virtual gauge takes them, as the IC does; firmware with the configuration check of
+    the example firmware does not. The settings say both before any run and call nothing inconsistent."""
     assert aa.check_draft(settings_draft(REVERSE_RECOVERY), aa.collect_sources(firmware(tmp_path))) is None
     s = gauge_gg.drafted_settings(REVERSE_RECOVERY, ts_s=0.1, base=BASE)
-    takes = "the checks of the virtual gauge and of the example firmware take a threshold of this protection at or"
-    assert s["inconsistent"] == [f"OCC: the recovery threshold -0.2 A is below 0; {takes} above 0 only",
-                                 f"OCD: the recovery threshold 0.2 A is above 0; {takes} below 0 only"]
-    assert s["notes"] == [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
-                          for line in s["inconsistent"]]
+    said = ("so a current in the other direction releases the protection. The virtual gauge takes it, as the IC does; "
+            "firmware with the configuration check of the example firmware answers it with its fail-safe")
+    assert s["inconsistent"] == []
+    assert s["reverse_recovery"] == [f"OCC: the recovery threshold -0.2 A is a discharge current, {said}",
+                                     f"OCD: the recovery threshold 0.2 A is a charge current, {said}"]
+    assert s["notes"] == [gauge_gg.REVERSE_RECOVERY_NOTE + line for line in s["reverse_recovery"]]
     assert (s["thresholds"][5], s["thresholds"][7]) == (-0.2, 0.2) and s["slots_from_draft"] == 18
     assert gauge_gg.drafted_dut_params(s)["thresholds"][4:8] == [12.22, -0.2, -26.19, 0.2]
+    assert gauge_gg.drafted_settings(SETTINGS, ts_s=0.1, base=BASE)["reverse_recovery"] == []
 
 
 @needs_msvc
@@ -1104,12 +1106,40 @@ def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_
     result = json.loads(suite.read_text(encoding="utf-8"))
     failed = [r for r in result["results"] if r["verdict"] == "FAIL"]
     assert code == 1 and failed and all("REQ-COV-TRIP-01" in r["verifies"] for r in failed), result["counts"]
-    # what the settings name before a run is what this build answers: the virtual gauge inside it has the
-    # configuration check of the example firmware, and settings that it does not take are a fail-safe from the first tick
-    for entries, named in ((SETTINGS, 0), (REVERSE_RECOVERY, 2)):
+    # what the settings say before a run is what this build does. The virtual gauge inside it takes a recovery
+    # threshold on the other side of 0 and then recovers as its IC does: OCC stays tripped at a charge current
+    # below the requirement's 1 A and is released by a discharge current of 0.2 A or more, after the recovery delay.
+    # Settings that are inconsistent are a fail-safe from the first tick
+    def stepped(entries, currents):
         s = gauge_gg.drafted_settings(entries, ts_s=0.1, base=BASE)
         stepper = TickStepper(DutDll(built.dll), DutConfig.from_flat(s["thresholds"], s["delays"]))
-        assert len(s["inconsistent"]) == named and (stepper.step(3.7, 3.7, 0.0, 25.0) == -1) == bool(named), s["inconsistent"]
+        return s, [(stepper.step(3.7, 3.7, a, 25.0), stepper.charge_enable) for a in currents]
+
+    trip, release = DRAFTED_DELAYS[4], DRAFTED_DELAYS[5]                    # OCC: 20 ticks to trip, 10 to recover
+    currents = [13.0] * trip + [0.5] * (3 * release) + [-0.5] * release
+    s, log = stepped(REVERSE_RECOVERY, currents)
+    assert s["inconsistent"] == [] and len(s["reverse_recovery"]) == 2 and all(status == 0 for status, _ce in log)
+    assert [ce for _status, ce in log] == [1] * (trip - 1) + [0] * (1 + 3 * release + release - 1) + [1]
+    _s, log = stepped(SETTINGS, currents)                # the same currents with a recovery threshold of +1 A
+    assert [ce for _status, ce in log] == [1] * (trip - 1) + [0] * release + [1] * (3 * release + 1)
+    upside_down = [dict(e, value={"COV recovery": 4.3}.get(e["slot"], e["value"])) for e in SETTINGS]
+    s, log = stepped(upside_down, [0.0])
+    assert len(s["inconsistent"]) == 1 and log == [(-1, 0)]
+    # the copies of the platform parts of this adapter are the platform's files of today. When the platform changes one
+    # of them afterwards (a record with another hash of the gauge stands for that), every note about the build says so
+    record = aa.read_record(work)
+    assert aa.platform_parts_behind(record) == [] and aa.platform_parts_note(record) is None
+    assert "the platform has changed" not in aa.adapter_note(built.dll)
+    stale = json.loads((built.dll.parent / aa.RECORD_NAME).read_text(encoding="utf-8"))
+    for part in stale["draft"]["platform_parts"]:
+        for f in part["files"]:
+            f["sha256"] = "0" * 64 if f["path"] == "virtual_gauge.c" else f["sha256"]
+    assert aa.platform_parts_behind(stale) == ["virtual_gauge.c"]
+    (built.dll.parent / aa.RECORD_NAME).write_text(json.dumps(stale), encoding="utf-8")
+    assert aa.adapter_note(built.dll).endswith(
+        "This adapter builds with its own copies of the platform parts as they were when it was drafted, and the platform "
+        "has changed virtual_gauge.c since: what the platform's code of today does is not what this build does. Draft the "
+        "adapter again to build with the platform as it is.")
     # an adapter that lists no settings: the command says what to attach
     plain = tmp_path / "plain"
     aa.draft_adapter(fw, plain, Canned([front_draft()]), consent=True, documents=[data_sheet()])

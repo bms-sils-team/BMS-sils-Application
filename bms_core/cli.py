@@ -1169,6 +1169,9 @@ def cmd_adapter_settings(args) -> int:
         print(f"  {item['slot']:<20} {item['value']:>10g} {item['unit']:<6} {where}")
     for note in settings["notes"]:
         print(f"  note: {note}")
+    behind = aa.platform_parts_note(record)
+    if behind:
+        print(f"  note: {behind}")
     if differ:
         print(f"  {len(differ)} slot(s) differ from the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}:")
         for d in differ:

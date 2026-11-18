@@ -116,8 +116,11 @@ without touching the firmware. This page describes the adapter that a language m
     22칸으로 만든 DUT 설정으로는 **174건 전부 FAIL**인데, 보호 판정이 아닙니다. 이 IC는 과전류 보호를 반대 방향 전류로
     풀기 때문에 OCC 복귀 임계값이 -0.2 A, OCD 복귀 임계값이 +0.2 A입니다. 가상 게이지의 설정 검사는 0의 반대편에 있는
     이 두 값을 받지 않아 매 틱 페일세이프로 답했습니다. 초안은 파일을 맞게 읽었고, 빠진 것은 플랫폼이 실행 전에 알려
-    주는 말이었습니다. 이제 `adapter-settings`와 ③ 화면이 이런 칸을 실행 전에 표시합니다. 가상 게이지가 실제 IC처럼 이
-    값을 받게 할지는 아직 정하지 않았습니다.
+    주는 말이었습니다. 이제 `adapter-settings`와 ③ 화면이 이런 칸을 실행 전에 알려 줍니다.
+  - 같은 날 밤 팀장 결정으로 가상 게이지가 이 복귀 임계값을 실제 IC처럼 받게 했습니다(OCC는 방전 전류로, OCD는 충전
+    전류로 복귀). 바뀐 게이지로 빌드한 예제에 이 두 값을 넣으면 Tier A가 127 PASS / 40 FAIL / 7 INCONCLUSIVE이고 FAIL은
+    전부 요구사항 세트 기준의 OCC·OCD 복귀 누락입니다. 이미 승인된 네 어댑터는 초안 때 복사한 게이지로 빌드하므로 전과
+    같이 답합니다. 새 게이지로 빌드하려면 다시 초안해야 하고, 그런 빌드의 안내문이 이 사실을 알려 줍니다.
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -172,7 +175,9 @@ its own code for this (rule 11 of the request):
 A draft names a part in `platform_parts`. The platform then copies the files of the part into `<work>/platform/`
 and compiles them with the drafted files; the copies and their SHA-256 are in the record
 (`draft.platform_parts`), a changed copy blocks the approval, and a drafted file may not have the name of a file of
-the part. With the part the adapter steps the gauge once per call with the thresholds, the delays and the count
+the part. The copies stay what they were: when the platform changes a file of a part afterwards, the builds of the
+adapter still compile the copy, and their notes name the file (`platform_parts_note`, since 2026-11-18). With the
+part the adapter steps the gauge once per call with the thresholds, the delays and the count
 and tripped arrays of the contract, lets the bus transfers of the firmware's own driver reach
 `VGauge_ReadWord` / `VGauge_WriteWord` / `VGauge_ReadBlock`, and takes the FET permissions from the pins of the gauge.
 
@@ -551,10 +556,16 @@ The draft of the second row was approved by the team lead and run as well:
 
 The two entries are a faithful reading of the export, and the draft had listed the value of OCD under its open
 questions. What was missing is the word of the platform before the run: `adapter-settings` and page ③ named a
-recovery threshold on the wrong side of its trip threshold and nothing else. They now also name a threshold on
-the wrong side of 0 ([`gauge_settings.md`](gauge_settings.md), "What it tells before a run"), and for these settings
-they name both slots. Whether the virtual gauge should take such a threshold, as the IC does, is not decided
-(Limits).
+recovery threshold on the wrong side of its trip threshold and nothing else. They now say it
+([`gauge_settings.md`](gauge_settings.md), "What it tells before a run").
+
+On the same evening the team lead decided that the virtual gauge takes such a recovery threshold, as the IC does:
+a tripped OCC is released by a discharge current, a tripped OCD by a charge current. The shipped gauge example,
+built with the changed gauge and run with these two thresholds in the settings of the demo pack, gives 127 PASS,
+40 FAIL and 7 INCONCLUSIVE in the Tier A suite, every FAIL a missed recovery of OCC or OCD against the requirement
+set. The four approved adapters of this check build with the copy of the gauge that their drafts were built with,
+so they answer as before; their notes now say that the platform has changed the gauge since, and an adapter is
+drafted again to build with it.
 
 ## Limits
 
@@ -585,9 +596,14 @@ they name both slots. Whether the virtual gauge should take such a threshold, as
   has in its settings (levels, latches, a shutdown voltage, balancing) is not part of the DUT configuration.
 - The recovery threshold of an over-current protection can lie on the other side of 0 in the settings of an IC: the
   protection is then released by a current in the other direction (the defaults of the BQ76952 and of the family
-  of the virtual gauge). A draft lists such a value as the export has it. The virtual gauge does not take it, so a
-  run with these settings is a fail-safe in every tick and every scenario fails; page ③ and `adapter-settings` name
-  the slots before the run. Whether the virtual gauge takes such a threshold, as the IC does, is not decided.
+  of the virtual gauge). A draft lists such a value as the export has it, and the virtual gauge takes it since
+  2026-11-18. Firmware that runs its own protections may refuse it, as the example firmware does; page ③ and
+  `adapter-settings` say both before a run.
+- An adapter builds with copies of the platform parts as they were when it was drafted (`<work>/platform/`). A
+  later change of the platform, a correction of the virtual gauge included, does not reach it: its builds do what
+  the copies do. The note of every run of such a build, the approval, `adapter-settings` and pages ② and ③ say
+  which files the platform has changed since. To build with the platform as it is, the adapter is drafted again
+  and approved again; there is no command that takes the parts again for the drafted files.
 - The text of a PDF is what the PDF gives: the columns of a table can come out in an order of their own, a figure
   (a timing diagram, a bit field drawn as a picture) has no text, and a scan has none at all. The text as it was
   sent lies in `<work>/documents/` for the reviewer. PyMuPDF, which reads the PDF, is an optional package under its

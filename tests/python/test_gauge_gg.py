@@ -32,6 +32,7 @@ from pathlib import Path
 
 import pytest
 
+from bms_core import dut_build as db
 from bms_core import gauge_gg as g
 from bms_core.cli import main
 from bms_core.harness_a.dll_runner import DEFAULT_DLL_V2, DutConfig, DutDll, TickStepper
@@ -231,55 +232,101 @@ def test_a_recovery_threshold_on_the_wrong_side_of_its_trip_threshold_is_named()
     assert s["thresholds"][2] == 2.8                                    # the values are passed on as the file has them
 
 
-#: the second half of a sentence about a threshold on the wrong side of 0
-TAKES = "the checks of the virtual gauge and of the example firmware take a threshold of this protection at or"
+#: the middle of a sentence about a threshold on the wrong side of 0
+CHECKS = "the checks of the virtual gauge and of the example firmware take"
+#: the second half of a sentence about a recovery threshold on the other side of 0
+GAUGE_TAKES_IT = ("so a current in the other direction releases the protection. The virtual gauge takes it, as the IC does; "
+                  "firmware with the configuration check of the example firmware answers it with its fail-safe")
 
 
 def test_a_threshold_on_the_wrong_side_of_zero_is_named():
+    """A cell voltage below 0 and the trip threshold of an over-current protection on the wrong side of 0 are what no
+    configuration check of the C code takes: the settings name them before any run, next to what else is wrong."""
+    s = _settings(_text(**{"Protections/CUV/Threshold": ("-100", "mV"), "Protections/OCD1/Threshold": ("5000", "mA")}))
+    assert s["inconsistent"] == [f"CUV: the trip threshold -0.1 V is below 0; {CHECKS} a threshold of this protection at or above 0 only",
+                                 "OCD: the recovery threshold -1 A is not above the trip threshold 5 A",
+                                 f"OCD: the trip threshold 5 A is above 0; {CHECKS} the trip threshold of this protection at or below 0 only"]
+    assert s["reverse_recovery"] == [] and (s["thresholds"][2], s["thresholds"][6]) == (-0.1, 5.0)    # passed on as the file has them
+    assert sum(n.startswith("inconsistent settings: ") and "fail-safe" in n for n in s["notes"]) == 3
+    # a temperature has either sign (the shipped under-temperature pair is below 0)
+    shipped = _settings(_text())
+    assert shipped["thresholds"][10:] == [-20.0, -15.0] and shipped["inconsistent"] == [] and shipped["reverse_recovery"] == []
+
+
+def test_the_recovery_threshold_of_an_over_current_protection_on_the_other_side_of_zero_is_passed_on_and_said():
     """A gauge of this family releases an over-current protection on a current in the other direction: its manual
     gives -200 mA as the default of the recovery threshold of OCC and 200 mA as that of OCD (SLUUCP8A, 17.10.6.1 and
-    17.10.9.1). The DUT configuration holds both as the file has them; the configuration checks of the C code take
-    neither, and the settings say so before any run."""
+    17.10.9.1). The DUT configuration holds both as the file has them. The virtual gauge takes them, as the IC does;
+    the example firmware keeps to the contract and does not. The settings say both and call nothing inconsistent."""
     s = _settings(_text(**{"Protections/OCC/Recovery Threshold": ("-200", "mA"),
                            "Protections/OCD/Recovery Threshold": ("200", "mA")}))
-    assert s["inconsistent"] == [f"OCC: the recovery threshold -0.2 A is below 0; {TAKES} above 0 only",
-                                 f"OCD: the recovery threshold 0.2 A is above 0; {TAKES} below 0 only"]
+    assert s["inconsistent"] == []
+    assert s["reverse_recovery"] == [f"OCC: the recovery threshold -0.2 A is a discharge current, {GAUGE_TAKES_IT}",
+                                     f"OCD: the recovery threshold 0.2 A is a charge current, {GAUGE_TAKES_IT}"]
+    assert [n for n in s["notes"] if n.startswith(g.REVERSE_RECOVERY_NOTE)] == [g.REVERSE_RECOVERY_NOTE + line
+                                                                              for line in s["reverse_recovery"]]
     assert (s["thresholds"][5], s["thresholds"][7]) == (-0.2, 0.2)       # passed on as the file has them
-    assert sum(n.startswith("inconsistent settings: ") and "fail-safe" in n for n in s["notes"]) == 2
-    # a threshold at 0 is on no wrong side
+    # a recovery threshold at 0 is on no other side
     at_zero = _settings(_text(**{"Protections/OCC/Recovery Threshold": ("0", "mA"),
                                  "Protections/OCD/Recovery Threshold": ("0", "mA")}))
-    assert at_zero["inconsistent"] == [] and (at_zero["thresholds"][5], at_zero["thresholds"][7]) == (0.0, 0.0)
-    # a temperature has either sign (the shipped under-temperature pair is below 0)
-    assert s["thresholds"][10:] == [-20.0, -15.0]
-    # a voltage below 0 and a trip threshold on the wrong side are named the same way, next to what else is wrong
-    other = _settings(_text(**{"Protections/CUV/Threshold": ("-100", "mV"), "Protections/OCD1/Threshold": ("5000", "mA")}))
-    assert other["inconsistent"] == [f"CUV: the trip threshold -0.1 V is below 0; {TAKES} above 0 only",
-                                     "OCD: the recovery threshold -1 A is not above the trip threshold 5 A",
-                                     f"OCD: the trip threshold 5 A is above 0; {TAKES} below 0 only"]
+    assert at_zero["inconsistent"] == [] and at_zero["reverse_recovery"] == []
+    assert (at_zero["thresholds"][5], at_zero["thresholds"][7]) == (0.0, 0.0)
+
+
+#: settings stepped through the C code: what is changed in the test file, by name
+CONFIGURATIONS = {
+    "as shipped": {},
+    "current recoveries at 0": {"Protections/OCC/Recovery Threshold": ("0", "mA"), "Protections/OCD/Recovery Threshold": ("0", "mA")},
+    "OCC recovery below 0": {"Protections/OCC/Recovery Threshold": ("-200", "mA")},
+    "OCD recovery above 0": {"Protections/OCD/Recovery Threshold": ("200", "mA")},
+    "both recoveries on the other side": {"Protections/OCC/Recovery Threshold": ("-200", "mA"),
+                                          "Protections/OCD/Recovery Threshold": ("200", "mA")},
+    "OCC trip below 0": {"Protections/OCC1/Threshold": ("-5000", "mA"), "Protections/OCC/Recovery Threshold": ("-6000", "mA")},
+    "OCD trip above 0": {"Protections/OCD1/Threshold": ("5000", "mA"), "Protections/OCD/Recovery Threshold": ("6000", "mA")},
+    "CUV trip below 0": {"Protections/CUV/Threshold": ("-100", "mV")},
+    "CUV trip above its recovery": {"Protections/CUV/Threshold": ("2800", "mV")},
+    "OT recovery at its trip": {"Protections/OTD/Recovery": ("55.0", "\u00b0C")},
+    "OT pair below 0": {"Protections/OTD/Threshold": ("-5.0", "\u00b0C"), "Protections/OTD/Recovery": ("-10.0", "\u00b0C")},
+    "UT pair above 0": {"Protections/UTD/Threshold": ("5.0", "\u00b0C"), "Protections/UTD/Recovery": ("10.0", "\u00b0C")},
+}
+
+
+def _first_tick(dll, settings: dict) -> int:
+    """The status of the first tick of a pack at rest with these settings (-1: the fail-safe)."""
+    return TickStepper(DutDll(dll), DutConfig.from_flat(settings["thresholds"], settings["delays"])).step(3.7, 3.7, 0.0, 25.0)
 
 
 @needs_v2_dll
-@pytest.mark.parametrize("changes", [
-    {},
-    {"Protections/OCC/Recovery Threshold": ("0", "mA"), "Protections/OCD/Recovery Threshold": ("0", "mA")},
-    {"Protections/OCC/Recovery Threshold": ("-200", "mA")},
-    {"Protections/OCD/Recovery Threshold": ("200", "mA")},
-    {"Protections/CUV/Threshold": ("-100", "mV")},
-    {"Protections/CUV/Threshold": ("2800", "mV")},
-    {"Protections/OTD/Recovery": ("55.0", "\u00b0C")},
-    {"Protections/OTD/Threshold": ("-5.0", "\u00b0C"), "Protections/OTD/Recovery": ("-10.0", "\u00b0C")},
-    {"Protections/UTD/Threshold": ("5.0", "\u00b0C"), "Protections/UTD/Recovery": ("10.0", "\u00b0C")},
-], ids=["as shipped", "current recoveries at 0", "OCC recovery below 0", "OCD recovery above 0", "CUV trip below 0",
-        "CUV trip above its recovery", "OT recovery at its trip", "OT pair below 0", "UT pair above 0"])
-def test_the_settings_name_what_the_example_firmware_refuses(changes):
-    """The list of inconsistent settings is the configuration check of the C code, said before a run (config_is_valid
-    in dut/examples/protection_v2/bms_protection_v2.c; the virtual gauge has the same check): settings that it names
-    are answered with the fail-safe from the first tick, settings that it does not name are not."""
-    s = _settings(_text(**changes))
-    stepper = TickStepper(DutDll(DEFAULT_DLL_V2), DutConfig.from_flat(s["thresholds"], s["delays"]))
-    status = stepper.step(3.7, 3.7, 0.0, 25.0)
-    assert (status == -1) == bool(s["inconsistent"]), (status, s["inconsistent"])
+@pytest.mark.parametrize("name", list(CONFIGURATIONS))
+def test_the_settings_say_what_the_example_firmware_refuses(name):
+    """What the settings say before a run is the configuration check of the example firmware (config_is_valid in
+    dut/examples/protection_v2/bms_protection_v2.c): it answers the inconsistent settings and a recovery threshold on
+    the other side of 0 with the fail-safe from the first tick, and no other settings of this list."""
+    s = _settings(_text(**CONFIGURATIONS[name]))
+    status = _first_tick(DEFAULT_DLL_V2, s)
+    assert (status == -1) == bool(s["inconsistent"] or s["reverse_recovery"]), (status, s["inconsistent"], s["reverse_recovery"])
+
+
+@pytest.fixture(scope="module")
+def gauge_example_dll(tmp_path_factory):
+    """The shipped gauge example (host firmware, simulated board and the virtual gauge), built from its descriptor."""
+    if db.find_vcvars()[0] is None:
+        pytest.skip("MSVC x64 not found (vswhere / BMS_VCVARS64)")
+    d = json.loads((ROOT / "dut" / "dut_gauge_host_smbus_example.json").read_text(encoding="utf-8"))
+    built = db.build_dut([ROOT / s for s in d["sources"]], [ROOT / i for i in d["include_dirs"]],
+                         tmp_path_factory.mktemp("gauge_example"))
+    assert built.ok, built.reason
+    return built.dll
+
+
+@pytest.mark.parametrize("name", list(CONFIGURATIONS))
+def test_the_settings_say_what_the_virtual_gauge_refuses(name, gauge_example_dll):
+    """The virtual gauge (setting_is_valid in dut/examples/gauge_host_smbus/sim/virtual_gauge.c) answers the
+    inconsistent settings with the fail-safe from the first tick and no other: a recovery threshold of an
+    over-current protection on the other side of 0 is a setting that it takes, as its IC does."""
+    s = _settings(_text(**CONFIGURATIONS[name]))
+    status = _first_tick(gauge_example_dll, s)
+    assert (status == -1) == bool(s["inconsistent"]), (status, s["inconsistent"], s["reverse_recovery"])
 
 
 def test_the_slots_that_differ_from_the_requirement_set_are_listed():

@@ -102,3 +102,22 @@ def test_an_uploaded_file_with_inconsistent_or_unusable_settings(ui_dir):
     assert "Not used: Protections / CUV / Threshold (line 10) is given in 'V', the mapping expects mV." in _texts(at.error)
     assert not [b for b in at.button if b.label == "Use these settings as the DUT configuration"]
     assert at.session_state["dut_params"] == before
+
+
+def test_an_uploaded_file_with_a_recovery_by_a_current_in_the_other_direction(ui_dir):
+    """The recovery thresholds of the two over-current protections as the manual of the family has them by default:
+    no error, a warning for each that says what the virtual gauge and what the example firmware do with it, and the
+    settings can be used as they are."""
+    text = EXAMPLE.read_text(encoding="utf-8")
+    for old, new in (('"Protections","OCC","Recovery Threshold","1000","mA"', '"Protections","OCC","Recovery Threshold","-200","mA"'),
+                     ('"Protections","OCD","Recovery Threshold","-1000","mA"', '"Protections","OCD","Recovery Threshold","200","mA"')):
+        assert old in text
+        text = text.replace(old, new)
+    at = _upload(_page3(), text)
+    warnings = _texts(at.warning)
+    assert "Recovery by a current in the other direction: OCC: the recovery threshold -0.2 A is a discharge current" in warnings
+    assert "Recovery by a current in the other direction: OCD: the recovery threshold 0.2 A is a charge current" in warnings
+    assert "The virtual gauge takes it, as the IC does; firmware with the configuration check of the example firmware answers it" in warnings
+    assert "Inconsistent settings" not in _texts(at.error) and "current in the other direction" not in _texts(at.caption)
+    next(b for b in at.button if b.label == "Use these settings as the DUT configuration").click().run()
+    assert at.session_state["dut_params"]["thresholds"][4:8] == [12.22, -0.2, -26.19, 0.2]
