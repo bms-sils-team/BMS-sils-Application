@@ -1875,6 +1875,10 @@ def _show_adapter(record: dict, work: Path) -> None:
                 "platform's (docs/ai_adapter.md, 'Platform parts').")
         st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
                                    for p in parts for f in p["files"]]), hide_index=True, width="stretch")
+        from bms_core.adapter_ai import platform_parts_note
+        behind = platform_parts_note(record)
+        if behind:
+            st.warning(behind)
     registers = m.get("gauge_registers") or []
     if registers:
         st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
@@ -2430,8 +2434,10 @@ def _gauge_file_section(rs, params: dict) -> None:
                                    for i in s["items"]]), hide_index=True, width="stretch")
         for line in s["inconsistent"]:
             st.error(f"Inconsistent settings: {line}. Firmware that checks its configuration answers with its fail-safe.")
+        for line in s.get("reverse_recovery") or []:
+            st.warning(f"Recovery by a current in the other direction: {line}.")
         for note in s["notes"]:
-            if not note.startswith("inconsistent settings: "):
+            if not note.startswith(("inconsistent settings: ", "recovery by a current in the other direction: ")):
                 st.caption(f"Note: {note}")
         if res["differences"]:
             st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
@@ -2516,9 +2522,14 @@ def _gauge_draft_section(rs, params: dict) -> None:
                                for i in s["items"]]), hide_index=True, width="stretch")
     for line in s["inconsistent"]:
         st.error(f"Inconsistent settings: {line}. Firmware that checks its configuration answers with its fail-safe.")
+    for line in s.get("reverse_recovery") or []:
+        st.warning(f"Recovery by a current in the other direction: {line}.")
     for note in s["notes"]:
-        if not note.startswith("inconsistent settings: "):
+        if not note.startswith(("inconsistent settings: ", "recovery by a current in the other direction: ")):
             st.caption(f"Note: {note}")
+    behind = aa.platform_parts_note(record)
+    if behind:
+        st.warning(behind)
     if res["differences"]:
         st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
                    + "; ".join(f"{d['slot']} {d['value']:g} {d['unit']} (requirement set {d['reference']:g})"

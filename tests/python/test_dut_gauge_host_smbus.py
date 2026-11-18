@@ -351,6 +351,44 @@ def test_a_gauge_lost_for_three_seconds_stops_the_host_until_the_next_reset(buil
 
 
 # ----------------------------------------------------------------------------- the idle pack at low voltage
+def _currents(*parts) -> np.ndarray:
+    """Ticks of a pack at 3.7 V and 25 degC with these currents: (current_a, ticks), ..."""
+    return np.vstack([np.tile(np.array([3.7, 3.7, current_a, 25.0]), (n, 1)) for current_a, n in parts])
+
+
+@needs_msvc
+def test_the_gauge_takes_a_recovery_threshold_on_the_other_side_of_zero_and_recovers_as_its_ic_does(built, reference_dll, m50t):
+    """The IC releases an over-current protection at or below (OCC) or at or above (OCD) its recovery threshold, and
+    the defaults of the manual are -200 mA and 200 mA (17.10.6.1, 17.10.9.1): a current in the other direction. With
+    these two thresholds in the M50T settings the gauge runs; a tripped OCC stays through a charge current below the
+    1 A of the requirement set and is released by a discharge current, and a tripped OCD the other way round. The
+    native example keeps to the contract, which names the recovery threshold of OCD as at or below 0, and answers
+    the same settings with its fail-safe in every tick."""
+    rs, cfg, _, _, thresholds = m50t
+    delays = cfg.as_flat()[1]
+    thr = list(thresholds)
+    thr[5], thr[7] = -0.2, 0.2
+    reverse = DutConfig.from_flat(thr, delays)
+    n_occ, m_occ, n_ocd, m_ocd = delays[4], delays[5], delays[6], delays[7]
+    stim = _currents((13.0, n_occ), (0.5, 3 * m_occ), (-0.5, m_occ), (-27.0, n_ocd), (-0.5, 3 * m_ocd), (0.5, m_ocd))
+    a = run_sequence(DutDll(built["example"].dll), reverse, stim, ts_s=rs.ts_s)
+    assert set(np.asarray(a["status"]).tolist()) == {0}
+    # OCC trips on its last tick of 13 A, stays through the 0.5 A of charge and is released on the last tick of discharge
+    occ = [1] * (n_occ - 1) + [0] * (1 + 3 * m_occ + m_occ - 1) + [1]
+    assert a["charge_enable"].tolist() == occ + [1] * (len(stim) - len(occ))
+    # OCD the other way round: it stays through the 0.5 A of discharge and is released on the last tick of charge
+    ocd = [1] * (n_ocd - 1) + [0] * (1 + 3 * m_ocd + m_ocd - 1) + [1]
+    assert a["discharge_enable"].tolist() == [1] * len(occ) + ocd
+    assert a["trip_occ"].tolist() == [1 - x for x in a["charge_enable"].tolist()]
+    assert a["trip_ocd"].tolist() == [1 - x for x in a["discharge_enable"].tolist()]
+    # with the recovery thresholds of the requirement set (1 A and -1 A) the first current after a trip releases it
+    b = run_sequence(DutDll(built["example"].dll), cfg, stim, ts_s=rs.ts_s)
+    assert b["charge_enable"].tolist() == [1] * (n_occ - 1) + [0] * m_occ + [1] * (len(stim) - n_occ - m_occ + 1)
+    assert b["discharge_enable"].tolist() == [1] * (len(occ) + n_ocd - 1) + [0] * m_ocd + [1] * (3 * m_ocd + 1)
+    native = run_sequence(DutDll(reference_dll), reverse, stim, ts_s=rs.ts_s)
+    assert set(np.asarray(native["status"]).tolist()) == {-1} and set(np.asarray(native["fault_mask"]).tolist()) == {FAIL_SAFE_MASK}
+
+
 def _idle(min_voltage_v: float, current_a: float, n: int) -> np.ndarray:
     """n ticks of a pack nobody uses: 3.0 V on the highest cell, 25 degC."""
     return np.tile(np.array([3.0, min_voltage_v, current_a, 25.0]), (n, 1))

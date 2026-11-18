@@ -110,6 +110,15 @@
  * Every other value is a build constant of this header, with the default of the manual unless its line
  * says otherwise; a build sets another value with /DNAME=value.
  *
+ * Settings the gauge does not take (VGauge_Step then goes to its safe state): a threshold that is no finite
+ * number, a delay of 0 ticks, a recovery threshold that is not on the recovery side of its trip threshold,
+ * a threshold of a cell voltage below 0, a trip threshold of OCC below 0 or of OCD above 0. The recovery
+ * threshold of OCC and of OCD has any sign: the IC recovers at or below OCC / Recovery Threshold and at or
+ * above OCD / Recovery Threshold, and with the defaults of the manual (-200 mA and 200 mA, 17.10.6.1 and
+ * 17.10.9.1) that is a current in the other direction. The contract of the platform names the recovery
+ * threshold of OCD as at or below 0 (dut/interface/bms_dut_v2.h), and firmware that runs its own
+ * protections may hold to that; the gauge follows its data flash.
+ *
  * Simplifications:
  *  - a register is the value of the virtual pack, rounded to the unit of the register and limited to its
  *    range (Current: -32768 to 32767 mA). The measurement error and the update period of a real gauge are

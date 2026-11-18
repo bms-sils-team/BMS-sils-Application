@@ -26,11 +26,17 @@ build").
 - **요구사항과 다른 칸을 실행 전에 보여 줍니다**: 데이터 플래시 값이 요구사항 세트에서 유도한 설정과 다르면 칸마다 두 값을
   나란히 적습니다. 실행하면 그 차이가 FAIL로 나타납니다(예: CUV 2.6 V로 두면 스위트 174건 중 CUV 시나리오 4건 FAIL).
 - **앞뒤가 안 맞는 설정도 실행 전에 적습니다**: 복귀 임계값이 트립 임계값의 잘못된 쪽에 있으면(예: CUV 트립 2.8 V, 복귀
-  2.7 V) 표시합니다. 전압·전류 임계값이 0의 반대편에 있어도 표시합니다(2026-11-18 추가). 가상 게이지와 설정을 검사하는
-  펌웨어는 이런 설정에 매 틱 페일세이프로 답합니다.
-  - 두 번째 경우는 틀린 데가 없는 실제 파일에서도 나옵니다. 이 게이지 계열은 과전류 보호를 반대 방향 전류로 푸는 것이
-    기본값입니다(설명서 기본값: OCC 복귀 임계값 -200 mA, OCD 복귀 임계값 200 mA). 그런 파일은 읽히고 값도 그대로
-    전달되지만, 두 칸이 실행 전에 표시되고 그대로 실행하면 모든 시나리오가 페일세이프로 FAIL입니다.
+  2.7 V) 표시합니다. 셀 전압 임계값이 음수이거나 과전류 트립 임계값의 부호가 반대여도 표시합니다(2026-11-18 추가). 가상
+  게이지와 설정을 검사하는 펌웨어는 이런 설정에 매 틱 페일세이프로 답합니다.
+- **반대 방향 전류로 복귀하는 설정(2026-11-18)**: 이 게이지 계열은 과전류 보호를 반대 방향 전류로 푸는 것이
+  기본값입니다(설명서 기본값: OCC 복귀 임계값 -200 mA, OCD 복귀 임계값 200 mA). 틀린 데가 없는 실제 파일에 이 값이 들어
+  있습니다.
+  - 가상 게이지는 이 설정을 실제 IC처럼 받습니다(팀장 결정). OCC가 트립되면 방전 전류가, OCD가 트립되면 충전 전류가
+    복귀 지연 동안 흘러야 풀립니다.
+  - 보호를 스스로 실행하는 예제 펌웨어는 계약대로 이 값을 받지 않고 매 틱 페일세이프로 답합니다. 설정 화면은 어떤
+    DUT로 실행할지 모르므로 두 경우를 모두 알려 줍니다.
+  - 요구사항 세트와는 복귀 조건이 다르므로 그 차이가 FAIL로 나타납니다(M50T 설정에 이 두 값을 넣으면 174건 중 40건
+    FAIL, 전부 OCC·OCD의 복귀 누락).
 - **헤더에 고정된 네 값**: 가상 게이지의 셧다운 전압(2700 mV)과 설계 용량(19440 mAh), 그리고 호스트 펌웨어가 의존하는
   SMBus 주소(0x16)와 수동 FET 제어 지연(MFC Delay 0)은 DUT 설정이 아니라 예제 헤더의 상수입니다. DUT 설정으로는 전달되지
   않습니다. 앞의 두 값은 아래의 "빌드의 데이터 플래시"로 적용되고, 뒤의 두 값(호스트 펌웨어 쪽)은 비교만 합니다.
@@ -71,9 +77,10 @@ build").
   설정 파일과 문서를 어댑터 초안 요청에 첨부하고, 초안이 읽어 낸 값을 사람이 승인한 뒤 DUT 설정으로 씁니다(아래
   "Settings of another gauge IC"). 가상 게이지는 보호마다 한 단계만 있습니다. 데이터 플래시의 값은 빌드할 때 정해지므로 값을 바꾸면 다시
   빌드합니다(앱은 버튼을 누를 때 합니다). 팀 펌웨어가 자기 폴더에 가상 게이지 사본을 넣어 온 경우에는 앱이 그 빌드를
-  바꾸지 않습니다. 데이터 플래시의 나머지 1000여 개 파라미터는 읽기만 하고 쓰지 않습니다. 과전류 복귀 임계값이 0의
-  반대편에 있는 설정은 가상 게이지가 받지 않습니다. 실행하려면 그 두 칸을 자기 쪽 값으로 바꿔야 하고(③ 화면의 표
-  또는 파일), 가상 게이지가 실제 IC처럼 그 값을 받게 할지는 아직 정하지 않았습니다.
+  바꾸지 않습니다. 데이터 플래시의 나머지 1000여 개 파라미터는 읽기만 하고 쓰지 않습니다. 승인된 어댑터는 초안을
+  만들 때 복사한 가상 게이지로 빌드합니다. 그래서 2026-11-18의 변경(반대 방향 전류로 복귀하는 설정을 받음) 전에 만든
+  어댑터는 그 설정에 여전히 페일세이프로 답합니다. 그런 빌드의 안내문이 이 사실을 알려 주며, 새 게이지로 빌드하려면
+  어댑터를 다시 초안합니다.
 
 ## The file
 
@@ -192,21 +199,32 @@ Where a build takes it:
 
 - **Differences from the requirement set**: every slot whose value is not the one derived from the requirement set,
   with both values. This is run information; the runs judge.
-- **Inconsistent settings**: what the configuration checks of the C code refuse in the thresholds. The virtual
-  gauge and firmware that checks its configuration, as the examples do, answer such settings with the fail-safe in
-  every tick. A test holds the list against the C code: settings that it names are a fail-safe from the first
-  tick, settings that it does not name are not.
+- **Inconsistent settings**: what the configuration checks of the C code refuse in the thresholds, the one of the
+  virtual gauge and the one of the example firmware alike. Both answer such settings with the fail-safe in every
+  tick.
   - A recovery threshold on the wrong side of its trip threshold (CUV, OCD and UT recover above the trip
     threshold, the others below).
-  - Since 2026-11-18, a threshold on the wrong side of 0: a cell voltage or a charge current below 0, a discharge
-    current above 0. A temperature has either sign.
+  - Since 2026-11-18, a threshold of a cell voltage below 0, and the trip threshold of an over-current protection
+    on the wrong side of 0 (OCC below 0, OCD above 0). A temperature has either sign.
+- **Recovery by a current in the other direction** (since 2026-11-18): the recovery threshold of OCC below 0, or
+  that of OCD above 0. A real export holds this without a mistake in it: a gauge of this family releases an
+  over-current protection at or below (OCC) or at or above (OCD) its recovery threshold, and the manual gives
+  -200 mA and 200 mA as the defaults (SLUUCP8A, 17.10.6.1 and 17.10.9.1), a current in the other direction.
+  - The virtual gauge takes such settings, as the IC does (decision of the team lead of 2026-11-18). A tripped OCC
+    stays while charge current flows or the pack rests, and is released when a discharge current at or beyond the
+    threshold has held for the recovery delay; OCD the other way round.
+  - The example firmware, which runs its own protections, keeps to the contract, which names the recovery
+    threshold of OCD as at or below 0 (`dut/interface/bms_dut_v2.h`): it answers such settings with its fail-safe
+    in every tick.
+  - The settings cannot know which DUT a run will have, so they say both.
 
-A real export can hold the second kind without a mistake in it. A gauge of this family releases an over-current
-protection on a current in the other direction: the manual gives -200 mA as the default of `OCC / Recovery
-Threshold` and 200 mA as that of `OCD / Recovery Threshold` (SLUUCP8A, 17.10.6.1 and 17.10.9.1). The contract
-expects the recovery threshold of OCD at or below 0 (`dut/interface/bms_dut_v2.h`), and the checks of the virtual
-gauge and of the example firmware ask the same of every current threshold on its own side. Such a file is read,
-its values are passed on as they are, and the two slots are named.
+A test holds both lists against the C code: twelve configurations are stepped through the example firmware and
+through the shipped gauge example, and each answers with the fail-safe where the lists say so and nowhere else.
+
+Against the requirement set, settings with a recovery by a current in the other direction differ in their two
+recovery slots, and the runs show it. With -0.2 A and 0.2 A in the settings of the demo pack, the shipped gauge
+example gives 127 PASS, 40 FAIL and 7 INCONCLUSIVE in the Tier A suite of 174 scenarios (2026-11-18): every FAIL
+is a missed recovery of OCC or OCD, where the requirement set expects the release at 1 A and at -1 A.
 
 ## Use
 
@@ -302,12 +320,15 @@ adapter record, the documents), and the configuration of the app keeps it under 
   delays are entered in the table "DUT configuration" of page ③, or given as a `--dut-params` file.
 - The virtual gauge has one level per protection, one temperature pair for both directions and no recovery delay
   of its own; what a real gauge has beyond that is reported, not modelled.
-- The recovery threshold of an over-current protection on the other side of 0 (the default of this family: the
-  protection is released by a current in the other direction) is passed on and named, and the virtual gauge does
-  not take it. A run with such settings is a fail-safe in every tick and every scenario fails; it was seen on
-  2026-11-18 with the approved settings of another IC ([`ai_adapter.md`](ai_adapter.md)). To run, the two slots
-  need a value on their own side of 0, in the table "DUT configuration" of page ③ or in the export. Whether the
-  virtual gauge takes such a threshold, as the IC does, is not decided.
+- The virtual gauge takes the recovery threshold of an over-current protection on the other side of 0 since
+  2026-11-18. An approved adapter builds with the copy of the gauge that its draft was built with, so an adapter
+  drafted before that still answers such settings with the fail-safe in every tick; it was seen on 2026-11-18 with
+  the approved settings of another IC ([`ai_adapter.md`](ai_adapter.md)). The notes of such a build say that its
+  copies are not the platform's files of today, and the adapter is drafted again to build with them.
+- The contract names the recovery threshold of OCD as at or below 0 (`dut/interface/bms_dut_v2.h`), and the header
+  of the contract is not changed. In this one point the virtual gauge follows its IC and not the wording of the
+  contract; firmware that runs its own protections decides for itself, and the example firmware keeps to the
+  contract.
 - The SMBus address and the MFC delay are constants of the host firmware's headers. A file with other values does
   not change them.
 - The data flash of the virtual gauge is fixed when the DUT is built. Another export means another build; the app
