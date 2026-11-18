@@ -7,7 +7,18 @@
 실행 모드)를 RUN 모듈의 파일로 등록했습니다. 2026-11-16에 새 파일 `bms_core/adapter_ai.py`(언어 모델이 초안을 쓰고 사람이
 승인하는 호스트 MCU 어댑터)를 DUT 모듈의 파일로, `bms_core/gauge_gg.py`(게이지 IC의 데이터 플래시 내보내기를 DUT 설정으로
 바꾸는 코드)를 DCFG 모듈의 파일로, `bms_core/pack_thermal.py`(팩 열 모델의 배치와 숫자 계산)를 PHOST 모듈의 파일로
-등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+등록했습니다. 2026-11-18에 새 파일 `bms_core/adapter_docs.py`(어댑터 초안 요청에 첨부하는 문서를 텍스트로 읽는 코드)를
+DUT 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-18 (additive)
+
+- New file `bms_core/adapter_docs.py` with the default owner DUT (`files`, and the `today` list of DUT): it reads
+  the documents a person attaches to the request for an adapter draft (a text file, or the chosen pages of a PDF)
+  as the text that is sent. It is pure and imports nothing from `bms_core`; `bms_core/adapter_ai.py` (DUT) imports
+  it, inside one module.
+- The command `cmd_adapter_draft` in `bms_core/cli.py` (CLI) and the UI names `_adapter_documents` and
+  `_adapter_section` of the app call it: both may call DUT, as they call `bms_core/adapter_ai.py`.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-16 (additive)
 

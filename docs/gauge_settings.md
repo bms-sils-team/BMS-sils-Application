@@ -54,7 +54,9 @@ build").
   `gauge-config <파일> --reqset <세트>`(DUT 설정, 데이터 플래시 파일, 예제용 디스크립터를 씀)와
   `adapter-gauge <작업 폴더> <파일>`.
 - **한계**: 파라미터 이름은 BQ41Z50 계열 기준입니다. 다른 계열은 이름이 다를 수 있고, 그러면 그 칸은 "행 없음"으로
-  남습니다. 가상 게이지는 보호마다 한 단계만 있습니다. 데이터 플래시의 값은 빌드할 때 정해지므로 값을 바꾸면 다시
+  남습니다. 레지스터 맵이 다른 게이지 IC(다른 제조사의 것 포함)의 설정 파일은 이 판독기가 읽지 않습니다: 그 IC의
+  임계값과 지연은 ③ 화면의 DUT 설정 표에 직접 넣고, 펌웨어 쪽은 문서를 첨부한 어댑터 초안으로 연결합니다
+  ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gauge ICs"). 가상 게이지는 보호마다 한 단계만 있습니다. 데이터 플래시의 값은 빌드할 때 정해지므로 값을 바꾸면 다시
   빌드합니다(앱은 버튼을 누를 때 합니다). 팀 펌웨어가 자기 폴더에 가상 게이지 사본을 넣어 온 경우에는 앱이 그 빌드를
   바꾸지 않습니다. 데이터 플래시의 나머지 1000여 개 파라미터는 읽기만 하고 쓰지 않습니다.
 
@@ -240,6 +242,10 @@ the same list of sources as the host build.
 
 - The parameter names are those of the BQ41Z50 family. A gauge of another family may name them differently; its
   slots then stay at the base value with the note that the file has no such row.
+- The settings export of a gauge IC with another register map, of the same or of another manufacturer, is not read
+  by this reader. Its thresholds and delays are entered in the table "DUT configuration" of page ③ (or given as a
+  `--dut-params` file), and its firmware is connected by an adapter drafted with the documents of that IC
+  ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gauge ICs").
 - The virtual gauge has one level per protection, one temperature pair for both directions and no recovery delay
   of its own; what a real gauge has beyond that is reported, not modelled.
 - The SMBus address and the MFC delay are constants of the host firmware's headers. A file with other values does

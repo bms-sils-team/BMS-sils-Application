@@ -6,7 +6,7 @@
     python -m bms_core mutants --reqset <set.yaml> [--scenarios dir] [--mutants dir] [--out reports/kill_matrix.json]
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
     python -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work dir] [--attempts N]
-                                     [--notes "TEXT" | --notes-file <file>]
+                                     [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
     python -m bms_core adapter-approve <work dir> --by <name>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
     python -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out dir]
@@ -36,6 +36,9 @@ enables do after a command from outside or a pack condition, each with a deadlin
 ``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
 ``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
+Its ``--doc FILE`` attaches a reference document to the request (the data sheet, the reference manual or a settings
+export of a gauge IC whose register map the platform's virtual gauge does not have; ``file.pdf#12-40,55`` chooses
+pages of a PDF): the draft then adds the register front of that IC on top of the virtual gauge (bms_core/adapter_docs.py).
 ``gauge-config`` reads the data flash export of a gauge IC (.gg.csv) and writes the DUT configuration it stands for
 (bms_core/gauge_gg.py), with the slots that differ from the requirement set, and the data flash file of the virtual
 gauge for a build (the values that are build constants of its header); it judges nothing and ends with 0.
@@ -902,6 +905,12 @@ def _print_adapter_record(record: dict, work: Path) -> None:
     if asked:
         print(f"  notes of the requester in every request (rule 13): {asked['bytes']} bytes, sha256 {asked['sha256'][:12]}; "
               "the record holds the text")
+    sent = record.get("documents") or []
+    if sent:
+        from bms_core.adapter_docs import describe
+        print(f"  documents in every request (rule 14): {len(sent)}; the text of each as it was sent is in {work.as_posix()}")
+        for d in sent:
+            print(f"    {describe(d)} -> {d['file']}")
     for a in record["attempts"]:
         what = a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}" if a.get("build") else "no build")
         print(f"    attempt {a['number']}: {' '.join(str(what).split())[:200]}")
@@ -917,6 +926,11 @@ def _print_adapter_record(record: dict, work: Path) -> None:
         print(f"    stand-in {s['header']}: {s['provides']} ({s['why']})")
     for e in m.get("excluded_sources") or []:
         print(f"    left out of the build: {e['path']} ({e['why']})")
+    registers = m.get("gauge_registers") or []
+    if registers:
+        print(f"  register front of a gauge IC (rule 14): {len(registers)} register(s); read each against the document it names")
+        for r in registers:
+            print(f"    {r['register']} {r['name']} [{r['kind']}, {r['access']}]: {r['answered_from']} ({r['source']})")
     for label, key in (("assumption", "assumptions"), ("open question", "open_questions")):
         for line in m.get(key) or []:
             print(f"    {label}: {line}")
@@ -946,13 +960,25 @@ def cmd_adapter_draft(args) -> int:
             notes = Path(args.notes_file).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
             raise UsageError(f"the notes file {args.notes_file} cannot be read as UTF-8 text: {e}") from None
+    from bms_core import adapter_docs
+    documents = []
+    try:
+        for spec in args.doc or []:
+            # a file whose own name ends like a choice of pages ("notes#3") is that file
+            path, pages = (spec, None) if Path(spec).is_file() else adapter_docs.split_spec(spec)
+            documents.append(adapter_docs.read_document_file(path, pages=pages))
+    except adapter_docs.DocumentError as e:
+        raise UsageError(str(e)) from None
     try:
         backend = aa.backend_by_name(args.backend, model=args.model)
         where = backend.describe()
         if not args.send_sources:
-            raise UsageError(f"adapter-draft sends the .c and .h files of {folder} to Anthropic ({where['backend']}, "
+            also = f" and the text of {len(documents)} document(s)" if documents else ""
+            raise UsageError(f"adapter-draft sends the .c and .h files of {folder}{also} to Anthropic ({where['backend']}, "
                              f"{where['account']}); pass --send-sources when the owner of the files agrees")
         print(f"adapter draft for {folder} -> {work}", flush=True)
+        for d in documents:
+            print(f"  document {adapter_docs.describe(d)}", flush=True)
         flags = args.flags.split() if args.flags else None
         if flags is None:
             # files saved as UTF-8 with characters outside ASCII need /utf-8 on a Windows with another code page
@@ -962,8 +988,8 @@ def cmd_adapter_draft(args) -> int:
                 print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
                       flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
-                                  control_period_ms=args.period_ms, flags=flags,
-                                  notes=notes, progress=lambda s: print(f"  {s}", flush=True))
+                                  control_period_ms=args.period_ms, flags=flags, notes=notes,
+                                  documents=documents or None, progress=lambda s: print(f"  {s}", flush=True))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
     except aa.AdapterError as e:
@@ -1316,7 +1342,8 @@ def main(argv=None) -> int:
                         "contract entry) for firmware that does not build on the PC as it is; a draft, nothing is judged")
     ad.add_argument("folder", help="the folder of the firmware (.c and .h files); it is never changed")
     ad.add_argument("--send-sources", action="store_true",
-                    help="agree that the .c and .h files of the folder are sent to Anthropic through the backend")
+                    help="agree that the .c and .h files of the folder, and the text of the documents of --doc, are sent to "
+                         "Anthropic through the backend")
     ad.add_argument("--backend", choices=["cli", "api"], default="cli",
                     help="cli: the claude command line tool installed and logged in on this PC (no API key; for the owner "
                          "of this PC on their own account). api: the Claude API with ANTHROPIC_API_KEY (default: cli)")
@@ -1338,6 +1365,12 @@ def main(argv=None) -> int:
                             "charger, the number of cells or how a command reaches firmware that has no input for it. A "
                             "note lifts no rule")
     notes.add_argument("--notes-file", metavar="FILE", help="the same notes from a text file (UTF-8)")
+    ad.add_argument("--doc", metavar="FILE[#PAGES]", action="append",
+                    help="a reference document for the request (rule 14), once per document: the data sheet, the reference "
+                         "manual or a settings export of a part around the MCU, in practice of a gauge IC with another "
+                         "register map than the platform's virtual gauge. A text file, or a PDF (needs the package pymupdf); "
+                         "\"manual.pdf#12-40,55\" sends those pages only. The text is sent with every request of this draft "
+                         "and kept in the work folder; a document that is too large is refused, never cut short")
     ad.set_defaults(fn=cmd_adapter_draft)
 
     ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "

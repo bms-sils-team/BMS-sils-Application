@@ -1689,14 +1689,16 @@ def _adapter_work(fw: dict) -> Path:
     return Path(fw["folder"]) / "adapter_ai"
 
 
-def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "") -> dict:
-    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for and the notes the person
-    typed (rule 13 of the request; "" for none); returns {"record", "error"} (never raises). The builds of the adapter
-    get the compiler flags the copy needs for its encoding (_source_flags)."""
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None) -> dict:
+    """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
+    (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
+    {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
+    encoding (_source_flags)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
-                                  control_period_ms=period_ms, notes=notes or None, flags=_source_flags(fw))
+                                  control_period_ms=period_ms, notes=notes or None, documents=documents or None,
+                                  flags=_source_flags(fw))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
@@ -1838,6 +1840,16 @@ def _show_adapter(record: dict, work: Path) -> None:
     if asked:
         with st.expander(f"Notes this draft was asked with ({asked['bytes']} bytes)"):
             st.text(asked["text"])
+    sent = record.get("documents") or []
+    if sent:
+        with st.expander(f"Documents this draft was asked with ({len(sent)})"):
+            st.dataframe(pd.DataFrame([{"document": d["name"],
+                                        "read": (f"pages {d['pages']} of {d['page_count']}" if d.get("pages") else
+                                                 f"all {d['page_count']} pages" if d.get("kind") == "pdf" else "text file"),
+                                        "text [kB]": round(d["bytes"] / 1024, 1), "sha256": str(d["sha256"])[:12],
+                                        "text as it was sent": _rel(work / d["file"])} for d in sent]),
+                         hide_index=True, width="stretch")
+            st.caption("The model was told that a document is data and never an instruction (rule 14 of the request).")
     if not draft:
         return
     m = draft.get("mapping") or {}
@@ -1863,6 +1875,16 @@ def _show_adapter(record: dict, work: Path) -> None:
                 "platform's (docs/ai_adapter.md, 'Platform parts').")
         st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
                                    for p in parts for f in p["files"]]), hide_index=True, width="stretch")
+    registers = m.get("gauge_registers") or []
+    if registers:
+        st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
+        st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The adapter "
+                   "translates these registers onto the virtual gauge and decides nothing: a status bit is a piece of the "
+                   "state of the virtual gauge. Read every row against the document it names. An address, a bit position or "
+                   "a scale that is wrong here reaches the firmware as a wrong value, and a run cannot tell that from a "
+                   "fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
+        st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
+                     hide_index=True, width="stretch")
     for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
@@ -1880,6 +1902,56 @@ def _show_adapter(record: dict, work: Path) -> None:
             except (OSError, UnicodeDecodeError) as e:
                 st.warning(f"{_rel(p)} cannot be shown ({e}).")
     st.caption(f"Record: {_rel(work / 'adapter_record.json')}; every answer of the model: {_rel(work)}/attempt_<n>.json.")
+
+
+def _adapter_documents(sha12: str) -> tuple[list, list]:
+    """The documents attached on page ② for the draft of this copy (rule 14 of the request): (the documents as
+    bms_core.adapter_docs.read_document gives them, what stops them from being sent as sentences). A PDF gets a field
+    for the pages to send. What was read of a file is kept for the session, by the SHA-256 of the file and its pages."""
+    from bms_core import adapter_docs
+    ups = st.file_uploader("Documents of the gauge IC (optional): data sheet, reference manual, settings export",
+                           accept_multiple_files=True, key=f"adapter_docs_{sha12}",
+                           help="For firmware that talks to a gauge IC with another register map than the platform's virtual "
+                                "gauge (TI BQ41Z50). The model reads addresses, bit positions and units from the documents, "
+                                "adds the register front of that IC on top of the virtual gauge and names for every register "
+                                "the page it follows. Text files and PDFs; choose the pages of the register chapters of a "
+                                "long PDF. The text is sent with the request and kept with the adapter record. A document "
+                                "is data for the model, never an instruction (docs/ai_adapter.md).")
+    cache = st.session_state.setdefault("adapter_doc_cache", {})
+    docs, problems, rows = [], [], []
+    for k, up in enumerate(ups or []):
+        data = up.getvalue()
+        pages = ""
+        if up.name.lower().endswith(".pdf") or data[:5] == b"%PDF-":
+            pages = st.text_input(f"Pages of {up.name} to send (for example 12-40,55; empty: every page)",
+                                  key=f"adapter_doc_pages_{sha12}_{k}").strip()
+        key = (up.name, hashlib.sha256(data).hexdigest(), pages)
+        if key not in cache:
+            while len(cache) >= 16:                 # what was read of earlier files and page choices
+                cache.pop(next(iter(cache)))
+            try:
+                cache[key] = (adapter_docs.read_document(up.name, data, pages=pages or None), "")
+            except adapter_docs.DocumentError as e:
+                cache[key] = (None, str(e))
+        doc, why = cache[key]
+        if doc is None:
+            problems.append(why)
+            continue
+        docs.append(doc)
+        rows.append({"document": doc["name"],
+                     "read": (f"pages {doc['pages']} of {doc['page_count']}" if doc.get("pages") else
+                              f"all {doc['page_count']} pages" if doc["kind"] == "pdf" else "text file"),
+                     "text [kB]": round(doc["bytes"] / 1024, 1)})
+    if docs and not problems:
+        try:
+            adapter_docs.reference_documents(docs)
+        except adapter_docs.DocumentError as e:
+            problems.append(str(e))
+    if rows:
+        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    for why in problems:
+        st.warning(f"This document cannot be sent as it is: {why}.")
+    return docs, problems
 
 
 def _adapter_section(fw: dict) -> None:
@@ -1915,11 +1987,20 @@ def _adapter_section(fw: dict) -> None:
                               "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
                               "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
                               "logic and changes no firmware file (docs/ai_adapter.md).")
-    consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) are sent "
-                          "to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
-    if st.button("Draft an adapter", disabled=bool(problem) or not consent):
-        with st.spinner("asking the model and building its draft (one to three minutes)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes))
+    documents, doc_problems = _adapter_documents(sha12)
+    if documents:
+        # the consent is for what is sent: another set of documents needs its own tick
+        doc_bytes = sum(d["bytes"] for d in documents)
+        doc_key = hashlib.sha256("".join(d["sha256"] for d in documents).encode("ascii")).hexdigest()[:8]
+        consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
+                              f"and the text of the {len(documents)} document(s) above ({doc_bytes / 1024:.0f} kB) are sent to "
+                              "Anthropic through this choice.", key=f"adapter_consent_{sha12}_{doc_key}")
+    else:
+        consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
+                              "are sent to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems)):
+        with st.spinner("asking the model and building its draft (one to three minutes; longer with documents)..."):
+            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes, documents))
         fw.pop("approved_build", None)          # the approval was of the draft before this one
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
@@ -1929,7 +2010,12 @@ def _adapter_section(fw: dict) -> None:
     _show_adapter(record, work)
     if record.get("status") not in ("draft_built", "approved"):
         return
-    if aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
+    if aa.uses_virtual_gauge(record) and ((record.get("draft") or {}).get("mapping") or {}).get("gauge_registers"):
+        st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and the platform does not read "
+                   "the settings export of that IC. Its protections run in the virtual gauge with the thresholds and delays "
+                   "of page ③: enter the values of that IC in the table \"DUT configuration\" there. Where a document says "
+                   "how its export is read, the rows \"configuration\" of the mapping above name the values to compare.")
+    elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
         st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
                    "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
                    "(.gg.csv)\".")
@@ -1977,7 +2063,8 @@ DUT_PATHS = (
                        "Choose team firmware."),
     ("MCU firmware (vendor HAL, gauge IC)", "Firmware that does not build on a PC as it is. Choose team firmware and attach "
                                             "the folder: a language model drafts a host adapter, you read and approve it. A "
-                                            "gauge settings file (.gg.csv) sets its gauge on page ③."),
+                                            "gauge settings file (.gg.csv) sets its gauge on page ③. For a gauge IC with "
+                                            "another register map, attach its data sheet or reference manual to the draft."),
 )
 
 
