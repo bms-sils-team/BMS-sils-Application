@@ -8,7 +8,8 @@
 승인하는 호스트 MCU 어댑터)를 DUT 모듈의 파일로, `bms_core/gauge_gg.py`(게이지 IC의 데이터 플래시 내보내기를 DUT 설정으로
 바꾸는 코드)를 DCFG 모듈의 파일로, `bms_core/pack_thermal.py`(팩 열 모델의 배치와 숫자 계산)를 PHOST 모듈의 파일로
 등록했습니다. 2026-11-18에 새 파일 `bms_core/adapter_docs.py`(어댑터 초안 요청에 첨부하는 문서를 텍스트로 읽는 코드)를
-DUT 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+DUT 모듈의 파일로 등록했습니다. 같은 날 리포트를 만들 때 DUT의 어댑터 기록을 조회하는 앱 이름 `_report_dut_note`를
+DUT 이름으로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
 
 ## 1, addition of 2026-11-18 (additive)
 
@@ -22,6 +23,10 @@ DUT 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일
   `_gauge_settings` is: it turns the settings that an approved adapter draft lists into a DUT configuration with
   `bms_core/gauge_gg.py` (`drafted_settings`, a DCFG function that imports nothing from `bms_core`). The record of the
   adapter is read by a UI name, which hands the entries over.
+- The app name `_report_dut_note` is a DUT name of the mixed file (`names`): for the report it looks up the adapter
+  record of a DUT with `bms_core/adapter_ai.py` (`report_note`). `bms_core/report/render.py` (RPT) takes the look-up
+  as a function argument (`build_report(dut_notes=...)`) and imports nothing of DUT; the command `cmd_report` in
+  `bms_core/cli.py` (CLI) passes `report_note` itself, which CLI may import.
 - No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-16 (additive)

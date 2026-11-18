@@ -130,7 +130,8 @@ names:   # top-level names of mixed files that belong to another module than the
           _build_failure, FirmwareRejected, _WIN_RESERVED, _BAD_CHARS, _safe_relpath, _cap_text, _zip_files,
           _folder_files, _copy_intact, _store_firmware, _proposal, _attach_firmware, _team_descriptor, _build_team,
           _tier_a_precheck, _copy_changes, _active_dut, _origin_changes,
-          ADAPTER_BACKENDS, _adapter_work, _draft_adapter, _approve_adapter, _adapter_changes]   # added 2026-11-16
+          ADAPTER_BACKENDS, _adapter_work, _draft_adapter, _approve_adapter, _adapter_changes,   # added 2026-11-16
+          _report_dut_note]                                                                      # added 2026-11-18
 
 split:   # names with one current owner (above) whose code goes to several modules; each is part of the named debt
   - {name: "bms_core/tier_b.py:run_tier_b", owner: RUN, parts: {EVD: run_record.json writer, LOOP: job build and engine call, DUT: pre-flight call}, debt: DEBT-01}

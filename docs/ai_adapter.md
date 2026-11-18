@@ -121,6 +121,10 @@ without touching the firmware. This page describes the adapter that a language m
     전류로 복귀). 바뀐 게이지로 빌드한 예제에 이 두 값을 넣으면 Tier A가 127 PASS / 40 FAIL / 7 INCONCLUSIVE이고 FAIL은
     전부 요구사항 세트 기준의 OCC·OCD 복귀 누락입니다. 이미 승인된 네 어댑터는 초안 때 복사한 게이지로 빌드하므로 전과
     같이 답합니다. 새 게이지로 빌드하려면 다시 초안해야 하고, 그런 빌드의 안내문이 이 사실을 알려 줍니다.
+  - 그래서 ②의 초안을 같은 펌웨어·문서·메모로 다시 만들었고(설정 22칸은 이전 초안과 칸·값이 같음), 팀장이 그날 밤
+    승인했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL, 게이지 설정으로는 32 PASS / 135 FAIL /
+    7 INCONCLUSIVE입니다. 이번에는 페일세이프가 한 틱도 없고, FAIL은 TI 기본값이 시연 팩 요구사항과 22칸에서 달라서
+    나온 판정입니다(이른 트립, 트립 누락, 복귀 누락 등).
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -128,8 +132,9 @@ without touching the firmware. This page describes the adapter that a language m
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
 - **한계**: 두 시험용 펌웨어는 파일 하나짜리입니다. 드라이버가 여러 개인 실제 프로젝트에서는 아직 돌려 보지
   않았습니다. 모델의 답은 부를 때마다 다를 수 있으므로 초안은 파일로 고정하고 해시로 묶습니다. 빌드되고 스위트도
-  통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트에는 아직
-  어댑터 표시가 없습니다(실행 화면과 명령줄 출력, DLL 옆의 기록에는 있습니다).
+  통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트는
+  2026-11-18부터 DUT 뒤의 어댑터를 표시합니다(승인자, 모델, 첨부 문서 등). 리포트를 만들 때 DLL 옆이나 어댑터 작업
+  폴더의 기록을 찾아서 적는 방식이라, 실행 뒤에 그 기록을 옮기거나 지우면 표시되지 않습니다.
 
 ## What an adapter is
 
@@ -567,6 +572,24 @@ set. The four approved adapters of this check build with the copy of the gauge t
 so they answer as before; their notes now say that the platform has changed the gauge since, and an adapter is
 drafted again to build with it.
 
+The draft for the BQ76952 with its settings was therefore asked for again, with the same firmware, documents and
+notes. It built on the first answer with the changed gauge (a call before it ended without an answer, when the
+network connection of the PC dropped): 20 register rows, the registers of the earlier draft and two more
+subcommands that switch a FET off, and the same 22 settings, slot by slot and value by value. The team lead
+approved it the same night:
+
+- with the DUT configuration of the requirement set, the Tier A suite gives 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` names no inconsistent setting and says of the two recovery thresholds that the virtual gauge
+  takes them;
+- with the configuration from its settings the suite gives 32 PASS, 135 FAIL, 7 INCONCLUSIVE, and no tick with a
+  valid input is a fail-safe. The defaults of the manual are now judged against the requirement set of the demo
+  pack, from which they differ in 22 slots: early and missed trips and missed, early and late recoveries, in the
+  scenarios of all six protections. The twelve scenarios of the fail-safe requirement give the 11 PASS and the
+  one INCONCLUSIVE of the reference.
+
+The register rows of this draft were compared with the rows of the approved earlier draft, not again with the
+manual.
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
@@ -620,7 +643,12 @@ drafted again to build with it.
   approval; drafting again gives another adapter that needs its own approval.
 - An adapter can build and pass a suite and still map something wrongly (a swapped channel, a wrong period). The
   platform shows the mapping and the lines to read first; whether the mapping is right is the reviewer's decision.
-- The HTML report does not name the adapter yet. The run page, the command line output and the record next to the
-  DLL do.
+- The HTML report names the adapter behind a DUT since 2026-11-18, by a look-up when the report is built
+  (`bms_core.adapter_ai.report_note`): next to the DLL that a suite or a Tier A run names, and in the work folder
+  of the adapter whose drafted files a closed-loop run compiled. It says who approved, the backend, the platform
+  parts, the size of a register front and of the settings a draft read, and the documents. A record that was moved
+  or deleted since the run is not found, and the report then says nothing about an adapter; a suite result or a run
+  record itself still does not hold the fact, so a report without the line is no record of a run without an
+  adapter. The report says this under its limitations when it carries such a line.
 - The contract does not pass the control period. The request tells the model the period of the requirement set
   (`--period-ms`, 100 ms by default); firmware that keeps time gets it from the adapter as a constant.

@@ -1196,6 +1196,77 @@ def uses_virtual_gauge(record: Optional[dict]) -> bool:
     return any(p.get("name") == "virtual_gauge" for p in parts)
 
 
+def _record_file(path: Path) -> Optional[dict]:
+    """The adapter record in this file, or None when the file is none."""
+    try:
+        record = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) and record.get("schema") == RECORD_SCHEMA else None
+
+
+def _same_paths(a, b) -> bool:
+    def key(paths):
+        return sorted(os.path.normcase(os.path.abspath(str(p))) for p in paths or [])
+    return key(a) == key(b)
+
+
+def report_note(dut: dict) -> Optional[str]:
+    """What a report says about the adapter behind a DUT, as the end of a sentence that begins "the DUT ... is", or
+    None when no adapter record is found for it. ``dut`` is what a suite result or a run record holds of its DUT:
+    {"dll": the path of the DLL or None, "dll_sha256": its SHA-256 or None, "sources": the sources of a closed-loop
+    run or None}.
+
+    The look-up is made when the report is built, not when the run was made: the record lies next to the DLL of a
+    Tier A run, and in the work folder of the adapter whose drafted files a closed-loop run compiled. A record that
+    was moved or deleted since is not found, and the report then says nothing about an adapter; a record that
+    describes another build than the one that ran is said to do so."""
+    dll, sources = (dut or {}).get("dll"), (dut or {}).get("sources")
+    if dll:
+        record = _record_file(Path(str(dll)).parent / RECORD_NAME)
+        if record is None:
+            return None
+        if not dut.get("dll_sha256") or (record.get("build") or {}).get("dll_sha256") != dut.get("dll_sha256"):
+            return ("a DLL at a path where an adapter record lies today that describes another build of it (the DLL was "
+                    "built again after this run, or the record is of another DLL): whether this run was behind that "
+                    "adapter is not recorded")
+        return _report_text(record)
+    for source in sources or []:
+        # a drafted file lies in the adapter folder of its work folder, or in a folder below it
+        folder = next((p for p in Path(str(source)).parents if p.name == ADAPTER_DIR), None)
+        record = _record_file(folder.parent / RECORD_NAME) if folder is not None else None
+        if record is None:
+            continue
+        text = _report_text(record)
+        if not _same_paths(sources, (record.get("build") or {}).get("sources")):
+            text += (". This run compiled other sources than the approved build of that record lists (a build with the data "
+                     "flash of a gauge export differs in the file of the gauge)")
+        return text
+    return None
+
+
+def _report_text(record: dict) -> str:
+    a, b = record.get("approval") or {}, record.get("backend") or {}
+    draft = record.get("draft") or {}
+    m = draft.get("mapping") or {}
+    who = f"{a.get('by')} approved on {str(a.get('utc') or '')[:10]}" if a.get("approved") else "nobody has approved"
+    details = [f"backend {b.get('backend')}, model {b.get('model')}"]
+    parts = [str(p.get("name")) for p in draft.get("platform_parts") or []]
+    if parts:
+        details.append("platform parts " + ", ".join(parts))
+    if m.get("gauge_registers"):
+        details.append(f"a register front of {len(m['gauge_registers'])} register(s) of a gauge IC")
+    if m.get("gauge_settings"):
+        details.append(f"{len(m['gauge_settings'])} setting(s) read from an export, which are the DUT configuration only "
+                       "where a person used them")
+    docs = [str(d.get("name")) for d in record.get("documents") or []]
+    if docs:
+        details.append("documents in the request: " + ", ".join(docs))
+    return (f"firmware behind a host adapter that a language model drafted and {who} ({'; '.join(details)}). The adapter "
+            "is not part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the "
+            "mapping in the adapter record first")
+
+
 def platform_parts_behind(record: Optional[dict]) -> list:
     """The files of the platform parts of this draft that the platform no longer has as they were copied, by name
     (empty: every copy is the platform's file of today). An adapter builds with its copies, so a change of the

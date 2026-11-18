@@ -650,7 +650,31 @@ def _positive_control(scenario: dict, variant: Optional[str] = None) -> bool:
             or bool(re.search(r"-VALIDITY-INSIDE-\d+$", str(scenario.get("id") or scenario.get("scenario_id") or ""))))
 
 
-def _suite_context(path: Path) -> dict:
+def _dut_note(dut_notes, dut: dict) -> str:
+    """What the caller of the report knows about a DUT besides its records: ``dut_notes`` is a function of {"dll",
+    "dll_sha256", "sources"} that returns the end of a sentence or None (the command line and the app pass the
+    look-up of an adapter record; this module knows nothing about adapters). A look-up that fails is no reason to
+    lose the report: the line then says that it failed."""
+    if dut_notes is None:
+        return ""
+    try:
+        return str(dut_notes(dut) or "")
+    except Exception as e:  # noqa: BLE001 - whatever the caller's function raises
+        return f"a DUT for which the look-up of an adapter record failed ({type(e).__name__})"
+
+
+def _adapter_limitation(suites: list, runs: list) -> list:
+    """One limitation line when a suite or a run of the report has a note about its DUT (:func:`_dut_note`)."""
+    n = sum(1 for s in suites if s.get("adapter")) + sum(1 for r in runs if r.get("adapter"))
+    if not n:
+        return []
+    return [f"Adapter: {n} suite(s) or run(s) of this report carry a note about an adapter behind their DUT (sections 3 and "
+            "4). Their verdicts are verdicts of the firmware together with that adapter. The note is looked up when the "
+            "report is built, next to the DLL or the sources that the record names: a suite or a run without a note had "
+            "no adapter record there at that time, which is not a record that it ran without an adapter."]
+
+
+def _suite_context(path: Path, dut_notes=None) -> dict:
     from bms_core.evidence.trace import names_a_requirement
 
     d = _load_json(path)
@@ -682,7 +706,9 @@ def _suite_context(path: Path) -> dict:
             "executions": [{"run_id": str(r.get("run_id") or ""), "scenario_id": r.get("scenario_id"),
                             "scenario_sha256": r.get("scenario_sha256") or "", "verdict": r.get("verdict")}
                            for r in results if r.get("scenario_id")],
-            "dut_sha256": d.get("dut_dll_sha256") or ""}
+            "dut_sha256": d.get("dut_dll_sha256") or "",
+            "adapter": _dut_note(dut_notes, {"dll": d.get("dut_dll") or None, "dll_sha256": d.get("dut_dll_sha256") or None,
+                                             "sources": None})}
 
 
 def _counted_by_suite(run: dict, suites: list[dict]) -> bool:
@@ -750,7 +776,7 @@ def _compiler_text(compiler) -> str:
     return str(compiler or "")
 
 
-def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
+def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optional[dict]:
     rec_path = run_dir / "run_record.json"
     if not rec_path.exists():
         return None
@@ -787,6 +813,8 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict]) -> Optional[dict]:
             "engine": {"status": eng.get("engine_status", ""), "model": eng.get("model", ""), "model_sha": _short(eng.get("model_sha256")),
                        "matlab": env.get("matlab_version", ""), "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
                        "cell_stage": eng.get("cell_stage", ""), "ticks": eng.get("ticks"), **engine_notes},
+            "adapter": _dut_note(dut_notes, {"dll": dut.get("dll") or None, "dll_sha256": dut.get("dll_sha256") or None,
+                                             "sources": list(dut.get("sources") or []) or None}),
             "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
             "coverage": coverage_rows(eng.get("coverage")), "coverage_html": str(run_dir / "coverage" / "coverage.html") if (run_dir / "coverage" / "coverage.html").exists() else ""}
@@ -1253,10 +1281,10 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
                  reqset: Optional[Path] = None, title: str = "BMS SILS verification report",
                  standards_map: Optional[Path] = None, direction_doc: Optional[Path] = None,
                  coverage_union: Optional[Path] = None, identification: Optional[Path] = None,
-                 plant_dir: Optional[Path] = None) -> Path:
+                 plant_dir: Optional[Path] = None, dut_notes=None) -> Path:
     rs_ctx = reqset_context(Path(reqset)) if reqset else None
-    suite_ctx = [_suite_context(Path(p)) for p in suites]
-    run_ctx = [c for c in (_run_context(Path(p), rs_ctx) for p in runs) if c]
+    suite_ctx = [_suite_context(Path(p), dut_notes) for p in suites]
+    run_ctx = [c for c in (_run_context(Path(p), rs_ctx, dut_notes) for p in runs) if c]
     run_ctx.sort(key=lambda r: (VERDICT_ORDER.get(r["verdict"], 9), r["run_id"] or ""))
     for r in run_ctx:
         r["counted_by_suite"] = _counted_by_suite(r, suite_ctx)
@@ -1286,7 +1314,8 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
         "tool": {"bms_core": __version__, "python": platform.python_version(), "host": platform.node()},
         "reqset": rs_ctx, "suites": suite_ctx, "runs": run_ctx, "trace": _traceability(rs_ctx, suite_ctx, run_ctx),
         "kill": kill, "overall": {v: overall.get(v, 0) for v in ("PASS", "FAIL", "INCONCLUSIVE")},
-        "limitations": _limitations(rs_ctx, suite_ctx, run_ctx, kill, cov_union, ident, pv), "standards": standards,
+        "limitations": _limitations(rs_ctx, suite_ctx, run_ctx, kill, cov_union, ident, pv) + _adapter_limitation(suite_ctx, run_ctx),
+        "standards": standards,
         "coverage_union": cov_union, "identification": ident, "plant_validity": pv, "pc_label": POSITIVE_CONTROL_LABEL,
     }
     env = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)), autoescape=select_autoescape(["html", "j2"]))
