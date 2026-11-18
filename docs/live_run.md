@@ -39,9 +39,10 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   - 그림의 SOC는 팩 전류를 적산한 값입니다(Np 셀이 전류를 똑같이 나눈다고 봄). 플랜트는 SOC를 기록하지 않습니다.
   - 배선 저항, 프리차지 경로, DC 링크는 팩 모델에 없어서 그림에도 없습니다.
   - 그림과 실시간 화면은 실행 정보입니다. 판정은 실행이 끝난 뒤 로그로 하며, 그림을 읽는 검사는 없습니다.
-  - 공유 MATLAB 세션(엔진 어댑터)으로 도는 구간 실행은 2026-11-18에 이 PC에서 한 번 확인했습니다: 정지 요청으로
-    끝난 실행의 로그가, 기록된 시나리오를 같은 세션에서 한 번에 돌린 것과 바이트까지 같았습니다. 앱이 부르는 함수
-    (`run_tier_b`)로 한 확인이고, ⑤ 화면에서 공유 세션을 켜 둔 채 Stop 버튼을 누르는 것은 아직 해 보지 않았습니다.
+  - 공유 MATLAB 세션(엔진 어댑터)으로 도는 구간 실행은 2026-11-18에 이 PC에서 확인했습니다. 앱이 부르는 함수
+    (`run_tier_b`)로: 정지 요청으로 끝난 실행의 로그가, 기록된 시나리오를 같은 세션에서 한 번에 돌린 것과 바이트까지
+    같았습니다. 화면으로: 공유 세션을 켜 둔 채 ④에서 만든 "Stop까지" 부하 실행을 ⑤에서 Live로 돌리고 Stop 버튼으로
+    끝냈습니다(각 한 번씩).
 
 ## Load settings (page ④)
 
@@ -159,6 +160,15 @@ is kept outside this repository):
 - The scenario of the record, run in one call through the same session (8.5 s of the clock), gave `signals.csv`,
   `plant.csv` and `job.json` byte for byte the same.
 
+The same on the pages, with the session shared and the app driven in a browser by a script (once): the load of
+page ④ as it comes (constant, 25 A discharge, "Run until I press Stop", at the longest 3600 s), queued on page ⑤
+with Live at the speed "as fast as this PC simulates". Page ⑤ named the engine "shared MATLAB session BMS_SILS
+(fast)". The first values came 63 s after the run was queued, Stop was pressed while the page showed 95.9 s, and
+the run ended at 110 s with 1101 ticks in 55 pieces, 83 s of the clock after it was queued. The record names the
+adapter `shared:BMS_SILS` and the stop on request, its scenario has the stop time 110 s, and page ⑥ says that the
+run was ended with Stop at 110 s and could have gone on to 3600 s. Between the press and the end lie the pieces
+the simulation was ahead of the page.
+
 ## The picture of the closed loop (pages ⑤ and ⑥)
 
 `bms_core.report.circuit.circuit_svg` draws one tick: the voltage and the counted state of charge of every series
@@ -177,6 +187,7 @@ The picture shows logged values. No check reads it.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
 - The pack model has no wire resistance, no precharge path and no DC link, so the picture has none.
-- A run in pieces through a shared MATLAB session (the engine adapter) was run once on this PC, through
-  `run_tier_b`, the call the app makes (2026-11-18, above). Stop on page ⑤ with a shared session open has not
-  been pressed yet.
+- A run in pieces through a shared MATLAB session (the engine adapter) was run on this PC once through
+  `run_tier_b` and once from the pages (2026-11-18, above). At the speed "as fast as this PC simulates" the
+  simulation is several pieces ahead of what page ⑤ shows, so a run ends later than the time on the page at the
+  press of Stop (here 14 s of simulated time).
