@@ -121,6 +121,10 @@ without touching the firmware. This page describes the adapter that a language m
     전류로 복귀). 바뀐 게이지로 빌드한 예제에 이 두 값을 넣으면 Tier A가 127 PASS / 40 FAIL / 7 INCONCLUSIVE이고 FAIL은
     전부 요구사항 세트 기준의 OCC·OCD 복귀 누락입니다. 이미 승인된 네 어댑터는 초안 때 복사한 게이지로 빌드하므로 전과
     같이 답합니다. 새 게이지로 빌드하려면 다시 초안해야 하고, 그런 빌드의 안내문이 이 사실을 알려 줍니다.
+  - 그래서 ②의 초안을 같은 펌웨어·문서·메모로 다시 만들었고(설정 22칸은 이전 초안과 칸·값이 같음), 팀장이 그날 밤
+    승인했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL, 게이지 설정으로는 32 PASS / 135 FAIL /
+    7 INCONCLUSIVE입니다. 이번에는 페일세이프가 한 틱도 없고, FAIL은 TI 기본값이 시연 팩 요구사항과 22칸에서 달라서
+    나온 판정입니다(이른 트립, 트립 누락, 복귀 누락 등).
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -567,6 +571,24 @@ built with the changed gauge and run with these two thresholds in the settings o
 set. The four approved adapters of this check build with the copy of the gauge that their drafts were built with,
 so they answer as before; their notes now say that the platform has changed the gauge since, and an adapter is
 drafted again to build with it.
+
+The draft for the BQ76952 with its settings was therefore asked for again, with the same firmware, documents and
+notes. It built on the first answer with the changed gauge (a call before it ended without an answer, when the
+network connection of the PC dropped): 20 register rows, the registers of the earlier draft and two more
+subcommands that switch a FET off, and the same 22 settings, slot by slot and value by value. The team lead
+approved it the same night:
+
+- with the DUT configuration of the requirement set, the Tier A suite gives 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` names no inconsistent setting and says of the two recovery thresholds that the virtual gauge
+  takes them;
+- with the configuration from its settings the suite gives 32 PASS, 135 FAIL, 7 INCONCLUSIVE, and no tick with a
+  valid input is a fail-safe. The defaults of the manual are now judged against the requirement set of the demo
+  pack, from which they differ in 22 slots: early and missed trips and missed, early and late recoveries, in the
+  scenarios of all six protections. The twelve scenarios of the fail-safe requirement give the 11 PASS and the
+  one INCONCLUSIVE of the reference.
+
+The register rows of this draft were compared with the rows of the approved earlier draft, not again with the
+manual.
 
 ## Limits
 
