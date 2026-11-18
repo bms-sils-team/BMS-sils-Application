@@ -109,6 +109,9 @@ without touching the firmware. This page describes the adapter that a language m
     (179~190쪽)과 매뉴얼 기본값으로 손으로 쓴 설정 파일, "션트 1 mΩ" 메모로 22칸을 읽었고, 매뉴얼에서 손으로 계산한
     값과 모두 일치했습니다(예: COV 86 × 50.6 mV = 4.3516 V, 지연 6.6 ms + 74 × 3.3 ms = 250.8 ms, OCC 4 A). 충전·방전
     방향 값이 다른 OT의 임계값·복귀값은 선택이 필요해 비워 두었습니다.
+  - ①의 초안은 팀장이 승인해 실행했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL. 승인된
+    18칸으로 만든 DUT 설정은 요구사항 세트와 한 칸(COV 트립 4.25 V, 세트는 4.2 V)이 다르고, 그 설정으로는 147 PASS /
+    20 FAIL / 7 INCONCLUSIVE이며 FAIL은 전부 COV 요구사항 시나리오입니다. ②의 초안은 승인 전이라 실행하지 않았습니다.
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -518,7 +521,17 @@ out, although its own assumptions named `mapping.gauge_settings`. The form now a
 there is nothing to list), in front of the assumptions and the open questions; the call in the table above is the
 repeated one. What is stored and what a test prepares may still lack the lists.
 
-None of the drafts of this table is approved. No configuration was written from them and none of them was run.
+The draft of the first row was approved by the team lead and run:
+
+- with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` wrote the configuration from the approved entries: 18 slots from the draft, 6 from the
+  requirement set, slot by slot the configuration that the tests prepare. One slot differs from the requirement
+  set: COV trips at 4.25 V where the set asks for 4.2 V;
+- with that configuration the suite gave 147 PASS, 20 FAIL, 7 INCONCLUSIVE. Every FAIL is a scenario of
+  REQ-COV-TRIP-01 with a missed trip at 4.2 V: the runs judge the firmware with the settings of its gauge against
+  the requirement set, and fail where the two differ.
+
+The draft of the second row is not approved: no configuration was written from it and it was not run.
 
 ## Limits
 
