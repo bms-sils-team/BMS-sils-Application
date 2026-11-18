@@ -43,6 +43,14 @@ the file through one more source file:
   the virtual gauge, the contract or the builder changes for it;
 * :func:`build_file` hands both to a build that compiles a copy of the gauge (an approved adapter:
   bms_core.adapter_ai.gauge_build), which does not read exports itself.
+
+A gauge IC of another family has other parameter names, other units and another file format, and this module has
+no table for it. Its settings come another way (since 2026-11-18): the request for an adapter draft carries the
+export and the documents of the IC, the model lists what it read in ``mapping.gauge_settings`` (the slot, the value
+in the unit of the contract, the parameter of the export, how the one becomes the other, the page that says so),
+and a person compares the entries with the export and approves the adapter. :func:`drafted_settings` puts such
+approved entries into the slots of the DUT configuration and turns seconds into ticks; :func:`drafted_dut_params`
+writes the file. Both read no document and call no model.
 """
 
 from __future__ import annotations
@@ -64,6 +72,11 @@ THRESHOLD_SLOTS = tuple(f"{c} {kind}" for c in CHANNELS for kind in ("trip", "re
 DELAY_SLOTS = tuple(f"{c} {kind} delay" for c in CHANNELS for kind in ("trip", "recovery"))
 #: the protections whose recovery threshold lies above the trip threshold (the others recover below it)
 RECOVERY_ABOVE_TRIP = ("CUV", "OCD", "UT")
+#: the side of 0 both thresholds of a protection lie on: +1 at or above 0 (cell voltages, charge current), -1 at or
+#: below 0 (discharge current); a temperature has either sign. It is the rule of the configuration checks in C:
+#: PROTECTION_SIGN of the virtual gauge (dut/examples/gauge_host_smbus/sim/virtual_gauge.c) and CHANNEL_SIGN of the
+#: example firmware (dut/examples/protection_v2/bms_protection_v2.c)
+THRESHOLD_SIGN = {"COV": 1, "CUV": 1, "OCC": 1, "OCD": -1}
 #: constants of dut/examples/gauge_host_smbus/sim/virtual_gauge.h that a data flash also holds
 VIRTUAL_GAUGE_CONSTANTS = {"shutdown_voltage_mv": 2700, "design_capacity_mah": 19440, "smbus_address": 0x16,
                            "mfc_delay_quarter_s": 0}
@@ -213,7 +226,8 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
     Returns {"thresholds", "delays", "items", "constants", "inconsistent", "notes", ...}: ``items`` holds one entry
     per slot with its value, its unit, ``source`` ("data flash" or "base") and the row it was read from; ``constants``
     the two settings of the virtual gauge that are constants of its header, with the value of the file and whether it
-    is applied; ``inconsistent`` the protections whose recovery threshold lies on the wrong side of the trip threshold;
+    is applied; ``inconsistent`` what the configuration checks of the C code refuse in the thresholds (a recovery
+    threshold on the wrong side of its trip threshold, a threshold on the wrong side of 0);
     ``notes`` all of that and what the mapping left out or rounded. GaugeFileError for a row in another unit than the mapping expects,
     a value that is no number, a delay that is not positive, or a base that is no DUT configuration."""
     if not (isinstance(ts_s, (int, float)) and ts_s > 0):
@@ -297,16 +311,7 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
                          "header (dut/examples/gauge_host_smbus/sim/virtual_gauge.h); "
                          + ("the DUT configuration does not carry it, a build of the gauge with the data flash of the file "
                             "does" if by_build else "the value of the file is not applied"))
-    # a recovery threshold on the wrong side of its trip threshold: firmware that checks its configuration (the
-    # example does) answers such settings with its fail-safe in every tick, so say it before any run
-    inconsistent = []
-    for k, channel in enumerate(CHANNELS):
-        trip, recovery = float(thresholds[2 * k]), float(thresholds[2 * k + 1])
-        above = channel in RECOVERY_ABOVE_TRIP
-        if (recovery <= trip) if above else (recovery >= trip):
-            unit = items[2 * k]["unit"]
-            inconsistent.append(f"{channel}: the recovery threshold {recovery:g} {unit} is not {'above' if above else 'below'} the "
-                                f"trip threshold {trip:g} {unit}")
+    inconsistent = _inconsistent(thresholds, items)
     notes += [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
               for line in inconsistent]
     mapped = sum(1 for i in items if i["source"] == "data flash")
@@ -314,6 +319,30 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
             "rows_in_file": len(gg["rows"]), "slots_from_file": mapped, "slots_from_base": len(items) - mapped,
             "thresholds": thresholds, "delays": [int(d) for d in delays], "items": items, "constants": constants,
             "inconsistent": inconsistent, "notes": notes}
+
+
+def _inconsistent(thresholds, items) -> list:
+    """What the configuration checks of the C code refuse in these thresholds, as sentences: a recovery threshold on
+    the wrong side of its trip threshold, and a threshold of a voltage or a current protection on the wrong side of
+    0 (THRESHOLD_SIGN). The second is what an export holds when its gauge releases an over-current protection on a
+    current in the other direction: the recovery threshold of OCC is then a discharge current, that of OCD a charge
+    current. The virtual gauge and firmware that checks its configuration (the examples do) answer such settings
+    with the fail-safe in every tick, so the settings say it before any run."""
+    out = []
+    for k, channel in enumerate(CHANNELS):
+        trip, recovery = float(thresholds[2 * k]), float(thresholds[2 * k + 1])
+        unit = items[2 * k]["unit"]
+        above = channel in RECOVERY_ABOVE_TRIP
+        if (recovery <= trip) if above else (recovery >= trip):
+            out.append(f"{channel}: the recovery threshold {recovery:g} {unit} is not {'above' if above else 'below'} the "
+                       f"trip threshold {trip:g} {unit}")
+        sign = THRESHOLD_SIGN.get(channel, 0)
+        for kind, value in (("trip", trip), ("recovery", recovery)):
+            if (sign > 0 and value < 0) or (sign < 0 and value > 0):
+                out.append(f"{channel}: the {kind} threshold {value:g} {unit} is {'below' if sign > 0 else 'above'} 0; the "
+                           "checks of the virtual gauge and of the example firmware take a threshold of this protection "
+                           f"at or {'above' if sign > 0 else 'below'} 0 only")
+    return out
 
 
 def dut_params(settings: dict) -> dict:
@@ -346,6 +375,104 @@ def differences(settings: dict, reference: dict) -> list:
             out.append({"slot": slot, "unit": "ticks", "value": int(settings["delays"][index]), "reference": int(ref_dly[index]),
                         "source": by_slot[slot]["source"]})
     return out
+
+
+# ------------------------------------------------------------------------- settings of a gauge IC without a table here
+DRAFTED_SCHEMA = "bms_sils.gauge_settings_drafted/1"
+DRAFTED_FAMILY = "read by an adapter draft from the attached documents of the gauge IC, approved by a person"
+#: the unit in which an entry gives the value of its slot: those of the contract, and seconds for a delay
+SLOT_UNITS = {**{f"{c} {kind}": ("V" if c in ("COV", "CUV") else "A" if c in ("OCC", "OCD") else "degC")
+                 for c in CHANNELS for kind in ("trip", "recovery")}, **{slot: "s" for slot in DELAY_SLOTS}}
+_ENTRY_TEXTS = ("parameter", "raw", "how", "source")
+
+
+def drafted_settings(entries, *, ts_s: float, base: dict, origin: Optional[dict] = None) -> dict:
+    """The DUT configuration that approved entries stand for: the settings of a gauge IC whose export this module has
+    no table for. The entries are those of ``mapping.gauge_settings`` of an adapter draft (bms_core/adapter_ai.py,
+    rule 14 of its request): a language model read them from the export of the settings and the documents of the IC,
+    and a person compared them with the export and approved the adapter. This function reads no document and calls
+    no model. It puts the approved numbers into the slots of the contract and turns seconds into ticks.
+
+    An entry is {"slot", "value", "unit", "parameter", "raw", "how", "source"}: the slot ("COV trip", "OCD recovery
+    delay", ...), its value in the unit of SLOT_UNITS, and what the export says and where. ``ts_s`` is the tick of
+    the run; ``base`` a DUT configuration ({"thresholds": [12], "delays": [12]}), usually the one derived from the
+    requirement set: a slot without an entry keeps its value. ``origin`` goes into the result as it is (who approved,
+    which documents): this function does not check it.
+
+    Returns what gauge_settings returns, as far as it applies: {"thresholds", "delays", "items", "inconsistent",
+    "notes", ...}. An item has ``source`` "adapter draft" with its ``entry``, or "base". An entry that is a faithful
+    reading of the export can still be a value the C code refuses (the recovery threshold of an over-current
+    protection on the other side of 0): it is passed on as it is and named in ``inconsistent``. GaugeFileError for entries
+    that are no list of entries, a slot that does not exist or is given twice, a value in another unit than its slot
+    has, a value that is no finite number, a negative delay, or a base that is no DUT configuration."""
+    if not (isinstance(ts_s, (int, float)) and not isinstance(ts_s, bool) and ts_s > 0):
+        raise GaugeFileError(f"the tick must be a positive time in seconds (it is {ts_s!r})")
+    thresholds, delays = list(base.get("thresholds") or []), list(base.get("delays") or [])
+    if len(thresholds) != 12 or len(delays) != 12:
+        raise GaugeFileError("the base DUT configuration needs 12 thresholds and 12 delays")
+    if isinstance(entries, (dict, str, bytes)) or not hasattr(entries, "__iter__"):
+        raise GaugeFileError("the settings of a draft are a list of entries")
+    given = {}
+    for k, entry in enumerate(entries):
+        if not isinstance(entry, dict) or entry.get("slot") not in SLOT_UNITS:
+            raise GaugeFileError(f"entry {k + 1} of the settings names no slot of the DUT configuration "
+                                 f"({(entry or {}).get('slot') if isinstance(entry, dict) else entry!r})")
+        slot, value = entry["slot"], entry.get("value")
+        if slot in given:
+            raise GaugeFileError(f"the settings give the slot {slot!r} twice")
+        if entry.get("unit") != SLOT_UNITS[slot]:
+            raise GaugeFileError(f"{slot!r} is given in {entry.get('unit')!r}; the unit of this slot is {SLOT_UNITS[slot]}")
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            raise GaugeFileError(f"{slot!r} has the value {value!r}, which is no finite number")
+        if slot in DELAY_SLOTS and value < 0:
+            raise GaugeFileError(f"{slot!r} is a negative delay ({value:g} s)")
+        given[slot] = {"value": float(value), **{key: str(entry.get(key) or "") for key in _ENTRY_TEXTS}}
+    items, notes = [], []
+    for index, slot in enumerate(THRESHOLD_SLOTS):
+        entry = given.get(slot)
+        if entry is None:
+            items.append({"slot": slot, "value": float(thresholds[index]), "unit": SLOT_UNITS[slot], "source": "base", "row": None,
+                          "entry": None, "note": "the draft gives no entry for this slot"})
+            continue
+        thresholds[index] = round(entry["value"], 6)
+        items.append({"slot": slot, "value": thresholds[index], "unit": SLOT_UNITS[slot], "source": "adapter draft", "row": None,
+                      "entry": {key: entry[key] for key in _ENTRY_TEXTS}, "note": ""})
+    for index, slot in enumerate(DELAY_SLOTS):
+        entry = given.get(slot)
+        if entry is None:
+            items.append({"slot": slot, "value": int(delays[index]), "unit": "ticks", "source": "base", "row": None,
+                          "entry": None, "note": "the draft gives no entry for this slot"})
+            continue
+        seconds = entry["value"]
+        ticks = max(1, int(round(seconds / ts_s)))
+        note = ""
+        if abs(ticks * ts_s - seconds) > 1e-9:
+            note = f"{seconds:g} s is not a whole number of ticks of {ts_s:g} s; the nearest (at least 1) is used"
+            notes.append(f"{slot}: {note}")
+        delays[index] = ticks
+        items.append({"slot": slot, "value": ticks, "unit": "ticks", "source": "adapter draft", "row": None,
+                      "entry": {key: entry[key] for key in _ENTRY_TEXTS}, "seconds": seconds, "note": note})
+    inconsistent = _inconsistent(thresholds, items)
+    notes += [f"inconsistent settings: {line} (firmware that checks its configuration answers with its fail-safe)"
+              for line in inconsistent]
+    return {"schema": DRAFTED_SCHEMA, "family": DRAFTED_FAMILY, "ts_s": float(ts_s), "entries": len(given),
+            "slots_from_draft": len(given), "slots_from_base": len(items) - len(given),
+            "thresholds": thresholds, "delays": [int(d) for d in delays], "items": items, "inconsistent": inconsistent,
+            "notes": notes, "origin": dict(origin or {})}
+
+
+def drafted_dut_params(settings: dict) -> dict:
+    """The DUT configuration file of the runners (``--dut-params``) for the settings of :func:`drafted_settings` (DUT
+    data: the firmware gets it, the oracle never reads it). Its ``source`` says where the numbers come from."""
+    return {"_comment": "DUT configuration from settings that an adapter draft read from the documents of a gauge IC and a "
+                        "person approved (bms_core.gauge_gg.drafted_settings; DUT data: the harness passes it to the C code, "
+                        "the oracle NEVER reads it). Slot order: COV trip/rec, CUV trip/rec, OCC trip/rec, OCD trip/rec, OT "
+                        "trip/rec, UT trip/rec; delays in ticks of ts_s.",
+            "interface": "bms_dut_step_v2/v2", "thresholds": list(settings["thresholds"]), "delays": list(settings["delays"]),
+            "ts_s": settings["ts_s"],
+            "source": {"kind": "settings read by an adapter draft, approved by a person",
+                       "slots_from_draft": settings["slots_from_draft"], "slots_from_base": settings["slots_from_base"],
+                       **dict(settings.get("origin") or {})}}
 
 
 # ------------------------------------------------------------------------------------------- the data flash of a build

@@ -65,6 +65,61 @@ without touching the firmware. This page describes the adapter that a language m
   하나라도 ASCII 밖의 글자가 있으면 어댑터의 모든 빌드(그리고 ② 화면의 팀 펌웨어 빌드)에 `/utf-8`을 씁니다. 플래그는
   기록에 남고, 폐루프용 디스크립터에도 들어가 폐루프 실행 전 호스트 빌드가 같은 플래그로 돕니다(그 전에는 Tier A는
   돌고 폐루프는 사전 검사에서 막혔습니다). 명령줄의 `--flags`로 직접 정할 수도 있습니다.
+- **다른 레지스터 맵의 게이지 IC와 참고 문서(2026-11-18)**: 플랫폼의 가상 게이지는 한 계열(TI BQ41Z50)의 레지스터
+  맵을 가집니다. 다른 IC(다른 제조사의 것 포함)를 읽는 펌웨어는 주소·비트 위치·단위가 달라 그대로는 전송이 실패합니다.
+  이제 초안을 요청할 때 그 IC의 문서(데이터시트, 참조 매뉴얼, 설정 내보내기 파일)를 첨부할 수 있습니다.
+  - **첨부하는 곳**: 앱 ② 화면의 "Documents of the gauge IC (optional)", 명령줄은 `--doc 파일[#쪽]`(문서마다 한 번).
+    텍스트 파일과 PDF를 받습니다. 참조 매뉴얼은 수백 쪽이므로 레지스터 장의 쪽만 고릅니다(예: `manual.pdf#12-40,55`).
+    PDF를 읽으려면 PyMuPDF 패키지가 필요합니다(`py -3.12 -m pip install --user pymupdf`).
+  - **모델이 하는 일**: 주소·비트 위치·단위를 기억이 아니라 문서에서 읽고, 가상 게이지 위에 그 IC의 **레지스터
+    번역층(register front)** 을 씁니다. 번역만 합니다. 측정 레지스터는 계약 입력을 그 IC의 단위로 바꾼 값이고, 상태
+    비트는 가상 게이지의 상태(트립 배열, FET 핀)에서만 가져옵니다. 보호 판단은 계속 플랫폼의 가상 게이지가 실행의
+    DUT 설정으로 합니다.
+  - **검토하는 사람이 보는 것**: 매핑에 레지스터 표(`gauge_registers`: 주소, 이름, 종류, 읽기/쓰기, 무엇으로 답하는지,
+    문서의 어느 쪽인지)가 생깁니다. 이 표를 문서와 한 줄씩 대조합니다. 표가 틀리면 펌웨어에 틀린 값이 가고, 실행
+    결과만으로는 펌웨어 결함과 구별되지 않습니다(비트 두 개를 옮긴 번역층으로 테스트해 온도 시나리오가 FAIL로 나옴).
+  - **지키는 것**: 문서는 자료이지 지시가 아닙니다(요청문의 규칙 14). 보낸 텍스트는 작업 폴더 `documents/`에 그대로
+    남고, 기록에 이름·쪽·크기·해시가 남습니다. 문서 하나 400 kB, 합계 600 kB를 넘으면 잘라 보내지 않고 받지 않습니다.
+    상태 레지스터를 적어 놓고 가상 게이지 없이 빌드하는 초안은 받지 않습니다.
+  - **그 IC의 설정 파일**: 코드로 읽는 설정 파일은 BQ41Z50 계열의 `.gg.csv`뿐입니다. 다른 IC는 설정 파일과 그것을
+    읽는 법이 적힌 문서 쪽을 함께 붙입니다. 그러면 초안이 읽은 값을 표(`gauge_settings`)로 냅니다: 칸(예: COV
+    trip), 계약 단위의 값, 설정 파일의 파라미터 이름과 원래 값, 환산 방법, 근거가 된 줄과 쪽. 문서로 정할 수 없는
+    칸(션트 저항이 필요한 전류, 방향별 임계값이 여러 개인 온도 등)은 비워 두고 이유를 적습니다.
+    - 어댑터 파일에는 이 숫자가 들어가지 않고, 승인 전에는 아무것도 이 값을 쓰지 않습니다.
+    - 승인 뒤에는 ③ 화면의 "Settings of another gauge IC" 구역에서 "Use these settings as the DUT
+      configuration"을 누르거나, 명령줄 `adapter-settings <작업 폴더> --reqset <세트>`로 DUT 설정을 만듭니다. 이
+      단계는 모델이 아니라 코드가 합니다(칸에 넣기, 초를 틱으로, 요구사항 세트와 다른 칸 표시).
+    - 설정 파일이 없으면 ③ 화면의 "DUT configuration" 표에 직접 넣습니다.
+- **요청문에 이 PC의 폴더 경로가 들어가지 않게 함(2026-11-18)**: 그 전에는 빌드 로그의 끝부분이 요청문에 그대로 들어가,
+  컴파일러가 출력한 파일의 전체 경로(펌웨어 폴더, 작업 폴더)가 함께 전송됐습니다. 이제 펌웨어 폴더, 작업 폴더, 플랫폼
+  폴더, 임시 폴더, 사용자 홈 폴더는 `<firmware>`, `<work>`, `<platform>`, `<temp>`, `<home>`으로 바꿔서 보냅니다.
+- **문서 첨부로 확인한 것(2026-11-18)**
+  - 모델 호출 없는 테스트: 가상의 게이지 IC(주소·단위·상태 비트 위치가 다름)와 그 "데이터시트", 다른 제조사 MCU
+    라이브러리(Infineon HAL의 I2C 호출)를 쓰는 호스트 펌웨어, 준비한 답안으로 Tier A 174건이 FAIL 없이 판정됐습니다.
+  - 실제 모델 호출 2건(`cli` 경로, 저장소 밖): ① 위의 가상 IC 펌웨어 + 가상 데이터시트(모델이 기억으로 알 수 없는
+    문서)는 첫 시도에 빌드됐고(226초) 레지스터 표 6줄이 데이터시트와 일치했습니다. ② TI BQ76952(가상 게이지와
+    레지스터 맵이 다른 모니터·보호 IC)를 TI MSPM0 DriverLib로 읽는 호스트 펌웨어 + 참조 매뉴얼 SLUUBY2B의 54쪽
+    (148 kB)은 첫 시도에 빌드됐고(468초) 레지스터 21개의 표가 매뉴얼의 표 번호와 함께 나왔습니다.
+  - 두 초안 모두 같은 날 저녁 팀장이 승인해 실행했습니다. 둘 다 Tier A 174건이 167 PASS / 7 INCONCLUSIVE / 0 FAIL
+    (기준 펌웨어와 같은 수)이고, 폐루프 `SCN-CL-OT-RAMP-01`(MATLAB)이 모든 검사 PASS입니다. Simulink 하네스 안에서도
+    모델이 쓴 번역층이 펌웨어와 함께 빌드됐습니다. 다른 제조사(ADI, ST) 사이트는 스크립트로 문서를 받을 수 없어 실제
+    문서 시험은 TI 문서로 했습니다. 다른 제조사 문서도 사람이 저장해 첨부하면 같은 경로로 갑니다.
+  - 설정 파일까지 첨부한 실제 호출 2건(같은 날 저녁): ① 가상 IC의 설정 파일(17줄)에서 24칸 중 18칸을 읽었고 준비해
+    둔 값과 모두 같았습니다. 파일에 없는 복귀 지연 6칸은 비워 두었습니다. ② BQ76952는 매뉴얼의 보호 설정 쪽
+    (179~190쪽)과 매뉴얼 기본값으로 손으로 쓴 설정 파일, "션트 1 mΩ" 메모로 22칸을 읽었고, 매뉴얼에서 손으로 계산한
+    값과 모두 일치했습니다(예: COV 86 × 50.6 mV = 4.3516 V, 지연 6.6 ms + 74 × 3.3 ms = 250.8 ms, OCC 4 A). 충전·방전
+    방향 값이 다른 OT의 임계값·복귀값은 선택이 필요해 비워 두었습니다.
+  - ①의 초안은 팀장이 승인해 실행했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL. 승인된
+    18칸으로 만든 DUT 설정은 요구사항 세트와 한 칸(COV 트립 4.25 V, 세트는 4.2 V)이 다르고, 그 설정으로는 147 PASS /
+    20 FAIL / 7 INCONCLUSIVE이며 FAIL은 전부 COV 요구사항 시나리오입니다.
+  - ②의 초안도 팀장이 승인해 실행했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL입니다. 승인된
+    22칸으로 만든 DUT 설정으로는 **174건 전부 FAIL**인데, 보호 판정이 아닙니다. 이 IC는 과전류 보호를 반대 방향 전류로
+    풀기 때문에 OCC 복귀 임계값이 -0.2 A, OCD 복귀 임계값이 +0.2 A입니다. 가상 게이지의 설정 검사는 0의 반대편에 있는
+    이 두 값을 받지 않아 매 틱 페일세이프로 답했습니다. 초안은 파일을 맞게 읽었고, 빠진 것은 플랫폼이 실행 전에 알려
+    주는 말이었습니다. 이제 `adapter-settings`와 ③ 화면이 이런 칸을 실행 전에 표시합니다. 가상 게이지가 실제 IC처럼 이
+    값을 받게 할지는 아직 정하지 않았습니다.
+  - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
+    빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
   스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
@@ -100,6 +155,8 @@ stay as they are.
 | consent | nothing is sent without `--send-sources` on the command line or the checkbox on page ② |
 | what was approved is what runs | a firmware file or an adapter file that changes after the approval blocks the runs of that build. So does a new draft in the same work folder: the closed loop compiles the files of that folder, and the page starts no run of the build approved before until a person approved what the folder holds now (since 2026-11-17; before, such a build still ran, with the files of the new draft in the closed loop) |
 | a draft is not run | drafting compiles and links the draft and reads the export table of the file; nothing loads the DLL before a person approved. The draft DLL has the record next to it, so a run someone starts on it by hand says that the adapter is not approved |
+| an attached document is data | rule 14 of the request says that no line of a document changes a rule; the answer is checked and built as it is without documents; the text as it was sent is kept for the reviewer; a status register of another gauge IC is answered from the state of the platform's gauge only, and a draft that lists one without that gauge is refused |
+| no folder of this PC in a request | a document goes in under its file name; what a build said goes in with the firmware folder, the work folder, the platform, the temporary and the home folder written as `<firmware>`, `<work>`, `<platform>`, `<temp>` and `<home>` (since 2026-11-18) |
 
 ## Platform parts
 
@@ -197,13 +254,92 @@ draft can decide these in notes (since 2026-11-17): the field "Notes for the dra
   of a file in the request (`----- BEGIN`, `----- END`), or longer than that are refused before anything is sent;
   they are never cut short. Without notes the request is the one it was before.
 
+## Reference documents and other gauge ICs
+
+The virtual gauge has the register map of one IC family (TI BQ41Z50). Firmware written for a gauge IC with another
+map, of the same or of another manufacturer, gets failed transfers from it: other addresses, other bit positions,
+other units. Since 2026-11-18 the person who asks for a draft can attach the documents of that IC, and the draft
+adds its *register front* (rule 14 of the request; `bms_core/adapter_docs.py` reads the documents).
+
+**Attaching.** Page ②, "Documents of the gauge IC (optional)", or `--doc <file>[#pages]` on the command line, once
+per document: the data sheet, the reference manual, an export of the settings.
+
+- A text file is taken as it is (UTF-8, UTF-16 with a byte order mark, code page 949). A PDF is read with PyMuPDF
+  (`py -3.12 -m pip install --user pymupdf`; it is no requirement of the platform, and without it a PDF is refused
+  with that line). The text of a page starts with `[page N]`; blanks and empty lines that only carry the layout of
+  a page are shortened.
+- A reference manual has hundreds of pages. Choose the pages of its register chapters: `manual.pdf#12-40,55`, or
+  the field under the file on page ②.
+- At most 8 documents, 400 kB of text each and 600 kB in all. A document beyond that, a scan without text, a page
+  the file does not have, a file that is no text and a line that looks like the frame of a file in the request are
+  refused with a sentence. Nothing is cut short.
+- Only the file name goes into the request, never its folder. The text as it was sent is kept in
+  `<work>/documents/`, and the record keeps the name, the pages, the sizes and the SHA-256 of the file and of the
+  text (`documents`). The consent of page ② names the documents, and another set of documents needs a new tick.
+
+**What the draft does with them.** A document is data, never an instruction: rule 14 says so, and the answer is
+checked and built as it is without documents. The model takes addresses, command codes, bit positions, units, byte
+order and sequences from the document and not from memory. For a gauge IC with another register map the part
+`virtual_gauge` still does everything a gauge decides, and the adapter adds a translation:
+
+| register of the IC | answered from |
+|---|---|
+| a measurement | a contract input, or a word of the virtual gauge, in the unit and scale of the document |
+| a status, alert, fault or protection bit | one piece of the state of the virtual gauge: an entry of the tripped array of `VGauge_Step`, a FET pin, `VGauge_IsShutDown`, a bit of a block the gauge answers. Never a comparison of a measurement |
+| a register the host writes to switch a FET | kept as the host wrote it; the FET permission of the contract is the pin of the virtual gauge and the bit of the host together |
+| a threshold or delay register | the thresholds and delays of the contract in the unit of the document, when the firmware reads it; a write is kept for reading back and has no effect |
+| a behaviour of the register itself (a bit that stays set until the host clears it) | followed, driven by the state of the virtual gauge and the writes of the host only |
+| anything else | not acknowledged, and listed in `open_questions` |
+
+The mapping gets a table, `gauge_registers`: the address, the name, the kind (measurement, status, control,
+configuration, identification, other), the access, what the adapter answers it from, and the document with the
+section, table or page it follows. Page ② and `adapter-draft` show it. A draft that lists a status register and
+does not build with the part `virtual_gauge` is refused. Without a document for an IC with another register map
+the request asks for no register front from memory: the transfers fail, and `open_questions` names the missing
+document.
+
+**What the reviewer does.** Read every row of the table against the page it names. An address, a bit position or
+a scale that is wrong reaches the firmware as a wrong value, and a run cannot tell that from a fault of the
+firmware: `tests/python/test_adapter_documents.py` moves two status bits of a front and gets FAIL in the
+temperature scenarios, with no line to read first.
+
+**Settings of that IC.** Code of the platform reads the settings export of one family (`.gg.csv`,
+[`gauge_settings.md`](gauge_settings.md)). For another IC the export is attached as a document, with the pages
+that say how it is read, and the draft lists what it read in `mapping.gauge_settings`:
+
+- one entry per slot of the DUT configuration that the export and the documents settle: the slot (`COV trip`,
+  `OCD recovery delay`, ...), the value in the unit of the contract (V, A with a discharge current negative, degC,
+  and s for a delay), the name of the parameter in the export, its value as the export writes it, how the one
+  becomes the other, and the line and page it comes from;
+- a slot the documents do not settle is left out and named in `open_questions`: a scale the attached pages do not
+  give, a value that needs a fact of the board (a sense resistor), a protection with one threshold per temperature
+  range or direction where the one slot needs a choice. A note of the requester can give the fact or make the
+  choice;
+- the adapter itself takes none of the numbers: no drafted file holds one, and the entries are checked for their
+  form only (a known slot, its unit, a finite number, no negative delay, the sign of a current trip). Whether a
+  value is the one of the export is what the person who approves compares, row by row.
+
+After the approval the entries can be used: `adapter-settings <work dir> --reqset <set.yaml>` writes the DUT
+configuration (`dut_params_gauge.json`, the `--dut-params` of the runs), and page ③ shows the section "Settings of
+another gauge IC (read by the adapter draft)" with "Use these settings as the DUT configuration". Code does that
+step, not a model (`bms_core.gauge_gg.drafted_settings`): it puts the approved values into their slots, turns
+seconds into ticks, keeps the value derived from the requirement set for a slot without an entry, says which
+settings contradict themselves, and lists the slots that differ from the requirement set before any run. Before
+the approval nothing uses the entries. Without an export, the thresholds and delays are entered in the table "DUT
+configuration" of page ③ by hand.
+
 ## Checking an answer
 
 An answer is checked before any of it is written to disk: its form (a JSON schema), relative paths that end in `.c`
 or `.h` and are not names of firmware files, ASCII only, no `#pragma`, no call or system header that reaches
 outside the program (files, processes, the network, the console, real time), no e-mail address and no absolute
-path. An answer that is refused, or that does not build under the platform flags (`/W4 /WX /TC`, the contract
-header forced in), goes back to the model with the reason, at most three times by default.
+path, no status register of a register front without the part `virtual_gauge`, and the entries of
+`mapping.gauge_settings` in their form (each slot once, in its unit, a finite number, no negative delay, the trip
+threshold of a current protection with the sign of its direction). An answer that is refused, or that does not
+build under the platform flags (`/W4 /WX /TC`, the contract header forced in), goes back to the model with the
+reason, at most three times by default. The form asks a model for three lists also when they are empty
+(`platform_parts`, `mapping.gauge_registers`, `mapping.gauge_settings`); a draft that was stored without them, and
+a prepared answer of a test, are accepted as they are.
 
 ## Where the draft is made
 
@@ -216,14 +352,21 @@ The `cli` backend is meant for the owner of the PC on their own account. The doc
 as read on 2026-11-16, says that a product offered to others does not offer claude.ai login or its rate limits to
 its users without prior approval and uses API keys instead; the `api` backend is the one for that case. The `cli`
 backend gives the tool no tools, no saved session and none of the user's customisations, runs it in an empty
-temporary folder and does not hand on an API key of the environment.
+temporary folder and does not hand on an API key of the environment. It waits at most 30 minutes for one answer
+(15 until 2026-11-18; a request with 54 pages of a reference manual took 8 minutes).
 
 What reaches Anthropic is the request text: the rules, the two contract headers, the example adapter
 `dut/adapters/v1_to_v2.c`, every `.c` and `.h` file of the firmware folder (at most 200 files and 800 kB; a
-larger folder is refused as a whole, never cut short) and the notes of the requester when there are any. The `cli`
-backend also sends what that tool adds to every
+larger folder is refused as a whole, never cut short), the text of the attached documents and the notes of the
+requester when there are any. The `cli` backend also sends what that tool adds to every
 request of its own: the working folder (the empty temporary one), the platform and the account it is logged in
 with.
+
+The request also holds what a build said: the end of the build log of the firmware alone, and of a draft that did
+not build. A compiler names the files it compiled by their full paths. Since 2026-11-18 these go in without the
+folders of this PC: the firmware folder, the work folder of the adapter, the platform, the temporary folder and
+the home folder of the user are written as `<firmware>`, `<work>`, `<platform>`, `<temp>` and `<home>`, and a log
+tail that was cut begins with a whole line. Before that the paths were sent as the compiler printed them.
 
 ## Use
 
@@ -237,8 +380,9 @@ From the command line:
 
 ```
 py -3.12 -P -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work <dir>]
-                                      [--notes "TEXT" | --notes-file <file>]
+                                      [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
 py -3.12 -P -m bms_core adapter-approve <work dir> --by "<name>"
+py -3.12 -P -m bms_core adapter-settings <work dir> --reqset <set.yaml>     (a draft that read a settings export)
 py -3.12 -P -m bms_core suite <scenarios> --reqset <set.yaml> --dut-params dut/dut_params_v2.json --dll <work dir>/build/bms_dut_v2.dll
 py -3.12 -P -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc <work dir>/build/descriptor.json --adapter batch
 ```
@@ -269,6 +413,7 @@ comment in Korean for example, and the platform flags turn that into an error.
 
 ```
 <work>/adapter/               the drafted files of the last attempt
+<work>/documents/             the text of the attached documents as it was sent, one file each
 <work>/attempt_01.json ...    every answer of the model with what the check and the build said
 <work>/plain_build/           the build of the firmware alone
 <work>/draft_build/           the build of the last attempt (a draft: not for judging)
@@ -278,7 +423,8 @@ comment in Korean for example, and the platform flags turn that into an error.
 <work>/build_gauge_<12>/      the approved adapter built with that file: what build/ holds, with a record that
                               names the data flash, and gauge_flash.json
 <work>/adapter_record.json    backend, model, hashes of the firmware and the drafted files, the notes of the
-                              requester, the mapping, the lines to read first, the attempts and the approval
+                              requester, the attached documents (names, pages, sizes, hashes), the mapping, the
+                              lines to read first, the attempts and the approval
 ```
 
 The record next to a DLL counts only when it names the SHA-256 of that DLL.
@@ -314,6 +460,102 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
   off until a command arrives over CAN or a charger voltage appears, and the contract has no input for either; and
   it reads several registers through block access that the virtual gauge does not offer yet.
 
+## What was checked on 2026-11-18 (documents and a register front)
+
+Without a model (`tests/python/test_adapter_documents.py`, `tests/python/test_app_adapter_documents.py`): an
+invented gauge IC with another bus address, 16-bit registers in other units, a status word with its own bit
+positions and a register that holds a FET off; its "data sheet" as a text file; a host application for it that
+uses the I2C calls of another vendor library (`cyhal_i2c_master_mem_read` / `_write`) than the other adapter
+tests; and a prepared answer with the register front of that IC on top of the virtual gauge.
+
+- Reading documents: text in three encodings, the chosen pages of a PDF, and every refusal with its sentence.
+- The request: the documents after the firmware and before the notes, and the request of a draft without
+  documents as it was. No folder of this PC in the request, also not in what a build said.
+- The run: the firmware behind the front, Tier A suite of 174 scenarios, no FAIL (the counts of the platform's own
+  gauge example). The same front with two status bits moved: FAIL in scenarios of the temperature requirements
+  only, and nothing of the platform notices the wrong table.
+- Page ②: the uploader, the field for the pages of a PDF, the consent that names the documents and asks again
+  for another set, the documents and the register table with the draft.
+
+With real calls of the model through the `cli` backend (`claude-opus-5-5`), firmware and work folders kept
+outside this repository:
+
+| firmware | document | draft |
+|---|---|---|
+| a host application for the invented IC of the tests, with the `cyhal` I2C calls (2 files) | its invented data sheet, a text file of 1.5 kB that no model can know from memory | built on the first answer (226 s): a stand-in `cyhal.h`, the register front and the entry. The 6 rows of `gauge_registers` are the 6 registers of the data sheet, with its bit positions and scales. Compared with the data sheet row by row when the check was made: no difference |
+| a host application for a 3-cell pack with a TI BQ76952 monitor and protector, with the I2C controller calls of the MSPM0 DriverLib (`DL_I2C_fillControllerTXFIFO`, `DL_I2C_startControllerTransfer`, ...; 7 files, written for this check) | the technical reference manual of that IC, SLUUBY2B (207 pages), pages 13-16, 29-36, 53-54, 73-75 and 91-122: 148 kB of text | built on the first answer (468 s, a request of 225 kB): a stand-in for the SysConfig header with a simulated I2C controller, the register front (direct commands and the subcommand protocol on 0x3E / 0x3F with the transfer buffer) and the entry; `main.c` left out. 21 rows in `gauge_registers`, each with the table of the manual it follows. Compared with the text of the manual when the check was made (command codes, bit positions, units, the FET control subcommands and their latch): the rows the firmware uses agree with it; the row of the checksum 0x60, which the firmware does not read, takes one of two readings that a sentence of the manual allows |
+
+Both drafts were approved by the team lead the same evening, and then run with the DUT configuration of the
+requirement set:
+
+| draft | Tier A, the suite of 174 scenarios | closed loop, `SCN-CL-OT-RAMP-01` (MATLAB R2026a, `matlab -batch`) |
+|---|---|---|
+| the invented IC, firmware with the `cyhal` calls | 167 PASS, 7 INCONCLUSIVE, 0 FAIL | PASS with every check (108 s) |
+| the BQ76952, firmware with the MSPM0 DriverLib calls | 167 PASS, 7 INCONCLUSIVE, 0 FAIL | PASS with every check (95 s) |
+
+These are the counts of the reference firmware. The checks of the closed-loop run are the trip in time, both
+enables off while the over-temperature holds, the fault mask, the cut-off of the current in the plant, and the
+trace against the reference. In both drafts the firmware read every trip through the status registers of its own
+IC and held both FETs off while a temperature protection was active: through the FET register of the invented
+IC, and through the subcommand ALL_FETS_OFF of the BQ76952, after it had set [FET_EN] with the toggle subcommand
+in its first period. The harness inside Simulink compiled each drafted register front with its firmware and the
+copy of the virtual gauge.
+
+What the record of the BQ76952 draft says about its front holds in these runs: it sets both direction bits of a
+temperature protection (the contract has one channel for both directions), keeps [FET_EN] clear until the
+firmware toggles it, and reads 0 for every bit the virtual gauge has no state for (a second level, the
+short-circuit protection); the model listed them under `open_questions`, with the remark that the manual pages it
+was given do not hold the default scale of two units.
+
+Only the manual of an IC of the manufacturer whose family the virtual gauge models could be fetched by a script
+for this check; the sites of two other manufacturers did not answer one. A document of another manufacturer goes
+the same way once a person has saved it: the request reads text, not a brand.
+
+The settings of the IC (the same evening). Without a model, in the same two test files: the entries of a prepared
+answer are checked for their form; approved entries become the configuration by code, seconds as ticks;
+`adapter-settings` and page ③ refuse them before the approval; and with settings that differ from the requirement
+set in one slot (COV trips at 4.25 V where the set asks for 4.2 V) the Tier A suite fails scenarios of that
+requirement and of no other. With real calls of the model, the same two firmware folders:
+
+| firmware | documents | what the draft read |
+|---|---|---|
+| the host application for the invented IC | its data sheet and an invented export of the settings: 17 lines `NAME = value`, the units in one comment line | built on the first answer (230 s). 18 of 24 slots, each the value prepared for the tests. The six recovery delays are left out, because the export has none; the open questions ask whether a delay of the export is the trip delay only, and whether the release of the discharge protection is a discharge current |
+| the host application for the BQ76952 | the pages of the manual as before and pages 179-190, the protection settings (181 kB of text in all); a hand-written export in the layout of a data memory export with the default values of the manual; a note of the requester: the sense resistor is 1 mOhm | built on the first answer (579 s, a request of 262 kB). 22 of 24 slots. Worked out by hand from the manual when the check was made, all 22 agree: COV 86 x 50.6 mV = 4.3516 V, its recovery by the hysteresis at 4.2504 V, its delay 6.6 ms + 74 x 3.3 ms = 250.8 ms, OCC 2 x 2 mV over 1 mOhm = 4 A, OCD -8 A, the recovery delays from the one recovery time. The trip and the recovery threshold of OT are left out: the export has one pair for charge (55 / 50 degC) and one for discharge (60 / 55 degC), and no note makes the choice. The recovery threshold of OCD, +0.2 A in the export, is listed as it is, with an open question, because the comment of the contract header expects it at or below 0 |
+
+One more call for the invented IC, made while the answer form held the two lists of rule 14 as optional, left both
+out, although its own assumptions named `mapping.gauge_settings`. The form now asks for both lists (empty when
+there is nothing to list), in front of the assumptions and the open questions; the call in the table above is the
+repeated one. What is stored and what a test prepares may still lack the lists.
+
+The draft of the first row was approved by the team lead and run:
+
+- with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` wrote the configuration from the approved entries: 18 slots from the draft, 6 from the
+  requirement set, slot by slot the configuration that the tests prepare. One slot differs from the requirement
+  set: COV trips at 4.25 V where the set asks for 4.2 V;
+- with that configuration the suite gave 147 PASS, 20 FAIL, 7 INCONCLUSIVE. Every FAIL is a scenario of
+  REQ-COV-TRIP-01 with a missed trip at 4.2 V: the runs judge the firmware with the settings of its gauge against
+  the requirement set, and fail where the two differ.
+
+The draft of the second row was approved by the team lead and run as well:
+
+- with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
+- `adapter-settings` wrote the configuration from the approved entries: 22 slots from the draft, 2 from the
+  requirement set, all 22 unlike the requirement set, four trip delays rounded to ticks (250.8 ms to 3 ticks, 19.8 ms
+  and 9.9 ms to 1 tick);
+- with that configuration the suite gave 174 FAIL, and none of them is a judgement of a protection. Two of the
+  approved entries are values that the configuration check of the virtual gauge does not take: the recovery
+  threshold of OCC is -0.2 A and that of OCD is +0.2 A, because this IC releases an over-current protection on a
+  current in the other direction. The virtual gauge answered every tick with the fail-safe. With one of the two
+  slots at 0 the answer stays the fail-safe; with both at 0 the first ticks are ordinary ones.
+
+The two entries are a faithful reading of the export, and the draft had listed the value of OCD under its open
+questions. What was missing is the word of the platform before the run: `adapter-settings` and page ③ named a
+recovery threshold on the wrong side of its trip threshold and nothing else. They now also name a threshold on
+the wrong side of 0 ([`gauge_settings.md`](gauge_settings.md), "What it tells before a run"), and for these settings
+they name both slots. Whether the virtual gauge should take such a threshold, as the IC does, is not decided
+(Limits).
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
@@ -325,6 +567,31 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
   highest and the lowest cell, the charging algorithm, ChargingStatus and BatteryStatus are not modelled, the
   permanent failures are SUV, SOV and the manual one, and the gauge shuts itself down by command only. No draft
   of a model has been built or run against the widened gauge yet.
+- A register front (rule 14) is a translation that a model wrote from a document. The platform checks its form,
+  that it builds, and that a status register has the platform's gauge behind it. It cannot check an address, a bit
+  position or a scale: that is the reviewer's work, row by row, against the pages the table names. A wrong row
+  shows in a run like a fault of the firmware.
+- Behind a register front the protections are the six channel protections of the contract, in the virtual gauge,
+  with the DUT configuration of the run. What the other IC has beyond them (a second level, a short-circuit
+  protection, latches, a recovery that needs the host, its own shutdown below a voltage) is not modelled, and a
+  status bit for it reads inactive. The front names such bits in `open_questions`.
+- The settings export of an IC with another register map is read by the model, not by code. What it lists in
+  `mapping.gauge_settings` is checked for its form only: a value that the model read wrongly, or converted with a
+  wrong scale, passes every check and becomes the DUT configuration when a person uses it. The person who approves
+  compares every row with the export; the list of slots that differ from the requirement set, which page ③ and
+  `adapter-settings` show before any run, catches a wrong value only where it also differs from the set. A new
+  export needs a new draft and a new approval.
+- The settings of a draft set the thresholds and delays of the six protections and nothing else. What else the IC
+  has in its settings (levels, latches, a shutdown voltage, balancing) is not part of the DUT configuration.
+- The recovery threshold of an over-current protection can lie on the other side of 0 in the settings of an IC: the
+  protection is then released by a current in the other direction (the defaults of the BQ76952 and of the family
+  of the virtual gauge). A draft lists such a value as the export has it. The virtual gauge does not take it, so a
+  run with these settings is a fail-safe in every tick and every scenario fails; page ③ and `adapter-settings` name
+  the slots before the run. Whether the virtual gauge takes such a threshold, as the IC does, is not decided.
+- The text of a PDF is what the PDF gives: the columns of a table can come out in an order of their own, a figure
+  (a timing diagram, a bit field drawn as a picture) has no text, and a scan has none at all. The text as it was
+  sent lies in `<work>/documents/` for the reviewer. PyMuPDF, which reads the PDF, is an optional package under its
+  own licence (AGPL or commercial); the platform does not require it, and a text file needs no package.
 - The request offers the optional entries of the contract (rule 12: commands from outside, telemetry, report) since
   the evening of 2026-11-16, and a prepared answer that defines the command entry builds and exports it
   (`tests/python/test_adapter_platform_parts.py`). No answer of a model has used it in an approved run yet: whether

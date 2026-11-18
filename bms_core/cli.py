@@ -6,10 +6,11 @@
     python -m bms_core mutants --reqset <set.yaml> [--scenarios dir] [--mutants dir] [--out reports/kill_matrix.json]
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
     python -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work dir] [--attempts N]
-                                     [--notes "TEXT" | --notes-file <file>]
+                                     [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
     python -m bms_core adapter-approve <work dir> --by <name>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
     python -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out dir]
+    python -m bms_core adapter-settings <work dir> --reqset <set.yaml> [--temperature C --np N] [--out dir]
 
 ``run`` executes one Tier A scenario against the DUT DLL and writes a run record.
 ``suite`` runs a folder of scenarios and writes suite_result.json + .jsonl (one verdict per line).
@@ -36,6 +37,12 @@ enables do after a command from outside or a pack condition, each with a deadlin
 ``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
 ``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
+Its ``--doc FILE`` attaches a reference document to the request (the data sheet, the reference manual or a settings
+export of a gauge IC whose register map the platform's virtual gauge does not have; ``file.pdf#12-40,55`` chooses
+pages of a PDF): the draft then adds the register front of that IC on top of the virtual gauge (bms_core/adapter_docs.py).
+``adapter-settings`` writes the DUT configuration from the settings such a draft read from the export of that IC, once
+a person approved the adapter (bms_core.gauge_gg.drafted_settings); it judges nothing and ends with 0, or 2 when the
+adapter is not approved or lists no settings.
 ``gauge-config`` reads the data flash export of a gauge IC (.gg.csv) and writes the DUT configuration it stands for
 (bms_core/gauge_gg.py), with the slots that differ from the requirement set, and the data flash file of the virtual
 gauge for a build (the values that are build constants of its header); it judges nothing and ends with 0.
@@ -902,6 +909,12 @@ def _print_adapter_record(record: dict, work: Path) -> None:
     if asked:
         print(f"  notes of the requester in every request (rule 13): {asked['bytes']} bytes, sha256 {asked['sha256'][:12]}; "
               "the record holds the text")
+    sent = record.get("documents") or []
+    if sent:
+        from bms_core.adapter_docs import describe
+        print(f"  documents in every request (rule 14): {len(sent)}; the text of each as it was sent is in {work.as_posix()}")
+        for d in sent:
+            print(f"    {describe(d)} -> {d['file']}")
     for a in record["attempts"]:
         what = a.get("backend_error") or a.get("check") or (f"build {a['build']['status']}" if a.get("build") else "no build")
         print(f"    attempt {a['number']}: {' '.join(str(what).split())[:200]}")
@@ -917,6 +930,17 @@ def _print_adapter_record(record: dict, work: Path) -> None:
         print(f"    stand-in {s['header']}: {s['provides']} ({s['why']})")
     for e in m.get("excluded_sources") or []:
         print(f"    left out of the build: {e['path']} ({e['why']})")
+    registers = m.get("gauge_registers") or []
+    if registers:
+        print(f"  register front of a gauge IC (rule 14): {len(registers)} register(s); read each against the document it names")
+        for r in registers:
+            print(f"    {r['register']} {r['name']} [{r['kind']}, {r['access']}]: {r['answered_from']} ({r['source']})")
+    settings = m.get("gauge_settings") or []
+    if settings:
+        print(f"  settings read from the export of the gauge IC (rule 14): {len(settings)} of 24 slots; compare each with "
+              "the export. Nothing uses them before the approval: then adapter-settings writes the DUT configuration")
+        for s in settings:
+            print(f"    {s['slot']:<20} {s['value']:>10g} {s['unit']:<5} {s['parameter']} = {s['raw']}; {s['how']} ({s['source']})")
     for label, key in (("assumption", "assumptions"), ("open question", "open_questions")):
         for line in m.get(key) or []:
             print(f"    {label}: {line}")
@@ -946,13 +970,25 @@ def cmd_adapter_draft(args) -> int:
             notes = Path(args.notes_file).read_text(encoding="utf-8-sig")
         except (OSError, UnicodeDecodeError) as e:
             raise UsageError(f"the notes file {args.notes_file} cannot be read as UTF-8 text: {e}") from None
+    from bms_core import adapter_docs
+    documents = []
+    try:
+        for spec in args.doc or []:
+            # a file whose own name ends like a choice of pages ("notes#3") is that file
+            path, pages = (spec, None) if Path(spec).is_file() else adapter_docs.split_spec(spec)
+            documents.append(adapter_docs.read_document_file(path, pages=pages))
+    except adapter_docs.DocumentError as e:
+        raise UsageError(str(e)) from None
     try:
         backend = aa.backend_by_name(args.backend, model=args.model)
         where = backend.describe()
         if not args.send_sources:
-            raise UsageError(f"adapter-draft sends the .c and .h files of {folder} to Anthropic ({where['backend']}, "
+            also = f" and the text of {len(documents)} document(s)" if documents else ""
+            raise UsageError(f"adapter-draft sends the .c and .h files of {folder}{also} to Anthropic ({where['backend']}, "
                              f"{where['account']}); pass --send-sources when the owner of the files agrees")
         print(f"adapter draft for {folder} -> {work}", flush=True)
+        for d in documents:
+            print(f"  document {adapter_docs.describe(d)}", flush=True)
         flags = args.flags.split() if args.flags else None
         if flags is None:
             # files saved as UTF-8 with characters outside ASCII need /utf-8 on a Windows with another code page
@@ -962,8 +998,8 @@ def cmd_adapter_draft(args) -> int:
                 print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
                       flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
-                                  control_period_ms=args.period_ms, flags=flags,
-                                  notes=notes, progress=lambda s: print(f"  {s}", flush=True))
+                                  control_period_ms=args.period_ms, flags=flags, notes=notes,
+                                  documents=documents or None, progress=lambda s: print(f"  {s}", flush=True))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
     except aa.AdapterError as e:
@@ -1077,6 +1113,72 @@ def cmd_gauge_config(args) -> int:
     print(f"  -> {flash_path} (in a build it takes the place of {gauge_gg.VIRTUAL_GAUGE_SOURCE}), {out_dir / 'gauge_flash.json'}")
     print(f"     the shipped example with it, closed loop: --dut-desc {example_desc}")
     print(f"     an approved adapter with it: python -m bms_core adapter-gauge <work dir> {args.file}")
+    return EXIT_OK
+
+
+def cmd_adapter_settings(args) -> int:
+    """The DUT configuration from the settings that the draft of an approved adapter read from the export of a gauge
+    IC (mapping.gauge_settings, rule 14 of the request; bms_core.gauge_gg.drafted_settings): the approved entries in
+    the slots of the contract, seconds as ticks, the other slots from the configuration derived from the requirement
+    set. Writes the DUT configuration and the settings with where each comes from, and prints which slots differ from
+    the requirement set. Nothing is judged: exit code 0 also when slots differ, 2 when the adapter is not approved,
+    lists no settings, or the entries or the requirement set cannot be used."""
+    from bms_core import adapter_ai as aa
+    from bms_core import gauge_gg
+    from bms_core.dut_config import derive_dut_config
+
+    rs = load_requirement_set(args.reqset)
+    try:
+        base = derive_dut_config(rs, temperature_c=args.temperature, np_cells=args.np)
+    except ValueError as e:
+        raise UsageError(f"no DUT configuration can be derived from {rs.id} at {args.temperature:g} degC, Np {args.np}: {e}") from None
+    work = Path(args.work)
+    try:
+        record = aa.read_record(work)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    approval = record.get("approval") or {}
+    if record.get("status") != "approved" or not approval.get("approved"):
+        raise UsageError("the settings of a draft are used after a person approved the adapter (adapter-approve): this adapter "
+                         "is not approved")
+    entries = ((record.get("draft") or {}).get("mapping") or {}).get("gauge_settings") or []
+    if not entries:
+        raise UsageError("the approved adapter of this folder lists no settings (mapping.gauge_settings): attach the export of "
+                         "the settings and the pages that say how it is read to the draft (adapter-draft --doc)")
+    origin = {"approved_by": approval.get("by"), "approved_utc": approval.get("utc"),
+              "adapter_record_sha256": hashlib.sha256((work / aa.RECORD_NAME).read_bytes()).hexdigest(),
+              "documents": [{k: d.get(k) for k in ("name", "pages", "sha256")} for d in record.get("documents") or []]}
+    try:
+        settings = gauge_gg.drafted_settings(entries, ts_s=rs.ts_s, base=base, origin=origin)
+        differ = gauge_gg.differences(settings, base)
+    except gauge_gg.GaugeFileError as e:
+        raise UsageError(str(e)) from None
+    out_dir = Path(args.out) if args.out else ROOT / "runs" / "_gauge" / work.resolve().name
+    out_dir.mkdir(parents=True, exist_ok=True)
+    params = gauge_gg.drafted_dut_params(settings)
+    params["source"]["base"] = {"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np}
+    (out_dir / "dut_params_gauge.json").write_text(json.dumps(params, indent=2, ensure_ascii=False), encoding="utf-8")
+    kept = dict(settings, base={"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np,
+                                "thresholds": base["thresholds"], "delays": base["delays"]}, differences=differ)
+    (out_dir / "gauge_settings.json").write_text(json.dumps(kept, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"settings of the adapter approved by {approval.get('by')}: {settings['slots_from_draft']} of 24 slots from the "
+          f"draft, {settings['slots_from_base']} from {rs.id}")
+    for item in settings["items"]:
+        e = item.get("entry")
+        where = f"{e['parameter']} = {e['raw']}; {e['how']} ({e['source']})" if e else f"base ({item['note']})"
+        print(f"  {item['slot']:<20} {item['value']:>10g} {item['unit']:<6} {where}")
+    for note in settings["notes"]:
+        print(f"  note: {note}")
+    if differ:
+        print(f"  {len(differ)} slot(s) differ from the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}:")
+        for d in differ:
+            print(f"    {d['slot']:<20} {d['value']:>10g} {d['unit']:<6} requirement set: {d['reference']:g}")
+        print("  (run information: the runs judge the firmware with these settings against the requirement set)")
+    else:
+        print(f"  every slot equals the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}")
+    print("  a language model read these values and a person approved them with the adapter; the numbers are those of the "
+          "record, the ticks are computed here")
+    print(f"  -> {out_dir / 'dut_params_gauge.json'} (--dut-params of run, suite, run-b, suite-b), {out_dir / 'gauge_settings.json'}")
     return EXIT_OK
 
 
@@ -1316,7 +1418,8 @@ def main(argv=None) -> int:
                         "contract entry) for firmware that does not build on the PC as it is; a draft, nothing is judged")
     ad.add_argument("folder", help="the folder of the firmware (.c and .h files); it is never changed")
     ad.add_argument("--send-sources", action="store_true",
-                    help="agree that the .c and .h files of the folder are sent to Anthropic through the backend")
+                    help="agree that the .c and .h files of the folder, and the text of the documents of --doc, are sent to "
+                         "Anthropic through the backend")
     ad.add_argument("--backend", choices=["cli", "api"], default="cli",
                     help="cli: the claude command line tool installed and logged in on this PC (no API key; for the owner "
                          "of this PC on their own account). api: the Claude API with ANTHROPIC_API_KEY (default: cli)")
@@ -1338,6 +1441,12 @@ def main(argv=None) -> int:
                             "charger, the number of cells or how a command reaches firmware that has no input for it. A "
                             "note lifts no rule")
     notes.add_argument("--notes-file", metavar="FILE", help="the same notes from a text file (UTF-8)")
+    ad.add_argument("--doc", metavar="FILE[#PAGES]", action="append",
+                    help="a reference document for the request (rule 14), once per document: the data sheet, the reference "
+                         "manual or a settings export of a part around the MCU, in practice of a gauge IC with another "
+                         "register map than the platform's virtual gauge. A text file, or a PDF (needs the package pymupdf); "
+                         "\"manual.pdf#12-40,55\" sends those pages only. The text is sent with every request of this draft "
+                         "and kept in the work folder; a document that is too large is refused, never cut short")
     ad.set_defaults(fn=cmd_adapter_draft)
 
     ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "
@@ -1363,6 +1472,16 @@ def main(argv=None) -> int:
     gc.add_argument("--out", help="folder for dut_params_gauge.json, gauge_settings.json and the data flash file of the virtual "
                                    "gauge (default runs/_gauge/<file name>)")
     gc.set_defaults(fn=cmd_gauge_config)
+
+    ast = sub.add_parser("adapter-settings", help="write the DUT configuration from the settings that the draft of an "
+                         "approved adapter read from the export of a gauge IC (for a gauge IC gauge-config has no table "
+                         "for), with the slots that differ from the requirement set")
+    ast.add_argument("work", help="the work folder of adapter-draft, with an approved adapter that lists settings")
+    ast.add_argument("--reqset", required=True, help="the requirement set: its tick, and the base of the slots the draft gives no entry for")
+    ast.add_argument("--temperature", type=float, default=25.0, help="pack temperature in degC of the base configuration (default 25)")
+    ast.add_argument("--np", type=int, default=4, help="cells in parallel of the base configuration (default 4)")
+    ast.add_argument("--out", help="folder for dut_params_gauge.json and gauge_settings.json (default runs/_gauge/<work folder name>)")
+    ast.set_defaults(fn=cmd_adapter_settings)
 
     rp = sub.add_parser("replay", help="evaluate an existing tick log against one requirement")
     rp.add_argument("signals")
