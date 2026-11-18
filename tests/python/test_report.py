@@ -58,6 +58,37 @@ def test_report_with_reqset_suite_and_kill_matrix(tmp_path):
     assert "{{" not in html
 
 
+def test_report_names_what_its_caller_knows_about_a_dut(tmp_path):
+    """The report module knows nothing about adapters. Its caller passes a function that says what else is known
+    about a DUT (the command line and the app pass the look-up of an adapter record); the report shows the sentence
+    with the suite or the run and adds a limitation. Without the function, or when it knows nothing, the report is
+    what it was."""
+    suite = _suite_json(tmp_path)
+    run_dir = _tier_b_record(tmp_path / "RUN-1", "SCN-X", "PASS", {}, [])
+    asked = []
+
+    def note(dut):
+        asked.append(dut)
+        return "firmware behind a host adapter (a test)" if dut["dll"] else None
+
+    html = build_report(out=tmp_path / "with.html", suites=[suite], runs=[run_dir], dut_notes=note).read_text(encoding="utf-8")
+    assert "<strong>Adapter:</strong> the DUT of this suite is firmware behind a host adapter (a test)." in html
+    assert "the DUT of this run is" not in html                               # the function knew nothing about that run
+    assert "Adapter: 1 suite(s) or run(s) of this report carry a note about an adapter behind their DUT" in html
+    assert asked[0] == {"dll": "x/bms_protection.dll", "dll_sha256": "ab" * 32, "sources": None}
+    assert set(asked[1]) == {"dll", "dll_sha256", "sources"} and asked[1]["dll"] is None
+    plain = build_report(out=tmp_path / "plain.html", suites=[suite], runs=[run_dir]).read_text(encoding="utf-8")
+    assert "Adapter:" not in plain
+    silent = build_report(out=tmp_path / "silent.html", suites=[suite], runs=[run_dir], dut_notes=lambda dut: None)
+    assert "Adapter:" not in silent.read_text(encoding="utf-8")
+
+    def broken(dut):
+        raise RuntimeError("no disk")
+
+    html = build_report(out=tmp_path / "broken.html", suites=[suite], dut_notes=broken).read_text(encoding="utf-8")
+    assert "the DUT of this suite is a DUT for which the look-up of an adapter record failed (RuntimeError)." in html
+
+
 def test_coverage_rows_normalise_single_and_multiple_files():
     from bms_core.report.render import coverage_rows
     one = {"status": "ok", "files": {"file": "a.c", "statement": {"executed": 66, "total": 89}, "decision": {"executed": 37, "total": 56},

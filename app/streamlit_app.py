@@ -3282,6 +3282,13 @@ def _cli_suite_info(f: Path) -> dict:
     return {"label": f"{Path(f).parent.name} ({kind}) · {dut} · {_counts_text(d.get('counts') or {})}", "dut": dut}
 
 
+def _report_dut_note(dut: dict):
+    """What the report says about an adapter behind a DUT (bms_core.adapter_ai.report_note): looked up when the report
+    is built, next to the DLL or the sources that a suite result or a run record names."""
+    from bms_core.adapter_ai import report_note
+    return report_note(dut)
+
+
 def page_report() -> None:
     st.header("⑦ Report")
     st.caption("Self-contained HTML: requirement table, traceability, suite tables, run plots (with the derived group SOC of "
@@ -3317,7 +3324,8 @@ def page_report() -> None:
         out = ROOT / "reports" / f"report_ui_{datetime.now().strftime('%Y%m%d-%H%M%S')}.html"
         with st.spinner("rendering..."):
             build_report(out=out, suites=suites, runs=runs[:n_runs], kill_matrix=kill if kill.exists() else None,
-                         reqset=st.session_state.reqset_path, title="BMS SILS verification report")
+                         reqset=st.session_state.reqset_path, title="BMS SILS verification report",
+                         dut_notes=_report_dut_note)
         html = out.read_text(encoding="utf-8")
         st.success(f"{out} ({len(html) // 1024} kB)")
         st.download_button("Download HTML", html, file_name=out.name, mime="text/html")

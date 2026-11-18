@@ -1125,6 +1125,21 @@ def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_
     upside_down = [dict(e, value={"COV recovery": 4.3}.get(e["slot"], e["value"])) for e in SETTINGS]
     s, log = stepped(upside_down, [0.0])
     assert len(s["inconsistent"]) == 1 and log == [(-1, 0)]
+    # a report looks the adapter of a DUT up when it is built: next to the DLL that a suite names, and in the work
+    # folder of the adapter whose drafted files a closed-loop run compiled
+    sha = aa._sha256(built.dll.read_bytes())
+    line = aa.report_note({"dll": str(built.dll), "dll_sha256": sha, "sources": None})
+    assert line.startswith("firmware behind a host adapter that a language model drafted and a person approved on 20")
+    assert "platform parts virtual_gauge; a register front of 6 register(s) of a gauge IC; 18 setting(s) read from an export" in line
+    assert f"documents in the request: {DATA_SHEET_NAME}, {SETTINGS_NAME})" in line and line.endswith("in the adapter record first")
+    assert "describes another build of it" in aa.report_note({"dll": str(built.dll), "dll_sha256": "0" * 64, "sources": None})
+    assert aa.report_note({"dll": str(tmp_path / "nowhere" / "bms_dut_v2.dll"), "dll_sha256": sha, "sources": None}) is None
+    assert aa.report_note({"dll": None, "dll_sha256": None, "sources": None}) is None
+    approved = aa.read_record(work)["build"]["sources"]
+    assert aa.report_note({"dll": None, "dll_sha256": None, "sources": approved}) == line
+    other = aa.report_note({"dll": None, "dll_sha256": None, "sources": approved[:-1]})
+    assert other.startswith(line) and "This run compiled other sources than the approved build of that record lists" in other
+    assert aa.report_note({"dll": None, "dll_sha256": None, "sources": [str(fw / "pack_host.c")]}) is None
     # the copies of the platform parts of this adapter are the platform's files of today. When the platform changes one
     # of them afterwards (a record with another hash of the gauge stands for that), every note about the build says so
     record = aa.read_record(work)

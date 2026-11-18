@@ -128,8 +128,9 @@ without touching the firmware. This page describes the adapter that a language m
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
 - **한계**: 두 시험용 펌웨어는 파일 하나짜리입니다. 드라이버가 여러 개인 실제 프로젝트에서는 아직 돌려 보지
   않았습니다. 모델의 답은 부를 때마다 다를 수 있으므로 초안은 파일로 고정하고 해시로 묶습니다. 빌드되고 스위트도
-  통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트에는 아직
-  어댑터 표시가 없습니다(실행 화면과 명령줄 출력, DLL 옆의 기록에는 있습니다).
+  통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트는
+  2026-11-18부터 DUT 뒤의 어댑터를 표시합니다(승인자, 모델, 첨부 문서 등). 리포트를 만들 때 DLL 옆이나 어댑터 작업
+  폴더의 기록을 찾아서 적는 방식이라, 실행 뒤에 그 기록을 옮기거나 지우면 표시되지 않습니다.
 
 ## What an adapter is
 
@@ -620,7 +621,12 @@ drafted again to build with it.
   approval; drafting again gives another adapter that needs its own approval.
 - An adapter can build and pass a suite and still map something wrongly (a swapped channel, a wrong period). The
   platform shows the mapping and the lines to read first; whether the mapping is right is the reviewer's decision.
-- The HTML report does not name the adapter yet. The run page, the command line output and the record next to the
-  DLL do.
+- The HTML report names the adapter behind a DUT since 2026-11-18, by a look-up when the report is built
+  (`bms_core.adapter_ai.report_note`): next to the DLL that a suite or a Tier A run names, and in the work folder
+  of the adapter whose drafted files a closed-loop run compiled. It says who approved, the backend, the platform
+  parts, the size of a register front and of the settings a draft read, and the documents. A record that was moved
+  or deleted since the run is not found, and the report then says nothing about an adapter; a suite result or a run
+  record itself still does not hold the fact, so a report without the line is no record of a run without an
+  adapter. The report says this under its limitations when it carries such a line.
 - The contract does not pass the control period. The request tells the model the period of the requirement set
   (`--period-ms`, 100 ms by default); firmware that keeps time gets it from the adapter as a constant.

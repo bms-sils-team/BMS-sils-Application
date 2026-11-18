@@ -799,8 +799,10 @@ def cmd_report(args) -> int:
         runs += sorted(p for p in (ROOT / "runs").glob("RUN-*") if (p / "run_record.json").exists())
     kill = Path(args.kill) if args.kill else (ROOT / "reports" / "kill_matrix.json" if args.latest else None)
     out = Path(args.out) if args.out else ROOT / "reports" / f"report_{datetime.now().strftime('%Y%m%d-%H%M%S')}.html"
+    from bms_core.adapter_ai import report_note       # an adapter behind a DUT, looked up when the report is built
+
     path = build_report(out=out, suites=suites, runs=runs, kill_matrix=kill, reqset=args.reqset, title=args.title,
-                        identification=Path(args.identification) if args.identification else None)
+                        identification=Path(args.identification) if args.identification else None, dut_notes=report_note)
     print(f"report: {len(suites)} suite(s), {len(runs)} run(s), kill matrix {'yes' if kill and kill.exists() else 'no'} -> {path} ({path.stat().st_size // 1024} kB)")
     return 0
 
