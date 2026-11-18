@@ -123,7 +123,8 @@ names:   # top-level names of mixed files that belong to another module than the
     PHOST: [_deviation_matrices, _pack_section, _pack_text, _pack_differences, _same_values]
     INIT: [_group_socs, _as_matrix]
     FLT: [FAULT_SIGNALS, FAULT_TYPES, FAULT_VALUE, FAULT_LIMIT, _fault_problems, _fault_text, _effective_faults]
-    DCFG: [_conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings]   # the last two added 2026-11-16
+    DCFG: [_conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings,   # the last two added 2026-11-16
+           _gauge_draft_settings]                                                           # added 2026-11-18
     DUT: [DUT_CHOICES, TEAM_DUT, DUT_OPTIONS, ENTRY, INTERFACE_HEADER, INTERFACE_DIR, FW_DIR, FW_EXTENSIONS,
           FW_MAX_TOTAL_BYTES, FW_MAX_FILES, FW_MAX_ZIP_BYTES, FW_MAX_ENTRIES, DUT_REASON, BUILD_STEPS, BUILD_FAILURE,
           _build_failure, FirmwareRejected, _WIN_RESERVED, _BAD_CHARS, _safe_relpath, _cap_text, _zip_files,
@@ -180,7 +181,7 @@ modules:
           target: ["bms_core/faults/**", contracts/testvectors/faults.json, "engine/+bms_engine/+loop/injector_v1.m"], allowed: [CON]}
   DCFG:  {name: DUT configuration, owner: lead, repo: platform,
           today: [bms_core/dut_config.py, "bms_core/gauge_gg.py (gauge data flash export -> DUT configuration, pure)",
-                  "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings"],
+                  "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings, _gauge_draft_settings"],
           target: [bms_core/dut/config.py], allowed: [CON, REQ]}
   DUT:   {name: DUT port, firmware build and Tier A execution, owner: lead, repo: platform,
           today: ["dut/**", bms_core/dut_build.py, "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",

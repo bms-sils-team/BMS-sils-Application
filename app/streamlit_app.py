@@ -1885,6 +1885,17 @@ def _show_adapter(record: dict, work: Path) -> None:
                    "fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
         st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
                      hide_index=True, width="stretch")
+    settings = m.get("gauge_settings") or []
+    if settings:
+        st.markdown(f"**Settings read from the export of the gauge IC: {len(settings)} of 24 slots**")
+        st.caption("The model read these thresholds and delays from the attached export of the settings, with the pages that "
+                   "say how it is read. No file of the adapter holds one of them, and nothing uses them yet. Compare every "
+                   "row with the export: the value, its unit and the conversion. After the approval, page ③ offers them as "
+                   "the DUT configuration (\"Settings of another gauge IC\"). A slot that is missing here keeps the value "
+                   "derived from the requirement set; the open questions say why it is missing.")
+        st.dataframe(pd.DataFrame([{"slot": s["slot"], "value": s["value"], "unit": s["unit"],
+                                    "in the export": f"{s['parameter']} = {s['raw']}", "how": s["how"], "source": s["source"]}
+                                   for s in settings]), hide_index=True, width="stretch")
     for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
@@ -2010,11 +2021,16 @@ def _adapter_section(fw: dict) -> None:
     _show_adapter(record, work)
     if record.get("status") not in ("draft_built", "approved"):
         return
-    if aa.uses_virtual_gauge(record) and ((record.get("draft") or {}).get("mapping") or {}).get("gauge_registers"):
-        st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and the platform does not read "
-                   "the settings export of that IC. Its protections run in the virtual gauge with the thresholds and delays "
-                   "of page ③: enter the values of that IC in the table \"DUT configuration\" there. Where a document says "
-                   "how its export is read, the rows \"configuration\" of the mapping above name the values to compare.")
+    drafted = (record.get("draft") or {}).get("mapping") or {}
+    if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
+        st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and delays "
+                   "of page ③. The draft read them from the export of the settings (the table above); once the adapter is "
+                   "approved, page ③ offers them as the DUT configuration (\"Settings of another gauge IC\").")
+    elif aa.uses_virtual_gauge(record) and drafted.get("gauge_registers"):
+        st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and no code of the platform "
+                   "reads the settings export of that IC. Its protections run in the virtual gauge with the thresholds and "
+                   "delays of page ③: enter the values of that IC in the table \"DUT configuration\" there, or attach the "
+                   "export and the pages that say how it is read to the draft, which then lists the values it read.")
     elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
         st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
                    "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
@@ -2174,6 +2190,7 @@ def page_requirements() -> None:
         st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
     _gauge_file_section(rs, params)
+    _gauge_draft_section(rs, params)
     _responses_section()
 
 
@@ -2429,6 +2446,7 @@ def _gauge_file_section(rs, params: dict) -> None:
             new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
                    "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
                    "gauge_file": {"file": name, "sha256": s["sha256"], "slots_from_file": s["slots_from_file"]}}
+            new.pop("gauge_draft", None)            # the settings of an adapter draft are no longer what is in use
             st.session_state.dut_params = new
             UI_DIR.mkdir(parents=True, exist_ok=True)
             (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
@@ -2440,6 +2458,88 @@ def _gauge_file_section(rs, params: dict) -> None:
             with st.spinner("building the adapter with the data flash of the gauge..."):
                 _sync_gauge_flash(st.session_state.team_fw)
             st.rerun()
+
+
+def _gauge_draft_settings(rs, entries: list, origin: dict) -> dict:
+    """The DUT configuration that the approved entries of an adapter draft stand for (bms_core.gauge_gg.drafted_settings),
+    against the configuration derived from the requirement set at the conditions of page ①: {"settings", "differences",
+    "base", "error"}."""
+    from bms_core import gauge_gg
+
+    pack = st.session_state.pack
+    try:
+        base = derive_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
+        settings = gauge_gg.drafted_settings(entries, ts_s=rs.ts_s, base=base, origin=origin)
+        return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "error": ""}
+    except ValueError as e:           # GaugeFileError, or no configuration derivable at these conditions
+        return {"settings": None, "differences": [], "base": None, "error": str(e)}
+
+
+def _gauge_draft_section(rs, params: dict) -> None:
+    """Page ③: the thresholds and delays that the draft of the adapter of page ② read from the settings export of a
+    gauge IC (rule 14 of its request), as the DUT configuration. For a gauge IC the reader of .gg.csv files has no
+    table for. Shown only when the adapter of the attached copy lists such settings; usable once a person approved it."""
+    fw = st.session_state.team_fw
+    if not fw:
+        return
+    try:
+        from bms_core import adapter_ai as aa
+        work = _adapter_work(fw)
+        record = aa.read_record(work)
+    except Exception:  # noqa: BLE001 - no adapter record of this copy: nothing to show
+        return
+    entries = ((record.get("draft") or {}).get("mapping") or {}).get("gauge_settings") or []
+    if not entries:
+        return
+    st.subheader("Settings of another gauge IC (read by the adapter draft)", anchor="gauge-ic-settings-draft")
+    approval = record.get("approval") or {}
+    if record.get("status") != "approved" or not approval.get("approved"):
+        st.caption(f"The draft of the adapter of page ② lists {len(entries)} slot(s) it read from the settings export of the "
+                   "gauge IC. They can be used here once a person has compared them with the export and approved the adapter.")
+        return
+    documents = [d.get("name") for d in record.get("documents") or []]
+    st.caption("A language model read these values from the settings export and the documents of the gauge IC "
+               f"({', '.join(str(d) for d in documents) or 'no document recorded'}), and {approval.get('by')} approved the "
+               "adapter with them. Code puts them into the slots and turns seconds into ticks. A slot the draft gives no "
+               f"entry for keeps the value derived from {rs.id}.")
+    origin = {"approved_by": approval.get("by"), "approved_utc": approval.get("utc"),
+              "adapter_record_sha256": hashlib.sha256((work / aa.RECORD_NAME).read_bytes()).hexdigest(),
+              "documents": [{k: d.get(k) for k in ("name", "pages", "sha256")} for d in record.get("documents") or []]}
+    res = _gauge_draft_settings(rs, entries, origin)
+    if res["error"]:
+        st.error(f"Not used: {res['error']}.")
+        return
+    s = res["settings"]
+    st.dataframe(pd.DataFrame([{"slot": i["slot"], "value": i["value"], "unit": i["unit"], "from": i["source"],
+                                "in the export": (f"{i['entry']['parameter']} = {i['entry']['raw']}; {i['entry']['how']} "
+                                                  f"({i['entry']['source']})") if i.get("entry") else i["note"]}
+                               for i in s["items"]]), hide_index=True, width="stretch")
+    for line in s["inconsistent"]:
+        st.error(f"Inconsistent settings: {line}. Firmware that checks its configuration answers with its fail-safe.")
+    for note in s["notes"]:
+        if not note.startswith("inconsistent settings: "):
+            st.caption(f"Note: {note}")
+    if res["differences"]:
+        st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
+                   + "; ".join(f"{d['slot']} {d['value']:g} {d['unit']} (requirement set {d['reference']:g})"
+                               for d in res["differences"])
+                   + ". Runs judge the firmware with these settings against the requirement set.")
+    else:
+        st.success(f"Every slot equals the configuration derived from {rs.id} at these conditions.")
+    in_use = (params.get("gauge_draft") or {}).get("adapter_record_sha256") == origin["adapter_record_sha256"] \
+        and list(params.get("thresholds") or []) == list(s["thresholds"]) and list(params.get("delays") or []) == list(s["delays"])
+    if in_use:
+        st.info("These settings are the DUT configuration in use.")
+    if st.button("Use these settings as the DUT configuration", key="gauge_draft_use", disabled=in_use):
+        new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
+               "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
+               "gauge_draft": {"approved_by": origin["approved_by"], "adapter_record_sha256": origin["adapter_record_sha256"],
+                               "slots_from_draft": s["slots_from_draft"], "documents": documents}}
+        new.pop("gauge_file", None)                 # the settings of a .gg.csv file are no longer what is in use
+        st.session_state.dut_params = new
+        UI_DIR.mkdir(parents=True, exist_ok=True)
+        (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2, ensure_ascii=False), encoding="utf-8")
+        st.rerun()
 
 
 def page_scenarios() -> None:

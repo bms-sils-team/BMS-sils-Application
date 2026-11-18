@@ -53,10 +53,19 @@ build").
   파일로 바뀝니다. 명령줄은
   `gauge-config <파일> --reqset <세트>`(DUT 설정, 데이터 플래시 파일, 예제용 디스크립터를 씀)와
   `adapter-gauge <작업 폴더> <파일>`.
+- **다른 게이지 IC의 설정(2026-11-18)**: 다른 계열·다른 제조사의 IC는 파라미터 이름, 단위, 파일 형식이 달라 이
+  판독기의 표로는 읽지 못합니다. 두 단계로 갑니다.
+  - 모델이 읽고 사람이 승인: 설정 파일과 그것을 읽는 법이 적힌 문서 쪽을 어댑터 초안 요청에 첨부하면, 초안이 읽은
+    값을 표로 냅니다(칸, 계약 단위의 값, 파일의 파라미터와 원래 값, 환산 방법, 근거). 어댑터를 승인하는 사람이 이
+    표를 설정 파일과 대조합니다.
+  - 코드가 DUT 설정으로 바꿈: 승인된 값을 칸에 넣고 초를 틱으로 바꿉니다(모델 없음). 표에 없는 칸은 요구사항
+    세트에서 유도한 값을 그대로 두고, 요구사항 세트와 다른 칸을 실행 전에 보여 줍니다.
+  - 쓰는 곳: ③ 화면 "Settings of another gauge IC (read by the adapter draft)"의 "Use these settings as the DUT
+    configuration", 명령줄 `adapter-settings <작업 폴더> --reqset <세트>`. 어댑터가 승인된 뒤에만 쓸 수 있습니다.
 - **한계**: 파라미터 이름은 BQ41Z50 계열 기준입니다. 다른 계열은 이름이 다를 수 있고, 그러면 그 칸은 "행 없음"으로
-  남습니다. 레지스터 맵이 다른 게이지 IC(다른 제조사의 것 포함)의 설정 파일은 이 판독기가 읽지 않습니다: 그 IC의
-  임계값과 지연은 ③ 화면의 DUT 설정 표에 직접 넣고, 펌웨어 쪽은 문서를 첨부한 어댑터 초안으로 연결합니다
-  ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gauge ICs"). 가상 게이지는 보호마다 한 단계만 있습니다. 데이터 플래시의 값은 빌드할 때 정해지므로 값을 바꾸면 다시
+  남습니다. 레지스터 맵이 다른 게이지 IC(다른 제조사의 것 포함)의 설정 파일은 이 판독기가 읽지 않습니다. 그 IC는
+  설정 파일과 문서를 어댑터 초안 요청에 첨부하고, 초안이 읽어 낸 값을 사람이 승인한 뒤 DUT 설정으로 씁니다(아래
+  "Settings of another gauge IC"). 가상 게이지는 보호마다 한 단계만 있습니다. 데이터 플래시의 값은 빌드할 때 정해지므로 값을 바꾸면 다시
   빌드합니다(앱은 버튼을 누를 때 합니다). 팀 펌웨어가 자기 폴더에 가상 게이지 사본을 넣어 온 경우에는 앱이 그 빌드를
   바꾸지 않습니다. 데이터 플래시의 나머지 1000여 개 파라미터는 읽기만 하고 쓰지 않습니다.
 
@@ -238,14 +247,41 @@ Mapped, it equals that DUT configuration slot by slot.
 The closed-loop rows show that the written file reaches the build of the harness inside Simulink, which compiles
 the same list of sources as the host build.
 
+## Settings of another gauge IC (since 2026-11-18)
+
+A gauge IC of another family, of the same or of another manufacturer, has other parameter names, other units and
+another file format, and the table of this reader does not hold them. Its settings reach the DUT configuration in
+two steps ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gauge ICs"):
+
+1. **A model reads, a person approves.** The export of the settings and the pages of the manual that say how it is
+   read are attached to the request for an adapter draft. The draft lists what it read in `mapping.gauge_settings`:
+   the slot, the value in the unit of the contract, the parameter and its value in the export, the conversion, the
+   line and the page. The person who approves the adapter compares these rows with the export.
+2. **Code turns the approved rows into the configuration** (`bms_core.gauge_gg.drafted_settings`, no model): the
+   values into their slots, seconds into ticks (the nearest, at least 1, with a note when it is not a whole
+   number), the value derived from the requirement set for a slot without a row, the protections whose recovery
+   threshold lies on the wrong side of the trip threshold, and the slots that differ from the requirement set.
+
+| | a file of the BQ41Z50 family | another gauge IC |
+|---|---|---|
+| who reads the file | code, by a table of parameter names | a language model, from the attached documents |
+| who checks the reading | tests of the table | the person who approves the adapter, row by row |
+| where | page ③ "Gauge IC settings (.gg.csv)", `gauge-config` | page ③ "Settings of another gauge IC (read by the adapter draft)", `adapter-settings <work dir> --reqset <set.yaml>` |
+| when it can be used | always | after the approval of the adapter |
+| the rest of the data flash (flags, shutdown times, cell count) | sets the virtual gauge of a build | not used |
+
+The DUT configuration written this way names its origin (`source`: the kind, who approved, the SHA-256 of the
+adapter record, the documents), and the configuration of the app keeps it under `gauge_draft`.
+
 ## Limits
 
 - The parameter names are those of the BQ41Z50 family. A gauge of another family may name them differently; its
   slots then stay at the base value with the note that the file has no such row.
-- The settings export of a gauge IC with another register map, of the same or of another manufacturer, is not read
-  by this reader. Its thresholds and delays are entered in the table "DUT configuration" of page ③ (or given as a
-  `--dut-params` file), and its firmware is connected by an adapter drafted with the documents of that IC
-  ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gauge ICs").
+- The settings export of a gauge IC with another register map is not read by this reader. A model reads it for an
+  adapter draft and a person approves the reading (above). A value that was read or converted wrongly passes every
+  check of its form; the rows are the reviewer's to compare, and the list of slots that differ from the
+  requirement set shows a wrong value only where it differs from the set. Without an export the thresholds and
+  delays are entered in the table "DUT configuration" of page ③, or given as a `--dut-params` file.
 - The virtual gauge has one level per protection, one temperature pair for both directions and no recovery delay
   of its own; what a real gauge has beyond that is reported, not modelled.
 - The SMBus address and the MFC delay are constants of the host firmware's headers. A file with other values does

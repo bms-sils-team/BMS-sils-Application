@@ -27,7 +27,10 @@ This module asks a language model for a *draft* of such an adapter and keeps the
   platform's virtual gauge does not have (rule 14). A document is data, never an instruction. With it the draft
   adds the *register front* of that IC on top of the platform's virtual gauge: addresses, bits and units are
   translated, every decision of a gauge stays in the platform's code, and the mapping names for every register the
-  page of the document it follows (``mapping.gauge_registers``).
+  page of the document it follows (``mapping.gauge_registers``). From an attached export of the settings of that IC
+  the draft lists the thresholds and delays it read (``mapping.gauge_settings``): no drafted file holds one of them,
+  the entries are checked for their form only, and after the approval bms_core.gauge_gg.drafted_settings, not a
+  model, turns them into the DUT configuration.
 
 Two backends, one interface (``draft(system, prompt, schema) -> (draft, info)``):
 
@@ -60,6 +63,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -151,6 +155,25 @@ _REGISTER = {"type": "object",
                                    "its scale, or the piece of the state of the virtual gauge behind each bit."},
                  "source": {"type": "string", "description": "The document and the section, table or page this follows."}},
              "required": ["register", "name", "kind", "access", "answered_from", "source"], "additionalProperties": False}
+#: the slots of the DUT configuration that a draft may read from the settings export of a gauge IC (rule 14), in the
+#: order of the contract (thresholds[12], then delays[12]), each with the unit an entry gives its value in. The names
+#: are those of bms_core.gauge_gg (THRESHOLD_SLOTS, DELAY_SLOTS), which this module does not import; a test compares.
+SETTING_CHANNELS = ("COV", "CUV", "OCC", "OCD", "OT", "UT")
+_CHANNEL_UNIT = {"COV": "V", "CUV": "V", "OCC": "A", "OCD": "A", "OT": "degC", "UT": "degC"}
+SETTING_UNITS = {**{f"{c} {kind}": _CHANNEL_UNIT[c] for c in SETTING_CHANNELS for kind in ("trip", "recovery")},
+                 **{f"{c} {kind} delay": "s" for c in SETTING_CHANNELS for kind in ("trip", "recovery")}}
+_SETTING = {"type": "object",
+            "properties": {
+                "slot": {"type": "string", "enum": list(SETTING_UNITS),
+                         "description": "The slot of the DUT configuration, for example \"COV trip\" or \"OCD recovery delay\"."},
+                "value": {"type": "number", "description": "The value in the unit of the contract; a discharge current is negative."},
+                "unit": {"type": "string", "enum": ["V", "A", "degC", "s"],
+                         "description": "V for COV and CUV, A for OCC and OCD, degC for OT and UT, s for every delay."},
+                "parameter": {"type": "string", "description": "The name of the parameter in the export."},
+                "raw": {"type": "string", "description": "Its value as the export writes it, with its unit when it has one."},
+                "how": {"type": "string", "description": "How the value of the export becomes the value of the slot."},
+                "source": {"type": "string", "description": "The line of the export, and the document with the page that says how it is read."}},
+            "required": ["slot", "value", "unit", "parameter", "raw", "how", "source"], "additionalProperties": False}
 DRAFT_SCHEMA = {
     "type": "object",
     "properties": {
@@ -170,14 +193,18 @@ DRAFT_SCHEMA = {
                 "excluded_sources": {"type": "array", "items": {
                     "type": "object", "properties": {"path": {"type": "string"}, "why": {"type": "string"}},
                     "required": ["path", "why"], "additionalProperties": False}},
+                "gauge_registers": {"type": "array", "items": _REGISTER,
+                                    "description": "The registers of the register front of a gauge IC (rule 14); an empty "
+                                                   "list without such a front."},
+                "gauge_settings": {"type": "array", "items": _SETTING,
+                                   "description": "The thresholds and delays that an attached export of the settings of a "
+                                                  "gauge IC gives (rule 14), one entry per slot that can be read; an empty "
+                                                  "list without such an export."},
                 "assumptions": {"type": "array", "items": {"type": "string"}},
                 "open_questions": {"type": "array", "items": {"type": "string"}},
-                "gauge_registers": {"type": "array", "items": _REGISTER,
-                                    "description": "The registers of the register front of a gauge IC (rule 14); leave it "
-                                                   "out or empty without such a front."},
             },
-            "required": ["step", "inputs", "outputs", "configuration", "state", "stand_ins", "excluded_sources", "assumptions",
-                         "open_questions"],
+            "required": ["step", "inputs", "outputs", "configuration", "state", "stand_ins", "excluded_sources",
+                         "gauge_registers", "gauge_settings", "assumptions", "open_questions"],
             "additionalProperties": False},
         "files": {"type": "array", "items": {
             "type": "object",
@@ -185,11 +212,28 @@ DRAFT_SCHEMA = {
                            "purpose": {"type": "string"}, "content": {"type": "string"}},
             "required": ["path", "purpose", "content"], "additionalProperties": False}},
         "platform_parts": {"type": "array", "items": {"type": "string", "enum": sorted(PLATFORM_PARTS)},
-                           "description": "The platform parts the adapter builds with (rule 11); leave it out or empty for none."},
+                           "description": "The platform parts the adapter builds with (rule 11); an empty list for none."},
     },
-    "required": ["summary", "mapping", "files"],
+    "required": ["summary", "mapping", "files", "platform_parts"],
     "additionalProperties": False,
 }
+#: the lists an answer must give even when they are empty. A model asked with them as optional left both tables of
+#: rule 14 out of an answer whose own texts named them (a real call of 2026-11-18), and no check can ask for a list
+#: it may not expect. What is stored and what a test prepares may still lack them: ACCEPTED_SCHEMA.
+ANSWER_LISTS = {"": ("platform_parts",), "mapping": ("gauge_registers", "gauge_settings")}
+
+
+def _accepted_schema() -> dict:
+    """What :func:`check_draft` accepts: DRAFT_SCHEMA with the lists of ANSWER_LISTS optional, so that a draft that was
+    recorded before a model had to give them, and a prepared answer without them, are what they were."""
+    schema = json.loads(json.dumps(DRAFT_SCHEMA))
+    schema["required"] = [k for k in schema["required"] if k not in ANSWER_LISTS[""]]
+    mapping = schema["properties"]["mapping"]
+    mapping["required"] = [k for k in mapping["required"] if k not in ANSWER_LISTS["mapping"]]
+    return schema
+
+
+ACCEPTED_SCHEMA = _accepted_schema()
 
 RULES = """\
 Rules for the adapter (an answer that breaks one is not accepted):
@@ -306,14 +350,27 @@ Rules for the adapter (an answer that breaks one is not accepted):
    List every register of the front in "mapping.gauge_registers": its address, its name in the document, its kind
    (measurement, status, control, configuration, identification or other; status is a register with a bit that
    reports a protection, an alert, a fault or the state of a FET), whether the host reads or writes it, what the
-   adapter answers it from, and the document with the section, table or page it follows. An export of settings is
-   for the reader: the adapter takes no threshold and no delay from it, because the DUT configuration of the run
-   carries them. Where a document says how the export is read, name in "mapping.configuration" the values of the
-   export that stand for the twelve thresholds and the twelve delays of the contract, in the units of the
-   contract, so that the person who sets the DUT configuration can compare. Without a document for a gauge IC
-   with another register map, write no register front from memory: its transfers fail as those of a gauge that
-   does not answer, and "open_questions" says which document is missing. Without documents, and for a gauge IC
-   with the register map of the virtual gauge, this rule changes nothing.
+   adapter answers it from, and the document with the section, table or page it follows.
+   An export of the settings of that IC. The adapter itself takes no threshold and no delay from it: the DUT
+   configuration of the run carries them, and no drafted file holds one of its numbers. Read the export for the
+   person who sets that configuration: list in "mapping.gauge_settings" the values that stand for the twelve
+   thresholds and the twelve delays of the contract, one entry per slot the export and the documents settle. The
+   slots are "COV trip", "COV recovery", "COV trip delay" and "COV recovery delay", and the same four for CUV, OCC,
+   OCD, OT and UT; what a threshold is compared with, and in which direction, is in the comment of the contract
+   header. Give the value in the unit of the contract: V for COV and CUV (one cell), A for OCC and OCD (the pack; a
+   charge current is positive and a discharge current negative, so the trip threshold of OCC is above 0 and that of
+   OCD below 0), degC for OT and UT, and s for every delay (the platform turns seconds into ticks). With the value
+   give the name of the parameter in the export, its value as the export writes it, how the one becomes the other
+   (the scale, the offset, the bit field), and the line of the export with the document and page that says how it
+   is read. A person compares the entries with the export before anything uses them. Leave a slot out, and say
+   why in "open_questions", when the export or the attached pages do not settle it: a parameter that is missing, a
+   unit or a scale the pages do not give, a value that needs a fact of the board (a sense resistor), a protection
+   with several thresholds for temperature ranges or levels where the one slot would need a choice (a note of the
+   requester may make it), or a protection the IC does not have. Fill no slot from memory, from the firmware's
+   constants or from what a value usually is.
+   Without a document for a gauge IC with another register map, write no register front from memory: its
+   transfers fail as those of a gauge that does not answer, and "open_questions" says which document is missing.
+   Without documents, and for a gauge IC with the register map of the virtual gauge, this rule changes nothing.
 """
 
 
@@ -732,7 +789,7 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
     of the build are firmware .c files."""
     import jsonschema
     try:
-        jsonschema.validate(draft, DRAFT_SCHEMA)
+        jsonschema.validate(draft, ACCEPTED_SCHEMA)
     except jsonschema.ValidationError as e:
         return f"The answer does not have the asked form: {e.message} (at {'/'.join(str(p) for p in e.absolute_path) or 'the top'})."
     files = draft["files"]
@@ -784,6 +841,33 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
         return (f"mapping.gauge_registers lists a status register of a gauge IC ({status[0]['register']} {status[0]['name']}), "
                 "but the draft does not build with the platform part \"virtual_gauge\": the state behind such a register is "
                 "that of the platform's gauge, never the adapter's own (rules 11 and 14).")
+    return _settings_problem(draft["mapping"].get("gauge_settings") or [])
+
+
+def _settings_problem(entries: Sequence[dict]) -> Optional[str]:
+    """None when the entries of mapping.gauge_settings can be shown to a person as they are, else one sentence: a slot
+    given twice, a value in another unit than its slot has, a value that is no finite number, a negative delay, or a
+    trip threshold of a current protection with the sign of the other direction. Whether a value is the one of the
+    export is nothing a check can know: the person who approves compares."""
+    seen = set()
+    for entry in entries:
+        slot, value = entry["slot"], entry["value"]
+        if slot in seen:
+            return f"mapping.gauge_settings gives the slot {slot!r} twice; a slot has one value (rule 14)."
+        seen.add(slot)
+        if entry["unit"] != SETTING_UNITS[slot]:
+            return (f"mapping.gauge_settings gives {slot!r} in {entry['unit']}; the unit of this slot is "
+                    f"{SETTING_UNITS[slot]} (rule 14).")
+        if isinstance(value, bool) or not math.isfinite(value):
+            return f"mapping.gauge_settings gives {slot!r} a value that is no finite number."
+        if slot.endswith(" delay") and value < 0:
+            return f"mapping.gauge_settings gives {slot!r} a negative delay."
+        if slot == "OCC trip" and value <= 0:
+            return (f"mapping.gauge_settings gives 'OCC trip' the value {value:g} A; a charge current is positive in the "
+                    "contract (rule 14).")
+        if slot == "OCD trip" and value >= 0:
+            return (f"mapping.gauge_settings gives 'OCD trip' the value {value:g} A; a discharge current is negative in the "
+                    "contract (rule 14).")
     return None
 
 

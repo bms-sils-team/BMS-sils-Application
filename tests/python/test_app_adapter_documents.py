@@ -11,12 +11,15 @@ on top of the platform's virtual gauge). Expectations:
 * a document that cannot be sent as it is says why and no draft is asked for;
 * the draft is shown with the documents it was asked with and with the table of the registers of the front, and the
   page says where the thresholds and delays of that IC go;
-* a PDF gets a field for the pages to send.
+* a PDF gets a field for the pages to send;
+* the settings a draft read from the export of the gauge IC are shown with the draft; page ③ offers them as the DUT
+  configuration only after the approval, and using them changes the configuration and says where it comes from.
 
 Builds need MSVC x64; without it these tests are skipped."""
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -25,7 +28,8 @@ st_testing = pytest.importorskip("streamlit.testing.v1")
 
 from bms_core import adapter_ai as aa  # noqa: E402
 from bms_core import adapter_docs as ad  # noqa: E402
-from test_adapter_documents import DATA_SHEET, DATA_SHEET_NAME, REGISTERS, Canned, firmware, front_draft  # noqa: E402
+from test_adapter_documents import (DATA_SHEET, DATA_SHEET_NAME, DRAFTED_DELAYS, DRAFTED_THRESHOLDS, REGISTERS,  # noqa: E402
+                                    SETTINGS_EXPORT, SETTINGS_NAME, Canned, firmware, front_draft, settings_draft)
 from test_app_adapter import _attached, _button, _sha12, _texts, msvc, ui  # noqa: E402,F401
 
 CONSENT_PLAIN = "are sent to Anthropic through this choice."
@@ -146,3 +150,58 @@ def test_a_pdf_gets_a_field_for_the_pages_to_send(tmp_path, ui, msvc, monkeypatc
     assert sent["kind"] == "pdf" and sent["pages"] == "2" and sent["page_count"] == 3
     assert "----- BEGIN documents/xg4.pdf -----\n[page 2]\n0x00 STATUS bit 4 OT\n----- END documents/xg4.pdf -----" in backend.prompts[0]
     assert "Features of the part" not in backend.prompts[0]
+
+
+def test_the_settings_a_draft_read_are_the_dut_configuration_only_after_the_approval(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
+    backend = Canned([settings_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path, firmware(tmp_path))
+    _uploader(at).set_value([(DATA_SHEET_NAME, DATA_SHEET.encode("utf-8"), "text/plain"),
+                             (SETTINGS_NAME, SETTINGS_EXPORT.encode("utf-8"), "text/plain")]).run()
+    _consent(at).check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built", record["reason"]
+    assert f"----- BEGIN documents/{SETTINGS_NAME} -----" in backend.prompts[0]
+    # page ②: the entries with the draft, and where they go
+    assert "**Settings read from the export of the gauge IC: 18 of 24 slots**" in _texts(at.markdown)
+    table = next(d.value for d in at.dataframe if "in the export" in d.value.columns and "how" in d.value.columns)
+    assert list(table["slot"])[:2] == ["COV trip", "COV recovery"] and table.iloc[0]["in the export"] == "OV_THRESHOLD = 4250"
+    assert "once the adapter is approved, page ③ offers them as the DUT configuration" in _texts(at.caption)
+    before = list(at.session_state["dut_params"]["thresholds"])
+    assert before[0] == 4.2
+
+    # page ③ before the approval: the section is there, nothing can be used
+    at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
+    assert not at.exception, at.exception
+    assert "Settings of another gauge IC (read by the adapter draft)" in _texts(at.subheader)
+    assert "They can be used here once a person has compared them with the export and approved the adapter." in _texts(at.caption)
+    assert not [b for b in at.button if b.key == "gauge_draft_use"]
+
+    at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["team_fw"]["adapter"]["record"]["status"] == "approved"
+    assert list(at.session_state["dut_params"]["thresholds"]) == before, "an approval alone changes no configuration"
+
+    # page ③ after the approval: the entries in the slots, what differs from the requirement set, and the button
+    at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
+    assert not at.exception, at.exception
+    assert "and Kim Lead approved the adapter with them" in _texts(at.caption)
+    assert ("1 slot(s) differ from the configuration derived from REQSET-M50T-3S4P-V0: COV trip 4.25 V (requirement set 4.2). "
+            "Runs judge the firmware with these settings against the requirement set.") in _texts(at.warning)
+    shown = next(d.value for d in at.dataframe if "from" in d.value.columns and "in the export" in d.value.columns)
+    assert len(shown) == 24 and list(shown["from"]).count("adapter draft") == 18 and list(shown["from"]).count("base") == 6
+    at.button(key="gauge_draft_use").click().run()
+    assert not at.exception, at.exception
+    params = at.session_state["dut_params"]
+    assert params["thresholds"] == DRAFTED_THRESHOLDS and params["delays"] == DRAFTED_DELAYS
+    used = params["gauge_draft"]
+    assert used["approved_by"] == "Kim Lead" and used["slots_from_draft"] == 18 and used["documents"] == [DATA_SHEET_NAME, SETTINGS_NAME]
+    assert "gauge_file" not in params and "edited_in_ui" in params
+    assert "These settings are the DUT configuration in use." in _texts(at.info)
+    assert at.button(key="gauge_draft_use").disabled
+    saved = json.loads((ui / "dut_params_ui.json").read_text(encoding="utf-8"))
+    assert saved["thresholds"] == DRAFTED_THRESHOLDS and saved["gauge_draft"]["approved_by"] == "Kim Lead"

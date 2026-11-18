@@ -18,7 +18,10 @@ adapter tests, and the answer of the model. Expectations:
 * a status register of a front without the platform's gauge behind it is refused;
 * the firmware behind the front is judged like the platform's own gauge example (no FAIL), because the protections
   still run in the virtual gauge; and a front with one wrong bit position shows as FAIL, like a fault of the firmware:
-  that is why a person reads the register table against the document.
+  that is why a person reads the register table against the document;
+* the thresholds and delays that a draft read from the settings export of that IC are entries of its mapping and
+  nothing more until a person approved the adapter; then code, not a model, puts them into the slots of the DUT
+  configuration and turns seconds into ticks, and the runs judge the firmware with them against the requirement set.
 
 The builds need MSVC; the PDF tests need PyMuPDF and are skipped without it."""
 
@@ -32,6 +35,7 @@ import pytest
 from bms_core import adapter_ai as aa
 from bms_core import adapter_docs as ad
 from bms_core import dut_build as db
+from bms_core import gauge_gg
 from bms_core.cli import main
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -422,6 +426,69 @@ REGISTERS = [
 ]
 
 
+SETTINGS_NAME = "xg4_settings_export.txt"
+SETTINGS_EXPORT = """; XG4 settings export (an invented format for the tests of the platform; no product)
+; voltages in mV, currents in mA (a discharge threshold as its magnitude), temperatures in 0.1 degC, delays in ms
+OV_THRESHOLD = 4250
+OV_RELEASE = 4100
+OV_DELAY = 5000
+UV_THRESHOLD = 2500
+UV_RELEASE = 2700
+UV_DELAY = 5000
+OCC_THRESHOLD = 12220
+OCC_RELEASE = 1000
+OCC_DELAY = 2000
+OCD_THRESHOLD = 26190
+OCD_RELEASE = 1000
+OCD_DELAY = 2000
+OT_THRESHOLD = 550
+OT_RELEASE = 500
+UT_THRESHOLD = -200
+UT_RELEASE = -150
+T_DELAY = 5000
+"""
+
+
+def _setting(slot: str, value: float, parameter: str, raw: str, how: str) -> dict:
+    return {"slot": slot, "value": value, "unit": aa.SETTING_UNITS[slot], "parameter": parameter, "raw": raw, "how": how,
+            "source": f"{SETTINGS_NAME}, the line of {parameter} and its second comment line"}
+
+
+#: what the export above gives: every threshold and the trip delays. It has no release delay, so those four plus two
+#: slots keep the value of the requirement set. Only OV_THRESHOLD differs from the shipped requirement set (4.2 V).
+SETTINGS = [
+    _setting("COV trip", 4.25, "OV_THRESHOLD", "4250", "mV / 1000"),
+    _setting("COV recovery", 4.1, "OV_RELEASE", "4100", "mV / 1000"),
+    _setting("COV trip delay", 5.0, "OV_DELAY", "5000", "ms / 1000"),
+    _setting("CUV trip", 2.5, "UV_THRESHOLD", "2500", "mV / 1000"),
+    _setting("CUV recovery", 2.7, "UV_RELEASE", "2700", "mV / 1000"),
+    _setting("CUV trip delay", 5.0, "UV_DELAY", "5000", "ms / 1000"),
+    _setting("OCC trip", 12.22, "OCC_THRESHOLD", "12220", "mA / 1000"),
+    _setting("OCC recovery", 1.0, "OCC_RELEASE", "1000", "mA / 1000"),
+    _setting("OCC trip delay", 2.0, "OCC_DELAY", "2000", "ms / 1000"),
+    _setting("OCD trip", -26.19, "OCD_THRESHOLD", "26190", "the magnitude in mA / 1000, negative for a discharge"),
+    _setting("OCD recovery", -1.0, "OCD_RELEASE", "1000", "the magnitude in mA / 1000, negative for a discharge"),
+    _setting("OCD trip delay", 2.0, "OCD_DELAY", "2000", "ms / 1000"),
+    _setting("OT trip", 55.0, "OT_THRESHOLD", "550", "0.1 degC per count"),
+    _setting("OT recovery", 50.0, "OT_RELEASE", "500", "0.1 degC per count"),
+    _setting("OT trip delay", 5.0, "T_DELAY", "5000", "ms / 1000; one delay for both temperature protections"),
+    _setting("UT trip", -20.0, "UT_THRESHOLD", "-200", "0.1 degC per count"),
+    _setting("UT recovery", -15.0, "UT_RELEASE", "-150", "0.1 degC per count"),
+    _setting("UT trip delay", 5.0, "T_DELAY", "5000", "ms / 1000; one delay for both temperature protections"),
+]
+
+
+def settings_export() -> dict:
+    return ad.read_document(SETTINGS_NAME, SETTINGS_EXPORT.encode("utf-8"))
+
+
+def settings_draft(entries=None) -> dict:
+    """The prepared answer with what the model read from the settings export (``entries``; default SETTINGS)."""
+    draft = front_draft()
+    draft["mapping"]["gauge_settings"] = [dict(e) for e in (SETTINGS if entries is None else entries)]
+    return draft
+
+
 def firmware(tmp_path: Path) -> Path:
     """The host application of a pack with the invented gauge, as a firmware folder. Alone it does not build: the
     vendor header does not exist on a PC."""
@@ -624,7 +691,11 @@ def test_the_request_holds_the_documents_after_the_firmware_and_before_the_notes
     assert "the FET permission of the contract is the pin of the virtual gauge and the bit of the host together" in rules
     assert "The thresholds and delays of the protections stay those of the contract." in rules.replace("- the thresholds", "The thresholds")
     assert 'List every register of the front in "mapping.gauge_registers"' in rules
-    assert "the adapter takes no threshold and no delay from it, because the DUT configuration of the run carries them" in rules
+    assert ("The adapter itself takes no threshold and no delay from it: the DUT configuration of the run carries them, and "
+            "no drafted file holds one of its numbers.") in rules
+    assert 'list in "mapping.gauge_settings" the values that stand for the twelve thresholds and the twelve delays' in rules
+    assert "A person compares the entries with the export before anything uses them." in rules
+    assert "Fill no slot from memory, from the firmware's constants or from what a value usually is." in rules
     assert "write no register front from memory" in rules
     assert "Without documents, and for a gauge IC with the register map of the virtual gauge, this rule changes nothing." in rules
     # a front translates status bits of the virtual gauge: the request says where they are (the gauge's own source has them)
@@ -657,6 +728,31 @@ def test_a_status_register_needs_the_gauge_of_the_platform_behind_it(tmp_path):
     plain = front_draft()
     del plain["mapping"]["gauge_registers"]
     assert aa.check_draft(plain, fw) is None
+
+
+def test_a_model_must_give_the_lists_of_rule_14_and_a_stored_draft_may_lack_them(tmp_path):
+    # A real call of 2026-11-18, asked with the lists as optional, left both tables out of an answer whose own texts
+    # named them. So the schema that is sent asks for them, empty when there is nothing to list, and before the
+    # assumptions and the open questions that speak about them.
+    import jsonschema
+
+    mapping = aa.DRAFT_SCHEMA["properties"]["mapping"]
+    assert {"gauge_registers", "gauge_settings"} <= set(mapping["required"]) and "platform_parts" in aa.DRAFT_SCHEMA["required"]
+    order = list(mapping["properties"])
+    assert order.index("gauge_registers") < order.index("gauge_settings") < order.index("assumptions") < order.index("open_questions")
+    accepted = aa.ACCEPTED_SCHEMA["properties"]["mapping"]
+    assert accepted["properties"] == mapping["properties"] and aa.ACCEPTED_SCHEMA["properties"].keys() == aa.DRAFT_SCHEMA["properties"].keys()
+    assert not {"gauge_registers", "gauge_settings"} & set(accepted["required"]) and "platform_parts" not in aa.ACCEPTED_SCHEMA["required"]
+    # an answer with every list is what a model gives; one without them is what was stored and prepared before
+    full = settings_draft()
+    jsonschema.validate(full, aa.DRAFT_SCHEMA)
+    old = front_draft()
+    del old["mapping"]["gauge_registers"]
+    del old["platform_parts"]
+    with pytest.raises(jsonschema.ValidationError, match="is a required property"):
+        jsonschema.validate(old, aa.DRAFT_SCHEMA)
+    jsonschema.validate(old, aa.ACCEPTED_SCHEMA)
+    assert aa.check_draft(old, aa.collect_sources(firmware(tmp_path))) is None       # (it would not link: the check is of the form)
 
 
 # ----------------------------------------------------------------------------------------------- no folder of this PC
@@ -846,3 +942,150 @@ def test_the_draft_command_takes_documents(tmp_path, capsys, monkeypatch):
     code = main(["adapter-draft", fw, "--send-sources", "--work", str(tmp_path / "w3")])
     out = capsys.readouterr().out
     assert code == 0 and "documents in every request" not in out and aa.read_record(tmp_path / "w3")["documents"] is None
+
+
+# ----------------------------------------------------------------------------------------------- the settings of the IC
+BASE = json.loads(PARAMS.read_text(encoding="utf-8"))        # the configuration derived from the shipped requirement set
+#: what SETTINGS stand for: the thresholds of the export, its trip delays as ticks of 0.1 s, the rest from the base
+DRAFTED_THRESHOLDS = [4.25, 4.1, 2.5, 2.7, 12.22, 1.0, -26.19, -1.0, 55.0, 50.0, -20.0, -15.0]
+DRAFTED_DELAYS = [50, 20, 50, 20, 20, 10, 20, 10, 50, 50, 50, 50]
+
+
+def test_the_slots_of_a_draft_are_those_of_the_dut_configuration():
+    # the adapter module does not import the module of the DUT configuration: both name the 24 slots, in one order
+    assert tuple(aa.SETTING_UNITS) == gauge_gg.THRESHOLD_SLOTS + gauge_gg.DELAY_SLOTS
+    assert aa.SETTING_UNITS == gauge_gg.SLOT_UNITS and aa.SETTING_CHANNELS == gauge_gg.CHANNELS
+    assert aa.SETTING_UNITS["CUV recovery"] == "V" and aa.SETTING_UNITS["OCD trip"] == "A"
+    assert aa.SETTING_UNITS["UT trip"] == "degC" and aa.SETTING_UNITS["OT recovery delay"] == "s"
+    assert BASE["thresholds"][1:] == DRAFTED_THRESHOLDS[1:] and BASE["thresholds"][0] == 4.2 and BASE["delays"] == DRAFTED_DELAYS
+
+
+def test_the_entries_a_draft_read_are_checked_for_their_form_only(tmp_path):
+    fw = aa.collect_sources(firmware(tmp_path))
+    assert aa.check_draft(settings_draft(), fw) is None
+    assert aa.check_draft(settings_draft([]), fw) is None                            # an export that settles no slot
+
+    def changed(index: int, **over) -> str:
+        entries = [dict(e) for e in SETTINGS]
+        entries[index].update(over)
+        return aa.check_draft(settings_draft(entries), fw)
+
+    assert "does not have the asked form" in changed(0, slot="COV")                  # no slot of the configuration
+    assert "does not have the asked form" in changed(0, unit="mV")                   # a unit the contract does not have
+    assert "does not have the asked form" in changed(0, value="4.25")                # no number
+    assert "gives 'COV trip' in A; the unit of this slot is V (rule 14)" in changed(0, unit="A")
+    assert "gives the slot 'COV trip' twice; a slot has one value (rule 14)" in changed(1, slot="COV trip")
+    assert "gives 'COV trip delay' a negative delay" in changed(2, value=-1.0)
+    assert "gives 'OCC trip' the value -12.22 A; a charge current is positive in the contract (rule 14)" in changed(6, value=-12.22)
+    assert "gives 'OCD trip' the value 26.19 A; a discharge current is negative in the contract (rule 14)" in changed(9, value=26.19)
+    assert "gives 'COV trip' a value that is no finite number" in changed(0, value=float("inf"))
+    short = settings_draft()
+    del short["mapping"]["gauge_settings"][0]["how"]
+    assert "'how' is a required property" in aa.check_draft(short, fw)
+    # whether 4.25 V is what the export says is nothing a check can know: a wrong reading passes it
+    assert changed(0, value=4.52) is None
+
+
+def test_approved_entries_become_the_dut_configuration_by_code():
+    s = gauge_gg.drafted_settings(SETTINGS, ts_s=0.1, base=BASE, origin={"approved_by": "a person"})
+    assert s["schema"] == "bms_sils.gauge_settings_drafted/1" and s["thresholds"] == DRAFTED_THRESHOLDS and s["delays"] == DRAFTED_DELAYS
+    assert (s["slots_from_draft"], s["slots_from_base"]) == (18, 6) and s["inconsistent"] == [] and s["notes"] == []
+    by_slot = {i["slot"]: i for i in s["items"]}
+    assert len(s["items"]) == 24 and [i["slot"] for i in s["items"]] == list(gauge_gg.THRESHOLD_SLOTS + gauge_gg.DELAY_SLOTS)
+    assert by_slot["COV trip"] == {"slot": "COV trip", "value": 4.25, "unit": "V", "source": "adapter draft", "row": None,
+                                   "entry": {k: SETTINGS[0][k] for k in ("parameter", "raw", "how", "source")}, "note": ""}
+    assert by_slot["OT trip delay"]["value"] == 50 and by_slot["OT trip delay"]["unit"] == "ticks" and by_slot["OT trip delay"]["seconds"] == 5.0
+    assert by_slot["COV recovery delay"] == {"slot": "COV recovery delay", "value": 20, "unit": "ticks", "source": "base", "row": None,
+                                             "entry": None, "note": "the draft gives no entry for this slot"}
+    assert gauge_gg.differences(s, BASE) == [{"slot": "COV trip", "unit": "V", "value": 4.25, "reference": 4.2, "source": "adapter draft"}]
+    params = gauge_gg.drafted_dut_params(s)
+    assert params["thresholds"] == DRAFTED_THRESHOLDS and params["delays"] == DRAFTED_DELAYS and params["ts_s"] == 0.1
+    assert params["interface"] == "bms_dut_step_v2/v2"
+    assert params["source"] == {"kind": "settings read by an adapter draft, approved by a person", "slots_from_draft": 18,
+                                "slots_from_base": 6, "approved_by": "a person"}
+    # no entry: the base as it is. The base itself is not changed
+    empty = gauge_gg.drafted_settings([], ts_s=0.1, base=BASE)
+    assert empty["thresholds"] == BASE["thresholds"] and empty["delays"] == BASE["delays"] and empty["slots_from_draft"] == 0
+    assert BASE["thresholds"][0] == 4.2
+
+
+def test_seconds_become_ticks_and_settings_that_contradict_themselves_are_said():
+    entries = [_setting("COV trip", 4.25, "OV_THRESHOLD", "4250", "mV / 1000"),
+               _setting("COV recovery", 4.3, "OV_RELEASE", "4300", "mV / 1000"),
+               _setting("COV trip delay", 0.26, "OV_DELAY", "260", "ms / 1000"),
+               _setting("OCD trip delay", 0.0, "OCD_DELAY", "0", "ms / 1000")]
+    s = gauge_gg.drafted_settings(entries, ts_s=0.1, base=BASE)
+    assert s["delays"][0] == 3 and s["delays"][6] == 1                      # the nearest tick, and never fewer than one
+    assert s["inconsistent"] == ["COV: the recovery threshold 4.3 V is not below the trip threshold 4.25 V"]
+    assert s["notes"] == ["COV trip delay: 0.26 s is not a whole number of ticks of 0.1 s; the nearest (at least 1) is used",
+                          "OCD trip delay: 0 s is not a whole number of ticks of 0.1 s; the nearest (at least 1) is used",
+                          "inconsistent settings: COV: the recovery threshold 4.3 V is not below the trip threshold 4.25 V "
+                          "(firmware that checks its configuration answers with its fail-safe)"]
+    for bad, words in (([dict(SETTINGS[0], slot="COV")], "names no slot of the DUT configuration"),
+                       ([dict(SETTINGS[0], unit="A")], "'COV trip' is given in 'A'; the unit of this slot is V"),
+                       ([SETTINGS[0], SETTINGS[0]], "the settings give the slot 'COV trip' twice"),
+                       ([dict(SETTINGS[2], value=-1)], "'COV trip delay' is a negative delay"),
+                       ([dict(SETTINGS[0], value=float("nan"))], "which is no finite number"),
+                       ([dict(SETTINGS[0], value=True)], "which is no finite number"),
+                       ("COV trip", "the settings of a draft are a list of entries")):
+        with pytest.raises(gauge_gg.GaugeFileError, match=words):
+            gauge_gg.drafted_settings(bad, ts_s=0.1, base=BASE)
+    with pytest.raises(gauge_gg.GaugeFileError, match="the base DUT configuration needs 12 thresholds and 12 delays"):
+        gauge_gg.drafted_settings(SETTINGS, ts_s=0.1, base={"thresholds": [1.0], "delays": []})
+    with pytest.raises(gauge_gg.GaugeFileError, match="the tick must be a positive time"):
+        gauge_gg.drafted_settings(SETTINGS, ts_s=0, base=BASE)
+
+
+@needs_msvc
+def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_with_them(tmp_path, capsys, monkeypatch):
+    fw, work = firmware(tmp_path), tmp_path / "work"
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([settings_draft()]))
+    sheet, export = tmp_path / "docs" / DATA_SHEET_NAME, tmp_path / "docs" / SETTINGS_NAME
+    sheet.parent.mkdir()
+    sheet.write_text(DATA_SHEET, encoding="utf-8")
+    export.write_text(SETTINGS_EXPORT, encoding="utf-8")
+    code = main(["adapter-draft", str(fw), "--send-sources", "--work", str(work), "--doc", str(sheet), "--doc", str(export)])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "settings read from the export of the gauge IC (rule 14): 18 of 24 slots; compare each with the export." in out
+    assert "COV trip                   4.25 V     OV_THRESHOLD = 4250; mV / 1000" in out
+    record = aa.read_record(work)
+    assert record["draft"]["mapping"]["gauge_settings"] == SETTINGS and [d["name"] for d in record["documents"]] == [DATA_SHEET_NAME, SETTINGS_NAME]
+    # no drafted file holds one of the numbers: the adapter takes none of them
+    drafted = "".join((work / "adapter" / f["path"]).read_text(encoding="ascii") for f in record["draft"]["files"])
+    assert "4250" not in drafted and "4.25" not in drafted and "26190" not in drafted
+    # before a person approved, nothing uses them
+    out_dir = tmp_path / "settings"
+    args = ["adapter-settings", str(work), "--reqset", str(REQSET), "--out", str(out_dir)]
+    assert main(args) == 2 and "this adapter is not approved" in capsys.readouterr().err and not out_dir.exists()
+    _record, built = aa.approve_build(work, "a person", out_dir=tmp_path / "build")
+    assert main(args) == 0
+    out = capsys.readouterr().out
+    assert "settings of the adapter approved by a person: 18 of 24 slots from the draft, 6 from REQSET-M50T-3S4P-V0" in out
+    assert "1 slot(s) differ from the configuration derived from REQSET-M50T-3S4P-V0 at 25 degC, Np 4:" in out
+    assert "COV trip                   4.25 V      requirement set: 4.2" in out
+    assert "COV recovery delay           20 ticks  base (the draft gives no entry for this slot)" in out
+    params = json.loads((out_dir / "dut_params_gauge.json").read_text(encoding="utf-8"))
+    assert params["thresholds"] == DRAFTED_THRESHOLDS and params["delays"] == DRAFTED_DELAYS
+    source = params["source"]
+    assert source["kind"] == "settings read by an adapter draft, approved by a person" and source["approved_by"] == "a person"
+    assert source["adapter_record_sha256"] == aa._sha256((work / aa.RECORD_NAME).read_bytes())
+    assert [d["name"] for d in source["documents"]] == [DATA_SHEET_NAME, SETTINGS_NAME] and source["base"]["reqset"] == "REQSET-M50T-3S4P-V0"
+    kept = json.loads((out_dir / "gauge_settings.json").read_text(encoding="utf-8"))
+    assert kept["slots_from_draft"] == 18 and [d["slot"] for d in kept["differences"]] == ["COV trip"]
+    # the runs judge the firmware with the settings of its gauge against the requirement set: the one slot that
+    # differs (COV trips at 4.25 V where the set asks for 4.2 V) fails the scenarios of that requirement, and no other
+    capsys.readouterr()
+    suite = tmp_path / "suite.json"
+    code = main(["suite", str(SCENARIOS), "--reqset", str(REQSET), "--dut-params", str(out_dir / "dut_params_gauge.json"),
+                 "--dll", str(built.dll), "--out", str(suite)])
+    capsys.readouterr()
+    result = json.loads(suite.read_text(encoding="utf-8"))
+    failed = [r for r in result["results"] if r["verdict"] == "FAIL"]
+    assert code == 1 and failed and all("REQ-COV-TRIP-01" in r["verifies"] for r in failed), result["counts"]
+    # an adapter that lists no settings: the command says what to attach
+    plain = tmp_path / "plain"
+    aa.draft_adapter(fw, plain, Canned([front_draft()]), consent=True, documents=[data_sheet()])
+    aa.approve_build(plain, "a person", out_dir=tmp_path / "plain_build")
+    assert main(["adapter-settings", str(plain), "--reqset", str(REQSET), "--out", str(tmp_path / "none")]) == 2
+    assert "lists no settings (mapping.gauge_settings): attach the export" in capsys.readouterr().err

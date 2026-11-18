@@ -18,6 +18,10 @@ DUT 모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일
   it, inside one module.
 - The command `cmd_adapter_draft` in `bms_core/cli.py` (CLI) and the UI names `_adapter_documents` and
   `_adapter_section` of the app call it: both may call DUT, as they call `bms_core/adapter_ai.py`.
+- The app name `_gauge_draft_settings` is a DCFG name of the mixed file (`names`, and the `today` list of DCFG), as
+  `_gauge_settings` is: it turns the settings that an approved adapter draft lists into a DUT configuration with
+  `bms_core/gauge_gg.py` (`drafted_settings`, a DCFG function that imports nothing from `bms_core`). The record of the
+  adapter is read by a UI name, which hands the entries over.
 - No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-16 (additive)
