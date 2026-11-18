@@ -100,8 +100,10 @@ without touching the firmware. This page describes the adapter that a language m
     문서)는 첫 시도에 빌드됐고(226초) 레지스터 표 6줄이 데이터시트와 일치했습니다. ② TI BQ76952(가상 게이지와
     레지스터 맵이 다른 모니터·보호 IC)를 TI MSPM0 DriverLib로 읽는 호스트 펌웨어 + 참조 매뉴얼 SLUUBY2B의 54쪽
     (148 kB)은 첫 시도에 빌드됐고(468초) 레지스터 21개의 표가 매뉴얼의 표 번호와 함께 나왔습니다.
-  - 두 초안 모두 사람의 승인 전이라 아직 실행하지 않았습니다. 다른 제조사(ADI, ST) 사이트는 스크립트로 문서를 받을
-    수 없어 실제 문서 시험은 TI 문서로 했습니다. 다른 제조사 문서도 사람이 저장해 첨부하면 같은 경로로 갑니다.
+  - 가상 IC의 초안은 같은 날 저녁 팀장이 승인해 실행했습니다: Tier A 174건이 167 PASS / 7 INCONCLUSIVE / 0 FAIL
+    (기준 펌웨어와 같은 수), 폐루프 `SCN-CL-OT-RAMP-01`(MATLAB)이 모든 검사 PASS. BQ76952 초안은 승인 전이라 아직
+    실행하지 않았습니다. 다른 제조사(ADI, ST) 사이트는 스크립트로 문서를 받을 수 없어 실제 문서 시험은 TI 문서로
+    했습니다. 다른 제조사 문서도 사람이 저장해 첨부하면 같은 경로로 갑니다.
   - 설정 파일까지 첨부한 실제 호출 2건(같은 날 저녁): ① 가상 IC의 설정 파일(17줄)에서 24칸 중 18칸을 읽었고 준비해
     둔 값과 모두 같았습니다. 파일에 없는 복귀 지연 6칸은 비워 두었습니다. ② BQ76952는 매뉴얼의 보호 설정 쪽
     (179~190쪽)과 매뉴얼 기본값으로 손으로 쓴 설정 파일, "션트 1 mΩ" 메모로 22칸을 읽었고, 매뉴얼에서 손으로 계산한
@@ -474,8 +476,18 @@ outside this repository:
 | a host application for the invented IC of the tests, with the `cyhal` I2C calls (2 files) | its invented data sheet, a text file of 1.5 kB that no model can know from memory | built on the first answer (226 s): a stand-in `cyhal.h`, the register front and the entry. The 6 rows of `gauge_registers` are the 6 registers of the data sheet, with its bit positions and scales. Compared with the data sheet row by row when the check was made: no difference |
 | a host application for a 3-cell pack with a TI BQ76952 monitor and protector, with the I2C controller calls of the MSPM0 DriverLib (`DL_I2C_fillControllerTXFIFO`, `DL_I2C_startControllerTransfer`, ...; 7 files, written for this check) | the technical reference manual of that IC, SLUUBY2B (207 pages), pages 13-16, 29-36, 53-54, 73-75 and 91-122: 148 kB of text | built on the first answer (468 s, a request of 225 kB): a stand-in for the SysConfig header with a simulated I2C controller, the register front (direct commands and the subcommand protocol on 0x3E / 0x3F with the transfer buffer) and the entry; `main.c` left out. 21 rows in `gauge_registers`, each with the table of the manual it follows. Compared with the text of the manual when the check was made (command codes, bit positions, units, the FET control subcommands and their latch): the rows the firmware uses agree with it; the row of the checksum 0x60, which the firmware does not read, takes one of two readings that a sentence of the manual allows |
 
-Both drafts are not approved and have not been run: the approval is a person's step. What their records say a
-run will show: the BQ76952 front sets both direction bits of a temperature protection (the contract has one
+The draft for the invented IC was approved by the team lead the same evening, and then run:
+
+- Tier A, the suite of 174 scenarios with the DUT configuration of the requirement set: 167 PASS, 7 INCONCLUSIVE,
+  0 FAIL, the counts of the reference firmware. The firmware read every trip through the status register of its
+  own IC and held both FETs off through the FET register of that IC while a temperature protection was active.
+- Closed loop (MATLAB R2026a, `matlab -batch`, 108 s), the scenario `SCN-CL-OT-RAMP-01`: PASS with every check: the
+  trip in time, both enables off while the over-temperature holds, the fault mask, the cut-off of the current in
+  the plant, and the trace against the reference. The harness inside Simulink compiled the drafted register front
+  with the firmware and the copy of the virtual gauge.
+
+The draft for the BQ76952 is not approved and has not been run: the approval is a person's step. What its record
+says a run will show: the front sets both direction bits of a temperature protection (the contract has one
 channel for both directions), keeps [FET_EN] clear until the firmware toggles it, and reads 0 for every bit the
 virtual gauge has no state for (a second level, the short-circuit protection); the model listed them under
 `open_questions`, with the remark that the manual pages it was given do not hold the default scale of two units.
@@ -500,7 +512,7 @@ out, although its own assumptions named `mapping.gauge_settings`. The form now a
 there is nothing to list), in front of the assumptions and the open questions; the call in the table above is the
 repeated one. What is stored and what a test prepares may still lack the lists.
 
-None of these drafts is approved. No configuration was written from them and nothing was run.
+None of the drafts of this table is approved. No configuration was written from them and none of them was run.
 
 ## Limits
 
