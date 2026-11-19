@@ -128,8 +128,11 @@ without touching the firmware. This page describes the adapter that a language m
   - 세 번째 IC(2026-11-19): 다른 제조사의 Renesas ISL94202(3~8셀 모니터·보호 IC)와, Renesas RA MCU의 FSP I2C 호출(끝나면
     콜백이 불리는 방식)로 쓴 호스트 펌웨어로 실제 호출을 했습니다. 데이터시트 112쪽(332 kB)과 설정 샘플을 첨부했고 첫
     시도에 빌드됐습니다(594초). 레지스터 15줄과 설정 15칸이 호출 전에 데이터시트로 정리해 둔 값과 모두 같습니다. 이 IC는
-    온도를 서미스터 전압으로만 주는데, 초안이 데이터시트 Table 70으로 계약의 온도를 그 전압으로 바꿨습니다. 승인 전이라
-    아직 실행하지 않았습니다.
+    온도를 서미스터 전압으로만 주는데, 초안이 데이터시트 Table 70으로 계약의 온도를 그 전압으로 바꿨습니다. 같은 날 밤
+    사람이 승인해 실행했습니다. 요구사항 기준 설정으로 Tier A 167 PASS / 7 INCONCLUSIVE / 0 FAIL, 폐루프
+    `SCN-CL-OT-RAMP-01`(MATLAB) 모든 검사 PASS입니다. IC 기본값으로 만든 설정(요구사항과 13칸이 다름)으로는 58 PASS /
+    109 FAIL / 7 INCONCLUSIVE이고 페일세이프는 없습니다. FAIL은 설정이 다른 COV·CUV·OCC·OCD·UT 시나리오에서 나왔고,
+    임계값이 요구사항과 같은 OT 시나리오는 OCD와 겹친 1건을 빼고 모두 PASS입니다.
   - 그 과정에서 찾아 고친 것: 답안 형식에서 두 표가 선택 항목이던 때, 모델이 서술로는 표를 채웠다고 하면서 표 자체를
     빼먹은 답이 한 번 나왔습니다. 이제 답안 형식이 두 표를 반드시 요구합니다(없으면 빈 표).
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
@@ -609,8 +612,15 @@ takes the FET control of the monitor (µCFET) and holds both FETs off while any 
 |---|---|
 | the firmware; pages 13-20, 32-122 and 129-150 of the data sheet (332 kB of text); a hand-written settings sample with the factory defaults of the register list (25 fields); four notes (the cells on the inputs 1, 2 and 8, the default configuration, a 1 mOhm sense resistor, the thermistor circuit of Figure 39) | built on the first answer (594 s, a request of 408 kB): a stand-in for the FSP whose transfers end at once with the firmware's own callback, a register front at the 7-bit address 0x28, and the entry. 15 register rows, each equal to the register list that was made from the data sheet before the call (address, bit positions, scale); three of them were checked again against the text that was sent. While the host holds µCFET, the charge and the discharge permission are the pin of the virtual gauge AND the bit the host wrote. The monitor gives a temperature as a thermistor voltage only; the front turns the temperature of the contract into that voltage by Table 70 of the data sheet. 15 of 24 settings, each equal to the value computed from the data sheet: COV 4.2503 / 4.1495 V and 1 s, CUV 2.6995 / 2.9996 V and 1 s, OCC 8 A and 0.16 s, OCD -32 A and 0.16 s, OT 55 / 50 degC, UT -10 / 5 degC. Left out, each with its reason under `open_questions`: the recovery of the over-current protections (the IC releases them when the charger or the load is gone, not at a current), the recovery delay of CUV, and the delays of the temperature protections (the IC has no setting for them) |
 
-The draft is not approved and has not been run: the approval is a person's step. Its copies of the platform parts
-are the virtual gauge of today, recovery on a current in the other direction included.
+Its copies of the platform parts are the virtual gauge of today, recovery on a current in the other direction
+included. A person approved it the same night (`adapter-approve`), and it was run:
+
+| run | result |
+|---|---|
+| Tier A, the suite of 174 scenarios, the DUT configuration of the requirement set | 167 PASS, 7 INCONCLUSIVE, 0 FAIL: the counts of the reference firmware |
+| `adapter-settings` | 15 slots from the approved entries, 9 from the requirement set; 13 slots differ from the set (COV 4.2503 / 4.1495 V, CUV 2.6995 / 2.9996 V, OCC 8 A, OCD -32 A, UT -10 / 5 degC, the delays of 1 s and 0.16 s); none is inconsistent, none recovers on a current in the other direction |
+| Tier A with that configuration | 58 PASS, 109 FAIL, 7 INCONCLUSIVE; no tick with a valid input is a fail-safe. The FAILs are early and missed trips and missed recoveries in the scenarios of COV, CUV, OCC, OCD and UT, whose settings differ from the set. The thresholds of OT equal those of the set, and 25 of the 26 scenarios of that requirement pass; the one FAIL is the combination of OT with OCD, whose trip differs |
+| closed loop, `SCN-CL-OT-RAMP-01` (MATLAB R2026a, `matlab -batch`, 164 s) | PASS with every check: the trip in time, both enables off while the over-temperature holds, the fault mask, the cut-off of the current in the plant, the trace against the reference. The harness inside Simulink compiled the drafted register front, the stand-in of the FSP with its callbacks and the firmware |
 
 ## Limits
 
