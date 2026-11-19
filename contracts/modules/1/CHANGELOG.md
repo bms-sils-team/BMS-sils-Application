@@ -9,7 +9,20 @@
 바꾸는 코드)를 DCFG 모듈의 파일로, `bms_core/pack_thermal.py`(팩 열 모델의 배치와 숫자 계산)를 PHOST 모듈의 파일로
 등록했습니다. 2026-11-18에 새 파일 `bms_core/adapter_docs.py`(어댑터 초안 요청에 첨부하는 문서를 텍스트로 읽는 코드)를
 DUT 모듈의 파일로 등록했습니다. 같은 날 리포트를 만들 때 DUT의 어댑터 기록을 조회하는 앱 이름 `_report_dut_note`를
-DUT 이름으로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+DUT 이름으로 등록했습니다. 2026-11-19에 S3d에서 만들기로 했던 `bms_core/pack_host.py`를 배치 파일 판독기로 먼저 만들어
+PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-19 (additive)
+
+- `bms_core/pack_host.py`, planned for step S3d, exists now with its first part: the reader of a layout file
+  (contract C28, `read_layout`, `layout_problems`). It moves from `planned_files` to `files` with the owner PHOST it
+  had there, and the `today` list of PHOST names it. It imports nothing from `bms_core` but the contract file it reads
+  (`contracts/layout/1/layout.schema.json`) and jsonschema; `bms_core/pack_thermal.py` (PHOST) imports it, inside one
+  module.
+- The new functions of the app that read and draw a layout file (`_layout_file_section`, `_layout_file_picture`)
+  keep the file's default owner UI; the app is a mixed file with PHOST names, as for the heat model section of
+  page 1.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-18 (additive)
 
