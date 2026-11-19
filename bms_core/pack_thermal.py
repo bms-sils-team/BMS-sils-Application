@@ -699,8 +699,8 @@ def layout_file_png(header: dict, *, temperatures_c=None, title: str = "") -> Op
             if numbered:
                 ax.text(c["x_mm"], c["y_mm"], f"{c['k']}-{c['j']}", ha="center", va="center", fontsize=font, color=ink)
         mark = 0.3 * radius
-        for s in sensors:                                             # below the number of its cell
-            x, y = s["x_mm"], s["y_mm"] - 0.6 * radius
+        for s in sensors:            # a sensor on a cell below the number of the cell, one at a free place at its place
+            x, y = s["x_mm"], s["y_mm"] - (0.6 * radius if s["cell"] is not None else 0.0)
             if s["kind"] == "temperature":
                 ax.add_patch(Circle((x, y), mark, facecolor=PAGE, edgecolor=INK, linewidth=0.9))
             else:
