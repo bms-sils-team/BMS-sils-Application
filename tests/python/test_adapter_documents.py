@@ -1153,8 +1153,9 @@ def test_the_settings_of_a_draft_are_used_after_the_approval_and_the_runs_judge_
     (built.dll.parent / aa.RECORD_NAME).write_text(json.dumps(stale), encoding="utf-8")
     assert aa.adapter_note(built.dll).endswith(
         "This adapter builds with its own copies of the platform parts as they were when it was drafted, and the platform "
-        "has changed virtual_gauge.c since: what the platform's code of today does is not what this build does. Draft the "
-        "adapter again to build with the platform as it is.")
+        "has changed virtual_gauge.c since: what the platform's code of today does is not what this build does. To build "
+        "with the platform as it is, take the parts of today (adapter-refresh-parts, no model is asked) and approve the "
+        "adapter again.")
     # an adapter that lists no settings: the command says what to attach
     plain = tmp_path / "plain"
     aa.draft_adapter(fw, plain, Canned([front_draft()]), consent=True, documents=[data_sheet()])

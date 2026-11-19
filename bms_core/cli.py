@@ -1016,6 +1016,27 @@ def cmd_adapter_draft(args) -> int:
     return EXIT_OK
 
 
+def cmd_adapter_refresh_parts(args) -> int:
+    """The platform parts of today for a drafted adapter (bms_core.adapter_ai.refresh_platform_parts): no model is
+    asked and no drafted file changes; the adapter is a draft again until a person approves it. Exit code 0; 2 when
+    there is nothing to refresh, a file changed since the draft was built or the build does not end ok."""
+    from bms_core import adapter_ai as aa
+
+    try:
+        record = aa.refresh_platform_parts(args.work)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    last = record["parts_refreshed"][-1]
+    for f in last["files"]:
+        print(f"  {f['path']}: {str(f['before'])[:12]} -> {str(f['after'])[:12]}")
+    print(f"platform parts of today taken for {Path(args.work).resolve()}; the drafted files are unchanged and built with them: "
+          f"{record['build']['dll_path']}")
+    if last["approved_before"]:
+        print(f"  the approval of {record['approvals_before'][-1]['by']} was for the parts of before: the adapter is a draft again")
+    print(f"  read what the parts changed, then approve it: python -m bms_core adapter-approve {args.work} --by <name>")
+    return EXIT_OK
+
+
 def cmd_adapter_approve(args) -> int:
     """A person takes a drafted adapter: the firmware is built with it and the record gets the approval. Exit code 0;
     2 when there is nothing to approve, a file changed since the draft was built or the build does not end ok."""
@@ -1460,6 +1481,12 @@ def main(argv=None) -> int:
     ap.add_argument("--by", required=True, help="the name of the person who read the mapping and the drafted files")
     ap.add_argument("--out", help="folder of the approved build (default: <work>/build)")
     ap.set_defaults(fn=cmd_adapter_approve)
+
+    ar = sub.add_parser("adapter-refresh-parts", help="take the platform parts of today (the virtual gauge) for a drafted "
+                        "adapter: copy them again and build the drafted files with them; no model is asked, and the adapter "
+                        "needs a new approval")
+    ar.add_argument("work", help="the work folder of adapter-draft")
+    ar.set_defaults(fn=cmd_adapter_refresh_parts)
 
     ag = sub.add_parser("adapter-gauge", help="build an approved adapter again with the data flash of a gauge export "
                         "(.gg.csv): the values that are build constants of the virtual gauge")

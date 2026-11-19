@@ -120,7 +120,9 @@ without touching the firmware. This page describes the adapter that a language m
   - 같은 날 밤 팀장 결정으로 가상 게이지가 이 복귀 임계값을 실제 IC처럼 받게 했습니다(OCC는 방전 전류로, OCD는 충전
     전류로 복귀). 바뀐 게이지로 빌드한 예제에 이 두 값을 넣으면 Tier A가 127 PASS / 40 FAIL / 7 INCONCLUSIVE이고 FAIL은
     전부 요구사항 세트 기준의 OCC·OCD 복귀 누락입니다. 이미 승인된 네 어댑터는 초안 때 복사한 게이지로 빌드하므로 전과
-    같이 답합니다. 새 게이지로 빌드하려면 다시 초안해야 하고, 그런 빌드의 안내문이 이 사실을 알려 줍니다.
+    같이 답합니다. 그런 빌드의 안내문이 이 사실을 알려 줍니다. 2026-11-19부터는 모델을 다시 부르지 않고 플랫폼 부품만
+    오늘의 것으로 바꿔 다시 빌드하는 명령 `adapter-refresh-parts <작업 폴더>`가 있습니다. 바꾼 뒤에는 어댑터가 다시
+    초안 상태가 되어 사람이 다시 승인합니다(이전 승인은 기록에 남음).
   - 그래서 ②의 초안을 같은 펌웨어·문서·메모로 다시 만들었고(설정 22칸은 이전 초안과 칸·값이 같음), 팀장이 그날 밤
     승인했습니다. 요구사항 기준 설정으로는 167 PASS / 7 INCONCLUSIVE / 0 FAIL, 게이지 설정으로는 32 PASS / 135 FAIL /
     7 INCONCLUSIVE입니다. 이번에는 페일세이프가 한 틱도 없고, FAIL은 TI 기본값이 시연 팩 요구사항과 22칸에서 달라서
@@ -181,7 +183,11 @@ A draft names a part in `platform_parts`. The platform then copies the files of 
 and compiles them with the drafted files; the copies and their SHA-256 are in the record
 (`draft.platform_parts`), a changed copy blocks the approval, and a drafted file may not have the name of a file of
 the part. The copies stay what they were: when the platform changes a file of a part afterwards, the builds of the
-adapter still compile the copy, and their notes name the file (`platform_parts_note`, since 2026-11-18). With the
+adapter still compile the copy, and their notes name the file (`platform_parts_note`, since 2026-11-18).
+`adapter-refresh-parts <work>` (`refresh_platform_parts`, since 2026-11-19) takes the parts of today for the drafted
+files: it copies them again and builds, asks no model and changes no drafted file. The adapter is then a draft again,
+because what its build does changed with the parts; a person approves it again, and the record keeps the approval of
+before (`approvals_before`) and every refresh with the SHA-256 of each file before and after (`parts_refreshed`). With the
 part the adapter steps the gauge once per call with the thresholds, the delays and the count
 and tripped arrays of the contract, lets the bus transfers of the firmware's own driver reach
 `VGauge_ReadWord` / `VGauge_WriteWord` / `VGauge_ReadBlock`, and takes the FET permissions from the pins of the gauge.
@@ -569,8 +575,9 @@ a tripped OCC is released by a discharge current, a tripped OCD by a charge curr
 built with the changed gauge and run with these two thresholds in the settings of the demo pack, gives 127 PASS,
 40 FAIL and 7 INCONCLUSIVE in the Tier A suite, every FAIL a missed recovery of OCC or OCD against the requirement
 set. The four approved adapters of this check build with the copy of the gauge that their drafts were built with,
-so they answer as before; their notes now say that the platform has changed the gauge since, and an adapter is
-drafted again to build with it.
+so they answer as before; their notes now say that the platform has changed the gauge since. To build with it, an
+adapter was drafted again that night; since 2026-11-19 `adapter-refresh-parts` takes the parts of today without a
+model, and the adapter is approved again.
 
 The draft for the BQ76952 with its settings was therefore asked for again, with the same firmware, documents and
 notes. It built on the first answer with the changed gauge (a call before it ended without an answer, when the
@@ -625,8 +632,9 @@ manual.
 - An adapter builds with copies of the platform parts as they were when it was drafted (`<work>/platform/`). A
   later change of the platform, a correction of the virtual gauge included, does not reach it: its builds do what
   the copies do. The note of every run of such a build, the approval, `adapter-settings` and pages ② and ③ say
-  which files the platform has changed since. To build with the platform as it is, the adapter is drafted again
-  and approved again; there is no command that takes the parts again for the drafted files.
+  which files the platform has changed since. To build with the platform as it is, `adapter-refresh-parts` takes
+  the parts of today for the drafted files and a person approves the adapter again. A drafted file that relies on a
+  behaviour of the gauge of before builds all the same: what the parts changed is the reviewer's to read.
 - The text of a PDF is what the PDF gives: the columns of a table can come out in an order of their own, a figure
   (a timing diagram, a bit field drawn as a picture) has no text, and a scan has none at all. The text as it was
   sent lies in `<work>/documents/` for the reviewer. PyMuPDF, which reads the PDF, is an optional package under its

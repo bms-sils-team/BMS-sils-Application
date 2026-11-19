@@ -1104,10 +1104,11 @@ def read_record(work_dir) -> dict:
     return record
 
 
-def changes_since_draft(work_dir, record: Optional[dict] = None) -> list:
+def changes_since_draft(work_dir, record: Optional[dict] = None, *, parts: bool = True) -> list:
     """What is no longer as the draft was built from, as sentences (empty: nothing changed): the .c and .h files of
-    the firmware folder and the files of the adapter folder, by name and SHA-256. A record without a draft that built
-    gives one sentence that says so. The closed loop compiles these files from disk, so a run checks this too."""
+    the firmware folder and the files of the adapter folder, by name and SHA-256, and with ``parts`` the copies of the
+    platform parts. A record without a draft that built gives one sentence that says so. The closed loop compiles
+    these files from disk, so a run checks this too."""
     work = Path(os.path.abspath(work_dir))
     record = record if record is not None else read_record(work)
     if record.get("status") not in ("draft_built", "approved") or not record.get("draft"):
@@ -1130,6 +1131,8 @@ def changes_since_draft(work_dir, record: Optional[dict] = None) -> list:
     for path in sorted(on_disk & set(drafted)):
         if _sha256((folder / PurePosixPath(path)).read_bytes()) != drafted[path]:
             out.append(f"the adapter file {path} is not the one that was drafted")
+    if not parts:
+        return out
     copies = {f["path"]: f["sha256"] for part in record["draft"].get("platform_parts") or [] for f in part["files"]}
     folder = work / PLATFORM_DIR
     on_disk = {p.name for p in folder.iterdir() if p.is_file()} if folder.is_dir() else set()
@@ -1271,7 +1274,8 @@ def platform_parts_behind(record: Optional[dict]) -> list:
     """The files of the platform parts of this draft that the platform no longer has as they were copied, by name
     (empty: every copy is the platform's file of today). An adapter builds with its copies, so a change of the
     platform after the draft does not reach it: what the virtual gauge of today does is then not what this adapter's
-    builds do. The adapter is drafted again to build with the platform as it is."""
+    builds do. :func:`refresh_platform_parts` takes the parts of today for the drafted files, and a person approves
+    the adapter again."""
     out = []
     for part in ((record or {}).get("draft") or {}).get("platform_parts") or []:
         for f in part.get("files") or []:
@@ -1291,7 +1295,80 @@ def platform_parts_note(record: Optional[dict]) -> Optional[str]:
         return None
     return ("This adapter builds with its own copies of the platform parts as they were when it was drafted, and the "
             f"platform has changed {', '.join(behind)} since: what the platform's code of today does is not what this "
-            "build does. Draft the adapter again to build with the platform as it is.")
+            "build does. To build with the platform as it is, take the parts of today (adapter-refresh-parts, no model "
+            "is asked) and approve the adapter again.")
+
+
+def refresh_platform_parts(work_dir) -> dict:
+    """Take the platform parts of today for a draft that built: copy the files of its platform parts again, build the
+    firmware with the drafted files and the new copies into the draft build folder, and record it. No model is asked
+    and no drafted file changes.
+
+    An approval does not carry over: what the build does changed with the parts, so the record goes back to
+    "draft_built" and a person approves it again (adapter-approve). The approval of before is kept in
+    ``approvals_before``; ``parts_refreshed`` lists every refresh with the files and their SHA-256 before and after.
+    The approved build of before stays in its folder with its own record, which names the parts it was built with.
+
+    Returns the record. AdapterError when the folder holds no draft that built, the draft builds with no platform part,
+    a firmware file or a drafted file is no longer the one the draft was built from, every copy is already the
+    platform's file of today, or the build does not end ok; the copies and the record of before stay then."""
+    work = Path(os.path.abspath(work_dir))
+    record = read_record(work)
+    if record.get("status") not in ("draft_built", "approved") or not record.get("draft"):
+        raise AdapterError("this work folder holds no draft that built; there is nothing to refresh")
+    draft = record["draft"]
+    names = [p["name"] for p in draft.get("platform_parts") or []]
+    if not names:
+        raise AdapterError("this draft builds with no platform part; there is nothing to refresh")
+    changed = changes_since_draft(work, record, parts=False)
+    if changed:
+        raise AdapterError(f"{changed[0]}; the parts are taken again only for the files the draft was built from: draft the "
+                           "adapter again")
+    behind = platform_parts_behind(record)
+    if not behind:
+        raise AdapterError("the copies of the platform parts of this draft are the platform's files of today; there is "
+                           "nothing to refresh")
+    old_files = {f["path"]: f["sha256"] for part in draft["platform_parts"] for f in part["files"]}
+    platform, keep = work / PLATFORM_DIR, work / f"{PLATFORM_DIR}_before_refresh"
+    if keep.exists():
+        shutil.rmtree(keep)
+    platform.rename(keep)
+    root = Path(record["firmware"]["folder"])
+    try:
+        parts = _write_platform_parts(platform, names)
+        srcs, incs = build_inputs(root, work / ADAPTER_DIR, draft["excluded_sources"], platform)
+        built = build_dut(srcs, incs, work / DRAFT_BUILD_DIR, flags=record.get("flags"))
+        if not built.ok:
+            raise AdapterError(f"the build with the platform parts of today ended with status {built.status}: {built.reason}; "
+                               "the copies of before stay")
+    except Exception:
+        if platform.exists():
+            shutil.rmtree(platform)
+        keep.rename(platform)
+        if record.get("status") == "draft_built" and record.get("build"):   # the draft build of before, as it was
+            srcs, incs = build_inputs(root, work / ADAPTER_DIR, draft["excluded_sources"], platform)
+            build_dut(srcs, incs, work / DRAFT_BUILD_DIR, flags=record.get("flags"))
+        raise
+    shutil.rmtree(keep)
+    now = datetime.now(timezone.utc).isoformat()
+    approval = record.get("approval") or {}
+    if approval.get("approved"):
+        record.setdefault("approvals_before", []).append(dict(approval, superseded=f"the platform parts were taken again on {now}"))
+    new_files = {f["path"]: f["sha256"] for part in parts for f in part["files"]}
+    record.setdefault("parts_refreshed", []).append({
+        "utc": now, "approved_before": bool(approval.get("approved")),
+        "files": [{"path": p, "before": old_files.get(p), "after": new_files.get(p)} for p in sorted(set(old_files) | set(new_files))
+                  if old_files.get(p) != new_files.get(p)]})
+    record["draft"]["platform_parts"] = parts
+    record["status"] = "draft_built"
+    record["approval"] = {"approved": False, "by": None, "utc": None}
+    record["build"] = {"status": built.status, "dll": built.dll.name, "dll_sha256": _sha256(built.dll.read_bytes()),
+                       "dll_path": built.dll.as_posix(), "sources": [Path(s).as_posix() for s in srcs],
+                       "include_dirs": [Path(i).as_posix() for i in incs], "folder": (work / DRAFT_BUILD_DIR).as_posix(),
+                       "internal_state": (built.record.get("internal_state") or None)}
+    _write_json(work / RECORD_NAME, record)
+    _write_json(work / DRAFT_BUILD_DIR / RECORD_NAME, record)
+    return record
 
 
 def gauge_build(work_dir, data_flash: Callable[[Path], dict], *, out_dir=None) -> tuple:

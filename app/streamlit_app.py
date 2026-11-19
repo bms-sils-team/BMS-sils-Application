@@ -1809,6 +1809,8 @@ def _adapter_changes(build: dict) -> list[str]:
     try:
         record = read_record(build["adapter"]["work"])
         if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+            if record.get("status") == "draft_built" and record.get("parts_refreshed"):
+                return ["the platform parts of the adapter were taken again, and nobody approved the build with them yet,"]
             return ["the adapter was drafted again, and nobody approved what its folder holds now,"]
         return changes_since_draft(build["adapter"]["work"], record)
     except AdapterError as e:
@@ -2025,6 +2027,18 @@ def _adapter_section(fw: dict) -> None:
     _show_adapter(record, work)
     if record.get("status") not in ("draft_built", "approved"):
         return
+    if aa.platform_parts_behind(record):
+        if st.button("Take the platform parts of today (no model is asked; a new approval is needed)",
+                     key=f"adapter_refresh_parts_{sha12}"):
+            try:
+                with st.spinner("building the drafted files with the platform parts of today..."):
+                    aa.refresh_platform_parts(work)
+            except aa.AdapterError as e:
+                st.error(f"Not taken: {e}.")
+            else:
+                fw.pop("approved_build", None)      # the approval was of the parts of before
+                state.update(record=aa.read_record(work), error="")
+                st.rerun()
     drafted = (record.get("draft") or {}).get("mapping") or {}
     if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
         st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and delays "

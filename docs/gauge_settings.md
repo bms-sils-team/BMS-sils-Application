@@ -80,7 +80,7 @@ build").
   바꾸지 않습니다. 데이터 플래시의 나머지 1000여 개 파라미터는 읽기만 하고 쓰지 않습니다. 승인된 어댑터는 초안을
   만들 때 복사한 가상 게이지로 빌드합니다. 그래서 2026-11-18의 변경(반대 방향 전류로 복귀하는 설정을 받음) 전에 만든
   어댑터는 그 설정에 여전히 페일세이프로 답합니다. 그런 빌드의 안내문이 이 사실을 알려 주며, 새 게이지로 빌드하려면
-  어댑터를 다시 초안합니다.
+  `adapter-refresh-parts <작업 폴더>`로 부품만 오늘의 것으로 바꾸고(모델 호출 없음) 다시 승인합니다.
 
 ## The file
 
@@ -324,7 +324,8 @@ adapter record, the documents), and the configuration of the app keeps it under 
   2026-11-18. An approved adapter builds with the copy of the gauge that its draft was built with, so an adapter
   drafted before that still answers such settings with the fail-safe in every tick; it was seen on 2026-11-18 with
   the approved settings of another IC ([`ai_adapter.md`](ai_adapter.md)). The notes of such a build say that its
-  copies are not the platform's files of today, and the adapter is drafted again to build with them.
+  copies are not the platform's files of today; `adapter-refresh-parts` takes the parts of today without a model, and
+  a person approves the adapter again.
 - The contract names the recovery threshold of OCD as at or below 0 (`dut/interface/bms_dut_v2.h`), and the header
   of the contract is not changed. In this one point the virtual gauge follows its IC and not the wording of the
   contract; firmware that runs its own protections decides for itself, and the example firmware keeps to the
