@@ -465,3 +465,265 @@ def layout_png(ns: int, np_cells: int, options: Optional[dict], parameters: Opti
         buffer = io.BytesIO()
         fig.savefig(buffer, format="png", dpi=PICTURE_DPI, metadata={"Software": None})
     return buffer.getvalue()
+
+
+# ---------------------------------------------------------------------------------------------- files of the pack repository
+#: The format of a thermal network file (``layouts/<name>.thermal.json`` of the pack repository): the numbers of the
+#: heat network that the pack repository's model builds for one layout file (``thermal_model.network_from_layout``):
+#: the thermal mass of a cell, the resistance of every cell to the ambient, one resistance per pair of cells that the
+#: network joins, an optional base plate, and the steady state for 1 W in every cell as a reference. A draft, proposed
+#: to the pack repository on 2026-11-19 (pull request #1 there); it becomes a contract of contracts/ when that
+#: repository writes such files. Nothing that belongs to a run (heat, ambient, start temperature) is part of it.
+NETWORK_SCHEMA_ID = "bms-sils/thermal-network/draft"
+NETWORK_SCHEMA = {
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": NETWORK_SCHEMA_ID,
+    "title": "Thermal network of a layout (layouts/*.thermal.json), draft",
+    "type": "object",
+    "required": ["schema", "ns", "np", "layout", "parameters", "options", "thermal_mass_j_per_k", "r_ambient_k_per_w",
+                 "paths", "r_plate_k_per_w", "sensors", "reference", "assumptions"],
+    "additionalProperties": False,
+    "$defs": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "name": {"type": "string", "pattern": "^[^/\\\\:]+$"},
+        "index": {"type": "integer", "minimum": 1},
+        "rows": {"type": "array", "minItems": 1,
+                 "items": {"type": "array", "minItems": 1, "items": {"type": "number", "exclusiveMinimum": 0}}},
+    },
+    "properties": {
+        "schema": {"const": NETWORK_SCHEMA_ID},
+        "ns": {"$ref": "#/$defs/index"},
+        "np": {"$ref": "#/$defs/index"},
+        "layout": {"type": "object", "required": ["file", "sha256"], "additionalProperties": False,
+                   "properties": {"file": {"$ref": "#/$defs/name"}, "sha256": {"$ref": "#/$defs/sha256"}}},
+        "parameters": {"type": "object", "required": ["file", "sha256", "active"], "additionalProperties": False,
+                       "properties": {"file": {"$ref": "#/$defs/name"}, "sha256": {"$ref": "#/$defs/sha256"},
+                                      "active": {"enum": ["priors", "identified"]}}},
+        "options": {"type": "object",
+                    "required": ["cell_diameter_mm", "cell_height_mm", "gap_medium_k_w_per_m_k", "base_plate"],
+                    "additionalProperties": False,
+                    "properties": {"cell_diameter_mm": {"type": "number", "exclusiveMinimum": 0},
+                                   "cell_height_mm": {"type": "number", "exclusiveMinimum": 0},
+                                   "gap_medium_k_w_per_m_k": {"type": "number", "exclusiveMinimum": 0},
+                                   "base_plate": {"type": "boolean"}}},
+        "thermal_mass_j_per_k": {"type": "number", "exclusiveMinimum": 0},
+        "r_ambient_k_per_w": {"$ref": "#/$defs/rows"},
+        "paths": {"type": "array",
+                  "items": {"type": "array", "minItems": 5, "maxItems": 5,
+                            "prefixItems": [{"$ref": "#/$defs/index"}, {"$ref": "#/$defs/index"}, {"$ref": "#/$defs/index"},
+                                            {"$ref": "#/$defs/index"}, {"type": "number", "exclusiveMinimum": 0}]}},
+        "r_plate_k_per_w": {"type": ["number", "null"], "exclusiveMinimum": 0},
+        "sensors": {"type": "array",
+                    "items": {"type": "object", "required": ["id", "kind", "cell"], "additionalProperties": False,
+                              "properties": {"id": {"type": "string", "minLength": 1},
+                                             "kind": {"enum": ["temperature", "voltage"]},
+                                             "cell": {"anyOf": [{"type": "null"},
+                                                                {"type": "array", "minItems": 2, "maxItems": 2,
+                                                                 "items": {"$ref": "#/$defs/index"}}]}}}},
+        "reference": {"type": "object", "required": ["heat_w_per_cell", "ambient_c", "plate_c", "temp_cell_c"],
+                      "additionalProperties": False,
+                      "properties": {"heat_w_per_cell": {"const": 1}, "ambient_c": {"const": 25}, "plate_c": {"const": 25},
+                                     "temp_cell_c": {"type": "array", "minItems": 1,
+                                                     "items": {"type": "array", "minItems": 1, "items": {"type": "number"}}}}},
+        "assumptions": {"type": "string", "minLength": 1},
+    },
+}
+#: a thermal network of the largest pack (128 cells, a few hundred paths) is some 60 kB
+MAX_NETWORK_BYTES = 4 * 1024 * 1024
+#: how far the steady state that the numbers of a file give may lie from the reference the file states
+NETWORK_TOLERANCE_K = 1e-6
+#: how many paths a sentence about bad paths names
+LISTED_PATHS = 6
+
+
+def read_thermal_network(data, name: str = "the thermal network file") -> dict:
+    """The thermal network file in ``data`` (its bytes): {"name", "bytes", "sha256", "network"}; the network is the
+    JSON object as the file has it, not yet checked (thermal_network_problems). ValueError with one sentence for bytes
+    that are no such file at all."""
+    from bms_core.pack_host import _json_object
+
+    network, sha256 = _json_object(data, name, MAX_NETWORK_BYTES, "thermal network file", error=ValueError)
+    return {"name": name, "bytes": len(data), "sha256": sha256, "network": network}
+
+
+def network_steady_state(network: dict, heat_w_per_cell, ambient_c: float, plate_c: Optional[float] = None) -> list[list[float]]:
+    """The steady cell temperatures in degC of a thermal network without problems, as ns lists of np values:
+    K T = Q + G_amb T_amb + G_plate T_plate with the conductance matrix K of the file's resistances. ``heat_w_per_cell``
+    is one number for every cell or ns lists of np numbers; the plate (when the file has one) is at ``plate_c``, the
+    ambient temperature when that is None."""
+    import numpy as np
+
+    ns, np_cells = int(network["ns"]), int(network["np"])
+    n = ns * np_cells
+    heat = np.full(n, float(heat_w_per_cell)) if _is_number(heat_w_per_cell) else \
+        np.array(_temperature_rows(heat_w_per_cell, ns, np_cells), dtype=float).reshape(n)
+    g_amb = 1.0 / np.array(network["r_ambient_k_per_w"], dtype=float).reshape(n)
+    g_plate = 0.0 if network["r_plate_k_per_w"] is None else 1.0 / float(network["r_plate_k_per_w"])
+    k = np.diag(g_amb + g_plate)
+    for k1, j1, k2, j2, r in network["paths"]:
+        a, b = (k1 - 1) * np_cells + (j1 - 1), (k2 - 1) * np_cells + (j2 - 1)
+        g = 1.0 / float(r)
+        k[a, a] += g
+        k[b, b] += g
+        k[a, b] -= g
+        k[b, a] -= g
+    plate = float(ambient_c) if plate_c is None else float(plate_c)
+    t = np.linalg.solve(k, heat + g_amb * float(ambient_c) + g_plate * plate)
+    return [[float(v) for v in t[row * np_cells:(row + 1) * np_cells]] for row in range(ns)]
+
+
+def thermal_network_problems(network, ns: int, np_cells: int, *, layout_header: Optional[dict] = None,
+                             layout_sha256: Optional[str] = None) -> list[str]:
+    """What keeps ``network`` from being the thermal network of a pack of ``ns`` x ``np_cells`` cells, as sentences
+    (empty: nothing). The schema NETWORK_SCHEMA; ns and np are the pack's; the resistances to the ambient and the
+    reference have ns rows of np values; every path joins two cells of the pack, names the cell that comes first in
+    the order (k, j) first, and the paths are sorted without a pair twice; with ``layout_sha256`` (of the layout file
+    read with it) the file names that layout, and with ``layout_header`` (a layout without problems) its sensors are
+    those of the layout; the steady state that the numbers give for 1 W in every cell lies within NETWORK_TOLERANCE_K
+    of the reference the file states."""
+    if not isinstance(network, dict):
+        return [f"the thermal network is no JSON object (it is a {type(network).__name__})"]
+    import jsonschema
+
+    out = [f"{'/'.join(str(p) for p in e.absolute_path) or 'the file'}: {e.message}"
+           for e in sorted(jsonschema.Draft202012Validator(NETWORK_SCHEMA).iter_errors(network),
+                           key=lambda e: [str(p) for p in e.absolute_path])]
+    if out:
+        return out                                            # the rules below need the shape the schema states
+    if (network["ns"], network["np"]) != (ns, np_cells):
+        return [f"the thermal network is for {network['ns']}S{network['np']}P, the pack is {ns}S{np_cells}P"]
+    for key, rows in (("r_ambient_k_per_w", network["r_ambient_k_per_w"]),
+                      ("reference/temp_cell_c", network["reference"]["temp_cell_c"])):
+        if len(rows) != ns or any(len(row) != np_cells for row in rows):
+            out.append(f"{key}: needs {ns} rows of {np_cells} values")
+    paths = network["paths"]
+    bad = [p[:4] for p in paths if not (p[0] <= ns and p[2] <= ns and p[1] <= np_cells and p[3] <= np_cells)]
+    if bad:
+        out.append(f"paths that name a cell outside 1..{ns} x 1..{np_cells}: {bad[:LISTED_PATHS]}")
+    backwards = [p[:4] for p in paths if not (p[0], p[1]) < (p[2], p[3])]
+    if backwards:
+        out.append(f"paths that do not name the cell that comes first in the order (k, j) first: {backwards[:LISTED_PATHS]}")
+    pairs = [tuple(p[:4]) for p in paths]
+    if pairs != sorted(pairs) or len(set(pairs)) != len(pairs):
+        out.append("the paths are not sorted by (k1, j1, k2, j2), or a pair of cells appears twice")
+    if layout_sha256 is not None and network["layout"]["sha256"] != layout_sha256:
+        out.append(f"the thermal network was computed for the layout file {network['layout']['file']} "
+                   f"(SHA-256 {network['layout']['sha256'][:12]}...), not for this one ({str(layout_sha256)[:12]}...)")
+    if layout_header is not None:
+        from bms_core.pack_host import layout_sensors
+
+        expected = [{"id": s["id"], "kind": s["kind"], "cell": s["cell"]} for s in layout_sensors(layout_header)]
+        if network["sensors"] != expected:
+            out.append("the sensors of the thermal network are not those of the layout (id, kind and cell of each)")
+    if out:
+        return out
+    temps = network_steady_state(network, 1.0, 25.0, 25.0)
+    worst = max(abs(a - b) for row, ref in zip(temps, network["reference"]["temp_cell_c"]) for a, b in zip(row, ref))
+    if worst > NETWORK_TOLERANCE_K:
+        out.append(f"the numbers of the file give a steady state up to {worst:.3g} K away from the reference it states "
+                   f"(at most {NETWORK_TOLERANCE_K:g} K): the reference and the numbers do not belong together")
+    return out
+
+
+def layout_file_png(header: dict, *, temperatures_c=None, title: str = "") -> Optional[bytes]:
+    """A picture of the layout of a layout file (a header without problems, bms_core.pack_host.layout_problems) as PNG
+    bytes, or None when matplotlib is missing: every cell at the position the file gives, with the diameter of its
+    body (``plugin.cell_diameter_mm``) or of the parameter file, numbered "k-j" and coloured by group, or by
+    temperature with ``temperatures_c`` (ns lists of np numbers); a temperature sensor drawn as a ring and a voltage
+    sensor as a square, each with its id. The axes are those of the file: millimetres from the lower left inner corner
+    of the housing, which is drawn when the body gives its size."""
+    from bms_core.pack_host import cell_diameter_mm, layout_cells, layout_sensors
+
+    ns, np_cells = int(header["ns"]), int(header["np"])
+    temperatures = None if temperatures_c is None else _temperature_rows(temperatures_c, ns, np_cells)
+    try:
+        import matplotlib
+        from matplotlib.backends.backend_agg import FigureCanvasAgg
+        from matplotlib.cm import ScalarMappable
+        from matplotlib.colors import LinearSegmentedColormap, Normalize
+        from matplotlib.figure import Figure
+        from matplotlib.patches import Circle, Rectangle
+        from matplotlib.ticker import ScalarFormatter
+    except Exception:  # noqa: BLE001 - matplotlib is missing or cannot be loaded: no picture
+        return None
+    cells, sensors = layout_cells(header), layout_sensors(header)
+    radius = (cell_diameter_mm(header) or 2000.0 * _parameters(None)["radius_m"]) / 2.0
+    body = header.get("plugin") if isinstance(header.get("plugin"), dict) else {}
+    housing = body.get("housing") if isinstance(body.get("housing"), dict) else {}
+    box = (housing.get("width_mm"), housing.get("height_mm"))
+    box = box if all(_is_number(v) and v > 0 for v in box) else None
+    xs = [c["x_mm"] for c in cells] + [s["x_mm"] for s in sensors]
+    ys = [c["y_mm"] for c in cells] + [s["y_mm"] for s in sensors]
+    rim = 1.35 * radius
+    x_low, x_high = min(xs) - rim, max(xs) + rim
+    y_low, y_high = min(ys) - rim, max(ys) + rim
+    if box:
+        x_low, x_high = min(x_low, -0.1 * rim), max(x_high, box[0] + 0.1 * rim)
+        y_low, y_high = min(y_low, -0.1 * rim), max(y_high, box[1] + 0.1 * rim)
+    width, height = x_high - x_low, y_high - y_low
+    scale = max(min(0.5 / (2.0 * radius), 9.0 / width, 12.0 / height), 1.8 / max(width, height))
+    plot_w, plot_h = width * scale, height * scale
+    if temperatures is not None and plot_h < 1.7:
+        y_low, y_high = y_low - 0.5 * (1.7 - plot_h) / scale, y_high + 0.5 * (1.7 - plot_h) / scale
+        plot_h = 1.7
+    left, bottom, top, right = 0.72, 0.58, 0.62, (0.22 if temperatures is None else 1.15)
+    page_w, page_h = max(left + plot_w + right, 4.2), bottom + plot_h + top
+    on_page_pt = 2.0 * radius * scale * 72.0
+    font = min(9.5, 0.72 * on_page_pt / (0.62 * len(f"{ns}-{np_cells}")))
+    numbered = font >= 4.5
+    with matplotlib.rc_context():                                     # the settings of the caller do not change the picture
+        matplotlib.rcdefaults()
+        fig = Figure(figsize=(page_w, page_h), dpi=PICTURE_DPI, facecolor=PAGE)
+        FigureCanvasAgg(fig)
+        ax = fig.add_axes((left / page_w, bottom / page_h, plot_w / page_w, plot_h / page_h))
+        ax.set_facecolor(PAGE)
+        ax.set_xlim(x_low, x_high)
+        ax.set_ylim(y_low, y_high)
+        ax.set_aspect("equal")
+        if box:
+            ax.add_patch(Rectangle((0.0, 0.0), box[0], box[1], facecolor="none", edgecolor=TEXT, linewidth=1.0))
+        norm = cmap = None
+        if temperatures is not None:
+            low, high = min(min(row) for row in temperatures), max(max(row) for row in temperatures)
+            if high == low:                                           # one temperature: the middle of the ramp
+                low, high = low - 0.5, high + 0.5
+            norm = Normalize(low, high)
+            cmap = LinearSegmentedColormap.from_list("cell_temperature", list(TEMPERATURE_RAMP))
+        for c in cells:
+            if temperatures is None:
+                fill, ink = GROUP_COLOURS[(c["k"] - 1) % len(GROUP_COLOURS)]
+            else:
+                place = float(norm(temperatures[c["k"] - 1][c["j"] - 1]))
+                fill, ink = cmap(place), (INK if place < DARK_INK_BELOW else "#ffffff")
+            ax.add_patch(Circle((c["x_mm"], c["y_mm"]), radius, facecolor=fill, edgecolor="none"))
+            if numbered:
+                ax.text(c["x_mm"], c["y_mm"], f"{c['k']}-{c['j']}", ha="center", va="center", fontsize=font, color=ink)
+        mark = 0.3 * radius
+        for s in sensors:                                             # below the number of its cell
+            x, y = s["x_mm"], s["y_mm"] - 0.6 * radius
+            if s["kind"] == "temperature":
+                ax.add_patch(Circle((x, y), mark, facecolor=PAGE, edgecolor=INK, linewidth=0.9))
+            else:
+                ax.add_patch(Rectangle((x - mark, y - mark), 2 * mark, 2 * mark, facecolor=PAGE, edgecolor=INK, linewidth=0.9))
+            ax.text(x, y, s["id"], ha="center", va="center", fontsize=max(4.0, 0.55 * font), color=INK)
+        for side in ("top", "right"):
+            ax.spines[side].set_visible(False)
+        for side in ("left", "bottom"):
+            ax.spines[side].set_color(AXIS)
+            ax.spines[side].set_linewidth(0.8)
+        ax.tick_params(color=AXIS, labelcolor=TEXT, labelsize=8, length=3, width=0.8)
+        ax.set_xlabel("x [mm]", fontsize=9, color=TEXT)
+        ax.set_ylabel("y [mm]", fontsize=9, color=TEXT)
+        fig.text(left / page_w, 1.0 - 0.16 / page_h, title or f"{ns}S{np_cells}P, layout file", ha="left", va="top",
+                 fontsize=10.5, color=INK)
+        fig.text(left / page_w, 1.0 - 0.38 / page_h, "ring: temperature sensor, square: voltage sensor" if sensors else "",
+                 ha="left", va="top", fontsize=7.5, color=TEXT)
+        if temperatures is not None:
+            bar_axes = fig.add_axes(((left + plot_w + 0.18) / page_w, bottom / page_h, 0.16 / page_w, plot_h / page_h))
+            bar = fig.colorbar(ScalarMappable(norm=norm, cmap=cmap), cax=bar_axes, format=ScalarFormatter(useOffset=False))
+            bar.outline.set_visible(False)
+            bar.set_label("cell temperature [degC]", fontsize=9, color=TEXT)
+            bar_axes.tick_params(color=AXIS, labelcolor=TEXT, labelsize=8, length=3, width=0.8)
+        buffer = io.BytesIO()
+        fig.savefig(buffer, format="png", dpi=PICTURE_DPI, metadata={"Software": None})
+    return buffer.getvalue()

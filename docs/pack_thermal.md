@@ -40,6 +40,40 @@ page ① of the app, and the key `pack.thermal` of a closed-loop scenario.
     않습니다.
 - **쓰는 법**: 앱 ① 페이지의 "Cell layout and heat model"에서 배치·간격을 정하고 열 모델을 켭니다. 시나리오 파일에서는
   `pack.thermal`에 선택 사항을 적습니다.
+- **팩 저장소의 배치 파일(2026-11-19)**: 팀원의 배치 편집기(드래그 앤 드롭)가 만든 배치 파일(`.layout.json`)과 그 배치의
+  열 회로망 파일(`.thermal.json`, 팩 저장소에 제안한 초안 형식)을 ① 화면에서 올리면, 플랫폼이 계약대로 검사하고 파일의
+  좌표로 그림을 그립니다. 열 회로망이 있으면 셀당 발열과 주변 온도를 넣어 정상 상태 온도를 색으로 보여 줍니다.
+  **아직 실행에는 쓰지 않습니다**: 폐루프의 열 모델은 위의 정사각·육각 배치와 간격으로 계속 만듭니다. 셀 쌍마다 저항을
+  받는 엔진 변경은 다음 단계입니다.
+
+## Layout files of the pack repository (since 2026-11-19)
+
+The layout editor of the pack repository (`tools/layout_editor/index.html`, pull request #1 there) places the cells
+and the sensors by drag and drop and saves a layout file (`layouts/<name>.layout.json`, contract C28
+`bms-sils/layout/1`, `contracts/layout/1/`). Its heat model writes, for one layout, a thermal network file
+(`layouts/<name>.thermal.json`): the thermal mass of a cell, the resistance of every cell to the ambient, one
+resistance per pair of cells that it joins, an optional base plate and the steady state for 1 W in every cell as a
+reference. That format is a draft that the platform proposed to the pack repository on 2026-11-19
+(`bms_core.pack_thermal.NETWORK_SCHEMA`); it becomes a contract when the pack repository writes such files.
+
+What the platform does with them today:
+
+| step | code | what |
+|---|---|---|
+| read | `bms_core.pack_host.read_layout`, `bms_core.pack_thermal.read_thermal_network` | the bytes of a file; its identity is the SHA-256 of the bytes. Bytes that are no such file (a byte-order mark, no UTF-8, no JSON object, too large) are refused with one sentence |
+| check a layout | `bms_core.pack_host.layout_problems(header, ns, np, sha256)` | the schema of the header (it refuses every field it does not name, except inside `plugin`); ns and np of the pack; every (k, j) exactly once; unique cell and sensor ids; a sensor on an existing cell; the SHA-256 a job names |
+| check a network | `bms_core.pack_thermal.thermal_network_problems` | its schema; ns and np; Ns rows of Np values; every path joins two cells of the pack, the first cell in the order (k, j) first, sorted, no pair twice; it names the layout file it was read with and has its sensors; the steady state of its numbers lies within 1e-6 K of the reference it states |
+| show | page ①, "Layout file of the layout editor (pack repository)"; `bms_core.pack_thermal.layout_file_png` | the cells at the positions of the file with the housing and the sensors; with a network, coloured by the steady state for the heat per cell and the ambient given on the page |
+
+A run does not use either file yet: the heat model of the closed loop is built from the layout and spacing of a
+scenario as described below. The test files are the two layouts of the pack repository's pull request #1 and their
+networks (`tests/fixtures/pack_layout/`). On these layouts the two models differ: 3S4P grid, 2 mm gap, 1 W per cell,
+25 degC, the pack repository's model gives 34.1 to 38.7 degC and the platform's exposure model below 41.0 to
+60.2 degC with the same h of 30 W/(m2 K). Neither was compared with a measured pack.
+
+What the closed loop needs to take a network: a job section with one resistance per path (pairs inside a group and
+between any two groups, not only neighbouring rows) and the base plate, and a harness that builds a thermal resistor
+per path. That is a change of the job contract and of the engine, with the MATLAB gates.
 
 ## The layout
 
@@ -154,6 +188,8 @@ had not yet stayed above 55.5 degC, the upper edge of the tolerance band, so the
 
 ## Limits
 
+- A layout file and a thermal network file of the pack repository are read, checked and shown on page ①, and no run
+  uses them yet (section "Layout files of the pack repository").
 - A pack with one cell per group has no heat path between its cells: the generated group of one cell has no port
   for one. Each of its cells exchanges heat with the air only; the job names no path and the engine says so.
 - The ambient temperature is constant in a run. There is no temperature difference inside a cell, no radiation, no

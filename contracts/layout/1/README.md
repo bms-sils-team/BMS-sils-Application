@@ -2,7 +2,8 @@
 
 ## 한국어 요약
 
-**초안입니다. 아직 배치 파일도, 이를 읽는 코드도 없습니다.** 팀원의 드래그앤드롭 배치 편집기가 만드는 배치 파일의
+**초안입니다. 아직 어떤 실행도 배치 파일을 쓰지 않습니다.** 2026-11-19부터 플랫폼에 판독기(`bms_core/pack_host.py`)가
+있어 앱 ① 화면이 배치 파일을 읽고 검사해 그림으로 보여 줍니다. 팀원의 드래그앤드롭 배치 편집기가 만드는 배치 파일의
 머리말 형식입니다(계약 C28). 머리말에는 `ns`, `np`, 단위(mm), 셀마다 위치(`k`, `j`, `id`, `x_mm`, `y_mm`, 회전), 센서
 목록이 있고, 본문(`plugin`)은 팩 플러그인만 읽습니다. 플랫폼(PHOST)은 MATLAB을 시작하기 전에 머리말만 검사합니다:
 ns와 np가 job과 같은지, 모든 셀 (k, j)가 정확히 한 번씩 있는지, 센서가 있는지, 파일의 SHA-256이 job에 적힌 값과 같은지.
@@ -13,7 +14,7 @@ ns와 np가 job과 같은지, 모든 셀 (k, j)가 정확히 한 번씩 있는�
 | item | value |
 |---|---|
 | contract | C28 `bms-sils/layout/1` |
-| status | **draft, not enforced**: no layout file and no reader exist yet; the layout editor (M05 LAYOUT) and PHOST's pre-flight (S3d) are the first producer and reader |
+| status | **draft, not enforced**: no run reads a layout file yet. The layout editor of the pack repository (M05 LAYOUT) writes such files (pull request #1 there); PHOST's reader exists since 2026-11-19 (`bms_core/pack_host.py`: `read_layout`, `layout_problems`) and page ① of the app checks and draws an uploaded file with it. The pre-flight of a run (S3d) follows |
 | schema | [`layout.schema.json`](layout.schema.json) (draft, the header only) |
 | file | pack repository `layouts/*.layout.json` |
 | producer | LAYOUT (the teammate's layout editor, pack repository) |

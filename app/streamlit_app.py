@@ -675,6 +675,83 @@ def _thermal_inputs(p: dict) -> None:
                    "heat with the air only.")
 
 
+@st.cache_data(show_spinner=False)
+def _layout_file_picture(header_json: str, temperatures_json: str = "") -> bytes | None:
+    """The picture of an uploaded layout file (bms_core.pack_thermal.layout_file_png), by group or by cell temperature."""
+    temperatures = json.loads(temperatures_json) if temperatures_json else None
+    try:
+        return pack_thermal.layout_file_png(json.loads(header_json), temperatures_c=temperatures)
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def _layout_file_section(p: dict) -> None:
+    """Page ①: a layout file of the layout editor of the pack repository (drag and drop) and, optionally, its thermal
+    network file. Both are read and checked against the pack of this page (bms_core.pack_host.layout_problems,
+    bms_core.pack_thermal.thermal_network_problems) and shown; a run does not use them yet."""
+    from bms_core.pack_host import LayoutError, layout_problems, read_layout
+
+    st.markdown("**Layout file of the layout editor (pack repository)**")
+    st.caption("The layout editor of the pack repository (tools/layout_editor/index.html) places the cells and the sensors by "
+               "drag and drop and saves a layout file (.layout.json, contract bms-sils/layout/1); a thermal network file "
+               "(.thermal.json) holds the numbers of the pack repository's heat model for that layout. This page reads and "
+               "checks both and shows them. A run does not use them yet: the closed loop builds its heat model from the "
+               "layout and spacing above.")
+    c1, c2 = st.columns(2)
+    up = c1.file_uploader("Layout file (.layout.json)", type=["json"], key="pack_layout_file")
+    up_net = c2.file_uploader("Thermal network file (.thermal.json, optional)", type=["json"], key="pack_thermal_network_file")
+    st.session_state.pop("pack_layout_upload", None)
+    if up is None:
+        if up_net is not None:
+            st.caption("A thermal network file is read together with the layout file it was computed for: choose that one too.")
+        return
+    ns, np_ = int(p["ns"]), int(p["np"])
+    try:
+        layout = read_layout(up.getvalue(), up.name)
+    except LayoutError as e:
+        st.error(f"Not read: {e}.")
+        return
+    problems = layout_problems(layout["header"], ns, np_)
+    for msg in problems:
+        st.error(f"Layout file: {msg}.")
+    if problems:
+        st.caption(f"{up.name}: SHA-256 {layout['sha256'][:12]}... The layout must be one of this page's pack ({ns}S{np_}P).")
+        return
+    header = layout["header"]
+    st.success(f"{up.name}: {ns}S{np_}P, {len(header['cells'])} cells, {len(header['sensors'])} sensor(s); every rule of the "
+               f"layout contract holds. SHA-256 {layout['sha256'][:12]}...")
+    upload = {"layout": {"file": up.name, "sha256": layout["sha256"]}, "network": None}
+    temperatures = None
+    if up_net is not None:
+        try:
+            net = pack_thermal.read_thermal_network(up_net.getvalue(), up_net.name)
+        except ValueError as e:
+            st.error(f"Not read: {e}.")
+            net = None
+        net_problems = [] if net is None else pack_thermal.thermal_network_problems(
+            net["network"], ns, np_, layout_header=header, layout_sha256=layout["sha256"])
+        for msg in net_problems:
+            st.error(f"Thermal network file: {msg}.")
+        if net is not None and not net_problems:
+            n = net["network"]
+            c1, c2 = st.columns(2)
+            heat = c1.number_input("Heat per cell [W] (preview only)", 0.0, 20.0, 1.0, step=0.5, key="pack_layout_heat")
+            ambient = c2.number_input("Ambient [°C] (preview only)", -40.0, 85.0, float(p["temperature_c"]), step=1.0,
+                                      key="pack_layout_ambient")
+            temperatures = pack_thermal.network_steady_state(n, heat, ambient)
+            low, high = min(min(r) for r in temperatures), max(max(r) for r in temperatures)
+            st.caption(f"{up_net.name}: thermal mass {n['thermal_mass_j_per_k']:g} J/K per cell, {len(n['paths'])} heat path(s) "
+                       f"between cells, base plate {'yes' if n['r_plate_k_per_w'] is not None else 'no'}, parameters "
+                       f"{n['parameters']['active']}. Steady state with {heat:g} W in every cell at {ambient:g} °C: "
+                       f"{low:.1f} to {high:.1f} °C. {n['assumptions']}")
+            upload["network"] = {"file": up_net.name, "sha256": net["sha256"]}
+    st.session_state["pack_layout_upload"] = upload
+    picture = _layout_file_picture(json.dumps(header, sort_keys=True), json.dumps(temperatures) if temperatures else "")
+    if picture:
+        st.image(picture, caption=f"{up.name}: the positions of the file" + (", cells coloured by the steady state of the "
+                                                                          "thermal network" if temperatures else ""))
+
+
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
 
 
@@ -1449,6 +1526,7 @@ def page_pack() -> None:
     p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
                                           key="pack_tau_spread")
     _thermal_inputs(p)
+    _layout_file_section(p)
     sec = _pack_section(p)
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
