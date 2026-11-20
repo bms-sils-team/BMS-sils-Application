@@ -10,7 +10,17 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-18에 `pack`의 선택
 키 `responses`(팩의 응답 규칙: 명령이나 조건 뒤의 FET 상태와 기한)를 더했습니다. 이 키가 없는 job도 전과 같습니다.
 2026-11-20에 `pack.thermal`의 모델 `network`(팩 저장소 배치 편집기의 열 회로망 파일 숫자로 만드는 열 모델)와 그 키
-여섯 개를 더했습니다. 모델 `lumped`의 job과 열 모델이 없는 job은 전과 같습니다.
+여섯 개를 더했습니다. 모델 `lumped`의 job과 열 모델이 없는 job은 전과 같습니다. 같은 날 `temperature_source`의 값
+`sensor`와 키 두 개(`temperature_sensor`, `temperature_cell`)를 더했습니다: 펌웨어가 배치 파일의 온도 센서가 붙은 셀의
+온도를 받습니다.
+
+## 1, second addition of 2026-11-20 (additive)
+
+- `pack.thermal.temperature_source` takes `sensor` (model `network`): the scenario names a temperature sensor of the
+  network file (`temperature_sensor`); the writer checks that it sits on a cell and writes that cell as
+  `temperature_cell` [k, j]. `run_job.m` (`sensor_cell_of_job`) gives the DUT the temperature of that cell through
+  the block "T cell" of the harness (builder 0.4.1).
+- A job without the key, or with another temperature source, keeps its bytes.
 
 ## 1, addition of 2026-11-20 (additive)
 

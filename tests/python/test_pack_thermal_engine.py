@@ -137,7 +137,8 @@ def test_the_schema_names_every_option_and_every_key_the_writer_writes():
     # the model "network" (addition of 2026-11-20): the section of a network file with its layout, and its file options
     network = set(pack_thermal.job_thermal_section(
         {"thermal_model": "network", "network_file": "tests/fixtures/pack_layout/3s4p_grid.thermal.json",
-         "layout_file": "tests/fixtures/pack_layout/3s4p_grid.layout.json"}, 3, 4, 25.0))
+         "layout_file": "tests/fixtures/pack_layout/3s4p_grid.layout.json", "temperature_source": "sensor",
+         "temperature_sensor": "t1"}, 3, 4, 25.0))                    # with a sensor of the layout: its two keys too
     assert props == section | network | set(pack_thermal.OPTION_DEFAULTS) | set(pack_thermal.NETWORK_OPTION_DEFAULTS)
     readme = (CONTRACTS / "job" / "1" / "README.md").read_text(encoding="utf-8")
     table = readme.split("### `pack.thermal`")[1].split("### Per-cell values")[0]
@@ -151,8 +152,8 @@ def test_the_engine_reads_no_key_the_writer_does_not_write():
     assert read and read <= section, sorted(read - section)
     assert {"model", "thermal_mass_j_per_k", "r_ambient_k_per_w", "r_intercell_k_per_w", "r_intergroup_k_per_w",
             "intergroup_paths", "ambient_c", "initial_temperature_c", "temperature_source"} <= read
-    sources = re.search(r'\["stimulus", "pack_max", "pack_min"\]', reader)
-    assert sources and list(pack_thermal.TEMPERATURE_SOURCES) == ["stimulus", "pack_max", "pack_min"]      # 1, 2, 3 in the model
+    sources = re.search(r'\["stimulus", "pack_max", "pack_min", "sensor"\]', reader)              # "sensor": 2026-11-20
+    assert sources and list(pack_thermal.TEMPERATURE_SOURCES) == ["stimulus", "pack_max", "pack_min", "sensor"]  # 1..4 in the model
 
 
 # ------------------------------------------------------------------------------------------- the plant port

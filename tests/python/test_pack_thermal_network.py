@@ -152,6 +152,62 @@ def test_a_lumped_job_has_none_of_the_network_keys():
     assert sec == pack_thermal.job_thermal_section({"thermal_model": "lumped"}, 3, 4, sec["initial_temperature_c"])
 
 
+# ------------------------------------------------------------------------------------------- a sensor of the layout
+SENSOR = {**OPTIONS, "temperature_source": "sensor", "temperature_sensor": "t1"}
+
+
+def test_a_temperature_sensor_of_the_layout_gives_the_firmware_its_cell():
+    job = _job({"thermal": SENSOR})
+    sec = job["pack"]["thermal"]
+    assert sec["temperature_source"] == "sensor" and sec["temperature_sensor"] == "t1" and sec["temperature_cell"] == [2, 2]
+    jsonschema.validate(job["pack"], _pack_schema())
+    jsonschema.validate({**_job()["pack"], "thermal": SENSOR}, _pack_schema())
+    other = pack_thermal.job_thermal_section(
+        {"thermal_model": "network", "network_file": "tests/fixtures/pack_layout/4s3p_staggered.thermal.json",
+         "temperature_source": "sensor", "temperature_sensor": "t1"}, 4, 3, 25.0)
+    assert other["temperature_cell"] == [1, 1]
+    # another source: no sensor keys
+    assert not {"temperature_sensor", "temperature_cell"} & set(_job({"thermal": OPTIONS})["pack"]["thermal"])
+    assert pack_thermal.temperature_sensors(_json(ROOT / NET)) == [{"id": "t1", "cell": [2, 2]}]   # v1: a voltage sensor
+
+
+@pytest.mark.parametrize("case", ["voltage", "unknown", "no id", "lumped", "id without sensor", "free place"])
+def test_a_sensor_that_does_not_fit_stops_the_job(case, tmp_path):
+    options = dict(SENSOR)
+    if case == "voltage":
+        options["temperature_sensor"], words = "v1", "the sensor 'v1' of tests/fixtures/pack_layout/3s4p_grid_plate.thermal.json is a voltage sensor"
+    elif case == "unknown":
+        options["temperature_sensor"], words = "t9", "has no sensor 't9' (its temperature sensors on a cell: t1)"
+    elif case == "no id":
+        options["temperature_sensor"], words = None, "temperature_source 'sensor' needs temperature_sensor"
+    elif case == "lumped":
+        options, words = {"thermal_model": "lumped", "temperature_source": "sensor"}, "needs the thermal_model 'network'"
+    elif case == "id without sensor":
+        options["temperature_source"], words = "pack_max", "temperature_sensor 't1' needs the temperature_source 'sensor'"
+    else:
+        net = _json(ROOT / NET)
+        net["sensors"] = [{"id": "t1", "kind": "temperature", "cell": None}]
+        options = {"thermal_model": "network", "network_file": _write(tmp_path / "free.thermal.json", net),
+                   "temperature_source": "sensor", "temperature_sensor": "t1"}
+        words = "sits at a free place of the layout, not on a cell"
+    with pytest.raises(ValueError) as e:
+        _job({"thermal": options})
+    assert str(e.value).startswith("SCN-CL-OCC-STEP-01: pack.thermal: ") and words in str(e.value), str(e.value)
+
+
+def test_the_engine_gives_the_firmware_the_cell_of_the_sensor():
+    section = set(pack_thermal.job_thermal_section(SENSOR, 3, 4, 25.0))
+    reader = _matlab_function(RUN_JOB_M, "sensor_cell_of_job")
+    assert _reads(reader) == {"temperature_cell"} <= section
+    assert "index = (kj(1) - 1) * np + kj(2);" in reader          # the order of log_t_cells: group by group
+    paths = _matlab_function(BUILD_HARNESS_M, "add_heat_paths")
+    assert '"IndexParamArray", {\'temp_cell_index\'}' in paths and '"/T source", "Inputs", "4"' in paths
+    assert 'add_line(model, "T cell degC/1", "T source/5", "autorouting", "on");' in paths
+    assert 'in = sv(in, "temp_cell_index", th.cell_index);' in _matlab_function(RUN_JOB_M, "set_heat_variables")
+    main = BUILD_HARNESS_M.read_text(encoding="utf-8").split("\nfunction ")[0]
+    assert 'builder_version = "0.4.1";' in main                     # a harness-structure change: every model is rebuilt
+
+
 # ------------------------------------------------------------------------------------------- the engine
 def test_the_engine_reads_only_what_the_network_writer_writes():
     section = set(pack_thermal.job_thermal_section(OPTIONS, 3, 4, 25.0))
@@ -261,6 +317,17 @@ def test_page_1_gives_the_runs_the_network_only_when_it_is_chosen(app_dirs):
     options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS)}
     sec = pack_thermal.job_thermal_section(options, 3, 4, 25.0)
     assert sec["model"] == "network" and len(sec["heat_paths"]) == 29 and sec["r_plate_k_per_w"] == 7.1942446
+    # the temperature sensor of the layout file: the firmware gets the temperature of its cell
+    at.selectbox(key="pack_network_sensor").set_value("t1 on cell 2-2").run()
+    assert not at.exception, at.exception
+    heat = _heat(at)
+    assert heat["temperature_source"] == "sensor" and heat["temperature_sensor"] == "t1"
+    assert "The firmware gets the temperature of cell 2-2, where the sensor t1 sits" in _texts(at.caption)
+    assert "The firmware gets the temperature of the cell its sensor t1 sits on (layout file)." in _texts(at.info)
+    options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS)}
+    assert pack_thermal.job_thermal_section(options, 3, 4, 25.0)["temperature_cell"] == [2, 2]
+    at.selectbox(key="pack_network_sensor").set_value("no: the choice above (Temperature the firmware gets)").run()
+    assert _heat(at)["temperature_source"] == "stimulus" and _heat(at)["temperature_sensor"] is None
     # not chosen any more: the model of the layout options again
     at.checkbox(key="pack_use_network").uncheck().run()
     assert not at.exception, at.exception

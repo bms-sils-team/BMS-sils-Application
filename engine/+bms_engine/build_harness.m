@@ -28,14 +28,16 @@ function h = build_harness(ns, np, dut, opts)
 %   Simscape Component blocks "Heat <k>-<k+1>" (bms_engine.build_intergroup_heat); the ambient is the block
 %   "Ambient"; the cell temperatures are read by one Probe block per group and logged as log_t_cells (K, group by
 %   group); and the temperature the DUT gets is chosen by the variable temp_source (block "T source"): 1 the
-%   temperature profile of the job (temp_ts), 2 the hottest cell, 3 the coldest cell, in degC. It then passes the
+%   temperature profile of the job (temp_ts), 2 the hottest cell, 3 the coldest cell, 4 the cell number
+%   temp_cell_index of log_t_cells (block "T cell", addition of 2026-11-20: the cell a sensor of the layout file sits
+%   on), in degC. It then passes the
 %   same hold and injector as before. Such a model has blocks of its own, so the <key> of its name joins the DUT key
 %   with the paths, and its build signature names them; a model without heat paths has the name, the signature and
 %   the blocks it had before. With np = 1 the paths are left out: the generated group of one cell has no port for
 %   them, so each cell of such a pack exchanges heat with the ambient only. Variables of a model with heat paths,
 %   next to the ones below (sim_temperature_k is not referenced then): cell_thermal_mass (J/K), cell_r_intercell
-%   and cell_r_intergroup (K/W), ambient_k, temp_source, pack_r_amb_<k> (1 x np, K/W) and pack_temp0_<k>
-%   (np x 1, K).
+%   and cell_r_intergroup (K/W), ambient_k, temp_source, temp_cell_index, pack_r_amb_<k> (1 x np, K/W) and
+%   pack_temp0_<k> (np x 1, K).
 %
 %   Thermal = t with t.model "network" (addition of 2026-11-20) builds the same pack with the heat paths of a thermal
 %   network file of the pack repository's layout editor instead: t.pairs, an M x 4 list of rows [k1 j1 k2 j2] in the
@@ -48,7 +50,7 @@ function h = build_harness(ns, np, dut, opts)
 %   cells is one of the file. The pairs and the plate flag are part of the name key and of the build signature; the
 %   resistances are not. With np = 1 the pairs and the plate are left out, as above.
 %
-%   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.0):
+%   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.1, the cache layout of 0.4.0):
 %   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
 %     bms_harness_<ns>s<np>p_<key>.json. <key> is the first 8 hex digits of the DUT key
 %     h.dut_key_sha256, the SHA-256 of the DUT identity: the entry, every source path with
@@ -146,7 +148,9 @@ arguments
     opts.Thermal struct = struct()
 end
 
-builder_version = "0.4.0";   % the cache layout and the build signature; the lock files (2026-11-09) change neither
+% the cache layout and the build signature; the lock files (2026-11-09) change neither. 0.4.1 (2026-11-20): the
+% switch "T source" of a pack with heat paths has a fourth input, one cell (block "T cell"); every model is rebuilt once
+builder_version = "0.4.1";
 id = dut_identity(dut);   % checks that every DUT file exists, hashes them, computes the DUT key
 th = thermal_structure(opts.Thermal, ns, np);   % the heat paths of the pack, when the job asks for them
 name_key = id.key;
@@ -1127,7 +1131,8 @@ assignin(mws, "cell_thermal_mass", 70);       % J/K
 assignin(mws, "cell_r_intercell", 10);        % K/W, between neighbours of a group
 assignin(mws, "cell_r_intergroup", 10);       % K/W, between neighbours of two groups
 assignin(mws, "ambient_k", 298.15);
-assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest cell, 3 coldest cell
+assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest cell, 3 coldest cell, 4 one cell
+assignin(mws, "temp_cell_index", 1);          % the cell of temp_source 4: (k - 1) * np + j
 for k = 1:ns
     assignin(mws, sprintf("pack_r_amb_%d", k), 10 * ones(1, np));
     assignin(mws, sprintf("pack_temp0_%d", k), 298.15 * ones(np, 1));
@@ -1199,7 +1204,11 @@ add_block("simulink/Math Operations/MinMax", model + "/T min", "Function", "min"
 add_block("simulink/Math Operations/Bias", model + "/T max degC", "Bias", "-273.15", "Position", [370, yt, 430, yt + 30]);
 add_block("simulink/Math Operations/Bias", model + "/T min degC", "Bias", "-273.15", "Position", [370, yt + 50, 430, yt + 80]);
 add_block("simulink/Sources/Constant", model + "/temp_source", "Value", "temp_source", "Position", [370, yt - 50, 430, yt - 30]);
-add_block("simulink/Signal Routing/Multiport Switch", model + "/T source", "Inputs", "3", ...
+add_block("simulink/Signal Routing/Selector", model + "/T cell", "NumberOfDimensions", "1", ...
+    "IndexOptionArray", {'Index vector (dialog)'}, "IndexParamArray", {'temp_cell_index'}, "InputPortWidth", "-1", ...
+    "Position", [280, yt + 100, 330, yt + 130]);
+add_block("simulink/Math Operations/Bias", model + "/T cell degC", "Bias", "-273.15", "Position", [370, yt + 100, 430, yt + 130]);
+add_block("simulink/Signal Routing/Multiport Switch", model + "/T source", "Inputs", "4", ...
     "DataPortOrder", "One-based contiguous", "Position", [500, yt - 50, 540, yt + 90]);
 add_line(model, "T cells/1", "T max/1", "autorouting", "on");
 add_line(model, "T cells/1", "T min/1", "autorouting", "on");
@@ -1209,6 +1218,9 @@ add_line(model, "temp_source/1", "T source/1", "autorouting", "on");
 add_line(model, "Temperature/1", "T source/2", "autorouting", "on");
 add_line(model, "T max degC/1", "T source/3", "autorouting", "on");
 add_line(model, "T min degC/1", "T source/4", "autorouting", "on");
+add_line(model, "T cells/1", "T cell/1", "autorouting", "on");
+add_line(model, "T cell/1", "T cell degC/1", "autorouting", "on");
+add_line(model, "T cell degC/1", "T source/5", "autorouting", "on");
 log_signal(model, "T cells/1", "log_t_cells", [280, yt + 110, 370, yt + 140]);
 src = "T source/1";
 end

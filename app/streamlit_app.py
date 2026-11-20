@@ -600,10 +600,20 @@ def _plant_model_text(stage: str, thermal: dict | None) -> tuple[str, str]:
     else:
         what = "heat model from the layout by numbers"
         origin = "the layout exposure model of this project"
-    gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == thermal.get("temperature_source")), "")
+    gets = _gets_text(thermal)
     return (f"Existing model + {what}",
             f"The same cell model with the same voltages and currents ({cell}); every cell also gets a temperature of its "
             f"own from {origin}, an estimate that was not compared with a measured pack. The firmware gets {gets}.")
+
+
+def _gets_text(thermal: dict | None) -> str:
+    """What the firmware gets as its temperature, in words, from heat options, a job section or result.json."""
+    source = (thermal or {}).get("temperature_source")
+    if source == "sensor":
+        sensor = (thermal or {}).get("temperature_sensor")
+        return (f"the temperature of the cell its sensor {sensor} sits on (layout file)" if sensor
+                else "the temperature of the cell a sensor of the layout file sits on")
+    return next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == source), "")
 
 
 TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
@@ -700,7 +710,8 @@ def _thermal_inputs(p: dict) -> None:
     if st.session_state.get("pack_use_network"):
         st.caption("Closed-loop runs take the numbers of the thermal network file below (Use this thermal network in "
                    "closed-loop runs); the table shows the numbers of the layout options above, which they then do not use. "
-                   "The ambient and the temperature the firmware gets above hold for both.")
+                   "The ambient above holds for both; the temperature the firmware gets is the one chosen above unless a "
+                   "temperature sensor of the layout file is chosen below.")
     st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
                f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
                f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
@@ -831,8 +842,26 @@ def _use_network(p: dict, layout_name: str, layout_bytes: bytes, network_name: s
     t["network_file"] = _kept_file(folder, network_name, network_bytes)
     n = net["network"]
     st.success(f"Closed-loop runs use {network_name}: {len(n['paths'])} heat path(s) between cells, base plate "
-               f"{'yes' if n['r_plate_k_per_w'] is not None else 'no'}; the ambient and the temperature the firmware gets "
-               f"are those above. Kept as {t['network_file']}.")
+               f"{'yes' if n['r_plate_k_per_w'] is not None else 'no'}; the ambient is the one above. Kept as "
+               f"{t['network_file']}.")
+    # the temperature sensors of the layout file: the firmware can get the temperature of the cell one sits on
+    t["temperature_sensor"] = None
+    sensors = pack_thermal.temperature_sensors(n)
+    if not sensors:
+        st.caption("The layout file has no temperature sensor on a cell; the firmware gets the temperature chosen above.")
+        return
+    labels = ["no: the choice above (Temperature the firmware gets)"] + [
+        f"{s['id']} on cell {s['cell'][0]}-{s['cell'][1]}" for s in sensors]
+    choice = st.selectbox("Temperature sensor of the layout file that the firmware reads", labels, key="pack_network_sensor",
+                          help="The firmware then gets the temperature of the cell this sensor sits on in the layout file, "
+                               "instead of the choice of 'Temperature the firmware gets' above. The sensor faults of page ④ "
+                               "act on that signal as on any other.")
+    if choice != labels[0]:
+        sensor = sensors[labels.index(choice) - 1]
+        t["temperature_source"] = "sensor"
+        t["temperature_sensor"] = sensor["id"]
+        st.caption(f"The firmware gets the temperature of cell {sensor['cell'][0]}-{sensor['cell'][1]}, where the sensor "
+                   f"{sensor['id']} sits; move the sensor in the layout editor and export again to change it.")
 
 
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
@@ -3001,7 +3030,7 @@ def _pack_text(pack: dict, sec: dict) -> str:
     heat = ""
     if sec.get("thermal"):
         th = sec["thermal"]
-        gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == th.get("temperature_source")), "")
+        gets = _gets_text(th)
         if th.get("thermal_model") == "network":
             heat = (f", heat model on (thermal network file {Path(str(th.get('network_file'))).name}; the firmware gets "
                     f"{gets})")
@@ -3351,7 +3380,7 @@ def page_results() -> None:
 def _show_heat(run_dir: Path, heat: dict) -> None:
     """Page ⑥: what the heat model of the pack did in a run: engine facts and a picture of the cells at their hottest
     moment, never a verdict."""
-    gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == heat.get("temperature_source")), "")
+    gets = _gets_text(heat)
     source = ("the numbers of a thermal network file of the pack repository (its estimate for comparing layouts)"
               if heat.get("model") == "network" else "a layout exposure model")
     st.caption(f"Heat model of the pack: the cells went from {float(heat.get('cell_temperature_min_c', 0)):.1f} to "

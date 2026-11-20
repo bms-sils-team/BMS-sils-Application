@@ -152,7 +152,9 @@ A scenario gives the options; the writer (`bms_core/pack_thermal.py:job_thermal_
 | `cooling` | both | `natural` or `forced` | which heat transfer coefficient of `engine/thermal/m50t_thermal.json` holds when none is given |
 | `h_w_per_m2k` | both | number 1..500 | heat transfer coefficient to the air; in the job always the number used |
 | `ambient_c` | both | number -40..85 | ambient temperature, constant in a run; in the job always a number (default `temperature_c`) |
-| `temperature_source` | both | `stimulus`, `pack_max` or `pack_min` | what the DUT gets as its temperature: the profile of the stimulus as before, or the hottest or the coldest cell |
+| `temperature_source` | both | `stimulus`, `pack_max`, `pack_min` or `sensor` | what the DUT gets as its temperature: the profile of the stimulus as before, the hottest or the coldest cell, or (model `network`) the cell a temperature sensor of the layout file sits on |
+| `temperature_sensor` | both | string | model `network` with `temperature_source` `sensor`: the id of a temperature sensor of the network file that sits on a cell |
+| `temperature_cell` | job | `[k, j]` | with `temperature_source` `sensor`: the cell that sensor sits on, from the network file |
 | `initial_temperature_c` | job | number | the temperature every cell starts at (`temperature_c`) |
 | `thermal_mass_j_per_k` | job | number > 0 | thermal mass of one cell |
 | `r_ambient_k_per_w` | job | Ns rows of Np numbers > 0 | thermal resistance of every cell to the ambient |
@@ -182,7 +184,10 @@ of the files, `parameters_sha256` and `assumptions` of the file. The layout opti
 not read then. The pairs of `heat_paths` and whether there is a plate are part of the name key and of the build
 signature of the model (one block "Heat paths", `engine/+bms_engine/build_heat_paths.m`); the resistances are
 variables of the run. The resistance the pack library places between neighbours of a group is made 1e9 K/W, so that
-every path between cells is one of the file (`engine/tests/test_heat_paths.m`). A job of the model `lumped` and a
+every path between cells is one of the file (`engine/tests/test_heat_paths.m`). Also 2026-11-20: with
+`temperature_source` `sensor` and `temperature_sensor` the scenario names a temperature sensor of the network file; the
+writer checks that it sits on a cell and writes that cell as `temperature_cell`, and the DUT gets the temperature of
+that cell (harness builder 0.4.1, block "T cell"). A job of the model `lumped` and a
 job without the key keep their bytes. The planned 1.1 keys `pack.options`, `pack.initial_temperature_c`, `stimulus.ambient` and
 `sensing.temperature_source` stay a draft: when the pack becomes a plugin (step S3), this section is what moves there.
 

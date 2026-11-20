@@ -39,7 +39,7 @@
       "additionalProperties": false,
       "properties": {
         "model": {"enum": ["lumped", "network"]},
-        "temperature_source": {"enum": ["stimulus", "pack_max", "pack_min"], "description": "What the DUT got as its temperature."},
+        "temperature_source": {"enum": ["stimulus", "pack_max", "pack_min", "sensor"], "description": "What the DUT got as its temperature ('sensor': the cell temperature_cell of the job)."},
         "ambient_c": {"type": "number"},
         "initial_temperature_c": {"type": "number"},
         "cell_temperature_min_c": {"type": "number", "description": "The lowest cell temperature of the run (every cell, every sample of plant.csv)."},
