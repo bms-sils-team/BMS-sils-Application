@@ -581,6 +581,31 @@ def _thermal_options(pack: dict) -> dict:
     return out
 
 
+def _plant_model_text(stage: str, thermal: dict | None) -> tuple[str, str]:
+    """The model of a closed-loop run in words: (title, detail). ``thermal`` is the heat model as page ① holds it
+    (options, key thermal_model), as a job has it (key model) or as result.json has it (pack_thermal, key model); None or
+    the model "none": the existing model at a fixed temperature. The cell model is the same either way: the cell
+    tables do not depend on temperature, so the heat model changes cell temperatures only."""
+    cell = ("the M50T datasheet baseline (stage S0)" if stage == "S0"
+            else f"the M50T cell model identified from measured data (stage {stage})")
+    model = (thermal or {}).get("thermal_model", (thermal or {}).get("model", "none"))
+    if model not in ("lumped", "network"):
+        return ("Existing model (fixed temperature)",
+                f"{cell[0].upper()}{cell[1:]}; every cell at the cell temperature of the pack. The voltages and currents are "
+                "those of the cell model alone.")
+    if model == "network":
+        name = Path(str(thermal.get("network_file") or "")).name
+        what = f"heat model from the thermal network file {name}" if name else "heat model from a thermal network file"
+        origin = "the pack repository's estimate for comparing layouts"
+    else:
+        what = "heat model from the layout by numbers"
+        origin = "the layout exposure model of this project"
+    gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == thermal.get("temperature_source")), "")
+    return (f"Existing model + {what}",
+            f"The same cell model with the same voltages and currents ({cell}); every cell also gets a temperature of its "
+            f"own from {origin}, an estimate that was not compared with a measured pack. The firmware gets {gets}.")
+
+
 TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
                              "the hottest cell of the pack": "pack_max", "the coldest cell of the pack": "pack_min"}
 
@@ -616,7 +641,9 @@ def _thermal_inputs(p: dict) -> None:
     t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
                                            key="pack_spacing")
     on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] in ("lumped", "network"),
-                     key="pack_thermal_on")
+                     key="pack_thermal_on",
+                     help="Off: the existing model, every cell at the cell temperature above. On: the same cell model (the "
+                          "same voltages and currents) and every cell with a temperature of its own, an estimate.")
     t["thermal_model"] = "lumped" if on else "none"        # the layout file section below may choose "network"
     if on:
         c1, c2, c3, c4 = st.columns(4)
@@ -1545,7 +1572,7 @@ def page_pack() -> None:
     st.header("① Pack & cell")
     st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
                "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial SOC; "
-               "temperature is a fixed input (decision ②).")
+               "temperature is a fixed input (decision ②) unless the heat model below is on.")
     p = st.session_state.pack
     # every input has a key: without one, the widget's identity changes with its default (the pack value), and the next
     # change of the same input would be dropped. The pack dict stays the store (keyed widget state ends with the page).
@@ -1584,6 +1611,9 @@ def page_pack() -> None:
     _thermal_inputs(p)
     _layout_file_section(p)
     sec = _pack_section(p)
+    st.subheader("Model of the closed-loop runs")
+    title, detail = _plant_model_text(p["cell_stage"], sec.get("thermal"))
+    st.info(f"**{title}.** {detail} Choose with Heat model above; Tier A runs use no plant model.")
     st.subheader("Resulting pack section (used by every Tier B run)")
     st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
                               columns=[f"cell {j+1} cap %" for j in range(sec["np"])]), width="stretch")
@@ -3167,6 +3197,8 @@ def page_run() -> None:
         ui_pack = _pack_section(pack)
         st.caption(f"Closed-loop runs use the pack of page ①: {_pack_text(pack, ui_pack)}. It replaces each scenario's own "
                    "pack section (stage, SOCs, deviations, hysteresis state).")
+        title, detail = _plant_model_text(ui_pack["cell_stage"], ui_pack.get("thermal"))
+        st.caption(f"Model of these runs: {title}. {detail}")
         soc_warning = _initial_soc_warning(pack)
         if soc_warning:
             st.warning(soc_warning)
@@ -3394,6 +3426,9 @@ def _show_run() -> None:
             for b in basis:
                 st.text(b)
     if rec.get("tier") == "B":
+        engine = rec.get("engine") or {}
+        title, detail = _plant_model_text(str(engine.get("cell_stage", "")), engine.get("pack_thermal"))
+        st.caption(f"Model of this run: {title}. {detail}")
         _show_circuit(run_dir, rec)               # the closed loop as a picture first, the curves of the whole run below
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
     png = plot_run(run_dir, rec, rs_ctx)

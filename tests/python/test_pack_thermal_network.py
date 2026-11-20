@@ -240,6 +240,8 @@ def _heat(at) -> dict:
 def test_page_1_gives_the_runs_the_network_only_when_it_is_chosen(app_dirs):
     at = _page1_with_files()
     assert _heat(at).get("thermal_model", "none") == "none"
+    model = _texts(at.info)                                                    # the box "Model of the closed-loop runs"
+    assert "**Existing model (fixed temperature).** The M50T cell model identified from measured data" in model
     at.checkbox(key="pack_use_network").check().run()                        # the heat model is still off
     assert not at.exception, at.exception
     assert "Turn the heat model on above" in _texts(at.caption) and _heat(at)["thermal_model"] == "none"
@@ -253,6 +255,8 @@ def test_page_1_gives_the_runs_the_network_only_when_it_is_chosen(app_dirs):
     assert Path(heat["network_file"]).read_bytes() == (FIXTURES / "3s4p_grid_plate.thermal.json").read_bytes()
     assert "Closed-loop runs use 3s4p_grid_plate.thermal.json: 29 heat path(s) between cells, base plate yes" in _texts(at.success)
     assert "Closed-loop runs take the numbers of the thermal network file below" in _texts(at.caption)
+    assert ("**Existing model + heat model from the thermal network file 3s4p_grid_plate.thermal.json.** The same cell "
+            "model with the same voltages and currents") in _texts(at.info)
     # the options of the page give the section of a job (what the closed loop queues)
     options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS)}
     sec = pack_thermal.job_thermal_section(options, 3, 4, 25.0)
@@ -261,3 +265,4 @@ def test_page_1_gives_the_runs_the_network_only_when_it_is_chosen(app_dirs):
     at.checkbox(key="pack_use_network").uncheck().run()
     assert not at.exception, at.exception
     assert _heat(at)["thermal_model"] == "lumped"
+    assert "**Existing model + heat model from the layout by numbers.**" in _texts(at.info)
