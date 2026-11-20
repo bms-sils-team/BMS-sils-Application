@@ -4,7 +4,8 @@ The virtual pack can give every cell a temperature of its own. This page describ
 heat model built on it and what a run then records (decision of the team lead of 2026-11-16: the pack features are
 added to the pack code of the platform now, the split into a pack plugin follows after the demo). Code:
 [`bms_core/pack_thermal.py`](../bms_core/pack_thermal.py) (layout and numbers),
-`engine/+bms_engine/build_pack_library.m`, `build_harness.m`, `build_intergroup_heat.m` and `run_job.m` (the model),
+`engine/+bms_engine/build_pack_library.m`, `build_harness.m`, `build_intergroup_heat.m`, `build_heat_paths.m` and
+`run_job.m` (the model),
 page ① of the app, and the key `pack.thermal` of a closed-loop scenario.
 
 ## 한국어 요약
@@ -43,8 +44,18 @@ page ① of the app, and the key `pack.thermal` of a closed-loop scenario.
 - **팩 저장소의 배치 파일(2026-11-19)**: 팀원의 배치 편집기(드래그 앤 드롭)가 만든 배치 파일(`.layout.json`)과 그 배치의
   열 회로망 파일(`.thermal.json`, 팩 저장소에 제안한 초안 형식)을 ① 화면에서 올리면, 플랫폼이 계약대로 검사하고 파일의
   좌표로 그림을 그립니다. 열 회로망이 있으면 셀당 발열과 주변 온도를 넣어 정상 상태 온도를 색으로 보여 줍니다.
-  **아직 실행에는 쓰지 않습니다**: 폐루프의 열 모델은 위의 정사각·육각 배치와 간격으로 계속 만듭니다. 셀 쌍마다 저항을
-  받는 엔진 변경은 다음 단계입니다.
+- **열 모델 `network`(2026-11-20)**: 열 모델을 켜고 ① 화면에서 "Use this thermal network in closed-loop runs"를 고르면,
+  폐루프 실행이 그 열 회로망 파일의 숫자를 씁니다. 파일에 적힌 셀 쌍마다 저항 하나(같은 그룹 안, 어느 두 그룹 사이든),
+  셀마다 공기로 가는 저항, 그리고 바닥판이 있으면 셀마다 바닥판으로 가는 저항(바닥판은 주변 온도로 고정)입니다. 엔진은
+  이 경로를 Simscape 부품 하나(`build_heat_paths.m`)로 만들고, 라이브러리 블록이 그룹 안 이웃 사이에 두는 저항은
+  1e9 K/W로 사실상 끊습니다. 시나리오 파일에서는 `pack.thermal`에 `thermal_model: network`와 `network_file`(선택:
+  `layout_file`)을 적습니다. 숫자는 팩 저장소가 배치 비교용으로 추정한 값이며 실측 팩과 비교한 적이 없습니다.
+- **확인한 것(2026-11-20, MATLAB R2026a, `engine/tests/test_heat_paths.m`)**
+  - 부품만: 시험 파일 세 개(3S4P 정사각, 4S3P 엇갈림, 3S4P 바닥판)에서 셀마다 1 W를 넣고 정상 상태까지 돌린 온도가 파일의
+    기준 온도와 5e-8 K 안에서 같고, 나간 열 / 넣은 열 = 1.000000000입니다.
+  - 하네스 전체(3S4P, 24 A 방전 900초): 셀마다 받은 열이 모두 같다(810.0 J, 차이 0.0000 %)는 것이 파일의 경로로 계산할 때만
+    맞고, 경로를 빼고 계산하면 2.49 % 어긋납니다(경로가 실제로 연결됐다는 뜻). 열 수지 1.0000, 열 모델 유무에 따른 전기 값
+    차이 1e-6 이하. 바닥판이 없으면 모든 셀이 더 뜨겁게 끝납니다.
 
 ## Layout files of the pack repository (since 2026-11-19)
 
@@ -65,15 +76,39 @@ What the platform does with them today:
 | check a network | `bms_core.pack_thermal.thermal_network_problems` | its schema; ns and np; Ns rows of Np values; every path joins two cells of the pack, the first cell in the order (k, j) first, sorted, no pair twice; it names the layout file it was read with and has its sensors; the steady state of its numbers lies within 1e-6 K of the reference it states |
 | show | page ①, "Layout file of the layout editor (pack repository)"; `bms_core.pack_thermal.layout_file_png` | the cells at the positions of the file with the housing and the sensors; with a network, coloured by the steady state for the heat per cell and the ambient given on the page |
 
-A run does not use either file yet: the heat model of the closed loop is built from the layout and spacing of a
-scenario as described below. The test files are the two layouts of the pack repository's pull request #1 and their
-networks (`tests/fixtures/pack_layout/`). On these layouts the two models differ: 3S4P grid, 2 mm gap, 1 W per cell,
-25 degC, the pack repository's model gives 34.1 to 38.7 degC and the platform's exposure model below 41.0 to
-60.2 degC with the same h of 30 W/(m2 K). Neither was compared with a measured pack.
+A run uses a network only when it is chosen (the heat model `network`, below); otherwise the heat model of the closed
+loop is built from the layout and spacing of a scenario as described further down. The test files are the two layouts
+of the pack repository's pull request #1 and the networks that its pull request #2 writes for them
+(`tests/fixtures/pack_layout/`). On these layouts the two models differ: 3S4P grid, 2 mm gap, 1 W per cell, 25 degC,
+the pack repository's model gives 34.1 to 38.7 degC and the platform's exposure model below 41.0 to 60.2 degC with the
+same h of 30 W/(m2 K). Neither was compared with a measured pack.
 
-What the closed loop needs to take a network: a job section with one resistance per path (pairs inside a group and
-between any two groups, not only neighbouring rows) and the base plate, and a harness that builds a thermal resistor
-per path. That is a change of the job contract and of the engine, with the MATLAB gates.
+## The heat model `network` (since 2026-11-20)
+
+The closed loop can take the numbers of a thermal network file instead of computing them from the layout options.
+
+| step | code | what |
+|---|---|---|
+| choose | page ①: heat model on, a layout file and its network uploaded and checked, "Use this thermal network in closed-loop runs"; or a scenario with `pack.thermal: {thermal_model: network, network_file: <path>, layout_file: <path>}` | page ① keeps the two files under `runs/_pack_files/<first 12 hex of the network's SHA-256>/` (git-ignored) and the options name them; `ambient_c` and `temperature_source` hold as for the model `lumped`, the layout options are not read |
+| job | `bms_core.pack_thermal.network_job_section` (through `job_thermal_section`, `scenario_to_job`) | checks the network file for the pack (and, when given, the layout file and that the network names it) and writes its numbers as the file has them: `thermal_mass_j_per_k`, `r_ambient_k_per_w`, `heat_paths` (`[k1, j1, k2, j2, r]`), `r_plate_k_per_w`, with the names and the SHA-256 of both files, `parameters_sha256` and `assumptions` of the file (job/1) |
+| harness | `bms_engine.build_harness` Thermal model `network`, `bms_engine.build_heat_paths` | one Simscape Component block "Heat paths" with one thermal resistance per path and, with a plate, one from every cell to the node Plate, which is joined to the ambient; its node `G<k>` is the port InterCellH of group k. The pairs and the plate flag name the model (name key, build signature); the resistances are the variables `pack_r_paths` and `pack_r_plate` of the run. The resistance the pack library places between neighbours of a group is made 1e9 K/W (default of the harness and value of every job), so that every path between cells is one of the file |
+| run | `bms_engine.run_job` (`network_of_job`) | as for the model `lumped`: `temp_cell_<k>_<j>_c` and `temp_amb_c` in `plant.csv`, `pack_thermal` in `result.json` with `model` `network` and `intergroup_paths` the number of the file's paths between two groups |
+| show | page ⑥ | the cell temperatures at the moment the hottest cell peaked, drawn at the positions of the layout file the job names |
+
+What was checked on 2026-11-20 (MATLAB R2026a, `engine/tests/test_heat_paths.m`, 277 s):
+
+- The component alone, for each of the three test files: every cell a thermal mass with 1 W and its resistance to
+  25 degC, joined by the component with the file's resistances, run for 40 times the slowest time constant. The end
+  temperatures lie within 5e-8 K of the file's reference (the rounding of its numbers) and within 1e-13 K of the
+  steady state MATLAB solves from them; the heat that leaves equals the heat put in (ratio 1.000000000). Halved path
+  resistances and a doubled plate resistance use the same component file and move the temperatures by 2.1 K, as the
+  solved steady state does.
+- The harness, 3S4P with the network of the plate file, stage S0, 24 A discharge for 900 s: what the firmware saw and
+  did equals the run without the heat model within 1e-6. Every cell carries the same current, so every cell is heated
+  alike; the heat each cell stored plus what it gave off through the file's network is 810.0 J for every cell (spread
+  0.0000 %), and 2.49 % apart when the paths are left out of that sum: the paths of the file are the ones in the
+  model. Heat balance against the ohmic loss 1.0000. Without the plate every cell ends warmer, in a model of its own;
+  the firmware can get the hottest cell in the same model.
 
 ## The layout
 
@@ -188,8 +223,9 @@ had not yet stayed above 55.5 degC, the upper edge of the tolerance band, so the
 
 ## Limits
 
-- A layout file and a thermal network file of the pack repository are read, checked and shown on page ①, and no run
-  uses them yet (section "Layout files of the pack repository").
+- A run uses a thermal network file only with the heat model `network`; its numbers are the pack repository's estimate
+  for comparing layouts and were not compared with a measured pack either. With a network, the base plate is held at
+  the ambient temperature of the run (the file has no temperature of its own for it).
 - A pack with one cell per group has no heat path between its cells: the generated group of one cell has no port
   for one. Each of its cells exchanges heat with the air only; the job names no path and the engine says so.
 - The ambient temperature is constant in a run. There is no temperature difference inside a cell, no radiation, no

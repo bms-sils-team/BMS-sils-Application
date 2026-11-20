@@ -37,6 +37,17 @@ function h = build_harness(ns, np, dut, opts)
 %   and cell_r_intergroup (K/W), ambient_k, temp_source, pack_r_amb_<k> (1 x np, K/W) and pack_temp0_<k>
 %   (np x 1, K).
 %
+%   Thermal = t with t.model "network" (addition of 2026-11-20) builds the same pack with the heat paths of a thermal
+%   network file of the pack repository's layout editor instead: t.pairs, an M x 4 list of rows [k1 j1 k2 j2] in the
+%   order of the file's paths (any two cells, in one group or in any two groups), and t.plate (true: every cell also
+%   has a resistance to a base plate, which is held at the ambient temperature). One Simscape Component block
+%   "Heat paths" (bms_engine.build_heat_paths) joins the ports InterCellH of all groups, and its node Plate the
+%   block "Ambient"; its resistances are the variables pack_r_paths (1 x M, K/W, in the order of the pairs) and
+%   pack_r_plate (K/W). The resistance the library places between neighbours of a group (cell_r_intercell) stays
+%   in the blocks of the groups; its default is 1e9 K/W here and run_job sets that number, so that every path between
+%   cells is one of the file. The pairs and the plate flag are part of the name key and of the build signature; the
+%   resistances are not. With np = 1 the pairs and the plate are left out, as above.
+%
 %   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.0):
 %   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
 %     bms_harness_<ns>s<np>p_<key>.json. <key> is the first 8 hex digits of the DUT key
@@ -251,7 +262,7 @@ new_system(model);
 save_system(model, file);
 assign_defaults(model, ns, np);
 if th.on
-    assign_thermal_defaults(model, ns, np);
+    assign_thermal_defaults(model, ns, np, th);
 end
 
 % ---- solver and custom code (absolute paths: no dependence on the model folder)
@@ -992,16 +1003,23 @@ end
 
 
 function th = thermal_structure(t, ns, np)
-% What of a job's heat model changes the blocks of the model: whether there is one, and which cells of neighbouring
-% groups exchange heat. t: struct() (none) or a struct with model "lumped" and paths, an N x 3 list of rows [k a b] =
-% cell a of group k with cell b of group k + 1 (a JSON list of triples). th: on, paths (sorted, no row twice),
-% signature (text that names the structure) and components (set by thermal_components).
-th = struct("on", false, "paths", zeros(0, 3), "signature", "", "components", strings(1, 0));
+% What of a job's heat model changes the blocks of the model: whether there is one, which one, and which cells
+% exchange heat. t: struct() (none), a struct with model "lumped" and paths, an N x 3 list of rows [k a b] = cell a
+% of group k with cell b of group k + 1 (a JSON list of triples), or a struct with model "network", pairs and plate
+% (network_structure). th: on, model, paths (lumped: sorted, no row twice), pairs and plate (network), signature
+% (text that names the structure) and components (set by thermal_components).
+th = struct("on", false, "model", "", "paths", zeros(0, 3), "pairs", zeros(0, 4), "plate", false, "signature", "", ...
+    "components", strings(1, 0));
 if ~isfield(t, "model") || isempty(t.model) || string(t.model) == "none"
     return
 end
+if string(t.model) == "network"
+    th = network_structure(th, t, ns, np);
+    return
+end
 if string(t.model) ~= "lumped"
-    error("bms_engine:buildHarness:thermal", "unknown thermal model '%s' (the pack has 'lumped')", string(t.model));
+    error("bms_engine:buildHarness:thermal", "unknown thermal model '%s' (the pack has 'lumped' and 'network')", ...
+        string(t.model));
 end
 paths = zeros(0, 3);
 if isfield(t, "paths") && ~isempty(t.paths)
@@ -1024,13 +1042,68 @@ if np == 1
     paths = zeros(0, 3);
 end
 th.on = true;
+th.model = "lumped";
 th.paths = paths;
 th.signature = "thermal lumped|" + ns + "s" + np + "p|" + string(sprintf("%d-%d-%d;", paths.'));
 end
 
 
+function th = network_structure(th, t, ns, np)
+% The structure of a heat model "network" (a thermal network file of the pack repository): the pairs of cells, rows
+% [k1 j1 k2 j2] in the order of the file's paths, and whether there is a base plate. The resistances are variables of
+% the model, not structure. The pairs must be as the file has them (cells of the pack, the first cell before the
+% second in the order (k, then j), sorted, no pair twice): the order of the resistances is theirs.
+pairs = zeros(0, 4);
+if isfield(t, "pairs") && ~isempty(t.pairs)
+    pairs = double(t.pairs);
+    if isvector(pairs) && numel(pairs) == 4
+        pairs = reshape(pairs, 1, 4);   % one row
+    end
+end
+plate = isfield(t, "plate") && ~isempty(t.plate) && isscalar(t.plate) && logical(t.plate);
+ok = ismatrix(pairs) && size(pairs, 2) == 4 && all(isfinite(pairs(:))) && all(pairs(:) == round(pairs(:))) ...
+    && all(pairs(:, [1 3]) >= 1, "all") && all(pairs(:, [1 3]) <= ns, "all") ...
+    && all(pairs(:, [2 4]) >= 1, "all") && all(pairs(:, [2 4]) <= np, "all");
+if ok && ~isempty(pairs)
+    first = (pairs(:, 1) - 1) * np + pairs(:, 2);
+    second = (pairs(:, 3) - 1) * np + pairs(:, 4);
+    order = first * (ns * np) + second;
+    ok = all(first < second) && all(diff(order) > 0);
+end
+if ~ok
+    error("bms_engine:buildHarness:thermal", "thermal pairs must be rows [k1 j1 k2 j2] of cells of the %dS%dP pack, " + ...
+        "the first cell before the second, sorted without a pair twice (the paths of a thermal network file)", ns, np);
+end
+if np == 1
+    % the generated group of one cell has no port for the temperature node of its cell (InterCellH), as for the
+    % model "lumped": such a pack has no path between its cells and no plate (run_job says so in warnings)
+    pairs = zeros(0, 4);
+    plate = false;
+end
+th.on = true;
+th.model = "network";
+th.pairs = pairs;
+th.plate = plate;
+th.signature = "thermal network|" + ns + "s" + np + "p|" + string(sprintf("%d-%d-%d-%d;", pairs.')) + "|plate " ...
+    + string(plate);
+end
+
+
 function th = thermal_components(th, ns, np, lib)
-% The Simscape component of the heat paths from each group to the next one ("" where two groups share none).
+% The Simscape components of the heat paths. Model "lumped": one per pair of neighbouring groups ("" where two
+% groups share none). Model "network": one for the whole pack ("" when it has neither a pair nor the plate).
+if th.model == "network"
+    th.components = "";
+    if isempty(th.pairs) && ~th.plate
+        return
+    end
+    if ~lib.intercell_port
+        error("bms_engine:buildHarness:thermal", ...
+            "the pack library %s has no port for heat paths between cells (InterCellH)", lib.name);
+    end
+    th.components = bms_engine.build_heat_paths(ns, np, th.pairs, th.plate, lib.dir);
+    return
+end
 th.components = strings(1, max(ns - 1, 0));
 for k = 1:ns - 1
     rows = th.paths(th.paths(:, 1) == k, 2:3);
@@ -1046,7 +1119,7 @@ end
 end
 
 
-function assign_thermal_defaults(model, ns, np)
+function assign_thermal_defaults(model, ns, np, th)
 % Defaults of the heat variables of a pack with heat paths, so that the model updates and runs on its own;
 % run_job sets every one of them per job.
 mws = get_param(model, "ModelWorkspace");
@@ -1058,6 +1131,13 @@ assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest 
 for k = 1:ns
     assignin(mws, sprintf("pack_r_amb_%d", k), 10 * ones(1, np));
     assignin(mws, sprintf("pack_temp0_%d", k), 298.15 * ones(np, 1));
+end
+if th.model == "network"
+    % every path between cells is one of the block "Heat paths": the resistance the library places between
+    % neighbours of a group is (almost) open
+    assignin(mws, "cell_r_intercell", 1e9);
+    assignin(mws, "pack_r_paths", 10 * ones(1, max(size(th.pairs, 1), 1)));   % K/W, one per pair
+    assignin(mws, "pack_r_plate", 10);        % K/W, from every cell to the plate
 end
 end
 
@@ -1071,17 +1151,36 @@ set_param(amb, "temperature", "ambient_k");
 for k = 1:ns
     simscape.addConnection(groups(k), "AmbH", amb, "A");
 end
-for k = 1:ns - 1
-    if strlength(th.components(k)) == 0
-        continue
+if th.model == "network"
+    % one block with every path of the thermal network file; the base plate is held at the ambient temperature
+    if strlength(th.components) > 0
+        blk = model + "/Heat paths";
+        add_named_block("nesl_utility", "Simscape Component", blk, [30, y0 + 80, 90, y0 + 80 + 40 * ns]);
+        simscape.setBlockComponent(blk, char(th.components));
+        if ~isempty(th.pairs)
+            set_param(blk, "Resistance", "pack_r_paths");
+        end
+        for k = 1:ns
+            simscape.addConnection(groups(k), "InterCellH", blk, "G" + k);
+        end
+        if th.plate
+            set_param(blk, "PlateResistance", "pack_r_plate");
+            simscape.addConnection(blk, "Plate", amb, "A");
+        end
     end
-    blk = sprintf("%s/Heat %d-%d", model, k, k + 1);
-    add_named_block("nesl_utility", "Simscape Component", blk, ...
-        [30, y0 + 120 * (k - 1) + 80, 90, y0 + 120 * (k - 1) + 110]);
-    simscape.setBlockComponent(blk, char(th.components(k)));
-    set_param(blk, "Resistance", "cell_r_intergroup");
-    simscape.addConnection(groups(k), "InterCellH", blk, "A");
-    simscape.addConnection(blk, "B", groups(k + 1), "InterCellH");
+else
+    for k = 1:ns - 1
+        if strlength(th.components(k)) == 0
+            continue
+        end
+        blk = sprintf("%s/Heat %d-%d", model, k, k + 1);
+        add_named_block("nesl_utility", "Simscape Component", blk, ...
+            [30, y0 + 120 * (k - 1) + 80, 90, y0 + 120 * (k - 1) + 110]);
+        simscape.setBlockComponent(blk, char(th.components(k)));
+        set_param(blk, "Resistance", "cell_r_intergroup");
+        simscape.addConnection(groups(k), "InterCellH", blk, "A");
+        simscape.addConnection(blk, "B", groups(k + 1), "InterCellH");
+    end
 end
 yt = y0 + 120 * ns + 220;
 add_block("simulink/Signal Routing/Mux", model + "/T cells", "Inputs", num2str(ns), ...

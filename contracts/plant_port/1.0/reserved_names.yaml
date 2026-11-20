@@ -29,7 +29,9 @@ conditional_variables:
 # The harness of a pack without heat paths has none of them. <k> = 1..Ns. They are pack variables (today's pack code in
 # the platform; they move to the pack plugin with it), so none starts with a reserved prefix.
 thermal_variables:
-  names: [cell_thermal_mass, cell_r_intercell, cell_r_intergroup, ambient_k, temp_source]
+  # pack_r_paths (1 x M) and pack_r_plate: the resistances of the block "Heat paths" of the model "network"
+  # (2026-11-20); the harness of the model "lumped" has neither
+  names: [cell_thermal_mass, cell_r_intercell, cell_r_intergroup, ambient_k, temp_source, pack_r_paths, pack_r_plate]
   per_group: ["pack_r_amb_<k>", "pack_temp0_<k>"]
 
 # Prefixes reserved for the loop beyond today's names: sensing sources, injector parameters, DUT-port variables and

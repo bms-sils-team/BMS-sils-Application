@@ -52,6 +52,14 @@ times its specific heat (thermal_mass_j_per_k).
 What these formulas leave out: a temperature difference inside a cell, radiation, the air that warms up on its way
 through the pack (one h and one ambient temperature hold for every cell), and the heat that the ends of a cell, the
 holders, the tabs and the busbars carry.
+
+The model "network" (addition of 2026-11-20) takes the numbers of a thermal network file of the pack repository's
+layout editor instead of computing them here (network_job_section): the file holds the thermal mass of a cell, the
+resistance of every cell to the ambient, one resistance per pair of cells that its model joins (in one group or in any
+two groups) and, optionally, the resistance of every cell to a base plate. Those numbers are the pack repository's
+estimate for comparing layouts, with the assumptions its ``assumptions`` sentence states; they were not compared with a
+measured pack either. The engine joins the cells with exactly those paths (engine/+bms_engine/build_heat_paths.m) and
+holds the plate at the ambient temperature.
 """
 
 from __future__ import annotations
@@ -66,7 +74,9 @@ from typing import Optional
 
 #: not in engine/plant: that folder holds the plant files of the cell stages (contract plant_file/1) and nothing else
 THERMAL_FILE = Path(__file__).resolve().parents[1] / "engine" / "thermal" / "m50t_thermal.json"
-THERMAL_MODELS = ("none", "lumped")
+#: relative file paths of the thermal options are relative to it
+REPO_ROOT = Path(__file__).resolve().parents[1]
+THERMAL_MODELS = ("none", "lumped", "network")
 TOPOLOGIES = ("square", "hexagonal")
 COOLING = ("natural", "forced")
 #: the temperature source of a job: its stimulus, or the highest or the lowest cell temperature of the pack (those two
@@ -76,6 +86,10 @@ TEMPERATURE_SOURCES = ("stimulus", "pack_max", "pack_min")
 OPTION_DEFAULTS = {"thermal_model": "none", "topology": "square", "cell_spacing_mm": 2.0, "cooling": "natural",
                    "h_w_per_m2k": None, "ambient_c": None, "temperature_source": "stimulus"}
 LIMITS = {"cell_spacing_mm": (0.0, 50.0), "h_w_per_m2k": (1.0, 500.0), "ambient_c": (-40.0, 85.0)}
+#: the options of the model "network" only: the thermal network file (required) and the layout file it was computed for
+#: (optional; when given, it is checked and must be the layout the network file names), each a path, absolute or
+#: relative to the repository root. With the model "network" the layout options above are not read.
+NETWORK_OPTION_DEFAULTS = {"network_file": None, "layout_file": None}
 CHOICES = {"thermal_model": THERMAL_MODELS, "topology": TOPOLOGIES, "cooling": COOLING,
            "temperature_source": TEMPERATURE_SOURCES}
 #: the numbers a parameter file must hold, besides h_w_per_m2k with one value per cooling
@@ -182,8 +196,11 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
     if not isinstance(options, dict):
         problems.append(f"the thermal options must be a map of option names to values (they are a {type(options).__name__})")
         options = {}
-    for key in sorted((k for k in options if k not in OPTION_DEFAULTS), key=str):
-        problems.append(f"unknown thermal option {key!r} (the options are {', '.join(OPTION_DEFAULTS)})")
+    known = dict(OPTION_DEFAULTS)
+    if options.get("thermal_model") == "network":
+        known.update(NETWORK_OPTION_DEFAULTS)              # its file options: unknown with any other model
+    for key in sorted((k for k in options if k not in known), key=str):
+        problems.append(f"unknown thermal option {key!r} (the options are {', '.join(known)})")
     merged = {**OPTION_DEFAULTS, **{k: v for k, v in options.items() if k in OPTION_DEFAULTS}}
     for key, default in OPTION_DEFAULTS.items():
         value = merged[key]
@@ -197,6 +214,13 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
     if merged["thermal_model"] == "none" and merged["temperature_source"] in TEMPERATURE_SOURCES[1:]:
         problems.append(f"temperature_source {merged['temperature_source']!r} needs the thermal_model 'lumped': with the "
                         "thermal_model 'none' the pack has no cell temperatures")
+    if merged["thermal_model"] == "network":
+        for key in NETWORK_OPTION_DEFAULTS:
+            value = options.get(key)
+            if value is None and key == "network_file":
+                problems.append("the thermal_model 'network' needs network_file: the thermal network file of the layout")
+            elif value is not None and not (isinstance(value, str) and value.strip()):
+                problems.append(f"{key} must be the path of a file (it is {value!r})")
     return problems + _size_problems(ns, np_cells)
 
 
@@ -343,6 +367,8 @@ def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_te
         return None
     if not _is_number(pack_temperature_c):
         raise ValueError(f"the pack temperature must be a finite number (it is {pack_temperature_c!r})")
+    if options["thermal_model"] == "network":
+        return network_job_section(options, ns, np_cells, pack_temperature_c)
     p = _parameters(parameters)
     sha256 = p.get("sha256")
     if not (isinstance(sha256, str) and len(sha256) == 64 and set(sha256) <= set("0123456789abcdef")):
@@ -363,6 +389,72 @@ def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_te
             "r_ambient_k_per_w": [[_rounded(r) for r in row] for row in ambient_resistances(ns, np_cells, o, p)],
             "r_intercell_k_per_w": between, "r_intergroup_k_per_w": between, "intergroup_paths": paths,
             "parameters_sha256": sha256, "assumptions": ASSUMPTIONS}
+
+
+def _file_bytes(path_text: str, what: str, limit: int) -> tuple[Path, bytes]:
+    """The bytes of the file a thermal option names (absolute, or relative to the repository root); ValueError with
+    one sentence when it cannot be read or is larger than ``limit``."""
+    path = Path(path_text)
+    if not path.is_absolute():
+        path = REPO_ROOT / path
+    try:
+        if path.stat().st_size > limit:
+            raise ValueError(f"the {what} {path_text} is larger than {limit} bytes")
+        return path, path.read_bytes()
+    except OSError as e:                                 # the reason in English, not in the language of the system
+        reason = "no such file" if isinstance(e, FileNotFoundError) else type(e).__name__
+        raise ValueError(f"the {what} {path_text} cannot be read ({reason})") from None
+
+
+def network_job_section(options: dict, ns: int, np_cells: int, pack_temperature_c: float) -> dict:
+    """The thermal section of a job with the model "network": the numbers of the thermal network file that
+    ``options["network_file"]`` names, checked for this pack (thermal_network_problems; with ``layout_file`` also that
+    layout file, bms_core.pack_host.layout_problems, which must be the layout the network file names and whose sensors
+    it lists). ``ambient_c`` and ``temperature_source`` are the options of OPTION_DEFAULTS; every cell starts at
+    ``pack_temperature_c``, which is the ambient unless ``ambient_c`` is given; the base plate (when the file has one)
+    is held at the ambient. The section names both files as the options give them and the SHA-256 of their bytes;
+    the numbers are the file's, as it has them. Raises ValueError with one sentence for options or files that cannot
+    be used."""
+    from bms_core.pack_host import LayoutError, layout_problems, read_layout
+
+    problems = option_problems(options, ns, np_cells)
+    if problems:
+        raise ValueError(problems[0])
+    o = {**OPTION_DEFAULTS, **NETWORK_OPTION_DEFAULTS, **options}
+    if o["thermal_model"] != "network":
+        raise ValueError(f"network_job_section is for the thermal_model 'network' (it is {o['thermal_model']!r})")
+    if not _is_number(pack_temperature_c):
+        raise ValueError(f"the pack temperature must be a finite number (it is {pack_temperature_c!r})")
+    temperature = float(pack_temperature_c)
+    ambient = temperature if o["ambient_c"] is None else float(o["ambient_c"])
+    path, data = _file_bytes(o["network_file"], "thermal network file", MAX_NETWORK_BYTES)
+    read = read_thermal_network(data, path.name)
+    header = layout_sha256 = None
+    if o["layout_file"] is not None:
+        from bms_core.pack_host import MAX_LAYOUT_BYTES
+
+        lpath, ldata = _file_bytes(o["layout_file"], "layout file", MAX_LAYOUT_BYTES)
+        try:
+            layout = read_layout(ldata, lpath.name)
+        except LayoutError as e:
+            raise ValueError(f"the layout file {o['layout_file']}: {e}") from None
+        bad = layout_problems(layout["header"], ns, np_cells)
+        if bad:
+            raise ValueError(f"the layout file {o['layout_file']}: {bad[0]}")
+        header, layout_sha256 = layout["header"], layout["sha256"]
+    bad = thermal_network_problems(read["network"], ns, np_cells, layout_header=header, layout_sha256=layout_sha256)
+    if bad:
+        raise ValueError(f"the thermal network file {o['network_file']}: {bad[0]}")
+    n = read["network"]
+    section = {"model": "network", "network_file": o["network_file"], "network_sha256": read["sha256"]}
+    if o["layout_file"] is not None:
+        section["layout_file"] = o["layout_file"]
+    section.update({
+        "layout_sha256": n["layout"]["sha256"], "ambient_c": _rounded(ambient), "initial_temperature_c": _rounded(temperature),
+        "temperature_source": o["temperature_source"], "thermal_mass_j_per_k": n["thermal_mass_j_per_k"],
+        "r_ambient_k_per_w": n["r_ambient_k_per_w"], "heat_paths": n["paths"], "r_plate_k_per_w": n["r_plate_k_per_w"],
+        "parameters_sha256": n["parameters"]["sha256"], "assumptions": n["assumptions"]})
+    return section
 
 
 # ---------------------------------------------------------------------------------------------- the picture

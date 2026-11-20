@@ -122,11 +122,11 @@
         },
         "thermal": {
           "type": "object",
-          "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. The cell tables do not depend on temperature, so the heat model changes temperatures only.",
+          "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. Addition of 2026-11-20: the model 'network' takes them from a thermal network file of the pack repository's layout editor instead (bms_core.pack_thermal.network_job_section), an estimate for comparing layouts that was not compared with a measured pack either. The cell tables do not depend on temperature, so the heat model changes temperatures only.",
           "additionalProperties": false,
           "properties": {
-            "thermal_model": {"enum": ["none", "lumped"], "description": "Scenario option: 'lumped' asks for the heat model (one thermal mass per cell); 'none' is the same as no thermal key."},
-            "model": {"const": "lumped", "description": "Job: the heat model the engine builds."},
+            "thermal_model": {"enum": ["none", "lumped", "network"], "description": "Scenario option: 'lumped' asks for the heat model (one thermal mass per cell) with the numbers of the layout options; 'network' for the same model with the numbers of the thermal network file network_file; 'none' is the same as no thermal key."},
+            "model": {"enum": ["lumped", "network"], "description": "Job: the heat model the engine builds."},
             "topology": {"enum": ["square", "hexagonal"], "description": "Layout of the cells; series group k is row k, parallel position j the place in the row."},
             "cell_spacing_mm": {"type": "number", "minimum": 0, "maximum": 50, "description": "Gap between the surfaces of two neighbouring cells."},
             "cooling": {"enum": ["natural", "forced"], "description": "Which heat transfer coefficient of engine/thermal/m50t_thermal.json holds when h_w_per_m2k is not given."},
@@ -140,8 +140,16 @@
             "r_intergroup_k_per_w": {"type": "number", "exclusiveMinimum": 0, "description": "Job: thermal resistance between two neighbouring cells of two groups (run_job.m reads r_intercell_k_per_w when it is absent)."},
             "intergroup_paths": {"type": "array", "description": "Job: the heat paths between groups, rows [k, a, b] = cell a of group k with cell b of group k + 1. They are part of the harness structure (the name key of the model).",
                                  "items": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer", "minimum": 1}}},
-            "parameters_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Job: SHA-256 of the parameter file the numbers were computed from."},
-            "assumptions": {"type": "string", "description": "Job: what the numbers are (a layout exposure model, not validated against a measured pack)."}
+            "network_file": {"type": "string", "minLength": 1, "description": "Model 'network', both: the thermal network file (bms-sils/thermal-network/draft), absolute or relative to the repository root. The job keeps it as the scenario gave it; run_job.m does not read the file."},
+            "layout_file": {"type": "string", "minLength": 1, "description": "Model 'network', both, optional: the layout file the network was computed for; when it is given the writer checks it and that the network file names it."},
+            "network_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Model 'network', job: SHA-256 of the bytes of the thermal network file."},
+            "layout_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Model 'network', job: SHA-256 of the layout file the network file names."},
+            "heat_paths": {"type": "array", "description": "Model 'network', job: the heat paths of the file in its order, rows [k1, j1, k2, j2, r] = a thermal resistance r in K/W between cell (k1, j1) and cell (k2, j2), in one group or in any two groups. The pairs are part of the harness structure (the name key of the model); the resistances are variables of the run.",
+                           "items": {"type": "array", "minItems": 5, "maxItems": 5,
+                                     "prefixItems": [{"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}, {"type": "integer", "minimum": 1}, {"type": "number", "exclusiveMinimum": 0}]}},
+            "r_plate_k_per_w": {"type": ["number", "null"], "exclusiveMinimum": 0, "description": "Model 'network', job: thermal resistance of every cell to the base plate, which is held at the ambient temperature; null: no plate. Whether there is a plate is part of the harness structure."},
+            "parameters_sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$", "description": "Job: SHA-256 of the parameter file the numbers were computed from (model 'network': the one the network file names)."},
+            "assumptions": {"type": "string", "description": "Job: what the numbers are (a layout exposure model, or the sentence of the thermal network file; not validated against a measured pack)."}
           }
         }
       }

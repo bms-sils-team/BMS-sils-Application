@@ -9,6 +9,21 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 이 키가 없는 job도 전과 같습니다. 2026-11-17에 `pack`의 선택 키 두 개(`initial_fets`, `startup_s`: 실행을 시작할 때 FET의
 상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는 job도 전과 같습니다. 2026-11-18에 `pack`의 선택
 키 `responses`(팩의 응답 규칙: 명령이나 조건 뒤의 FET 상태와 기한)를 더했습니다. 이 키가 없는 job도 전과 같습니다.
+2026-11-20에 `pack.thermal`의 모델 `network`(팩 저장소 배치 편집기의 열 회로망 파일 숫자로 만드는 열 모델)와 그 키
+여섯 개를 더했습니다. 모델 `lumped`의 job과 열 모델이 없는 job은 전과 같습니다.
+
+## 1, addition of 2026-11-20 (additive)
+
+- `pack.thermal` takes the model `network` (`thermal_model` in a scenario, `model` in a job): the numbers of a
+  thermal network file of the pack repository's layout editor (schema `bms-sils/thermal-network/draft`). New keys:
+  `network_file` and `layout_file` (both, paths; `layout_file` optional), `network_sha256`, `layout_sha256`,
+  `heat_paths` (rows `[k1, j1, k2, j2, r]`) and `r_plate_k_per_w` (job). `scenario_to_job` writes them through
+  `bms_core/pack_thermal.py:network_job_section`, which checks the file for the pack first.
+- `run_job.m` reads `heat_paths` and `r_plate_k_per_w` (`network_of_job`); the harness has one block with every
+  path and the plate (`build_heat_paths.m`). The pairs and the plate flag are part of the name key and the build
+  signature; a harness of the model `lumped` or without the heat model keeps its name, signature and blocks.
+- A job without the key, or with the model `lumped`, keeps its bytes; every recorded job is unchanged. This is not
+  the planned minor version 1.1.
 
 ## 1, addition of 2026-11-18 (additive)
 

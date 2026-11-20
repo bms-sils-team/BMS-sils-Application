@@ -125,7 +125,9 @@ the evidence key as well.
 ## `pack` and `stimulus` (Tier B)
 
 Addition of 2026-11-16: `pack.thermal` holds the options of the heat model of the pack (job/1, section
-`pack.thermal`); a scenario without it runs with every cell at `temperature_c`, as before.
+`pack.thermal`); a scenario without it runs with every cell at `temperature_c`, as before. Addition of 2026-11-20:
+with `thermal_model: network` it names a thermal network file of the pack repository (`network_file`, optionally
+`layout_file`) instead of the layout options; the path is part of the scenario and so of its evidence key.
 
 Addition of 2026-11-17: `pack.initial_fets` (`on` | `off`) and `pack.startup_s` (seconds) hold the state of the FETs
 when the run starts and, for a pack that starts with its FETs off, the time by which it has connected by itself

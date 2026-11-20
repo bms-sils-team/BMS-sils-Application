@@ -508,7 +508,7 @@ def _pack_section(pack: dict) -> dict:
     # the heat model of the pack: its options go into the section only when it is on, so that a run without it keeps
     # the pack section (and with it the evidence key of its scenario) it had
     thermal = _thermal_options(pack)
-    if thermal["thermal_model"] == "lumped":
+    if thermal["thermal_model"] in ("lumped", "network"):
         sec["thermal"] = thermal
     # the state of the FETs at the start: in the section only for a pack that starts with its FETs off, for the same reason
     sec.update(_start_state(pack))
@@ -572,9 +572,13 @@ def _start_state_input(p: dict) -> None:
 
 
 def _thermal_options(pack: dict) -> dict:
-    """The options of the heat model as page ① holds them: every key of bms_core.pack_thermal.OPTION_DEFAULTS."""
+    """The options of the heat model as page ① holds them: every key of bms_core.pack_thermal.OPTION_DEFAULTS, and
+    with the model "network" (the thermal network file of the layout file section) also its file options."""
     stored = pack.get("thermal") if isinstance(pack.get("thermal"), dict) else {}
-    return {k: stored.get(k, default) for k, default in pack_thermal.OPTION_DEFAULTS.items()}
+    out = {k: stored.get(k, default) for k, default in pack_thermal.OPTION_DEFAULTS.items()}
+    if out["thermal_model"] == "network":
+        out.update({k: stored.get(k, default) for k, default in pack_thermal.NETWORK_OPTION_DEFAULTS.items()})
+    return out
 
 
 TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
@@ -611,8 +615,9 @@ def _thermal_inputs(p: dict) -> None:
                                                            "row shifted by half a cell, the rows closer together")
     t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
                                            key="pack_spacing")
-    on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] == "lumped", key="pack_thermal_on")
-    t["thermal_model"] = "lumped" if on else "none"
+    on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] in ("lumped", "network"),
+                     key="pack_thermal_on")
+    t["thermal_model"] = "lumped" if on else "none"        # the layout file section below may choose "network"
     if on:
         c1, c2, c3, c4 = st.columns(4)
         coolings = list(pack_thermal.COOLING)
@@ -665,6 +670,10 @@ def _thermal_inputs(p: dict) -> None:
         return
     st.dataframe(pd.DataFrame(section["r_ambient_k_per_w"], index=[f"group {k + 1}" for k in range(ns)],
                               columns=[f"cell {j + 1} to air [K/W]" for j in range(np_)]).round(1), width="stretch")
+    if st.session_state.get("pack_use_network"):
+        st.caption("Closed-loop runs take the numbers of the thermal network file below (Use this thermal network in "
+                   "closed-loop runs); the table shows the numbers of the layout options above, which they then do not use. "
+                   "The ambient and the temperature the firmware gets above hold for both.")
     st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
                f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
                f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
@@ -688,15 +697,17 @@ def _layout_file_picture(header_json: str, temperatures_json: str = "") -> bytes
 def _layout_file_section(p: dict) -> None:
     """Page ①: a layout file of the layout editor of the pack repository (drag and drop) and, optionally, its thermal
     network file. Both are read and checked against the pack of this page (bms_core.pack_host.layout_problems,
-    bms_core.pack_thermal.thermal_network_problems) and shown; a run does not use them yet."""
+    bms_core.pack_thermal.thermal_network_problems) and shown. With the heat model on, the closed-loop runs can take
+    the numbers of the network file (_use_network): the heat model "network"."""
     from bms_core.pack_host import LayoutError, layout_problems, read_layout
 
     st.markdown("**Layout file of the layout editor (pack repository)**")
     st.caption("The layout editor of the pack repository (tools/layout_editor/index.html) places the cells and the sensors by "
                "drag and drop and saves a layout file (.layout.json, contract bms-sils/layout/1); a thermal network file "
                "(.thermal.json) holds the numbers of the pack repository's heat model for that layout. This page reads and "
-               "checks both and shows them. A run does not use them yet: the closed loop builds its heat model from the "
-               "layout and spacing above.")
+               "checks both and shows them. A run does not use them yet unless you choose it below: with the heat model on, "
+               "the closed-loop runs can then take the numbers of the network file instead of those of the layout and "
+               "spacing above.")
     c1, c2 = st.columns(2)
     up = c1.file_uploader("Layout file (.layout.json)", type=["json"], key="pack_layout_file")
     up_net = c2.file_uploader("Thermal network file (.thermal.json, optional)", type=["json"], key="pack_thermal_network_file")
@@ -745,11 +756,56 @@ def _layout_file_section(p: dict) -> None:
                        f"{n['parameters']['active']}. Steady state with {heat:g} W in every cell at {ambient:g} °C: "
                        f"{low:.1f} to {high:.1f} °C. {n['assumptions']}")
             upload["network"] = {"file": up_net.name, "sha256": net["sha256"]}
+            _use_network(p, up.name, up.getvalue(), up_net.name, up_net.getvalue(), net)
     st.session_state["pack_layout_upload"] = upload
     picture = _layout_file_picture(json.dumps(header, sort_keys=True), json.dumps(temperatures) if temperatures else "")
     if picture:
         st.image(picture, caption=f"{up.name}: the positions of the file" + (", cells coloured by the steady state of the "
                                                                           "thermal network" if temperatures else ""))
+
+
+def _pack_files_dir() -> Path:
+    """Where page ① keeps the uploaded files that runs name: runs/_pack_files under the repository root (git-ignored),
+    or the folder the environment variable BMS_SILS_PACK_FILES names."""
+    env = os.environ.get("BMS_SILS_PACK_FILES")
+    return Path(env) if env else ROOT / "runs" / "_pack_files"
+
+
+def _kept_file(sub: str, name: str, data: bytes) -> str:
+    """Writes ``data`` as ``<pack files>/sub/name`` (when it is not there with these bytes) and returns the path a job
+    names: relative to the repository root with forward slashes when it lies inside it, else absolute."""
+    target = _pack_files_dir() / sub / Path(name).name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if not target.is_file() or target.read_bytes() != data:
+        target.write_bytes(data)
+    try:
+        return target.resolve().relative_to(ROOT.resolve()).as_posix()
+    except ValueError:
+        return target.resolve().as_posix()
+
+
+def _use_network(p: dict, layout_name: str, layout_bytes: bytes, network_name: str, network_bytes: bytes, net: dict) -> None:
+    """Page ①: the choice to give the closed-loop runs the numbers of a checked thermal network file (heat model
+    "network"). Both files are kept under runs/_pack_files/<first 12 hex of the network's SHA-256>/ with their names,
+    and the options of the pack name them; the job takes the numbers from there (bms_core.pack_thermal)."""
+    t = p.setdefault("thermal", dict(pack_thermal.OPTION_DEFAULTS))
+    use = st.checkbox("Use this thermal network in closed-loop runs", key="pack_use_network",
+                      help="The heat model of the closed-loop runs then joins the cells with the paths of this file, with "
+                           "its resistances to the air and, when it has one, to the base plate, which is held at the "
+                           "ambient temperature. Its numbers are the pack repository's estimate for comparing layouts.")
+    if not use:
+        return
+    if t.get("thermal_model") not in ("lumped", "network"):
+        st.caption("Turn the heat model on above (Heat model: a temperature for every cell) to use the thermal network.")
+        return
+    folder = net["sha256"][:12]
+    t["thermal_model"] = "network"
+    t["layout_file"] = _kept_file(folder, layout_name, layout_bytes)
+    t["network_file"] = _kept_file(folder, network_name, network_bytes)
+    n = net["network"]
+    st.success(f"Closed-loop runs use {network_name}: {len(n['paths'])} heat path(s) between cells, base plate "
+               f"{'yes' if n['r_plate_k_per_w'] is not None else 'no'}; the ambient and the temperature the firmware gets "
+               f"are those above. Kept as {t['network_file']}.")
 
 
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
@@ -2916,8 +2972,12 @@ def _pack_text(pack: dict, sec: dict) -> str:
     if sec.get("thermal"):
         th = sec["thermal"]
         gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == th.get("temperature_source")), "")
-        heat = (f", heat model on ({th.get('topology')} layout, gap {float(th.get('cell_spacing_mm', 0)):g} mm, "
-                f"{th.get('cooling')} cooling; the firmware gets {gets})")
+        if th.get("thermal_model") == "network":
+            heat = (f", heat model on (thermal network file {Path(str(th.get('network_file'))).name}; the firmware gets "
+                    f"{gets})")
+        else:
+            heat = (f", heat model on ({th.get('topology')} layout, gap {float(th.get('cell_spacing_mm', 0)):g} mm, "
+                    f"{th.get('cooling')} cooling; the firmware gets {gets})")
     start = (f", FETs off at the start (connected by {float(sec.get('startup_s', STARTUP_S_DEFAULT)):g} s)"
              if sec.get("initial_fets") == "off" else "")
     n_rules = len(sec.get("responses") or [])
@@ -2975,7 +3035,7 @@ def _pack_differences(own, ui: dict) -> list[str]:
             out.append(f"initial hysteresis state {own.get('initial_hysteresis_state', 'of the plant file')} "
                        f"(page ①: {ui.get('initial_hysteresis_state', 'of the plant file')})")
     own_heat = own.get("thermal") if isinstance(own.get("thermal"), dict) else {}
-    own_on, ui_on = own_heat.get("thermal_model") == "lumped", bool(ui.get("thermal"))
+    own_on, ui_on = own_heat.get("thermal_model") in ("lumped", "network"), bool(ui.get("thermal"))
     if own_on != ui_on or (own_on and {**pack_thermal.OPTION_DEFAULTS, **own_heat} != ui.get("thermal")):
         out.append(f"heat model {'with its own options' if own_on else 'off'} (page ①: {'on' if ui_on else 'off'})")
     own_start, ui_start = own.get("initial_fets", "on"), ui.get("initial_fets", "on")
@@ -3260,10 +3320,12 @@ def _show_heat(run_dir: Path, heat: dict) -> None:
     """Page ⑥: what the heat model of the pack did in a run: engine facts and a picture of the cells at their hottest
     moment, never a verdict."""
     gets = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == heat.get("temperature_source")), "")
+    source = ("the numbers of a thermal network file of the pack repository (its estimate for comparing layouts)"
+              if heat.get("model") == "network" else "a layout exposure model")
     st.caption(f"Heat model of the pack: the cells went from {float(heat.get('cell_temperature_min_c', 0)):.1f} to "
                f"{float(heat.get('cell_temperature_max_c', 0)):.1f} °C (start {float(heat.get('initial_temperature_c', 0)):g} °C, "
-               f"ambient {float(heat.get('ambient_c', 0)):g} °C); the firmware got {gets}. These temperatures come from a "
-               "layout exposure model that was not compared with a measured pack; the cell tables do not depend on them, "
+               f"ambient {float(heat.get('ambient_c', 0)):g} °C); the firmware got {gets}. These temperatures come from "
+               f"{source}, which was not compared with a measured pack; the cell tables do not depend on them, "
                "and the plant validity map is that of the fixed pack temperature.")
     try:
         job = json.loads((run_dir / "job.json").read_text(encoding="utf-8-sig"))
@@ -3276,10 +3338,23 @@ def _show_heat(run_dir: Path, heat: dict) -> None:
         temperatures = [[round(float(cells.iloc[row][f"temp_cell_{k}_{j}_c"]), 3) for j in range(1, np_ + 1)]
                         for k in range(1, ns + 1)]
         options = {"topology": section.get("topology", "square"), "cell_spacing_mm": float(section.get("cell_spacing_mm", 2.0))}
+        header = None
+        if section.get("model") == "network":
+            # the positions of the layout file the run named (kept under runs/_pack_files by page ①)
+            from bms_core.pack_host import read_layout
+            name = section.get("layout_file")
+            if not name:
+                st.caption("No picture of the cell temperatures: the job names no layout file for its thermal network.")
+                return
+            path = Path(name) if Path(name).is_absolute() else ROOT / name
+            header = read_layout(path.read_bytes(), path.name)["header"]
     except (OSError, ValueError, KeyError, TypeError) as e:
         st.caption(f"No picture of the cell temperatures: the job or the plant log of this run cannot be read ({type(e).__name__}).")
         return
-    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True), json.dumps(temperatures))
+    if header is not None:
+        picture = _layout_file_picture(json.dumps(header, sort_keys=True), json.dumps(temperatures))
+    else:
+        picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True), json.dumps(temperatures))
     if picture:
         st.image(picture, caption=f"Cell temperatures at t = {float(plant['t'].iloc[row]):.1f} s, when the hottest cell peaked "
                                   f"({max(max(r) for r in temperatures):.2f} °C)")

@@ -38,13 +38,13 @@
       "required": ["model", "temperature_source", "ambient_c", "initial_temperature_c", "cell_temperature_min_c", "cell_temperature_max_c", "intergroup_paths"],
       "additionalProperties": false,
       "properties": {
-        "model": {"const": "lumped"},
+        "model": {"enum": ["lumped", "network"]},
         "temperature_source": {"enum": ["stimulus", "pack_max", "pack_min"], "description": "What the DUT got as its temperature."},
         "ambient_c": {"type": "number"},
         "initial_temperature_c": {"type": "number"},
         "cell_temperature_min_c": {"type": "number", "description": "The lowest cell temperature of the run (every cell, every sample of plant.csv)."},
         "cell_temperature_max_c": {"type": "number", "description": "The highest one."},
-        "intergroup_paths": {"type": "integer", "minimum": 0, "description": "The number of heat paths between groups."}
+        "intergroup_paths": {"type": "integer", "minimum": 0, "description": "The number of heat paths between groups (model 'network': the paths of the file whose two cells are in two groups)."}
       }
     },
     "live": {
