@@ -1,0 +1,50 @@
+id: SCN-CL-OT-AIR-ONE-SENSOR-01
+tier: B
+verifies:
+- REQ-OT-TRIP-01
+expect: trip
+segments: []
+faults: []
+title: 'closed loop with the thermal network of a layout file: hot air (60 degC) makes the pack trip OT, cool air (30 degC)
+  lets it recover; one temperature sensor, on the middle cell 2-2 (the sensor t1 of the layout file)'
+notes: 'A demo scenario of the heat model "network" with temperature sensors on chosen cells and air that changes during
+  the run, kept outside scenarios/ (docs/demo/heat_sensor/README.md). Stage S5, 3S4P, every cell starts at 44 degC; the
+  air is at 60 degC until 420 s and at 30 degC from 421 s. The heat paths, the resistances to the air and the thermal
+  mass are those of the thermal network file of the pack repository for this layout (an estimate for comparing layouts,
+  not compared with a measured pack). The firmware gets the hottest of the sensed cells (all of them are above the split
+  of 17.5 degC). The pack is discharged at 24 A (6 A per cell, below the OCD threshold) until 421 s and at 5 A after:
+  OT must trip N ticks after the hottest sensed cell reaches 55 degC and inhibit both directions, and recover M ticks
+  after it falls below 50 degC. The cell tables do not depend on temperature.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  temperature_c: 44.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.9
+  thermal:
+    thermal_model: network
+    network_file: docs/demo/heat_sensor/3s4p_t1_center.thermal.json
+    layout_file: docs/demo/heat_sensor/3s4p_t1_center.layout.json
+    temperature_source: sensor
+    sensor_cells:
+    - 2-2
+    ambient_profile:
+      t: [0.0, 420.0, 421.0]
+      c: [60.0, 60.0, 30.0]
+stimulus:
+  mode: plant
+  stop_time_s: 1000.0
+  request:
+    t:
+    - 0.0
+    - 421.0
+    i_a:
+    - -24.0
+    - -5.0

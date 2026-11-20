@@ -35,6 +35,11 @@
 %   another model, and every cell ends warmer than in D2. D5 the same as D2, the DUT gets one cell (temperature_source
 %   "sensor", temperature_cell [1 1], as for a sensor of the layout on that cell): the same model, from the cache; the
 %   DUT temperature follows cell (1, 1) within 0.02 K and ends more than 0.1 K below the hottest cell.
+%   D6 the network without the plate, sensors on cells (1, 1) and (2, 2) (temperature_cells), the air at 60 degC for
+%   420 s and then at 30 degC (ambient_profile), 1200 s: plant.csv has that air; the DUT gets the hotter of the two
+%   sensors at every tick (all above the split) within 0.02 K; OT trips while the air is hot, and recovers after the
+%   air has cooled, and the current flows again. D7 the same sensors in air at 0 degC, 120 s: the DUT gets the colder
+%   of the two (all below the split) within 0.02 K, and not the hotter one.
 
 repo = bms_engine.repo_root();
 addpath(fullfile(repo, "engine"));
@@ -157,7 +162,7 @@ base.pack.initial_soc = 0.9;
 base.pack.deviation = struct("capacity_pct", 0, "r0_pct", 0, "ocv_pct", 0);
 base.stimulus.stop_time_s = 900.0;
 base.stimulus.request = struct("t", 0.0, "i_a", -24.0);   % 6 A per cell; the discharge trip of the DUT is at -26.19 A
-djobs = struct("name", {"plain", "plate", "plate_max", "grid", "plate_cell"}, "job", cell(1, 5));
+djobs = struct("name", {"plain", "plate", "plate_max", "grid", "plate_cell", "air_profile", "cold_air"}, "job", cell(1, 7));
 djobs(1).job = base;
 djobs(2).job = base;
 djobs(2).job.pack.thermal = network_section(plate_net, "stimulus");
@@ -168,6 +173,22 @@ djobs(4).job.pack.thermal = network_section(grid_net, "stimulus");
 djobs(5).job = base;
 djobs(5).job.pack.thermal = network_section(plate_net, "sensor");
 djobs(5).job.pack.thermal.temperature_cell = [1 1];
+djobs(6).job = base;
+djobs(6).job.stimulus.stop_time_s = 1200.0;
+djobs(6).job.pack.thermal = network_section(grid_net, "sensor");
+djobs(6).job.pack.thermal.temperature_cells = [1 1; 2 2];
+djobs(6).job.pack.thermal.temperature_split_c = 17.5;
+djobs(6).job.pack.thermal.ambient_c = 60;
+djobs(6).job.pack.thermal.initial_temperature_c = 44;   % the cells start at 44 degC, the air is at 60 degC
+djobs(6).job.pack.thermal.ambient_profile = struct("t", [0 420 421], "c", [60 60 30]);
+djobs(7).job = base;
+djobs(7).job.stimulus.stop_time_s = 120.0;
+djobs(7).job.pack.temperature_c = 0;
+djobs(7).job.pack.thermal = network_section(grid_net, "sensor");
+djobs(7).job.pack.thermal.temperature_cells = [1 1; 2 2];
+djobs(7).job.pack.thermal.temperature_split_c = 17.5;
+djobs(7).job.pack.thermal.ambient_c = 0;
+djobs(7).job.pack.thermal.initial_temperature_c = 0;
 druns = cell(1, numel(djobs));
 for q = 1:numel(djobs)
     j = djobs(q).job;
@@ -251,10 +272,38 @@ below = max(T5(end, :)) - d5.S.temperature_c(end);
 assert(gap5 < 0.02 && string(d5.r.pack_thermal.temperature_source) == "sensor", "D5: DUT temperature off cell (1, 1) by %.4f K", gap5);
 assert(below > 0.1, "D5: the DUT must get cell (1, 1), not the hottest cell (%.3f K below it)", below);
 fprintf("D5: DUT temperature off cell (1, 1) by %.4f K, %.2f K below the hottest cell at the end\n", gap5, below);
+% the air changes during the run; the DUT gets the hotter of two sensors, trips while the air is hot and recovers after
+d6 = druns{6};
+assert(d6.r.model == k_grid.model && d6.r.harness.status == "cached", "D6: the sensors and the air must not need another model");
+P6 = d6.P;
+assert(all(abs(P6.temp_amb_c(P6.t <= 420) - 60) < 1e-9) && all(abs(P6.temp_amb_c(P6.t >= 421) - 30) < 1e-9), ...
+    "D6: plant.csv must have the air of the profile");
+hot6 = interp1(P6.t, max(P6{:, ["temp_cell_1_1_c", "temp_cell_2_2_c"]}, [], 2), d6.S.t);
+gap6 = max(abs(d6.S.temperature_c - hot6));
+assert(gap6 < 0.02, "D6: the DUT temperature is %.4f K off the hotter sensor", gap6);
+k_trip6 = find(d6.S.trip_ot == 1, 1);
+k_back6 = find(d6.S.t > 421 & d6.S.trip_ot == 0, 1);
+assert(~isempty(k_trip6) && d6.S.t(k_trip6) < 420, "D6: OT must trip while the air is hot");
+assert(~isempty(k_back6) && d6.S.temperature_c(k_back6) < 50, "D6: OT must recover after the air has cooled");
+assert(any(abs(P6.i_pack_a(P6.t > d6.S.t(k_back6) + 1)) > 20), "D6: the current must flow again after the recovery");
+fprintf("D6: the hotter sensor within %.4f K; OT trips at %.1f s (air 60 degC) and recovers at %.1f s (air 30 degC, DUT %.2f degC)\n", ...
+    gap6, d6.S.t(k_trip6), d6.S.t(k_back6), d6.S.temperature_c(k_back6));
+% cold air: below the split the DUT gets the colder sensor
+d7 = druns{7};
+P7 = d7.P;
+pair7 = P7{:, ["temp_cell_1_1_c", "temp_cell_2_2_c"]};
+cold7 = interp1(P7.t, min(pair7, [], 2), d7.S.t);
+warm7 = interp1(P7.t, max(pair7, [], 2), d7.S.t);
+gap7 = max(abs(d7.S.temperature_c - cold7));
+assert(gap7 < 0.02, "D7: the DUT temperature is %.4f K off the colder sensor", gap7);
+assert(warm7(end) - d7.S.temperature_c(end) > 0.01, "D7: the DUT must get the colder sensor, not the hotter one");
+fprintf("D7: the colder sensor within %.4f K, %.3f K below the hotter one at the end\n", gap7, warm7(end) - d7.S.temperature_c(end));
 summary.part_d = struct("models", [d1.r.model, d2.r.model, d4.r.model], "worst_electrical_difference", worst, ...
     "heat_per_cell_j", mean(e_net), "spread_with_paths", spread, "spread_without_paths", spread_open, ...
     "heat_balance_ratio", balance, "end_temperatures_c", T2(end, :), "end_temperatures_no_plate_c", T4(end, :), ...
-    "dut_temperature_gap_k", gap, "dut_cell_gap_k", gap5, "dut_cell_below_hottest_k", below);
+    "dut_temperature_gap_k", gap, "dut_cell_gap_k", gap5, "dut_cell_below_hottest_k", below, ...
+    "air_profile_sensor_gap_k", gap6, "air_profile_trip_s", d6.S.t(k_trip6), "air_profile_recovery_s", d6.S.t(k_back6), ...
+    "cold_air_sensor_gap_k", gap7);
 
 out = fullfile(repo, "runs", "heat_paths");
 if ~isfolder(out)

@@ -151,10 +151,14 @@ A scenario gives the options; the writer (`bms_core/pack_thermal.py:job_thermal_
 | `cell_spacing_mm` | both | number 0..50 | gap between the surfaces of two neighbouring cells (default 2) |
 | `cooling` | both | `natural` or `forced` | which heat transfer coefficient of `engine/thermal/m50t_thermal.json` holds when none is given |
 | `h_w_per_m2k` | both | number 1..500 | heat transfer coefficient to the air; in the job always the number used |
-| `ambient_c` | both | number -40..85 | ambient temperature, constant in a run; in the job always a number (default `temperature_c`) |
-| `temperature_source` | both | `stimulus`, `pack_max`, `pack_min` or `sensor` | what the DUT gets as its temperature: the profile of the stimulus as before, the hottest or the coldest cell, or (model `network`) the cell a temperature sensor of the layout file sits on |
+| `ambient_c` | both | number -40..85 | ambient temperature, constant in a run; in the job always a number (default `temperature_c`; with `ambient_profile` its first value) |
+| `ambient_profile` | both | `{t: [s...], c: [°C...]}` | the air over the run, linear between the points and held after the last, in place of `ambient_c`; the base plate of the model `network` follows it |
+| `temperature_source` | both | `stimulus`, `pack_max`, `pack_min` or `sensor` | what the DUT gets as its temperature: the profile of the stimulus as before, the hottest or the coldest cell, or the temperature sensors (the hottest of them at and above `temperature_split_c`, else the coldest) |
+| `sensor_cells` | both | list of `k-j` or `[k, j]` | with `temperature_source` `sensor`: the cells that carry a temperature sensor (model `network`: the temperature sensors of its layout file when absent) |
+| `temperature_cells` | job | list of `[k, j]` | with `temperature_source` `sensor`: those cells |
+| `temperature_split_c` | job | number | with `temperature_source` `sensor`: the middle of the OT and UT trip thresholds of the DUT configuration (17.5 °C without one) |
 | `temperature_sensor` | both | string | model `network` with `temperature_source` `sensor`: the id of a temperature sensor of the network file that sits on a cell |
-| `temperature_cell` | job | `[k, j]` | with `temperature_source` `sensor`: the cell that sensor sits on, from the network file |
+| `temperature_cell` | job | `[k, j]` | the earlier one-cell form of `temperature_cells`, still read, no longer written |
 | `initial_temperature_c` | job | number | the temperature every cell starts at (`temperature_c`) |
 | `thermal_mass_j_per_k` | job | number > 0 | thermal mass of one cell |
 | `r_ambient_k_per_w` | job | Ns rows of Np numbers > 0 | thermal resistance of every cell to the ambient |
@@ -187,7 +191,14 @@ variables of the run. The resistance the pack library places between neighbours 
 every path between cells is one of the file (`engine/tests/test_heat_paths.m`). Also 2026-11-20: with
 `temperature_source` `sensor` and `temperature_sensor` the scenario names a temperature sensor of the network file; the
 writer checks that it sits on a cell and writes that cell as `temperature_cell`, and the DUT gets the temperature of
-that cell (harness builder 0.4.1, block "T cell"). A job of the model `lumped` and a
+that cell (harness builder 0.4.1, block "T cell"). The same day it became the general form: `sensor_cells` (either model)
+names the cells that carry a temperature sensor and the job writes them as `temperature_cells` with `temperature_split_c`;
+the DUT gets the hottest of them while it is at or above the split and the coldest below it (block "T sensed", harness
+builder 0.4.2). The DUT has one temperature input, so this one value serves the over-temperature protection with the
+hottest sensor and the under-temperature protection with the coldest; it differs from two separate inputs only when the
+sensors lie further apart than the split is from a trip threshold (37.5 K for the M50T set). `ambient_profile` lets the
+air change during a run (a controlled temperature source in the harness), for example hot air that makes the pack trip
+and cool air that lets it recover. A job of the model `lumped` and a
 job without the key keep their bytes. The planned 1.1 keys `pack.options`, `pack.initial_temperature_c`, `stimulus.ambient` and
 `sensing.temperature_source` stay a draft: when the pack becomes a plugin (step S3), this section is what moves there.
 

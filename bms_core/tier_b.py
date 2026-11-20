@@ -87,6 +87,16 @@ SCENARIO_INVALID = "SCENARIO_INVALID"
 HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
 
+def _temperature_split_c(dut_params) -> float | None:
+    """The split temperature of the temperature source "sensor" (bms_core.pack_thermal): the middle of the OT and UT trip
+    thresholds of the DUT configuration (thresholds[8] and [10] of interface v2); None when they are not there."""
+    thr = (dut_params or {}).get("thresholds") if isinstance(dut_params, dict) else None
+    try:
+        return (float(thr[8]) + float(thr[10])) / 2.0
+    except (TypeError, ValueError, IndexError):
+        return None
+
+
 def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_s: float, coverage: bool = True) -> dict:
     """Translate a Tier B ScenarioSpec into the job JSON bms_engine.run_job consumes."""
     from bms_core.generator_b import default_stage
@@ -120,7 +130,8 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
     if thermal_options is not None:
         from bms_core import pack_thermal
         try:
-            section = pack_thermal.job_thermal_section(thermal_options, pack["ns"], pack["np"], pack["temperature_c"])
+            section = pack_thermal.job_thermal_section(thermal_options, pack["ns"], pack["np"], pack["temperature_c"],
+                                                       split_c=_temperature_split_c(dut_params))
         except ValueError as e:
             raise ValueError(f"{spec.id}: pack.thermal: {e}") from None
         if section is not None:

@@ -14,6 +14,18 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 `sensor`와 키 두 개(`temperature_sensor`, `temperature_cell`)를 더했습니다: 펌웨어가 배치 파일의 온도 센서가 붙은 셀의
 온도를 받습니다.
 
+## 1, third addition of 2026-11-20 (additive)
+
+- `pack.thermal` takes, with either heat model, `sensor_cells` (the cells that carry a temperature sensor, `k-j` or
+  `[k, j]`) and `ambient_profile` (`{t, c}`: the air over the run, in place of `ambient_c`). With `temperature_source`
+  `sensor` the job has `temperature_cells` (rows `[k, j]`) and `temperature_split_c`; the model `network` takes the
+  temperature sensors of its layout file when `sensor_cells` is absent. `temperature_cell` (the one-cell form of the
+  second addition) is still read by `run_job.m` and no longer written.
+- `run_job.m` (`sensor_cells_of_job`, `ambient_of_job`) sets the harness variables `temp_sense_mask`, `temp_split_k`
+  and `ambient_ts`; the harness (builder 0.4.2) gives the DUT the hottest marked cell at and above the split and the
+  coldest below it, and drives the air from the profile.
+- A job without these keys keeps its bytes.
+
 ## 1, second addition of 2026-11-20 (additive)
 
 - `pack.thermal.temperature_source` takes `sensor` (model `network`): the scenario names a temperature sensor of the

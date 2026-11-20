@@ -60,6 +60,16 @@ two groups) and, optionally, the resistance of every cell to a base plate. Those
 estimate for comparing layouts, with the assumptions its ``assumptions`` sentence states; they were not compared with a
 measured pack either. The engine joins the cells with exactly those paths (engine/+bms_engine/build_heat_paths.m) and
 holds the plate at the ambient temperature.
+
+Sensors and air (addition of 2026-11-20). A real pack carries temperature sensors on a few cells only. With a heat model
+the options name the cells that carry one (``sensor_cells``, or for the model "network" the temperature sensors of the
+layout file), and with the temperature source "sensor" the firmware gets the temperature of those cells: the hottest
+of them while it is at or above the split temperature, the coldest below it. The firmware has one temperature input
+(dut/interface/bms_dut_v2.h), so this one value serves both protections: the hottest sensor for over-temperature and
+the coldest for under-temperature. The split is the middle of the OT and UT trip thresholds of the job's DUT
+configuration (17.5 degC for the M50T set); the value differs from what two separate inputs would give only when the
+sensors lie more than the distance from the split to a trip threshold apart (37.5 K for that set). The air may change
+during a run (``ambient_profile``: linear between its points, held after the last); the base plate follows it.
 """
 
 from __future__ import annotations
@@ -69,6 +79,7 @@ import io
 import json
 import math
 import numbers
+import re
 from pathlib import Path
 from typing import Optional
 
@@ -80,8 +91,9 @@ THERMAL_MODELS = ("none", "lumped", "network")
 TOPOLOGIES = ("square", "hexagonal")
 COOLING = ("natural", "forced")
 #: the temperature source of a job: its stimulus, or the highest or the lowest cell temperature of the pack (those two
-#: need the thermal model), or the temperature of the cell a temperature sensor of the layout file sits on ("sensor",
-#: 2026-11-20: the thermal model "network", the option temperature_sensor)
+#: need the thermal model), or the temperature sensors on cells ("sensor", 2026-11-20: the hottest of them at and above
+#: the split temperature, else the coldest; the options sensor_cells or, for the model "network", the temperature
+#: sensors of the layout file)
 TEMPERATURE_SOURCES = ("stimulus", "pack_max", "pack_min", "sensor")
 #: h_w_per_m2k None: the value of the data file for ``cooling``; ambient_c None: the pack temperature of the job
 OPTION_DEFAULTS = {"thermal_model": "none", "topology": "square", "cell_spacing_mm": 2.0, "cooling": "natural",
@@ -94,6 +106,16 @@ LIMITS = {"cell_spacing_mm": (0.0, 50.0), "h_w_per_m2k": (1.0, 500.0), "ambient_
 #: cell: the firmware gets the temperature of that cell.
 NETWORK_OPTION_DEFAULTS = {"network_file": None, "layout_file": None, "temperature_sensor": None}
 NETWORK_FILE_OPTIONS = ("network_file", "layout_file")
+#: the options of a pack with a heat model (either model): the cells that carry a temperature sensor ("k-j" or [k, j];
+#: with the model "network" the temperature sensors of the layout file when none are given), and the air temperature
+#: over the run {"t": [s, ...], "c": [degC, ...]} (linear between the points, held after the last; it replaces
+#: ambient_c). Unknown with the model "none".
+SENSING_OPTION_DEFAULTS = {"sensor_cells": None, "ambient_profile": None}
+#: the split temperature of the temperature source "sensor" when the caller gives none: the middle of the OT and UT
+#: trip thresholds of the M50T requirement set (55 and -20 degC)
+DEFAULT_SPLIT_C = 17.5
+#: the most points of an air temperature profile
+MAX_PROFILE_POINTS = 200
 CHOICES = {"thermal_model": THERMAL_MODELS, "topology": TOPOLOGIES, "cooling": COOLING,
            "temperature_source": TEMPERATURE_SOURCES}
 #: the numbers a parameter file must hold, besides h_w_per_m2k with one value per cooling
@@ -201,6 +223,8 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
         problems.append(f"the thermal options must be a map of option names to values (they are a {type(options).__name__})")
         options = {}
     known = dict(OPTION_DEFAULTS)
+    if options.get("thermal_model") in ("lumped", "network"):
+        known.update(SENSING_OPTION_DEFAULTS)             # the sensors and the air: with a heat model only
     if options.get("thermal_model") == "network":
         known.update(NETWORK_OPTION_DEFAULTS)              # its file options: unknown with any other model
     for key in sorted((k for k in options if k not in known), key=str):
@@ -218,10 +242,31 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
     if merged["thermal_model"] == "none" and merged["temperature_source"] in ("pack_max", "pack_min"):
         problems.append(f"temperature_source {merged['temperature_source']!r} needs the thermal_model 'lumped': with the "
                         "thermal_model 'none' the pack has no cell temperatures")
-    if merged["temperature_source"] == "sensor" and merged["thermal_model"] != "network":
-        problems.append("temperature_source 'sensor' needs the thermal_model 'network': the sensors are those of the "
-                        "layout file of a thermal network")
-    if merged["thermal_model"] == "network":
+    model, source = merged["thermal_model"], merged["temperature_source"]
+    cells = options.get("sensor_cells")
+    if source == "sensor" and model == "none":
+        problems.append("temperature_source 'sensor' needs a heat model (the thermal_model 'lumped' or 'network'): with "
+                        "the thermal_model 'none' the pack has no cell temperatures")
+    elif source == "sensor" and model == "lumped" and cells is None:
+        problems.append("temperature_source 'sensor' needs sensor_cells: the cells that carry a temperature sensor, for "
+                        "example ['2-2', '1-1']")
+    if model in ("lumped", "network"):
+        if cells is not None:
+            if not _size_problems(ns, np_cells):
+                try:
+                    parse_cells(cells, ns, np_cells)
+                except ValueError as e:
+                    problems.append(str(e))
+            if source != "sensor":
+                problems.append("sensor_cells needs the temperature_source 'sensor'")
+        profile = options.get("ambient_profile")
+        if profile is not None:
+            bad = profile_problem(profile)
+            if bad:
+                problems.append(bad)
+            if options.get("ambient_c") is not None:
+                problems.append("give ambient_c or ambient_profile, not both")
+    if model == "network":
         for key in NETWORK_FILE_OPTIONS:
             value = options.get(key)
             if value is None and key == "network_file":
@@ -229,12 +274,80 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
             elif value is not None and not (isinstance(value, str) and value.strip()):
                 problems.append(f"{key} must be the path of a file (it is {value!r})")
         sensor = options.get("temperature_sensor")
-        if merged["temperature_source"] == "sensor" and not (isinstance(sensor, str) and sensor.strip()):
-            problems.append("temperature_source 'sensor' needs temperature_sensor: the id of a temperature sensor of the "
-                            f"network file (it is {sensor!r})")
-        elif merged["temperature_source"] != "sensor" and sensor is not None:
+        if sensor is not None and not (isinstance(sensor, str) and sensor.strip()):
+            problems.append(f"temperature_sensor must be the id of a temperature sensor of the network file (it is {sensor!r})")
+        elif sensor is not None and source != "sensor":
             problems.append(f"temperature_sensor {sensor!r} needs the temperature_source 'sensor'")
+        elif sensor is not None and cells is not None:
+            problems.append("give temperature_sensor or sensor_cells, not both")
     return problems + _size_problems(ns, np_cells)
+
+
+def parse_cells(value, ns: int, np_cells: int) -> list[list[int]]:
+    """The cells of ``value`` ("k-j" strings or [k, j] pairs) as [k, j] lists, in the given order. ValueError with one
+    sentence for an empty list, a cell that is not written as one, a cell outside the pack, or a cell given twice."""
+    if not isinstance(value, (list, tuple)) or not value:
+        raise ValueError(f"sensor_cells must be a list of cells such as ['2-2', '1-1'] (it is {value!r})")
+    out = []
+    for item in value:
+        kj = None
+        if isinstance(item, str):
+            m = re.fullmatch(r"\s*(\d+)\s*-\s*(\d+)\s*", item)
+            kj = [int(m.group(1)), int(m.group(2))] if m else None
+        elif (isinstance(item, (list, tuple)) and len(item) == 2
+              and all(isinstance(v, numbers.Integral) and not isinstance(v, bool) for v in item)):
+            kj = [int(item[0]), int(item[1])]
+        if kj is None:
+            raise ValueError(f"sensor_cells: {item!r} is no cell (write 'k-j', for example '2-2')")
+        if not (1 <= kj[0] <= ns and 1 <= kj[1] <= np_cells):
+            raise ValueError(f"sensor_cells: cell {kj[0]}-{kj[1]} is not in the {ns}S{np_cells}P pack")
+        if kj in out:
+            raise ValueError(f"sensor_cells: cell {kj[0]}-{kj[1]} is given twice")
+        out.append(kj)
+    return out
+
+
+def profile_problem(value) -> Optional[str]:
+    """Why ``value`` cannot be an air temperature profile {"t": [s, ...], "c": [degC, ...]}, as one sentence; None when
+    it can: lists of the same length (1 to MAX_PROFILE_POINTS), finite numbers, t from 0 and increasing, every c within
+    the limits of ambient_c."""
+    if not isinstance(value, dict) or set(value) != {"t", "c"}:
+        return f"ambient_profile must be a map {{t: [s, ...], c: [degC, ...]}} (it is {value!r})"
+    times, temps = value["t"], value["c"]
+    if not (isinstance(times, list) and isinstance(temps, list)) or not times or len(times) != len(temps) \
+            or len(times) > MAX_PROFILE_POINTS:
+        return f"ambient_profile needs lists t and c of the same length, 1 to {MAX_PROFILE_POINTS} points"
+    if not all(_is_number(x) for x in times + temps):
+        return "ambient_profile: every t and c must be a finite number"
+    if times[0] != 0 or any(b <= a for a, b in zip(times, times[1:])):
+        return "ambient_profile: t must start at 0 s and increase"
+    low, high = LIMITS["ambient_c"]
+    outside = [x for x in temps if not low <= x <= high]
+    if outside:
+        return f"ambient_profile: the air temperature must be from {low:g} to {high:g} degC (it has {outside[0]!r})"
+    return None
+
+
+def _with_sensing(section: dict, o: dict, cells: Optional[list], split_c: Optional[float]) -> dict:
+    """``section`` with the keys of the sensors and of the air after temperature_source: ambient_profile (when the
+    options give one; ambient_c is then its first value), temperature_cells and temperature_split_c (temperature
+    source "sensor"). Without them the section is the one it was before 2026-11-20."""
+    extra = {}
+    if o.get("ambient_profile") is not None:
+        prof = o["ambient_profile"]
+        extra["ambient_profile"] = {"t": [_rounded(x) for x in prof["t"]], "c": [_rounded(x) for x in prof["c"]]}
+        section["ambient_c"] = extra["ambient_profile"]["c"][0]
+    if o["temperature_source"] == "sensor":
+        extra["temperature_cells"] = [list(c) for c in cells]
+        extra["temperature_split_c"] = _rounded(DEFAULT_SPLIT_C if split_c is None else float(split_c))
+    if not extra:
+        return section
+    out = {}
+    for key, value in section.items():
+        out[key] = value
+        if key == "temperature_source":
+            out.update(extra)
+    return out
 
 
 def _resolve(options: Optional[dict], ns: int, np_cells: int, parameters: Optional[dict]) -> dict:
@@ -348,7 +461,9 @@ def intercell_resistance(options: dict, parameters: dict) -> float:
     in which they face each other, R = max(spacing, 0.1 mm) / (k_air s A_side). ``options`` and ``parameters`` as for
     ambient_resistances. An assumption, not validated against a measured pack."""
     p = _parameters(parameters)
-    o = _resolve(options, 1, 1, p)
+    # resolved for a one-cell pack: only the layout options count here (not the sensors, the air or the source)
+    layout = ("thermal_model", "topology", "cell_spacing_mm", "cooling", "h_w_per_m2k")
+    o = _resolve({k: v for k, v in (options or {}).items() if k in layout}, 1, 1, p)
     gap_m = max(o["cell_spacing_mm"], MIN_GAP_MM) / 1000.0
     return gap_m / (p["air_conductivity_w_per_m_k"] * SECTOR_SHARE[o["topology"]] * _side_area_m2(p))
 
@@ -360,7 +475,7 @@ def _rounded(value: float) -> float:
 
 
 def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_temperature_c: float,
-                        parameters: Optional[dict] = None) -> Optional[dict]:
+                        parameters: Optional[dict] = None, *, split_c: Optional[float] = None) -> Optional[dict]:
     """The thermal section of a job, ready for JSON, or None when ``thermal_model`` is "none" (nothing is read then).
 
     ``pack_temperature_c`` is the pack temperature of the job: every cell starts at it, and it is the ambient
@@ -371,8 +486,11 @@ def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_te
     one between two neighbours of two groups (the same number: the model has one gap), along the ``intergroup_paths``
     [k, a, b]. A pack with one cell per group gets no such path: the engine cannot connect the cells of such groups,
     so each of its cells exchanges heat with the ambient only. ``assumptions`` says what the numbers are: the result
-    of the layout exposure model, not validated against a measured pack. Raises ValueError with one sentence for
-    options, a temperature or parameters that cannot be used."""
+    of the layout exposure model, not validated against a measured pack. With the temperature source "sensor" the
+    section also has ``temperature_cells`` (the cells of sensor_cells) and ``temperature_split_c`` (``split_c``, the
+    middle of the OT and UT trip thresholds of the DUT configuration; DEFAULT_SPLIT_C when it is None), and with an
+    ``ambient_profile`` that profile (_with_sensing). Raises ValueError with one sentence for options, a temperature or
+    parameters that cannot be used."""
     problems = option_problems(options, ns, np_cells)
     if problems:
         raise ValueError(problems[0])
@@ -381,7 +499,7 @@ def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_te
     if not _is_number(pack_temperature_c):
         raise ValueError(f"the pack temperature must be a finite number (it is {pack_temperature_c!r})")
     if options["thermal_model"] == "network":
-        return network_job_section(options, ns, np_cells, pack_temperature_c)
+        return network_job_section(options, ns, np_cells, pack_temperature_c, split_c=split_c)
     p = _parameters(parameters)
     sha256 = p.get("sha256")
     if not (isinstance(sha256, str) and len(sha256) == 64 and set(sha256) <= set("0123456789abcdef")):
@@ -395,13 +513,15 @@ def job_thermal_section(options: Optional[dict], ns: int, np_cells: int, pack_te
     # has none in this model (each cell exchanges heat with the ambient only) and the job names none
     paths = [] if int(np_cells) == 1 else intergroup_paths(int(ns), int(np_cells), o["topology"], o["cell_spacing_mm"],
                                                            p["radius_m"])
-    return {"model": o["thermal_model"], "topology": o["topology"], "cell_spacing_mm": _rounded(o["cell_spacing_mm"]),
-            "cooling": o["cooling"], "h_w_per_m2k": _rounded(o["h_w_per_m2k"]), "ambient_c": _rounded(ambient),
-            "initial_temperature_c": _rounded(temperature), "temperature_source": o["temperature_source"],
-            "thermal_mass_j_per_k": _rounded(thermal_mass_j_per_k(p)),
-            "r_ambient_k_per_w": [[_rounded(r) for r in row] for row in ambient_resistances(ns, np_cells, o, p)],
-            "r_intercell_k_per_w": between, "r_intergroup_k_per_w": between, "intergroup_paths": paths,
-            "parameters_sha256": sha256, "assumptions": ASSUMPTIONS}
+    section = {"model": o["thermal_model"], "topology": o["topology"], "cell_spacing_mm": _rounded(o["cell_spacing_mm"]),
+               "cooling": o["cooling"], "h_w_per_m2k": _rounded(o["h_w_per_m2k"]), "ambient_c": _rounded(ambient),
+               "initial_temperature_c": _rounded(temperature), "temperature_source": o["temperature_source"],
+               "thermal_mass_j_per_k": _rounded(thermal_mass_j_per_k(p)),
+               "r_ambient_k_per_w": [[_rounded(r) for r in row] for row in ambient_resistances(ns, np_cells, o, p)],
+               "r_intercell_k_per_w": between, "r_intergroup_k_per_w": between, "intergroup_paths": paths,
+               "parameters_sha256": sha256, "assumptions": ASSUMPTIONS}
+    cells = parse_cells(o["sensor_cells"], ns, np_cells) if o.get("sensor_cells") is not None else None
+    return _with_sensing(section, o, cells, split_c)
 
 
 def _file_bytes(path_text: str, what: str, limit: int) -> tuple[Path, bytes]:
@@ -419,21 +539,24 @@ def _file_bytes(path_text: str, what: str, limit: int) -> tuple[Path, bytes]:
         raise ValueError(f"the {what} {path_text} cannot be read ({reason})") from None
 
 
-def network_job_section(options: dict, ns: int, np_cells: int, pack_temperature_c: float) -> dict:
+def network_job_section(options: dict, ns: int, np_cells: int, pack_temperature_c: float, *,
+                        split_c: Optional[float] = None) -> dict:
     """The thermal section of a job with the model "network": the numbers of the thermal network file that
     ``options["network_file"]`` names, checked for this pack (thermal_network_problems; with ``layout_file`` also that
     layout file, bms_core.pack_host.layout_problems, which must be the layout the network file names and whose sensors
     it lists). ``ambient_c`` and ``temperature_source`` are the options of OPTION_DEFAULTS; every cell starts at
     ``pack_temperature_c``, which is the ambient unless ``ambient_c`` is given; the base plate (when the file has one)
     is held at the ambient. The section names both files as the options give them and the SHA-256 of their bytes;
-    the numbers are the file's, as it has them. Raises ValueError with one sentence for options or files that cannot
-    be used."""
+    the numbers are the file's, as it has them. With the temperature source "sensor" the sensors are the cells of
+    ``sensor_cells``, else the cell of ``temperature_sensor``, else every temperature sensor of the file that sits on a
+    cell; and the air may follow ``ambient_profile`` (_with_sensing). Raises ValueError with one sentence for options or
+    files that cannot be used."""
     from bms_core.pack_host import LayoutError, layout_problems, read_layout
 
     problems = option_problems(options, ns, np_cells)
     if problems:
         raise ValueError(problems[0])
-    o = {**OPTION_DEFAULTS, **NETWORK_OPTION_DEFAULTS, **options}
+    o = {**OPTION_DEFAULTS, **NETWORK_OPTION_DEFAULTS, **SENSING_OPTION_DEFAULTS, **options}
     if o["thermal_model"] != "network":
         raise ValueError(f"network_job_section is for the thermal_model 'network' (it is {o['thermal_model']!r})")
     if not _is_number(pack_temperature_c):
@@ -465,14 +588,23 @@ def network_job_section(options: dict, ns: int, np_cells: int, pack_temperature_
     section.update({
         "layout_sha256": n["layout"]["sha256"], "ambient_c": _rounded(ambient), "initial_temperature_c": _rounded(temperature),
         "temperature_source": o["temperature_source"]})
+    cells = None
     if o["temperature_source"] == "sensor":
-        section["temperature_sensor"] = o["temperature_sensor"]
-        section["temperature_cell"] = sensor_cell(n, o["temperature_sensor"], o["network_file"])
+        if o["sensor_cells"] is not None:
+            cells = parse_cells(o["sensor_cells"], ns, np_cells)
+        elif o["temperature_sensor"] is not None:
+            cells = [sensor_cell(n, o["temperature_sensor"], o["network_file"])]
+            section["temperature_sensor"] = o["temperature_sensor"]
+        else:
+            cells = [s["cell"] for s in temperature_sensors(n)]
+            if not cells:
+                raise ValueError(f"the thermal network file {o['network_file']} has no temperature sensor on a cell: "
+                                 "name the cells with sensor_cells")
     section.update({
         "thermal_mass_j_per_k": n["thermal_mass_j_per_k"],
         "r_ambient_k_per_w": n["r_ambient_k_per_w"], "heat_paths": n["paths"], "r_plate_k_per_w": n["r_plate_k_per_w"],
         "parameters_sha256": n["parameters"]["sha256"], "assumptions": n["assumptions"]})
-    return section
+    return _with_sensing(section, o, cells, split_c)
 
 
 def temperature_sensors(network: dict) -> list[dict]:

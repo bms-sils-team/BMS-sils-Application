@@ -578,6 +578,9 @@ def _thermal_options(pack: dict) -> dict:
     out = {k: stored.get(k, default) for k, default in pack_thermal.OPTION_DEFAULTS.items()}
     if out["thermal_model"] == "network":
         out.update({k: stored.get(k, default) for k, default in pack_thermal.NETWORK_OPTION_DEFAULTS.items()})
+    if out["thermal_model"] in ("lumped", "network"):
+        # the sensors and the air: in the options only when they are set, so that a run without them keeps its section
+        out.update({k: stored[k] for k in pack_thermal.SENSING_OPTION_DEFAULTS if stored.get(k) is not None})
     return out
 
 
@@ -610,14 +613,48 @@ def _gets_text(thermal: dict | None) -> str:
     """What the firmware gets as its temperature, in words, from heat options, a job section or result.json."""
     source = (thermal or {}).get("temperature_source")
     if source == "sensor":
+        cells = (thermal or {}).get("sensor_cells") or (thermal or {}).get("temperature_cells")
+        if cells:
+            names = ", ".join(c if isinstance(c, str) else f"{c[0]}-{c[1]}" for c in cells)
+            return (f"the temperature sensors on cell{'s' if len(cells) > 1 else ''} {names} (the hottest of them for "
+                    "over-temperature, the coldest for under-temperature)")
         sensor = (thermal or {}).get("temperature_sensor")
-        return (f"the temperature of the cell its sensor {sensor} sits on (layout file)" if sensor
-                else "the temperature of the cell a sensor of the layout file sits on")
+        if sensor:
+            return f"the temperature of the cell its sensor {sensor} sits on (layout file)"
+        return "the temperature sensors (the hottest for over-temperature, the coldest for under-temperature)"
     return next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == source), "")
 
 
+#: page 1: how the air over a run is written, "time [s] = temperature [degC]" pairs separated by commas
+PROFILE_EXAMPLE = "0=60, 420=60, 421=30"
+
+
+def _profile_text(profile: dict | None) -> str:
+    if not profile:
+        return ""
+    return ", ".join(f"{float(a):g}={float(b):g}" for a, b in zip(profile["t"], profile["c"]))
+
+
+def _parse_profile(text: str) -> tuple[dict | None, str]:
+    """(profile, problem) of an air temperature written as "t=c, t=c, ...": the profile for
+    bms_core.pack_thermal (checked there) and "" when it can be used, else None and the reason."""
+    times, temps = [], []
+    for part in [x for x in text.replace(";", ",").split(",") if x.strip()]:
+        if "=" not in part:
+            return None, f"'{part.strip()}' is no pair time=temperature (for example {PROFILE_EXAMPLE})"
+        a, b = part.split("=", 1)
+        try:
+            times.append(float(a)); temps.append(float(b))
+        except ValueError:
+            return None, f"'{part.strip()}' has no numbers (for example {PROFILE_EXAMPLE})"
+    profile = {"t": times, "c": temps}
+    problem = pack_thermal.profile_problem(profile)
+    return (None, problem) if problem else (profile, "")
+
+
 TEMPERATURE_SOURCE_LABELS = {"the temperature of the scenario (as before)": "stimulus",
-                             "the hottest cell of the pack": "pack_max", "the coldest cell of the pack": "pack_min"}
+                             "the hottest cell of the pack": "pack_max", "the coldest cell of the pack": "pack_min",
+                             "the temperature sensors below (hottest for OT, coldest for UT)": "sensor"}
 
 
 @st.cache_data(show_spinner=False)
@@ -685,9 +722,32 @@ def _thermal_inputs(p: dict) -> None:
         t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
             "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
             help="The sensor faults of page ④ act on this signal either way.")]
+        c1, c2 = st.columns([1, 3])
+        varying = c1.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
+                              key="pack_ambient_profile_on")
+        if varying:
+            text = c2.text_input("Air temperature over the run: time [s] = temperature [°C], ...",
+                                 value=_profile_text(t.get("ambient_profile")) or PROFILE_EXAMPLE, key="pack_ambient_profile",
+                                 help="Linear between the points and held after the last; it replaces the ambient "
+                                      "temperature above (the base plate of a thermal network follows it too). Hot air "
+                                      "followed by cool air shows a trip and then its recovery.")
+            profile, problem = _parse_profile(text)
+            t["ambient_c"] = None
+            t["ambient_profile"] = profile
+            if problem:
+                st.error(f"Air temperature: {problem}.")
+            else:
+                st.caption(f"The air starts at {profile['c'][0]:g} °C and ends at {profile['c'][-1]:g} °C "
+                           f"(from {profile['t'][-1]:g} s on).")
+        else:
+            t.pop("ambient_profile", None)
     else:
         t["temperature_source"] = "stimulus"
-    options = _thermal_options(p)
+        t.pop("ambient_profile", None)
+    # the sensors are chosen further down (_sensor_inputs, after the layout file): the layout preview here is the same
+    options = {k: v for k, v in _thermal_options(p).items() if k != "sensor_cells"}
+    if options.get("temperature_source") == "sensor":
+        options["temperature_source"] = "stimulus"
     problems = pack_thermal.option_problems(options, ns, np_)
     for msg in problems:
         st.error(f"Heat model: {msg}.")
@@ -794,6 +854,8 @@ def _layout_file_section(p: dict) -> None:
                        f"{n['parameters']['active']}. Steady state with {heat:g} W in every cell at {ambient:g} °C: "
                        f"{low:.1f} to {high:.1f} °C. {n['assumptions']}")
             upload["network"] = {"file": up_net.name, "sha256": net["sha256"]}
+            # its temperature sensors on cells: the default of "Cells with a temperature sensor" (_sensor_inputs)
+            st.session_state["pack_layout_sensors"] = pack_thermal.temperature_sensors(n)
             _use_network(p, up.name, up.getvalue(), up_net.name, up_net.getvalue(), net)
     st.session_state["pack_layout_upload"] = upload
     picture = _layout_file_picture(json.dumps(header, sort_keys=True), json.dumps(temperatures) if temperatures else "")
@@ -844,24 +906,46 @@ def _use_network(p: dict, layout_name: str, layout_bytes: bytes, network_name: s
     st.success(f"Closed-loop runs use {network_name}: {len(n['paths'])} heat path(s) between cells, base plate "
                f"{'yes' if n['r_plate_k_per_w'] is not None else 'no'}; the ambient is the one above. Kept as "
                f"{t['network_file']}.")
-    # the temperature sensors of the layout file: the firmware can get the temperature of the cell one sits on
     t["temperature_sensor"] = None
-    sensors = pack_thermal.temperature_sensors(n)
-    if not sensors:
-        st.caption("The layout file has no temperature sensor on a cell; the firmware gets the temperature chosen above.")
+
+
+def _split_text() -> str:
+    """The split temperature of the temperature sensors for the DUT configuration of page ③, as text."""
+    from bms_core.tier_b import _temperature_split_c
+
+    split = _temperature_split_c(_dut_params())
+    return f"{(pack_thermal.DEFAULT_SPLIT_C if split is None else split):g} °C"
+
+
+def _sensor_inputs(p: dict) -> None:
+    """Page ①: with the heat model and the temperature source "sensor", the cells that carry a temperature sensor. A
+    real pack has sensors on a few cells only; the firmware gets the hottest of them for over-temperature and the
+    coldest for under-temperature (bms_core.pack_thermal: one temperature input, split at the middle of the OT and UT
+    trip thresholds). With a thermal network in use the temperature sensors of its layout file are the default."""
+    t = p.get("thermal") or {}
+    if t.get("thermal_model") not in ("lumped", "network") or t.get("temperature_source") != "sensor":
+        t.pop("sensor_cells", None)
         return
-    labels = ["no: the choice above (Temperature the firmware gets)"] + [
-        f"{s['id']} on cell {s['cell'][0]}-{s['cell'][1]}" for s in sensors]
-    choice = st.selectbox("Temperature sensor of the layout file that the firmware reads", labels, key="pack_network_sensor",
-                          help="The firmware then gets the temperature of the cell this sensor sits on in the layout file, "
-                               "instead of the choice of 'Temperature the firmware gets' above. The sensor faults of page ④ "
-                               "act on that signal as on any other.")
-    if choice != labels[0]:
-        sensor = sensors[labels.index(choice) - 1]
-        t["temperature_source"] = "sensor"
-        t["temperature_sensor"] = sensor["id"]
-        st.caption(f"The firmware gets the temperature of cell {sensor['cell'][0]}-{sensor['cell'][1]}, where the sensor "
-                   f"{sensor['id']} sits; move the sensor in the layout editor and export again to change it.")
+    ns, np_ = int(p["ns"]), int(p["np"])
+    cells = [f"{k}-{j}" for k in range(1, ns + 1) for j in range(1, np_ + 1)]
+    layout = st.session_state.get("pack_layout_sensors") or [] if t.get("thermal_model") == "network" else []
+    default = [f"{s['cell'][0]}-{s['cell'][1]}" for s in layout if f"{s['cell'][0]}-{s['cell'][1]}" in cells]
+    st.markdown("**Temperature sensors**")
+    chosen = st.multiselect("Cells with a temperature sensor (k-j: group k, place j)", cells, default=default,
+                            key="pack_sensor_cells",
+                            help="A pack carries temperature sensors on a few cells only. The firmware gets the hottest "
+                                 "of these cells for over-temperature and the coldest for under-temperature.")
+    if not chosen:
+        t.pop("sensor_cells", None)
+        st.error("Temperature sensors: choose at least one cell, or another temperature the firmware gets above.")
+        return
+    t["sensor_cells"] = list(chosen)
+    named = {f"{s['cell'][0]}-{s['cell'][1]}": s["id"] for s in layout}
+    shown = ", ".join(f"{c} ({named[c]})" if c in named else c for c in chosen)
+    st.caption(f"The firmware has one temperature input: it gets the hottest of {shown} while that is at or above "
+               f"{_split_text()} (the middle of the OT and UT trip thresholds of the DUT configuration), else the coldest. "
+               "So over-temperature follows the hottest sensor and under-temperature the coldest; the verdicts are taken on "
+               "what the firmware got.")
 
 
 HYST_CHOICES = {"plant file default": None, "+1: charge branch": 1.0, "0: central OCV": 0.0, "-1: discharge branch": -1.0}
@@ -1639,6 +1723,7 @@ def page_pack() -> None:
                                           key="pack_tau_spread")
     _thermal_inputs(p)
     _layout_file_section(p)
+    _sensor_inputs(p)
     sec = _pack_section(p)
     st.subheader("Model of the closed-loop runs")
     title, detail = _plant_model_text(p["cell_stage"], sec.get("thermal"))
@@ -3377,15 +3462,49 @@ def page_results() -> None:
             st.write(f"`{sr['path']}` · {_counts_text(sr['counts'])}" + (f" · {sr['dut']}" if sr.get("dut") else ""))
 
 
+def _job_thermal(run_dir: Path) -> dict | None:
+    """pack.thermal of the job of a run (job.json in its folder), or None when there is none or it cannot be read."""
+    try:
+        section = json.loads((run_dir / "job.json").read_text(encoding="utf-8-sig"))["pack"].get("thermal")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return None
+    return section if isinstance(section, dict) else None
+
+
+def _with_sensed_cells(header: dict, cells) -> dict:
+    """A copy of a layout header whose temperature sensors are the sensed cells of a run: the layout's own id where one
+    of its temperature sensors sits on such a cell, s1, s2, ... for the others. Its other sensors stay as they are."""
+    cell_id = {(int(c["k"]), int(c["j"])): c["id"] for c in header.get("cells", [])}
+    own = {s["at"]: s["id"] for s in header.get("sensors", []) if s.get("kind") == "temperature" and isinstance(s.get("at"), str)}
+    taken = {s.get("id") for s in header.get("sensors", [])}
+    sensors, n = [], 0
+    for k, j in cells:
+        cid = cell_id.get((int(k), int(j)))
+        if cid is None:
+            continue
+        sid = own.get(cid)
+        while sid is None or (sid not in own.values() and sid in taken):
+            n += 1
+            sid = f"s{n}"
+        taken.add(sid)
+        sensors.append({"id": sid, "kind": "temperature", "at": cid})
+    return {**header, "sensors": sensors + [s for s in header.get("sensors", []) if s.get("kind") != "temperature"]}
+
+
 def _show_heat(run_dir: Path, heat: dict) -> None:
     """Page ⑥: what the heat model of the pack did in a run: engine facts and a picture of the cells at their hottest
-    moment, never a verdict."""
-    gets = _gets_text(heat)
+    moment, never a verdict. The job of the run adds what result.json does not hold: the sensor cells and the air."""
+    job_heat = _job_thermal(run_dir) or {}
+    gets = _gets_text({**heat, **{k: job_heat[k] for k in ("temperature_cells", "temperature_sensor") if k in job_heat}})
     source = ("the numbers of a thermal network file of the pack repository (its estimate for comparing layouts)"
               if heat.get("model") == "network" else "a layout exposure model")
+    profile = job_heat.get("ambient_profile")
+    air = (f"air {float(profile['c'][0]):g} °C at the start and {float(profile['c'][-1]):g} °C from "
+           f"{float(profile['t'][-1]):g} s on" if isinstance(profile, dict) and profile.get("c")
+           else f"ambient {float(heat.get('ambient_c', 0)):g} °C")
     st.caption(f"Heat model of the pack: the cells went from {float(heat.get('cell_temperature_min_c', 0)):.1f} to "
                f"{float(heat.get('cell_temperature_max_c', 0)):.1f} °C (start {float(heat.get('initial_temperature_c', 0)):g} °C, "
-               f"ambient {float(heat.get('ambient_c', 0)):g} °C); the firmware got {gets}. These temperatures come from "
+               f"{air}); the firmware got {gets}. These temperatures come from "
                f"{source}, which was not compared with a measured pack; the cell tables do not depend on them, "
                "and the plant validity map is that of the fixed pack temperature.")
     try:
@@ -3409,6 +3528,8 @@ def _show_heat(run_dir: Path, heat: dict) -> None:
                 return
             path = Path(name) if Path(name).is_absolute() else ROOT / name
             header = read_layout(path.read_bytes(), path.name)["header"]
+            if job_heat.get("temperature_cells"):
+                header = _with_sensed_cells(header, job_heat["temperature_cells"])   # the sensors of this run
     except (OSError, ValueError, KeyError, TypeError) as e:
         st.caption(f"No picture of the cell temperatures: the job or the plant log of this run cannot be read ({type(e).__name__}).")
         return
@@ -3456,7 +3577,9 @@ def _show_run() -> None:
                 st.text(b)
     if rec.get("tier") == "B":
         engine = rec.get("engine") or {}
-        title, detail = _plant_model_text(str(engine.get("cell_stage", "")), engine.get("pack_thermal"))
+        heat_of_job = _job_thermal(run_dir)
+        title, detail = _plant_model_text(str(engine.get("cell_stage", "")),
+                                          heat_of_job if engine.get("pack_thermal") and heat_of_job else engine.get("pack_thermal"))
         st.caption(f"Model of this run: {title}. {detail}")
         _show_circuit(run_dir, rec)               # the closed loop as a picture first, the curves of the whole run below
     rs_ctx = reqset_context(Path(st.session_state.reqset_path))
