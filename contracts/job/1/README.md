@@ -145,8 +145,8 @@ A scenario gives the options; the writer (`bms_core/pack_thermal.py:job_thermal_
 
 | key | in | type | meaning |
 |---|---|---|---|
-| `thermal_model` | scenario | `none` or `lumped` | `lumped` asks for the heat model |
-| `model` | job | `lumped` | the heat model the engine builds |
+| `thermal_model` | scenario | `none`, `lumped` or `network` | `lumped` asks for the heat model with the numbers of the layout options; `network` with the numbers of a thermal network file |
+| `model` | job | `lumped` or `network` | the heat model the engine builds |
 | `topology` | both | `square` or `hexagonal` | layout of the cells: series group k is row k (default `square`) |
 | `cell_spacing_mm` | both | number 0..50 | gap between the surfaces of two neighbouring cells (default 2) |
 | `cooling` | both | `natural` or `forced` | which heat transfer coefficient of `engine/thermal/m50t_thermal.json` holds when none is given |
@@ -159,6 +159,12 @@ A scenario gives the options; the writer (`bms_core/pack_thermal.py:job_thermal_
 | `r_intercell_k_per_w` | job | number > 0 | thermal resistance between two neighbouring cells of one group |
 | `r_intergroup_k_per_w` | job | number > 0 | the same between two neighbouring cells of two groups (the reader takes `r_intercell_k_per_w` when it is absent) |
 | `intergroup_paths` | job | list of `[k, a, b]` | a heat path between cell a of group k and cell b of group k + 1 |
+| `network_file` | both | path | model `network`: the thermal network file, absolute or relative to the repository root |
+| `layout_file` | both | path | model `network`, optional: the layout file the network was computed for, checked by the writer |
+| `network_sha256` | job | 64 hex digits | model `network`: the bytes of the thermal network file |
+| `layout_sha256` | job | 64 hex digits | model `network`: the layout file the network file names |
+| `heat_paths` | job | list of `[k1, j1, k2, j2, r]` | model `network`: a thermal resistance r between cell (k1, j1) and cell (k2, j2), in one group or in any two groups, in the order of the file |
+| `r_plate_k_per_w` | job | number > 0 or null | model `network`: the resistance of every cell to the base plate (held at the ambient); null: no plate |
 | `parameters_sha256` | job | 64 hex digits | the parameter file the numbers were computed from |
 | `assumptions` | job | string | what the numbers are |
 
@@ -166,7 +172,18 @@ The numbers come from a layout exposure model (the docstring of `bms_core/pack_t
 the project, not validated against a measured pack. `intergroup_paths` changes blocks of the harness, so it is part of
 the name key and of the build signature of the model; every other value is a variable of the run. `run_job.m` then
 also writes the cell temperatures to `plant.csv` (`../../plant_csv/1/`) and `pack_thermal` to `result.json`
-(`../../result_json/1/`). The planned 1.1 keys `pack.options`, `pack.initial_temperature_c`, `stimulus.ambient` and
+(`../../result_json/1/`).
+
+Addition of 2026-11-20, the model `network`: the scenario names a thermal network file of the pack repository's
+layout editor (`network_file`, schema `bms-sils/thermal-network/draft`, and optionally its `layout_file`); the
+writer (`bms_core/pack_thermal.py:network_job_section`) checks the file for the pack and writes its numbers into the
+section: `thermal_mass_j_per_k`, `r_ambient_k_per_w`, `heat_paths`, `r_plate_k_per_w`, with the names and the SHA-256
+of the files, `parameters_sha256` and `assumptions` of the file. The layout options (`topology` and the others) are
+not read then. The pairs of `heat_paths` and whether there is a plate are part of the name key and of the build
+signature of the model (one block "Heat paths", `engine/+bms_engine/build_heat_paths.m`); the resistances are
+variables of the run. The resistance the pack library places between neighbours of a group is made 1e9 K/W, so that
+every path between cells is one of the file (`engine/tests/test_heat_paths.m`). A job of the model `lumped` and a
+job without the key keep their bytes. The planned 1.1 keys `pack.options`, `pack.initial_temperature_c`, `stimulus.ambient` and
 `sensing.temperature_source` stay a draft: when the pack becomes a plugin (step S3), this section is what moves there.
 
 ### Per-cell values and the shape rule

@@ -42,6 +42,17 @@ function result = run_job(job_file, out_dir, live)
 %       cell_temperature_min_c, cell_temperature_max_c, intergroup_paths (their number)}. A pack with one cell
 %       per group has no heat path between its cells in this model: paths the job names are left out, and
 %       result.json says so in warnings.
+%       pack.thermal with model "network" (addition of 2026-11-20): the numbers of a thermal network file of the
+%       pack repository's layout editor, {model "network", thermal_mass_j_per_k, r_ambient_k_per_w (ns x np),
+%       heat_paths (list of [k1 j1 k2 j2 r]: a resistance r in K/W between cell (k1, j1) and cell (k2, j2), in
+%       one group or in any two groups, in the order of the file), r_plate_k_per_w (the resistance of every cell
+%       to a base plate held at the ambient temperature; null or absent: no plate), ambient_c,
+%       initial_temperature_c, temperature_source as above}; the other keys the writer adds (the names and the
+%       SHA-256 of the files, the parameter file, the assumptions) are for the record and not read here. The
+%       harness has one block with every path (bms_engine.build_harness); the resistance the library places
+%       between neighbours of a group is made 1e9 K/W, so that every path between cells is one of the file.
+%       result.json pack_thermal is the same, with model "network" and intergroup_paths the number of paths
+%       between two groups.
 %       pack.initial_fets (optional, "on" | "off"; without it "on", as before): the state of the two FETs when
 %       the run starts. The enables of the DUT act one tick later (the actuator delay of the harness), so the
 %       state of the first tick is given, not commanded: "on", the pack is connected and the requested current
@@ -128,9 +139,12 @@ try
         end
     end
     th = thermal_of_job(job, ns, np);   % the heat model of the pack, when the job has one
-    if th.on && th.paths_ignored > 0
+    if th.on && th.paths_ignored > 0 && th.model == "lumped"
         warnings(end + 1, 1) = sprintf("pack.thermal names %d heat path(s) between groups, but a pack with one cell per " + ...
             "group has none in this model: each cell exchanges heat with the ambient only.", th.paths_ignored);
+    elseif th.on && th.paths_ignored > 0
+        warnings(end + 1, 1) = sprintf("pack.thermal names %d heat path(s) or a base plate, but a pack with one cell per " + ...
+            "group has no port for them in this model: each cell exchanges heat with the ambient only.", th.paths_ignored);
     end
     hk = bms_engine.build_harness(ns, np, dut, KeyOnly = true, Thermal = th.build);   % checks the DUT files, names the harness
     result.dut = struct("entry", dut.entry, "sources", dut.sources, "sources_sha256", hk.source_sha256, ...
@@ -414,10 +428,10 @@ try
             end
         end
         P.temp_amb_c = th.ambient_c * ones(height(P), 1);
-        result.pack_thermal = struct("model", "lumped", "temperature_source", th.source_name, ...
+        result.pack_thermal = struct("model", th.model, "temperature_source", th.source_name, ...
             "ambient_c", th.ambient_c, "initial_temperature_c", th.initial_c, ...
             "cell_temperature_min_c", min(tdata_c(:)), "cell_temperature_max_c", max(tdata_c(:)), ...
-            "intergroup_paths", size(th.paths, 1));
+            "intergroup_paths", th.intergroup_count);
     end
     writetable(P, fullfile(out_dir, "plant.csv"));
 
@@ -743,20 +757,26 @@ end
 function th = thermal_of_job(job, ns, np)
 % The heat model a job asks for (pack.thermal), checked: on, build (what bms_engine.build_harness needs: the
 % model and the paths between groups) and the values of the run. Without pack.thermal, or with model "none",
-% on is false and build is an empty struct: the job then runs exactly as before.
-th = struct("on", false, "build", struct(), "paths", zeros(0, 3), "paths_ignored", 0);
+% on is false and build is an empty struct: the job then runs exactly as before. The model "network" reads its
+% paths and its plate in network_of_job.
+th = struct("on", false, "model", "", "build", struct(), "paths", zeros(0, 3), "paths_ignored", 0, ...
+    "intergroup_count", 0);
 if ~isfield(job.pack, "thermal") || isempty(job.pack.thermal) || ~isfield(job.pack.thermal, "model") ...
         || string(job.pack.thermal.model) == "none"
     return
 end
 t = job.pack.thermal;
-assert(string(t.model) == "lumped", "bms_engine:runJob:thermal", "pack.thermal.model '%s' is unknown (lumped | none)", string(t.model));
+assert(any(string(t.model) == ["lumped", "network"]), "bms_engine:runJob:thermal", ...
+    "pack.thermal.model '%s' is unknown (lumped | network | none)", string(t.model));
 th.on = true;
+th.model = string(t.model);
 th.mass_j_per_k = positive(t, "thermal_mass_j_per_k");
-th.r_intercell = positive(t, "r_intercell_k_per_w");
-th.r_intergroup = th.r_intercell;
-if isfield(t, "r_intergroup_k_per_w") && ~isempty(t.r_intergroup_k_per_w)
-    th.r_intergroup = positive(t, "r_intergroup_k_per_w");
+if th.model == "lumped"
+    th.r_intercell = positive(t, "r_intercell_k_per_w");
+    th.r_intergroup = th.r_intercell;
+    if isfield(t, "r_intergroup_k_per_w") && ~isempty(t.r_intergroup_k_per_w)
+        th.r_intergroup = positive(t, "r_intergroup_k_per_w");
+    end
 end
 assert(isfield(t, "r_ambient_k_per_w") && ~isempty(t.r_ambient_k_per_w), "bms_engine:runJob:thermal", ...
     "pack.thermal needs r_ambient_k_per_w");
@@ -783,6 +803,10 @@ end
 th.source = find(["stimulus", "pack_max", "pack_min"] == th.source_name, 1);
 assert(~isempty(th.source), "bms_engine:runJob:thermal", ...
     "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min)", th.source_name);
+if th.model == "network"
+    th = network_of_job(th, t, np);
+    return
+end
 th.build = struct("model", "lumped", "paths", zeros(0, 3));
 if isfield(t, "intergroup_paths") && ~isempty(t.intergroup_paths)
     th.build.paths = double(t.intergroup_paths);
@@ -798,6 +822,42 @@ if np == 1 && ~isempty(th.paths)
     th.paths = zeros(0, 3);
     th.build.paths = zeros(0, 3);
 end
+th.intergroup_count = size(th.paths, 1);
+end
+
+
+function th = network_of_job(th, t, np)
+% The heat paths and the plate of a heat model "network" (a thermal network file of the pack repository): heat_paths,
+% rows [k1 j1 k2 j2 r] in the order of the file (bms_engine.build_harness checks the cells and the order), and
+% r_plate_k_per_w, the resistance of every cell to the base plate (null or absent: no plate). The resistance the
+% library places between neighbours of a group is made 1e9 K/W, so that every path between cells is one of the file.
+p = zeros(0, 5);
+if isfield(t, "heat_paths") && ~isempty(t.heat_paths)
+    p = double(t.heat_paths);
+    if isvector(p) && numel(p) == 5
+        p = reshape(p, 1, 5);   % one path
+    end
+end
+assert(ismatrix(p) && size(p, 2) == 5 && all(isfinite(p(:))) && all(p(:, 5) > 0), "bms_engine:runJob:thermal", ...
+    "pack.thermal.heat_paths must be rows [k1, j1, k2, j2, r] with a positive resistance r in K/W");
+th.r_paths = p(:, 5).';
+th.r_plate = [];
+if isfield(t, "r_plate_k_per_w") && ~isempty(t.r_plate_k_per_w)
+    th.r_plate = positive(t, "r_plate_k_per_w");
+end
+th.r_intercell = 1e9;
+th.r_intergroup = 1e9;   % no block of the model "network" reads it
+th.build = struct("model", "network", "pairs", p(:, 1:4), "plate", ~isempty(th.r_plate));
+th.intergroup_count = nnz(p(:, 1) ~= p(:, 3));
+if np == 1 && (~isempty(p) || ~isempty(th.r_plate))
+    % the generated group of one cell has no port for heat paths (bms_engine.build_harness): neither the paths nor
+    % the plate reach the model
+    th.paths_ignored = size(p, 1) + ~isempty(th.r_plate);
+    th.r_paths = zeros(1, 0);
+    th.r_plate = [];
+    th.build = struct("model", "network", "pairs", zeros(0, 4), "plate", false);
+    th.intergroup_count = 0;
+end
 end
 
 
@@ -812,6 +872,19 @@ in = sv(in, "temp_source", th.source);
 for k = 1:ns
     in = sv(in, sprintf("pack_r_amb_%d", k), th.r_ambient(k, :));
     in = sv(in, sprintf("pack_temp0_%d", k), (th.initial_c + 273.15) * ones(np, 1));
+end
+if th.model == "network"
+    % the defaults of the harness have the same sizes: one value per pair (one when there is none), one plate value
+    r_paths = th.r_paths;
+    if isempty(r_paths)
+        r_paths = 10;
+    end
+    r_plate = th.r_plate;
+    if isempty(r_plate)
+        r_plate = 10;
+    end
+    in = sv(in, "pack_r_paths", r_paths);
+    in = sv(in, "pack_r_plate", r_plate);
 end
 end
 

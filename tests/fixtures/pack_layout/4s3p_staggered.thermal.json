@@ -346,5 +346,5 @@
       ]
     ]
   },
-  "assumptions": "The model of the pack repository (plugins/m50t_pack/thermal_ref/thermal_model.py) with the priors of m50t_thermal.json: one thermal node per cell, conduction between neighbouring cans through still air, a hidden share of the side for close neighbours. The effects of spacing are assumptions that no measured pack has checked: an estimate for comparing layouts."
+  "assumptions": "Estimate for comparing layouts: one lumped node per cell; neighbours within one diameter hide part of a cell's side from the air and conduct heat through the gap medium (two-cylinder shape factor); both effects of spacing are assumptions that no measured pack has checked."
 }

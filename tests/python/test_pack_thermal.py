@@ -180,7 +180,7 @@ def test_the_options_and_their_limits_are_the_documented_ones():
                                "h_w_per_m2k": None, "ambient_c": None, "temperature_source": "stimulus"}
     assert LIMITS == {"cell_spacing_mm": (0.0, 50.0), "h_w_per_m2k": (1.0, 500.0), "ambient_c": (-40.0, 85.0)}
     assert (TOPOLOGIES, COOLING) == (("square", "hexagonal"), ("natural", "forced"))
-    assert pt.CHOICES["thermal_model"] == ("none", "lumped")
+    assert pt.CHOICES["thermal_model"] == ("none", "lumped", "network")          # "network": addition of 2026-11-20
     assert pt.CHOICES["temperature_source"] == ("stimulus", "pack_max", "pack_min")
 
 
@@ -199,8 +199,8 @@ def test_no_option_is_needed(shipped):
 @pytest.mark.parametrize("options, ns, np_cells, sentence", [
     ({"colour": "red"}, 3, 4, "unknown thermal option 'colour' (the options are thermal_model, topology, cell_spacing_mm, "
                               "cooling, h_w_per_m2k, ambient_c, temperature_source)"),
-    ({"thermal_model": "detailed"}, 3, 4, "thermal_model must be one of none, lumped (it is 'detailed')"),
-    ({"thermal_model": None}, 3, 4, "thermal_model must be one of none, lumped (it is None)"),
+    ({"thermal_model": "detailed"}, 3, 4, "thermal_model must be one of none, lumped, network (it is 'detailed')"),
+    ({"thermal_model": None}, 3, 4, "thermal_model must be one of none, lumped, network (it is None)"),
     ({"topology": "triangular"}, 3, 4, "topology must be one of square, hexagonal (it is 'triangular')"),
     ({"topology": ["square"]}, 3, 4, "topology must be one of square, hexagonal (it is ['square'])"),
     ({"cooling": "liquid"}, 3, 4, "cooling must be one of natural, forced (it is 'liquid')"),

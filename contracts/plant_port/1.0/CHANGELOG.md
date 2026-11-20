@@ -6,7 +6,14 @@
 않습니다. 2026-11-13에 예약 이름 세 개(`log_telemetry`, `SimCustomInitializer`, `SimCustomSourceCode`)를 더했습니다.
 2026-11-14에 예약 이름 세 개(`log_commands`, `log_report`, 변수 `dut_commands_ts`)를 더했습니다.
 2026-11-16에 열 모델이 있는 팩의 하네스만 갖는 기록 신호 `log_t_cells`와 변수 일곱 개(새 키 `thermal_variables`)를
-더했습니다.
+더했습니다. 2026-11-20에 열 회로망 파일로 만든 열 모델의 하네스만 갖는 변수 두 개(`pack_r_paths`, `pack_r_plate`)를
+`thermal_variables`에 더했습니다.
+
+## 1.0 draft, addition of 2026-11-20
+
+- `thermal_variables`: `pack_r_paths` (1 x M, K/W, one resistance per path of a thermal network file) and
+  `pack_r_plate` (K/W), the parameters of the block "Heat paths" that only the harness of the heat model "network"
+  has (`build_harness.m:assign_thermal_defaults`, `run_job.m:set_heat_variables`). Still a draft, not enforced.
 
 ## 1.0 draft, addition of 2026-11-16
 
