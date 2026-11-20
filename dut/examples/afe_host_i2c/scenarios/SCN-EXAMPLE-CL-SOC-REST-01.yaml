@@ -1,0 +1,33 @@
+id: SCN-EXAMPLE-CL-SOC-REST-01
+title: 'AFE IC + host MCU example, closed loop: the state of charge the host estimates while the pack discharges,
+  rests and discharges again, with a current sensor that reads 0.15 A too high'
+tier: B
+verifies: [REQ-CUV-TRIP-01]
+expect: no_trip
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  initial_soc: 0.8
+  temperature_c: 25.0
+  deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}
+stimulus:
+  mode: plant
+  stop_time_s: 3010.0
+  request:                            # positive charges; 15 A is 0.77C of the 19.44 Ah pack, far from every limit
+    t: [0.0, 10.0, 1810.0, 2710.0]
+    i_a: [0.0, -15.0, 0.0, -15.0]
+segments: []
+faults:
+  - {type: offset, signal: pack_current_a, t0_tick: 0, t1_tick: 30101, value: 0.15}
+generator: {family: CL, variant: EXAMPLE-AFE-HOST-SOC, seed: 0}
+notes: >
+  For the example DUT dut/dut_afe_host_i2c_example.json (dut/examples/afe_host_i2c/README.md). The pack rests 10 s,
+  so the host sets its state of charge from the open-circuit voltage; it discharges at 15 A for 1800 s, rests 900 s
+  and discharges again for 300 s. The current the firmware gets reads 0.15 A too high for the whole run, below the
+  rest current of 0.2 A, so the counting drifts upward while the pack is used and the pack still counts as resting
+  when no current flows. After 600 s of rest the host recalibrates from the open-circuit voltage of its cells, as
+  foxBMS 2 does. The run plot draws the state of charge of the lowest cell as the host has it against the state of
+  charge of the virtual pack. The voltages stay far from every threshold, so no protection must trip; the state of
+  charge itself is run information and is not judged.

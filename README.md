@@ -268,6 +268,8 @@ dut/            interface/ (v2 contract header), Core/ (v1 example, unchanged), 
                 examples/gauge_host/ (gauge IC + host MCU example: gauge model, host application, bridge),
                 examples/gauge_host_smbus/ (the same pack type with a simulated SMBus: host firmware with internal
                 state, virtual gauge, simulated board),
+                examples/afe_host_i2c/ (AFE IC + host MCU with a simulated I2C bus: the host decides every protection on
+                the registers of a virtual TI BQ76952 and estimates the state of charge with the algorithm of foxBMS 2),
                 adapters/v1_to_v2.c, dut_params.json / dut_params_v2.json (DUT config; the oracle never reads it)
 requirements/   REQSET-*.yaml, schema/requirement_set.schema.json
 bms_core/       requirements.py (loader/validator), recommend.py (M50T datasheet-derived defaults),

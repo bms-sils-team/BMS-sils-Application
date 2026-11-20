@@ -1,0 +1,15 @@
+{
+  "_comment": "DUT descriptor: the AFE IC + host MCU example with a simulated I2C bus (dut/examples/afe_host_i2c/README.md). The host firmware makes every protection decision on the values it reads from a virtual TI BQ76952 and estimates the state of charge with the algorithm of foxBMS 2. It keeps internal state. Paths are relative to the repo root.",
+  "name": "AFE IC + host MCU example DUT with I2C",
+  "entry": "bms_dut_step_v2",
+  "sources": [
+    "dut/examples/afe_host_i2c/firmware/bq76952.c",
+    "dut/examples/afe_host_i2c/firmware/host_app.c",
+    "dut/examples/afe_host_i2c/firmware/soc_counting.c",
+    "dut/examples/afe_host_i2c/sim/sim_board.c",
+    "dut/examples/afe_host_i2c/sim/sim_entry.c",
+    "dut/examples/afe_host_i2c/sim/sim_telemetry.c",
+    "dut/examples/afe_host_i2c/sim/virtual_afe.c"
+  ],
+  "include_dirs": ["dut/examples/afe_host_i2c/firmware", "dut/examples/afe_host_i2c/sim", "dut/interface"]
+}

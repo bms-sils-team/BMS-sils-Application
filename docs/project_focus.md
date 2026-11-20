@@ -139,7 +139,7 @@ Parts that are not under test (the pack, a sensor IC, a charger) may be models.
 
 | pack configuration | real code the user has | does SILS hold? | this application |
 |---|---|---|---|
-| AFE (monitor) IC + host MCU | MCU firmware: protection decisions, FET policy | yes | today's scope |
+| AFE (monitor) IC + host MCU | MCU firmware: protection decisions, FET policy | yes | today's scope; since 2026-11-20 also at register level: [`dut/examples/afe_host_i2c`](../dut/examples/afe_host_i2c/README.md) reads a virtual TI BQ76952 over I2C, decides every protection itself and estimates the state of charge (foxBMS 2 algorithm) |
 | gauge IC + host MCU | MCU firmware: system logic on the values the gauge reports, charge requests | yes; the gauge is not under test, so a model stands in for it | started on 2026-11-13 (section 8): two examples run in today's contract, [`dut/examples/gauge_host`](../dut/examples/gauge_host/README.md) and, with a simulated SMBus and host firmware that keeps internal state, [`dut/examples/gauge_host_smbus`](../dut/examples/gauge_host_smbus/README.md), whose values are drawn in the run plots; host commands need more than that contract carries |
 | gauge IC alone (a single-chip pack manager, for example TI bq41z50 or bq41z90) | none; only settings (data flash) | **no**: the user has no code for conditions 1 and 2. Running a model that imitates the chip would be MIL | not applicable: there is nothing to run. Such settings are checked against the requirements by comparing the values, or on the real pack |
 
