@@ -56,11 +56,19 @@ page ① of the app, and the key `pack.thermal` of a closed-loop scenario.
   - 하네스 전체(3S4P, 24 A 방전 900초): 셀마다 받은 열이 모두 같다(810.0 J, 차이 0.0000 %)는 것이 파일의 경로로 계산할 때만
     맞고, 경로를 빼고 계산하면 2.49 % 어긋납니다(경로가 실제로 연결됐다는 뜻). 열 수지 1.0000, 열 모델 유무에 따른 전기 값
     차이 1e-6 이하. 바닥판이 없으면 모든 셀이 더 뜨겁게 끝납니다.
-- **배치 파일의 온도 센서(2026-11-20)**: 열 회로망을 쓸 때 ① 화면에서 "Temperature sensor of the layout file that the firmware
-  reads"로 센서(예: t1, 셀 2-2)를 고르면, 펌웨어가 그 센서가 붙은 셀의 온도를 받습니다. 배치 편집기에서 센서를 옮기고 다시
-  내보내면 펌웨어가 읽는 셀이 바뀝니다. 셀이 아닌 빈 자리의 센서와 전압 센서는 고를 수 없습니다. 엔진 시험에서 펌웨어가
-  받은 온도는 그 셀의 온도와 0.0000 K 차이였고, 가장 뜨거운 셀보다 0.70 K 낮게 끝났습니다(하네스 빌더 0.4.1, 모든 모델을
-  한 번 다시 만듦).
+- **온도 센서와 공기 온도(2026-11-20)**: 실제 팩은 몇 개 셀에만 온도 센서를 붙입니다. 열 모델을 켜고 "Temperature the
+  firmware gets"에서 "the temperature sensors below"를 고르면, 센서를 붙일 셀을 원하는 개수만큼 고를 수 있습니다(열 회로망을
+  쓰면 배치 파일의 온도 센서가 기본값). 펌웨어는 그중 **가장 뜨거운 센서로 과온을, 가장 차가운 센서로 저온을** 판단합니다.
+  펌웨어의 온도 입력이 하나라서, 가장 뜨거운 센서가 분할 온도(DUT 설정의 OT·UT 트립 임계값의 중간, M50T는 17.5 °C) 이상이면
+  그 값을, 아니면 가장 차가운 센서 값을 줍니다. 센서끼리 37.5 K 넘게 벌어지지 않는 한 두 입력을 따로 준 것과 같습니다. 공기
+  온도는 실행 중에 바뀔 수 있습니다(① "Air temperature changes during the run", 예: `0=60, 420=60, 421=30`). 뜨거운 공기에서
+  과온 차단, 공기가 식으면 회복까지 한 실행에서 판정할 수 있습니다. 게이지·모니터 IC가 자체 온도 보호를 가지면 그 IC의
+  보호가 같은 센서 온도로 동작합니다(ISL94202 어댑터 펌웨어로 확인).
+- **확인한 것(같은 날, R2026a)**: 엔진 시험에서 펌웨어가 받은 온도가 고른 센서들 중 가장 뜨거운 값(분할 이상)·가장 차가운
+  값(분할 미만)과 0.0000 K 차이였습니다. 공기 60 °C → 30 °C 실행에서 365초에 차단하고 600.6초에 회복했습니다. 시연 시나리오
+  두 개(센서 1개 / 2개)는 모든 검사 PASS였습니다: 가운데 센서 하나로는 364.2초에 차단(그때 센서 없는 모서리 셀 57.1 °C),
+  모서리에 하나 더 붙이면 291.7초에 차단(55.2 °C), 둘 다 공기가 식은 뒤 회복하고 다시 방전했습니다(하네스 빌더 0.4.2, 모든
+  모델을 한 번 다시 만듦).
 
 ## Layout files of the pack repository (since 2026-11-19)
 
@@ -99,7 +107,7 @@ The closed loop can take the numbers of a thermal network file instead of comput
 | harness | `bms_engine.build_harness` Thermal model `network`, `bms_engine.build_heat_paths` | one Simscape Component block "Heat paths" with one thermal resistance per path and, with a plate, one from every cell to the node Plate, which is joined to the ambient; its node `G<k>` is the port InterCellH of group k. The pairs and the plate flag name the model (name key, build signature); the resistances are the variables `pack_r_paths` and `pack_r_plate` of the run. The resistance the pack library places between neighbours of a group is made 1e9 K/W (default of the harness and value of every job), so that every path between cells is one of the file |
 | run | `bms_engine.run_job` (`network_of_job`) | as for the model `lumped`: `temp_cell_<k>_<j>_c` and `temp_amb_c` in `plant.csv`, `pack_thermal` in `result.json` with `model` `network` and `intergroup_paths` the number of the file's paths between two groups |
 | show | page ⑥ | the cell temperatures at the moment the hottest cell peaked, drawn at the positions of the layout file the job names |
-| sensor | page ①: "Temperature sensor of the layout file that the firmware reads"; or `temperature_source: sensor` and `temperature_sensor: <id>` in a scenario | the writer checks that the sensor is a temperature sensor on a cell (`bms_core.pack_thermal.sensor_cell`) and writes that cell as `temperature_cell`; the harness gives the firmware the temperature of that cell (block "T cell", the fourth input of "T source", harness builder 0.4.1). A sensor at a free place of the layout and a voltage sensor cannot be chosen |
+| sensors | page ①: "Temperature the firmware gets" = "the temperature sensors below", then "Cells with a temperature sensor" (the temperature sensors of the layout file are the default); or `temperature_source: sensor` with `sensor_cells` (or `temperature_sensor: <id>`, or neither: every temperature sensor of the layout file on a cell) in a scenario | section "Temperature sensors and the air over a run" below |
 
 What was checked on 2026-11-20 (MATLAB R2026a, `engine/tests/test_heat_paths.m`, 277 s):
 
@@ -117,6 +125,46 @@ What was checked on 2026-11-20 (MATLAB R2026a, `engine/tests/test_heat_paths.m`,
   the firmware can get the hottest cell in the same model.
 - The same with the firmware on cell (1, 1) (`temperature_source` `sensor`): the same model from the cache; the
   temperature the firmware got follows that cell within 0.0000 K and ends 0.70 K below the hottest cell.
+
+## Temperature sensors and the air over a run (since 2026-11-20)
+
+A pack carries temperature sensors on a few cells only, and the air around it is not always the same. With either heat
+model a scenario, or page ①, can say both:
+
+| what | option (scenario; page ①) | what the job and the engine do |
+|---|---|---|
+| sensors | `temperature_source: sensor` with `sensor_cells: ['2-2', '1-1']` (`k-j` or `[k, j]`); for the model `network` the temperature sensors of the layout file that sit on a cell when none are named. Page ①: "Temperature the firmware gets" = "the temperature sensors below (hottest for OT, coldest for UT)", then "Cells with a temperature sensor" | the job has `temperature_cells` and `temperature_split_c`, the middle of the OT and UT trip thresholds of the DUT configuration (17.5 °C for the M50T set). The harness (block "T sensed", harness builder 0.4.2) gives the firmware the hottest of those cells while it is at or above the split, else the coldest |
+| air | `ambient_profile: {t: [0, 420, 421], c: [60, 60, 30]}` (s and °C, linear between the points, held after the last; in place of `ambient_c`). Page ①: "Air temperature changes during the run", written `0=60, 420=60, 421=30` | the block "Ambient" is a controlled temperature source that follows the profile (`ambient_ts`); the base plate of a network follows it; `plant.csv` `temp_amb_c` has the air at every sample |
+
+Why one value for both protections: the firmware has one temperature input (`dut/interface/bms_dut_v2.h`, which stays
+as it is). A firmware with several sensors uses the hottest for over-temperature and the coldest for under-temperature;
+handing it the hottest sensor while the pack is warm and the coldest while it is cold gives each protection the value
+it needs. The two would need different values at the same time only when the sensors lie further apart than the split
+lies from a trip threshold (37.5 K for the M50T set). The verdicts are taken on what the firmware got, so OT is judged
+on the hottest sensor and UT on the coldest. A gauge or monitor IC with a temperature protection of its own (the
+virtual gauge of the adapters) receives the same value and trips by its own settings.
+
+Why hot air: a pack that heats itself crosses the OT threshold slowly (about 0.8 K per minute in the runs above). The
+requirement allows ±0.5 °C around the threshold in the closed loop (the accuracy of a temperature sensor), and the
+firmware trips at about 55.07 °C, after which the current stops and the cells cool: the temperature never stays above
+55.5 °C, so the moment the firmware had to trip is not defined and the trip check is INCONCLUSIVE (ONSET_AMBIGUOUS),
+not PASS. Air above the threshold keeps warming the pack after the trip, so the temperature passes the band and the
+trip is judged; cool air after it lets the pack recover, and a small load after the recovery keeps the temperature
+falling through the recovery band, so the recovery is judged too.
+
+What was checked on 2026-11-20 (MATLAB R2026a):
+
+- `engine/tests/test_heat_paths.m`, jobs D6 and D7: with sensors on cells (1, 1) and (2, 2), the temperature the firmware
+  got equals the hotter of the two at every tick in warm air and the colder of the two in air at 0 °C (0.0000 K); with
+  the air at 60 °C until 420 s and 30 °C after, OT tripped at 365.4 s and recovered at 600.6 s, and the current flowed
+  again; `plant.csv` had the air of the profile. Jobs D1 to D5 kept their numbers with the new air source.
+- The demo scenarios of [`demo/heat_sensor/`](demo/heat_sensor/README.md) (stage S5, 3S4P, the pack repository's network,
+  air 60 °C then 30 °C, 24 A then 5 A): every check PASS (trip latency, both FETs, fault mask, recovery latency, cutoff,
+  resume, reference trace). One sensor on the middle cell: OT at 364.2 s, when the unsensed corner cell was at 57.1 °C;
+  sensors on the middle and the corner cell: OT at 291.7 s at 55.2 °C. Both recovered after the air had cooled (702.2 s
+  and 641.2 s) and discharged again. The same scenario with the ISL94202 adapter firmware (a monitor with its own
+  temperature protection, behind the Renesas FSP host code of the adapter trials): every check PASS, OT at 291.7 s,
+  recovery at 641.2 s.
 
 ## The layout
 
@@ -232,8 +280,14 @@ had not yet stayed above 55.5 degC, the upper edge of the tolerance band, so the
 ## Limits
 
 - A run uses a thermal network file only with the heat model `network`; its numbers are the pack repository's estimate
-  for comparing layouts and were not compared with a measured pack either. With a network, the base plate is held at
-  the ambient temperature of the run (the file has no temperature of its own for it).
+  for comparing layouts and were not compared with a measured pack either. With a network, the base plate follows the
+  air of the run (the file has no temperature of its own for it).
+- The firmware has one temperature input: with several sensors it gets the hottest at and above the split and the
+  coldest below it (section "Temperature sensors and the air over a run"). A firmware that needs every sensor value
+  needs a wider contract. A sensor reads the temperature of the cell it sits on; a sensor at a free place of the
+  layout, the contact of the sensor and its own delay are not modelled.
+- A pack that only heats itself crosses the OT threshold too slowly for the trip to be bounded by the requirement's
+  tolerance band; such a run is INCONCLUSIVE (ONSET_AMBIGUOUS). Hot air above the threshold gives a judged trip.
 - A pack with one cell per group has no heat path between its cells: the generated group of one cell has no port
   for one. Each of its cells exchanges heat with the air only; the job names no path and the engine says so.
 - The ambient temperature is constant in a run. There is no temperature difference inside a cell, no radiation, no

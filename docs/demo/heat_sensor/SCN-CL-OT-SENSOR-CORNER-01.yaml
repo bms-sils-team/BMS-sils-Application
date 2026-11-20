@@ -1,0 +1,44 @@
+id: SCN-CL-OT-SENSOR-CORNER-01
+tier: B
+verifies:
+- REQ-OT-TRIP-01
+expect: trip_latched
+segments: []
+faults: []
+title: 'closed loop with the thermal network of a layout file: the pack heats itself at 24 A discharge in 44 degC air;
+  the firmware reads the temperature sensor t1 on cell 1-1 (a corner of the pack)'
+notes: 'A demo scenario of the heat model "network", kept outside scenarios/ (docs/demo/heat_sensor/README.md). Stage S5,
+  3S4P, every cell starts at 44 degC in 44 degC air. The heat paths, the resistances to the air and the thermal mass are
+  those of the thermal network file of the pack repository for this layout (an estimate for comparing layouts, not
+  compared with a measured pack). The firmware gets the temperature of the cell its temperature sensor t1 sits on
+  (temperature_source sensor). The pack is discharged at 24 A (6 A per cell, below the OCD threshold); its losses warm
+  the cells, the middle ones most; OT must trip N ticks after the temperature the firmware reads reaches 55 degC and
+  inhibit both directions. The run ends before that temperature falls back below the recovery level. The cell tables do
+  not depend on temperature.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  temperature_c: 44.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.9
+  thermal:
+    thermal_model: network
+    network_file: docs/demo/heat_sensor/3s4p_t1_corner.thermal.json
+    layout_file: docs/demo/heat_sensor/3s4p_t1_corner.layout.json
+    temperature_source: sensor
+    temperature_sensor: t1
+stimulus:
+  mode: plant
+  stop_time_s: 1150.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -24.0

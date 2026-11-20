@@ -19,7 +19,7 @@ columns:   # in this order; Ns is job.pack.ns
 readers: "bms_core/oracle/physical.py:load_plant_csv reads every column by name; evaluate_outcome_bound and bms_core/report/render.py:plot_run select the group voltages by the prefix v_group_"
 with_heat_model:   # addition of 2026-11-16: only in a run whose job has pack.thermal; after i_cmd_a, in this order
   - {pattern: "temp_cell_<k>_<j>_c", k: "1..Ns", j: "1..Np", kind: float, unit: degC, what: "temperature of cell j of series group k from the heat model of the pack, group by group (k outside, j inside), interpolated linearly onto the v_group times"}
-  - {name: temp_amb_c, kind: float, unit: degC, what: "ambient temperature of the heat model, constant in a run"}
+  - {name: temp_amb_c, kind: float, unit: degC, what: "ambient temperature of the heat model: constant in a run, or the job's ambient_profile at each sample"}
 reserved:   # job/1.1 (later): columns of declared pack outputs, on the same time base, numeric only (the two temp names: in use since 2026-11-16, above)
   prefixes: [temp_cell_, soc_cell_, i_cell_]
   names_1_1: ["temp_cell_<k>_<j>_c", "soc_cell_<k>_<j>", "i_cell_<k>_<j>_a", temp_amb_c]

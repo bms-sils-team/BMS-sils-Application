@@ -35,8 +35,11 @@ function result = run_job(job_file, out_dir, live)
 %       groups; default r_intercell_k_per_w), intergroup_paths (list of [k a b]: cell a of group k with cell b
 %       of group k + 1; default none), ambient_c and initial_temperature_c (default pack.temperature_c),
 %       temperature_source "stimulus" | "pack_max" | "pack_min" | "sensor" (what the DUT gets as its temperature:
-%       the profile of the job as before, the hottest or the coldest cell, or the cell temperature_cell [k j] that a
-%       sensor of the layout file sits on, addition of 2026-11-20; default "stimulus")}. Every cell is
+%       the profile of the job as before, the hottest or the coldest cell, or the temperature sensors, addition of
+%       2026-11-20: of the cells temperature_cells (rows [k j]; temperature_cell, one cell, is read too) the hottest
+%       while it is at or above temperature_split_c (default 17.5 degC), else the coldest; default "stimulus"),
+%       ambient_profile (optional, 2026-11-20: {t, c}, s and degC, linear between the points and held after the last;
+%       the air of the run in place of ambient_c, which is then its first value)}. Every cell is
 %       one thermal mass heated by its own losses; the cell tables do not depend on temperature, so the heat
 %       model changes temperatures only. plant.csv then also has temp_cell_<k>_<j>_c and temp_amb_c, and
 %       result.json pack_thermal {model, temperature_source, ambient_c, initial_temperature_c,
@@ -428,7 +431,8 @@ try
                 P.(sprintf("temp_cell_%d_%d_c", k, j)) = tdata_c(:, (k - 1) * np + j);
             end
         end
-        P.temp_amb_c = th.ambient_c * ones(height(P), 1);
+        P.temp_amb_c = interp1([th.ambient_t; th.ambient_t(end) + 1], [th.ambient_cs; th.ambient_cs(end)], ...
+            min(P.t, th.ambient_t(end)), "linear");   % the air of the run (held after the last point of a profile)
         result.pack_thermal = struct("model", th.model, "temperature_source", th.source_name, ...
             "ambient_c", th.ambient_c, "initial_temperature_c", th.initial_c, ...
             "cell_temperature_min_c", min(tdata_c(:)), "cell_temperature_max_c", max(tdata_c(:)), ...
@@ -804,10 +808,12 @@ end
 th.source = find(["stimulus", "pack_max", "pack_min", "sensor"] == th.source_name, 1);
 assert(~isempty(th.source), "bms_engine:runJob:thermal", ...
     "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min | sensor)", th.source_name);
-th.cell_index = 1;
+th.sense_mask = ones(1, ns * np);   % read by the harness with temp_source 4 only
+th.split_k = 17.5 + 273.15;
 if th.source_name == "sensor"
-    th.cell_index = sensor_cell_of_job(t, ns, np);   % the cell the sensor sits on
+    [th.sense_mask, th.split_k] = sensor_cells_of_job(t, ns, np);   % the cells that carry a sensor
 end
+th = ambient_of_job(th, t);   % the air over the run: a profile, or ambient_c held
 if th.model == "network"
     th = network_of_job(th, t, np);
     return
@@ -831,15 +837,54 @@ th.intergroup_count = size(th.paths, 1);
 end
 
 
-function index = sensor_cell_of_job(t, ns, np)
-% The temperature source "sensor": the cell temperature_cell [k j] that the sensor temperature_sensor sits on, as its
-% number in log_t_cells, (k - 1) * np + j.
-assert(isfield(t, "temperature_cell") && numel(t.temperature_cell) == 2, "bms_engine:runJob:thermal", ...
-    "pack.thermal.temperature_source 'sensor' needs temperature_cell [k, j]");
-kj = double(t.temperature_cell(:)).';
-assert(all(kj == round(kj)) && kj(1) >= 1 && kj(1) <= ns && kj(2) >= 1 && kj(2) <= np, ...
-    "bms_engine:runJob:thermal", "pack.thermal.temperature_cell [%d, %d] is no cell of the %dS%dP pack", kj(1), kj(2), ns, np);
-index = (kj(1) - 1) * np + kj(2);
+function [mask, split_k] = sensor_cells_of_job(t, ns, np)
+% The temperature source "sensor": the cells that carry a temperature sensor, temperature_cells (rows [k j]; the
+% earlier form temperature_cell, one cell, is read too), as a mask over log_t_cells, cell (k, j) at (k - 1) * np + j,
+% and the split temperature temperature_split_c in K (default 17.5 degC). The harness gives the DUT the hottest of
+% those cells while it is at or above the split, else the coldest: one input for over- and for under-temperature.
+if isfield(t, "temperature_cells") && ~isempty(t.temperature_cells)
+    cells = reshape(double(t.temperature_cells), [], 2);
+elseif isfield(t, "temperature_cell") && numel(t.temperature_cell) == 2
+    cells = reshape(double(t.temperature_cell), 1, 2);
+else
+    error("bms_engine:runJob:thermal", "pack.thermal.temperature_source 'sensor' needs temperature_cells (rows [k, j])");
+end
+ok = all(cells(:) == round(cells(:))) && all(cells(:, 1) >= 1 & cells(:, 1) <= ns) && all(cells(:, 2) >= 1 & cells(:, 2) <= np);
+assert(ok, "bms_engine:runJob:thermal", "pack.thermal.temperature_cells must be cells of the %dS%dP pack", ns, np);
+mask = zeros(1, ns * np);
+mask((cells(:, 1) - 1) * np + cells(:, 2)) = 1;
+split_c = 17.5;
+if isfield(t, "temperature_split_c") && ~isempty(t.temperature_split_c)
+    split_c = double(t.temperature_split_c);
+    assert(isscalar(split_c) && isfinite(split_c), "bms_engine:runJob:thermal", "pack.thermal.temperature_split_c must be a number");
+end
+split_k = split_c + 273.15;
+end
+
+
+function th = ambient_of_job(th, t)
+% The air over the run: ambient_profile {t, c} (s and degC; linear between the points, held after the last), else
+% ambient_c held. th.ambient_ts is the timeseries of the harness variable ambient_ts (K), th.ambient_t and
+% th.ambient_cs the points (for plant.csv) and th.ambient_c the air at t = 0.
+tt = 0;
+cc = th.ambient_c;
+if isfield(t, "ambient_profile") && ~isempty(t.ambient_profile)
+    prof = t.ambient_profile;
+    assert(isstruct(prof) && isfield(prof, "t") && isfield(prof, "c"), "bms_engine:runJob:thermal", ...
+        "pack.thermal.ambient_profile must be {t, c}");
+    tt = double(prof.t(:));
+    cc = double(prof.c(:));
+    assert(numel(tt) == numel(cc) && ~isempty(tt) && tt(1) == 0 && all(diff(tt) > 0) && all(isfinite(cc)), ...
+        "bms_engine:runJob:thermal", "pack.thermal.ambient_profile needs t from 0 s, increasing, and c of the same length");
+    th.ambient_c = cc(1);
+end
+th.ambient_t = tt;
+th.ambient_cs = cc;
+if numel(tt) == 1
+    th.ambient_ts = timeseries([cc; cc] + 273.15, [0; 1]);   % one value, held
+else
+    th.ambient_ts = timeseries(cc + 273.15, tt);
+end
 end
 
 
@@ -884,9 +929,10 @@ function in = set_heat_variables(in, th, ns, np)
 in = sv(in, "cell_thermal_mass", th.mass_j_per_k);
 in = sv(in, "cell_r_intercell", th.r_intercell);
 in = sv(in, "cell_r_intergroup", th.r_intergroup);
-in = sv(in, "ambient_k", th.ambient_c + 273.15);
+in = sv(in, "ambient_ts", th.ambient_ts);
 in = sv(in, "temp_source", th.source);
-in = sv(in, "temp_cell_index", th.cell_index);
+in = sv(in, "temp_sense_mask", th.sense_mask);
+in = sv(in, "temp_split_k", th.split_k);
 for k = 1:ns
     in = sv(in, sprintf("pack_r_amb_%d", k), th.r_ambient(k, :));
     in = sv(in, sprintf("pack_temp0_%d", k), (th.initial_c + 273.15) * ones(np, 1));

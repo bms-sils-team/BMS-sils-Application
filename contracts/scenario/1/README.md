@@ -129,7 +129,9 @@ Addition of 2026-11-16: `pack.thermal` holds the options of the heat model of th
 with `thermal_model: network` it names a thermal network file of the pack repository (`network_file`, optionally
 `layout_file`) instead of the layout options; the path is part of the scenario and so of its evidence key. With it,
 `temperature_source: sensor` and `temperature_sensor: <id>` give the firmware the temperature of the cell that
-temperature sensor of the layout file sits on.
+temperature sensor of the layout file sits on. With either heat model, `sensor_cells` names the cells that carry a
+temperature sensor (the firmware gets the hottest of them for over-temperature and the coldest for under-temperature),
+and `ambient_profile` lets the air change during the run.
 
 Addition of 2026-11-17: `pack.initial_fets` (`on` | `off`) and `pack.startup_s` (seconds) hold the state of the FETs
 when the run starts and, for a pack that starts with its FETs off, the time by which it has connected by itself

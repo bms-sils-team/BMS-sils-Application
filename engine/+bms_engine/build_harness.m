@@ -26,18 +26,19 @@ function h = build_harness(ns, np, dut, opts)
 %   resistance to the ambient and resistances to its neighbours in the row of its group (library
 %   bms_thermal_pack_<np>p_rc2h, bms_engine.build_pack_library Thermal = true); the paths between groups are
 %   Simscape Component blocks "Heat <k>-<k+1>" (bms_engine.build_intergroup_heat); the ambient is the block
-%   "Ambient"; the cell temperatures are read by one Probe block per group and logged as log_t_cells (K, group by
+%   "Ambient", a controlled temperature source that follows the timeseries ambient_ts (K; 2026-11-20, a constant
+%   before); the cell temperatures are read by one Probe block per group and logged as log_t_cells (K, group by
 %   group); and the temperature the DUT gets is chosen by the variable temp_source (block "T source"): 1 the
-%   temperature profile of the job (temp_ts), 2 the hottest cell, 3 the coldest cell, 4 the cell number
-%   temp_cell_index of log_t_cells (block "T cell", addition of 2026-11-20: the cell a sensor of the layout file sits
-%   on), in degC. It then passes the
+%   temperature profile of the job (temp_ts), 2 the hottest cell, 3 the coldest cell, 4 the temperature sensors
+%   (block "T sensed", 2026-11-20): of the cells that temp_sense_mask marks in log_t_cells, the hottest while it is at
+%   or above temp_split_k, else the coldest; in degC. It then passes the
 %   same hold and injector as before. Such a model has blocks of its own, so the <key> of its name joins the DUT key
 %   with the paths, and its build signature names them; a model without heat paths has the name, the signature and
 %   the blocks it had before. With np = 1 the paths are left out: the generated group of one cell has no port for
 %   them, so each cell of such a pack exchanges heat with the ambient only. Variables of a model with heat paths,
 %   next to the ones below (sim_temperature_k is not referenced then): cell_thermal_mass (J/K), cell_r_intercell
-%   and cell_r_intergroup (K/W), ambient_k, temp_source, temp_cell_index, pack_r_amb_<k> (1 x np, K/W) and
-%   pack_temp0_<k> (np x 1, K).
+%   and cell_r_intergroup (K/W), ambient_ts (timeseries, K), temp_source, temp_sense_mask (1 x ns*np, 1 for a cell
+%   with a sensor), temp_split_k (K), pack_r_amb_<k> (1 x np, K/W) and pack_temp0_<k> (np x 1, K).
 %
 %   Thermal = t with t.model "network" (addition of 2026-11-20) builds the same pack with the heat paths of a thermal
 %   network file of the pack repository's layout editor instead: t.pairs, an M x 4 list of rows [k1 j1 k2 j2] in the
@@ -50,7 +51,7 @@ function h = build_harness(ns, np, dut, opts)
 %   cells is one of the file. The pairs and the plate flag are part of the name key and of the build signature; the
 %   resistances are not. With np = 1 the pairs and the plate are left out, as above.
 %
-%   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.1, the cache layout of 0.4.0):
+%   Harness cache (opts.Directory, default engine/harness; harness builder 0.4.2, the cache layout of 0.4.0):
 %   - One model per Ns x Np AND DUT: bms_harness_<ns>s<np>p_<key>.slx with its sidecar
 %     bms_harness_<ns>s<np>p_<key>.json. <key> is the first 8 hex digits of the DUT key
 %     h.dut_key_sha256, the SHA-256 of the DUT identity: the entry, every source path with
@@ -149,8 +150,10 @@ arguments
 end
 
 % the cache layout and the build signature; the lock files (2026-11-09) change neither. 0.4.1 (2026-11-20): the
-% switch "T source" of a pack with heat paths has a fourth input, one cell (block "T cell"); every model is rebuilt once
-builder_version = "0.4.1";
+% switch "T source" of a pack with heat paths has a fourth input, one cell (block "T cell"); every model is rebuilt once.
+% 0.4.2 (2026-11-20): that input is the temperature sensors ("T sensed": the hottest marked cell at and above the split,
+% else the coldest), and the ambient follows a profile (ambient_ts); every model is rebuilt once more
+builder_version = "0.4.2";
 id = dut_identity(dut);   % checks that every DUT file exists, hashes them, computes the DUT key
 th = thermal_structure(opts.Thermal, ns, np);   % the heat paths of the pack, when the job asks for them
 name_key = id.key;
@@ -1130,9 +1133,10 @@ mws = get_param(model, "ModelWorkspace");
 assignin(mws, "cell_thermal_mass", 70);       % J/K
 assignin(mws, "cell_r_intercell", 10);        % K/W, between neighbours of a group
 assignin(mws, "cell_r_intergroup", 10);       % K/W, between neighbours of two groups
-assignin(mws, "ambient_k", 298.15);
-assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest cell, 3 coldest cell, 4 one cell
-assignin(mws, "temp_cell_index", 1);          % the cell of temp_source 4: (k - 1) * np + j
+assignin(mws, "ambient_ts", timeseries([298.15; 298.15], [0; 1]));   % K, held after the last point
+assignin(mws, "temp_source", 1);              % 1 profile of the job, 2 hottest cell, 3 coldest cell, 4 the sensors
+assignin(mws, "temp_sense_mask", ones(1, ns * np));   % the cells of temp_source 4: (k - 1) * np + j
+assignin(mws, "temp_split_k", 290.65);        % K: the hottest sensor at and above it, else the coldest
 for k = 1:ns
     assignin(mws, sprintf("pack_r_amb_%d", k), 10 * ones(1, np));
     assignin(mws, sprintf("pack_temp0_%d", k), 298.15 * ones(np, 1));
@@ -1151,10 +1155,19 @@ function src = add_heat_paths(model, groups, ns, y0, th)
 % The heat side of a pack with heat paths: the ambient node, the paths between groups, the cell temperatures as
 % signals (logged in K) and the choice of the temperature the DUT gets. Returns the port that carries that choice
 % in degC.
-amb = add_named_block("fl_lib", "Temperature Source", model + "/Ambient", [30, y0 - 70, 80, y0 - 30]);
-set_param(amb, "temperature", "ambient_k");
+% the air: a controlled temperature source (node B, against the reference at node A) that follows ambient_ts (K)
+amb = add_named_block("fl_lib", "Controlled Temperature Source", model + "/Ambient", [30, y0 - 70, 80, y0 - 30]);
+air0 = add_named_block("fl_lib", "Thermal Reference", model + "/Air reference", [30, y0 - 130, 80, y0 - 100]);
+add_block("simulink/Sources/From Workspace", model + "/Ambient profile", "VariableName", "ambient_ts", ...
+    "Interpolate", "on", "OutputAfterFinalValue", "Holding final value", "SampleTime", "0", ...
+    "Position", [-170, y0 - 65, -90, y0 - 35]);
+aconv = add_named_block("nesl_utility", "Simulink-PS Converter", model + "/Ambient PS", [-60, y0 - 65, -10, y0 - 35]);
+set_param(aconv, "Unit", "K");
+add_line(model, "Ambient profile/1", "Ambient PS/1", "autorouting", "on");
+simscape.addConnection(aconv, "output", amb, "S");
+simscape.addConnection(amb, "A", air0, "H");
 for k = 1:ns
-    simscape.addConnection(groups(k), "AmbH", amb, "A");
+    simscape.addConnection(groups(k), "AmbH", amb, "B");
 end
 if th.model == "network"
     % one block with every path of the thermal network file; the base plate is held at the ambient temperature
@@ -1170,7 +1183,7 @@ if th.model == "network"
         end
         if th.plate
             set_param(blk, "PlateResistance", "pack_r_plate");
-            simscape.addConnection(blk, "Plate", amb, "A");
+            simscape.addConnection(blk, "Plate", amb, "B");
         end
     end
 else
@@ -1204,10 +1217,20 @@ add_block("simulink/Math Operations/MinMax", model + "/T min", "Function", "min"
 add_block("simulink/Math Operations/Bias", model + "/T max degC", "Bias", "-273.15", "Position", [370, yt, 430, yt + 30]);
 add_block("simulink/Math Operations/Bias", model + "/T min degC", "Bias", "-273.15", "Position", [370, yt + 50, 430, yt + 80]);
 add_block("simulink/Sources/Constant", model + "/temp_source", "Value", "temp_source", "Position", [370, yt - 50, 430, yt - 30]);
-add_block("simulink/Signal Routing/Selector", model + "/T cell", "NumberOfDimensions", "1", ...
-    "IndexOptionArray", {'Index vector (dialog)'}, "IndexParamArray", {'temp_cell_index'}, "InputPortWidth", "-1", ...
-    "Position", [280, yt + 100, 330, yt + 130]);
-add_block("simulink/Math Operations/Bias", model + "/T cell degC", "Bias", "-273.15", "Position", [370, yt + 100, 430, yt + 130]);
+% the temperature sensors: the cells temp_sense_mask marks; the others are moved 1000 K out of the way of max and min
+add_block("simulink/Sources/Constant", model + "/T sense hi offset", "Value", "(temp_sense_mask - 1) * 1000", ...
+    "Position", [180, yt + 150, 240, yt + 170]);
+add_block("simulink/Math Operations/Sum", model + "/T sense hi", "Inputs", "2", "Position", [260, yt + 140, 280, yt + 170]);
+add_block("simulink/Math Operations/MinMax", model + "/T sensed max", "Function", "max", "Inputs", "1", "ZeroCross", "off", ...
+    "Position", [300, yt + 140, 340, yt + 170]);
+add_block("simulink/Sources/Constant", model + "/T sense lo offset", "Value", "(1 - temp_sense_mask) * 1000", ...
+    "Position", [180, yt + 200, 240, yt + 220]);
+add_block("simulink/Math Operations/Sum", model + "/T sense lo", "Inputs", "2", "Position", [260, yt + 190, 280, yt + 220]);
+add_block("simulink/Math Operations/MinMax", model + "/T sensed min", "Function", "min", "Inputs", "1", "ZeroCross", "off", ...
+    "Position", [300, yt + 190, 340, yt + 220]);
+add_block("simulink/Signal Routing/Switch", model + "/T sensed", "Criteria", "u2 >= Threshold", "Threshold", "temp_split_k", ...
+    "ZeroCross", "off", "Position", [380, yt + 150, 410, yt + 210]);
+add_block("simulink/Math Operations/Bias", model + "/T sensed degC", "Bias", "-273.15", "Position", [430, yt + 165, 470, yt + 195]);
 add_block("simulink/Signal Routing/Multiport Switch", model + "/T source", "Inputs", "4", ...
     "DataPortOrder", "One-based contiguous", "Position", [500, yt - 50, 540, yt + 90]);
 add_line(model, "T cells/1", "T max/1", "autorouting", "on");
@@ -1218,9 +1241,17 @@ add_line(model, "temp_source/1", "T source/1", "autorouting", "on");
 add_line(model, "Temperature/1", "T source/2", "autorouting", "on");
 add_line(model, "T max degC/1", "T source/3", "autorouting", "on");
 add_line(model, "T min degC/1", "T source/4", "autorouting", "on");
-add_line(model, "T cells/1", "T cell/1", "autorouting", "on");
-add_line(model, "T cell/1", "T cell degC/1", "autorouting", "on");
-add_line(model, "T cell degC/1", "T source/5", "autorouting", "on");
+add_line(model, "T cells/1", "T sense hi/1", "autorouting", "on");
+add_line(model, "T sense hi offset/1", "T sense hi/2", "autorouting", "on");
+add_line(model, "T sense hi/1", "T sensed max/1", "autorouting", "on");
+add_line(model, "T cells/1", "T sense lo/1", "autorouting", "on");
+add_line(model, "T sense lo offset/1", "T sense lo/2", "autorouting", "on");
+add_line(model, "T sense lo/1", "T sensed min/1", "autorouting", "on");
+add_line(model, "T sensed max/1", "T sensed/1", "autorouting", "on");
+add_line(model, "T sensed max/1", "T sensed/2", "autorouting", "on");
+add_line(model, "T sensed min/1", "T sensed/3", "autorouting", "on");
+add_line(model, "T sensed/1", "T sensed degC/1", "autorouting", "on");
+add_line(model, "T sensed degC/1", "T source/5", "autorouting", "on");
 log_signal(model, "T cells/1", "log_t_cells", [280, yt + 110, 370, yt + 140]);
 src = "T source/1";
 end

@@ -152,60 +152,123 @@ def test_a_lumped_job_has_none_of_the_network_keys():
     assert sec == pack_thermal.job_thermal_section({"thermal_model": "lumped"}, 3, 4, sec["initial_temperature_c"])
 
 
-# ------------------------------------------------------------------------------------------- a sensor of the layout
+# ------------------------------------------------------------------------------------------- sensors and air
 SENSOR = {**OPTIONS, "temperature_source": "sensor", "temperature_sensor": "t1"}
+LUMPED_SENSORS = {"thermal_model": "lumped", "temperature_source": "sensor", "sensor_cells": ["2-2", "1-1"],
+                  "ambient_profile": {"t": [0, 420, 421], "c": [60, 60, 30]}}
 
 
-def test_a_temperature_sensor_of_the_layout_gives_the_firmware_its_cell():
+def _without(options: dict, *keys) -> dict:
+    return {k: v for k, v in options.items() if k not in keys}
+
+
+def test_the_sensors_of_the_layout_give_the_firmware_their_cells():
     job = _job({"thermal": SENSOR})
     sec = job["pack"]["thermal"]
-    assert sec["temperature_source"] == "sensor" and sec["temperature_sensor"] == "t1" and sec["temperature_cell"] == [2, 2]
+    assert sec["temperature_source"] == "sensor" and sec["temperature_sensor"] == "t1" and sec["temperature_cells"] == [[2, 2]]
+    assert sec["temperature_split_c"] == 17.5         # the middle of the OT and UT trip thresholds of the DUT (55, -20)
+    assert "temperature_cell" not in sec              # the earlier one-cell form: read by the engine, no longer written
     jsonschema.validate(job["pack"], _pack_schema())
     jsonschema.validate({**_job()["pack"], "thermal": SENSOR}, _pack_schema())
+    # without an id: every temperature sensor of the layout file that sits on a cell
+    default = pack_thermal.job_thermal_section(_without(SENSOR, "temperature_sensor"), 3, 4, 25.0)
+    assert default["temperature_cells"] == [[2, 2]] and "temperature_sensor" not in default
+    # the user's own cells, in the order given
+    own = pack_thermal.job_thermal_section({**_without(SENSOR, "temperature_sensor"), "sensor_cells": ["1-1", [3, 4]]},
+                                           3, 4, 25.0)
+    assert own["temperature_cells"] == [[1, 1], [3, 4]]
     other = pack_thermal.job_thermal_section(
         {"thermal_model": "network", "network_file": "tests/fixtures/pack_layout/4s3p_staggered.thermal.json",
          "temperature_source": "sensor", "temperature_sensor": "t1"}, 4, 3, 25.0)
-    assert other["temperature_cell"] == [1, 1]
+    assert other["temperature_cells"] == [[1, 1]]
     # another source: no sensor keys
-    assert not {"temperature_sensor", "temperature_cell"} & set(_job({"thermal": OPTIONS})["pack"]["thermal"])
+    assert not {"temperature_sensor", "temperature_cells", "temperature_split_c"} & set(_job({"thermal": OPTIONS})["pack"]["thermal"])
     assert pack_thermal.temperature_sensors(_json(ROOT / NET)) == [{"id": "t1", "cell": [2, 2]}]   # v1: a voltage sensor
 
 
-@pytest.mark.parametrize("case", ["voltage", "unknown", "no id", "lumped", "id without sensor", "free place"])
-def test_a_sensor_that_does_not_fit_stops_the_job(case, tmp_path):
-    options = dict(SENSOR)
-    if case == "voltage":
-        options["temperature_sensor"], words = "v1", "the sensor 'v1' of tests/fixtures/pack_layout/3s4p_grid_plate.thermal.json is a voltage sensor"
-    elif case == "unknown":
-        options["temperature_sensor"], words = "t9", "has no sensor 't9' (its temperature sensors on a cell: t1)"
-    elif case == "no id":
-        options["temperature_sensor"], words = None, "temperature_source 'sensor' needs temperature_sensor"
-    elif case == "lumped":
-        options, words = {"thermal_model": "lumped", "temperature_source": "sensor"}, "needs the thermal_model 'network'"
-    elif case == "id without sensor":
-        options["temperature_source"], words = "pack_max", "temperature_sensor 't1' needs the temperature_source 'sensor'"
-    else:
-        net = _json(ROOT / NET)
-        net["sensors"] = [{"id": "t1", "kind": "temperature", "cell": None}]
-        options = {"thermal_model": "network", "network_file": _write(tmp_path / "free.thermal.json", net),
-                   "temperature_source": "sensor", "temperature_sensor": "t1"}
-        words = "sits at a free place of the layout, not on a cell"
+def test_a_lumped_pack_takes_sensors_on_chosen_cells_and_the_air_over_the_run():
+    job = _job({"thermal": LUMPED_SENSORS})
+    sec = job["pack"]["thermal"]
+    keys = list(sec)
+    at = keys.index("temperature_source")
+    assert keys[at + 1: at + 4] == ["ambient_profile", "temperature_cells", "temperature_split_c"]
+    assert sec["temperature_cells"] == [[2, 2], [1, 1]] and sec["temperature_split_c"] == 17.5
+    assert sec["ambient_profile"] == {"t": [0.0, 420.0, 421.0], "c": [60.0, 60.0, 30.0]} and sec["ambient_c"] == 60.0
+    jsonschema.validate(job["pack"], _pack_schema())
+    jsonschema.validate({**_job()["pack"], "thermal": LUMPED_SENSORS}, _pack_schema())
+    # the split follows the DUT configuration
+    spec = ScenarioSpec.load(SCENARIO)
+    spec.pack = {**(spec.pack or {}), "thermal": LUMPED_SENSORS}
+    params = _json(ROOT / "dut" / "dut_params_v2.json")
+    params["thresholds"][8], params["thresholds"][10] = 60.0, -10.0
+    moved = scenario_to_job(spec, _json(ROOT / "dut" / "dut_v2_example.json"), params, ts_s=0.1)["pack"]["thermal"]
+    assert moved["temperature_split_c"] == 25.0
+    # a section without them is the one it was
+    plain = _job({"thermal": {"thermal_model": "lumped"}})["pack"]["thermal"]
+    assert not {"ambient_profile", "temperature_cells", "temperature_split_c"} & set(plain)
+
+
+@pytest.mark.parametrize("case", ["voltage", "unknown", "none on a cell", "free place", "lumped without cells",
+                                  "no heat model", "cell outside", "cell twice", "cells without the source",
+                                  "id and cells", "id without the source", "profile from 5 s", "profile too hot",
+                                  "profile and ambient", "profile without a heat model"])
+def test_sensors_or_air_that_do_not_fit_stop_the_job(case, tmp_path):
+    free = _json(ROOT / NET)
+    free["sensors"] = [{"id": "t1", "kind": "temperature", "cell": None}]
+    lumped = {"thermal_model": "lumped", "temperature_source": "sensor"}
+    profile = {"t": [0, 420, 421], "c": [60, 60, 30]}
+    cases = {
+        "voltage": ({**SENSOR, "temperature_sensor": "v1"},
+                    "the sensor 'v1' of tests/fixtures/pack_layout/3s4p_grid_plate.thermal.json is a voltage sensor"),
+        "unknown": ({**SENSOR, "temperature_sensor": "t9"}, "has no sensor 't9' (its temperature sensors on a cell: t1)"),
+        "none on a cell": ({"thermal_model": "network", "network_file": _write(tmp_path / "free.thermal.json", free),
+                            "temperature_source": "sensor"}, "has no temperature sensor on a cell: name the cells with sensor_cells"),
+        "free place": ({"thermal_model": "network", "network_file": _write(tmp_path / "free.thermal.json", free),
+                        "temperature_source": "sensor", "temperature_sensor": "t1"},
+                       "sits at a free place of the layout, not on a cell"),
+        "lumped without cells": (lumped, "temperature_source 'sensor' needs sensor_cells"),
+        "no heat model": ({"temperature_source": "sensor"}, "temperature_source 'sensor' needs a heat model"),
+        "cell outside": ({**lumped, "sensor_cells": ["4-1"]}, "sensor_cells: cell 4-1 is not in the 3S4P pack"),
+        "cell twice": ({**lumped, "sensor_cells": ["2-2", [2, 2]]}, "sensor_cells: cell 2-2 is given twice"),
+        "cells without the source": ({"thermal_model": "lumped", "sensor_cells": ["2-2"]},
+                                     "sensor_cells needs the temperature_source 'sensor'"),
+        "id and cells": ({**SENSOR, "sensor_cells": ["1-1"]}, "give temperature_sensor or sensor_cells, not both"),
+        "id without the source": ({**SENSOR, "temperature_source": "pack_max"},
+                                  "temperature_sensor 't1' needs the temperature_source 'sensor'"),
+        "profile from 5 s": ({"thermal_model": "lumped", "ambient_profile": {"t": [5, 10], "c": [30, 40]}},
+                             "ambient_profile: t must start at 0 s and increase"),
+        "profile too hot": ({"thermal_model": "lumped", "ambient_profile": {"t": [0, 10], "c": [30, 90]}},
+                            "ambient_profile: the air temperature must be from -40 to 85 degC (it has 90)"),
+        "profile and ambient": ({"thermal_model": "lumped", "ambient_c": 30.0, "ambient_profile": profile},
+                                "give ambient_c or ambient_profile, not both"),
+        "profile without a heat model": ({"ambient_profile": profile}, "unknown thermal option 'ambient_profile'"),
+    }
+    options, words = cases[case]
     with pytest.raises(ValueError) as e:
         _job({"thermal": options})
     assert str(e.value).startswith("SCN-CL-OCC-STEP-01: pack.thermal: ") and words in str(e.value), str(e.value)
 
 
-def test_the_engine_gives_the_firmware_the_cell_of_the_sensor():
-    section = set(pack_thermal.job_thermal_section(SENSOR, 3, 4, 25.0))
-    reader = _matlab_function(RUN_JOB_M, "sensor_cell_of_job")
-    assert _reads(reader) == {"temperature_cell"} <= section
-    assert "index = (kj(1) - 1) * np + kj(2);" in reader          # the order of log_t_cells: group by group
+def test_the_engine_gives_the_firmware_the_sensors_and_the_air():
+    lumped = set(pack_thermal.job_thermal_section(LUMPED_SENSORS, 3, 4, 25.0))
+    network = set(pack_thermal.job_thermal_section(SENSOR, 3, 4, 25.0))
+    reader = _matlab_function(RUN_JOB_M, "sensor_cells_of_job")
+    assert _reads(reader) == {"temperature_cells", "temperature_cell", "temperature_split_c"}
+    assert {"temperature_cells", "temperature_split_c"} <= lumped & network     # temperature_cell: the earlier form, read only
+    assert "mask((cells(:, 1) - 1) * np + cells(:, 2)) = 1;" in reader           # the order of log_t_cells: group by group
+    air = _matlab_function(RUN_JOB_M, "ambient_of_job")
+    assert _reads(air) == {"ambient_profile"} and "ambient_profile" in lumped
     paths = _matlab_function(BUILD_HARNESS_M, "add_heat_paths")
-    assert '"IndexParamArray", {\'temp_cell_index\'}' in paths and '"/T source", "Inputs", "4"' in paths
-    assert 'add_line(model, "T cell degC/1", "T source/5", "autorouting", "on");' in paths
-    assert 'in = sv(in, "temp_cell_index", th.cell_index);' in _matlab_function(RUN_JOB_M, "set_heat_variables")
+    for line in ('"Criteria", "u2 >= Threshold", "Threshold", "temp_split_k"', '"Value", "(temp_sense_mask - 1) * 1000"',
+                 '"Value", "(1 - temp_sense_mask) * 1000"', 'add_line(model, "T sensed degC/1", "T source/5", "autorouting", "on");',
+                 '"/T source", "Inputs", "4"', '"VariableName", "ambient_ts"', 'simscape.addConnection(groups(k), "AmbH", amb, "B");'):
+        assert line in paths, line
+    variables = _matlab_function(RUN_JOB_M, "set_heat_variables")
+    for line in ('in = sv(in, "temp_sense_mask", th.sense_mask);', 'in = sv(in, "temp_split_k", th.split_k);',
+                 'in = sv(in, "ambient_ts", th.ambient_ts);'):
+        assert line in variables, line
     main = BUILD_HARNESS_M.read_text(encoding="utf-8").split("\nfunction ")[0]
-    assert 'builder_version = "0.4.1";' in main                     # a harness-structure change: every model is rebuilt
+    assert 'builder_version = "0.4.2";' in main                      # a harness-structure change: every model is rebuilt
 
 
 # ------------------------------------------------------------------------------------------- the engine
@@ -317,17 +380,32 @@ def test_page_1_gives_the_runs_the_network_only_when_it_is_chosen(app_dirs):
     options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS)}
     sec = pack_thermal.job_thermal_section(options, 3, 4, 25.0)
     assert sec["model"] == "network" and len(sec["heat_paths"]) == 29 and sec["r_plate_k_per_w"] == 7.1942446
-    # the temperature sensor of the layout file: the firmware gets the temperature of its cell
-    at.selectbox(key="pack_network_sensor").set_value("t1 on cell 2-2").run()
+    # the temperature sensors: those of the layout file by default, more cells of the user's choice
+    at.selectbox(key="pack_temperature_source").set_value("the temperature sensors below (hottest for OT, coldest for UT)").run()
+    assert not at.exception, at.exception
+    assert at.multiselect(key="pack_sensor_cells").value == ["2-2"]
+    heat = _heat(at)
+    assert heat["temperature_source"] == "sensor" and heat["sensor_cells"] == ["2-2"]
+    assert "it gets the hottest of 2-2 (t1) while that is at or above 17.5 °C" in _texts(at.caption)
+    assert "The firmware gets the temperature sensors on cell 2-2 (the hottest of them for over-temperature" in _texts(at.info)
+    at.multiselect(key="pack_sensor_cells").select("1-1").run()
     assert not at.exception, at.exception
     heat = _heat(at)
-    assert heat["temperature_source"] == "sensor" and heat["temperature_sensor"] == "t1"
-    assert "The firmware gets the temperature of cell 2-2, where the sensor t1 sits" in _texts(at.caption)
-    assert "The firmware gets the temperature of the cell its sensor t1 sits on (layout file)." in _texts(at.info)
-    options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS)}
-    assert pack_thermal.job_thermal_section(options, 3, 4, 25.0)["temperature_cell"] == [2, 2]
-    at.selectbox(key="pack_network_sensor").set_value("no: the choice above (Temperature the firmware gets)").run()
-    assert _heat(at)["temperature_source"] == "stimulus" and _heat(at)["temperature_sensor"] is None
+    assert heat["sensor_cells"] == ["2-2", "1-1"]
+    options = {k: heat[k] for k in (*pack_thermal.OPTION_DEFAULTS, *pack_thermal.NETWORK_OPTION_DEFAULTS, "sensor_cells")}
+    assert pack_thermal.job_thermal_section(options, 3, 4, 25.0)["temperature_cells"] == [[2, 2], [1, 1]]
+    # the air over the run
+    at.checkbox(key="pack_ambient_profile_on").check().run()
+    assert not at.exception, at.exception
+    assert _heat(at)["ambient_profile"] == {"t": [0.0, 420.0, 421.0], "c": [60.0, 60.0, 30.0]} and _heat(at)["ambient_c"] is None
+    assert "The air starts at 60 °C and ends at 30 °C (from 421 s on)." in _texts(at.caption)
+    at.text_input(key="pack_ambient_profile").input("0=60, 300=").run()
+    assert "Air temperature: '300=' has no numbers" in _texts(at.error) and _heat(at).get("ambient_profile") is None
+    at.checkbox(key="pack_ambient_profile_on").uncheck().run()
+    at.selectbox(key="pack_temperature_source").set_value("the temperature of the scenario (as before)").run()
+    assert not at.exception, at.exception
+    assert _heat(at)["temperature_source"] == "stimulus" and _heat(at).get("sensor_cells") is None
+    assert _heat(at).get("ambient_profile") is None
     # not chosen any more: the model of the layout options again
     at.checkbox(key="pack_use_network").uncheck().run()
     assert not at.exception, at.exception

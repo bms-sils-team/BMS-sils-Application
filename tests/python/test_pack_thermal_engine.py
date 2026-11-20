@@ -138,8 +138,13 @@ def test_the_schema_names_every_option_and_every_key_the_writer_writes():
     network = set(pack_thermal.job_thermal_section(
         {"thermal_model": "network", "network_file": "tests/fixtures/pack_layout/3s4p_grid.thermal.json",
          "layout_file": "tests/fixtures/pack_layout/3s4p_grid.layout.json", "temperature_source": "sensor",
-         "temperature_sensor": "t1"}, 3, 4, 25.0))                    # with a sensor of the layout: its two keys too
-    assert props == section | network | set(pack_thermal.OPTION_DEFAULTS) | set(pack_thermal.NETWORK_OPTION_DEFAULTS)
+         "temperature_sensor": "t1"}, 3, 4, 25.0))                    # with a sensor of the layout: its keys too
+    # sensors on chosen cells and the air over the run (2026-11-20), and the earlier one-cell form the engine still reads
+    sensing = set(pack_thermal.job_thermal_section(
+        {"thermal_model": "lumped", "temperature_source": "sensor", "sensor_cells": ["2-2"],
+         "ambient_profile": {"t": [0, 60], "c": [40, 30]}}, 3, 4, 25.0))
+    assert props == (section | network | sensing | set(pack_thermal.OPTION_DEFAULTS) | set(pack_thermal.NETWORK_OPTION_DEFAULTS)
+                     | set(pack_thermal.SENSING_OPTION_DEFAULTS) | {"temperature_cell"})
     readme = (CONTRACTS / "job" / "1" / "README.md").read_text(encoding="utf-8")
     table = readme.split("### `pack.thermal`")[1].split("### Per-cell values")[0]
     assert set(re.findall(r"(?m)^\| `([a-z_0-9]+)` \| (?:scenario|job|both) \|", table)) == props
