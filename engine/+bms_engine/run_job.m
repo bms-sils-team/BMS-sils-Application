@@ -34,8 +34,9 @@ function result = run_job(job_file, out_dir, live)
 %       r_intercell_k_per_w (between neighbours of a group), r_intergroup_k_per_w (between neighbours of two
 %       groups; default r_intercell_k_per_w), intergroup_paths (list of [k a b]: cell a of group k with cell b
 %       of group k + 1; default none), ambient_c and initial_temperature_c (default pack.temperature_c),
-%       temperature_source "stimulus" | "pack_max" | "pack_min" (what the DUT gets as its temperature: the
-%       profile of the job as before, or the hottest or the coldest cell; default "stimulus")}. Every cell is
+%       temperature_source "stimulus" | "pack_max" | "pack_min" | "sensor" (what the DUT gets as its temperature:
+%       the profile of the job as before, the hottest or the coldest cell, or the cell temperature_cell [k j] that a
+%       sensor of the layout file sits on, addition of 2026-11-20; default "stimulus")}. Every cell is
 %       one thermal mass heated by its own losses; the cell tables do not depend on temperature, so the heat
 %       model changes temperatures only. plant.csv then also has temp_cell_<k>_<j>_c and temp_amb_c, and
 %       result.json pack_thermal {model, temperature_source, ambient_c, initial_temperature_c,
@@ -800,9 +801,13 @@ th.source_name = "stimulus";
 if isfield(t, "temperature_source") && ~isempty(t.temperature_source)
     th.source_name = string(t.temperature_source);
 end
-th.source = find(["stimulus", "pack_max", "pack_min"] == th.source_name, 1);
+th.source = find(["stimulus", "pack_max", "pack_min", "sensor"] == th.source_name, 1);
 assert(~isempty(th.source), "bms_engine:runJob:thermal", ...
-    "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min)", th.source_name);
+    "pack.thermal.temperature_source '%s' is unknown (stimulus | pack_max | pack_min | sensor)", th.source_name);
+th.cell_index = 1;
+if th.source_name == "sensor"
+    th.cell_index = sensor_cell_of_job(t, ns, np);   % the cell the sensor sits on
+end
 if th.model == "network"
     th = network_of_job(th, t, np);
     return
@@ -823,6 +828,18 @@ if np == 1 && ~isempty(th.paths)
     th.build.paths = zeros(0, 3);
 end
 th.intergroup_count = size(th.paths, 1);
+end
+
+
+function index = sensor_cell_of_job(t, ns, np)
+% The temperature source "sensor": the cell temperature_cell [k j] that the sensor temperature_sensor sits on, as its
+% number in log_t_cells, (k - 1) * np + j.
+assert(isfield(t, "temperature_cell") && numel(t.temperature_cell) == 2, "bms_engine:runJob:thermal", ...
+    "pack.thermal.temperature_source 'sensor' needs temperature_cell [k, j]");
+kj = double(t.temperature_cell(:)).';
+assert(all(kj == round(kj)) && kj(1) >= 1 && kj(1) <= ns && kj(2) >= 1 && kj(2) <= np, ...
+    "bms_engine:runJob:thermal", "pack.thermal.temperature_cell [%d, %d] is no cell of the %dS%dP pack", kj(1), kj(2), ns, np);
+index = (kj(1) - 1) * np + kj(2);
 end
 
 
@@ -869,6 +886,7 @@ in = sv(in, "cell_r_intercell", th.r_intercell);
 in = sv(in, "cell_r_intergroup", th.r_intergroup);
 in = sv(in, "ambient_k", th.ambient_c + 273.15);
 in = sv(in, "temp_source", th.source);
+in = sv(in, "temp_cell_index", th.cell_index);
 for k = 1:ns
     in = sv(in, sprintf("pack_r_amb_%d", k), th.r_ambient(k, :));
     in = sv(in, sprintf("pack_temp0_%d", k), (th.initial_c + 273.15) * ones(np, 1));

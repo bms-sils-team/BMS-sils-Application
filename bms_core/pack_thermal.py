@@ -80,16 +80,20 @@ THERMAL_MODELS = ("none", "lumped", "network")
 TOPOLOGIES = ("square", "hexagonal")
 COOLING = ("natural", "forced")
 #: the temperature source of a job: its stimulus, or the highest or the lowest cell temperature of the pack (those two
-#: need the thermal model)
-TEMPERATURE_SOURCES = ("stimulus", "pack_max", "pack_min")
+#: need the thermal model), or the temperature of the cell a temperature sensor of the layout file sits on ("sensor",
+#: 2026-11-20: the thermal model "network", the option temperature_sensor)
+TEMPERATURE_SOURCES = ("stimulus", "pack_max", "pack_min", "sensor")
 #: h_w_per_m2k None: the value of the data file for ``cooling``; ambient_c None: the pack temperature of the job
 OPTION_DEFAULTS = {"thermal_model": "none", "topology": "square", "cell_spacing_mm": 2.0, "cooling": "natural",
                    "h_w_per_m2k": None, "ambient_c": None, "temperature_source": "stimulus"}
 LIMITS = {"cell_spacing_mm": (0.0, 50.0), "h_w_per_m2k": (1.0, 500.0), "ambient_c": (-40.0, 85.0)}
 #: the options of the model "network" only: the thermal network file (required) and the layout file it was computed for
 #: (optional; when given, it is checked and must be the layout the network file names), each a path, absolute or
-#: relative to the repository root. With the model "network" the layout options above are not read.
-NETWORK_OPTION_DEFAULTS = {"network_file": None, "layout_file": None}
+#: relative to the repository root. With the model "network" the layout options above are not read. With the
+#: temperature_source "sensor", temperature_sensor is the id of a temperature sensor of the network file that sits on a
+#: cell: the firmware gets the temperature of that cell.
+NETWORK_OPTION_DEFAULTS = {"network_file": None, "layout_file": None, "temperature_sensor": None}
+NETWORK_FILE_OPTIONS = ("network_file", "layout_file")
 CHOICES = {"thermal_model": THERMAL_MODELS, "topology": TOPOLOGIES, "cooling": COOLING,
            "temperature_source": TEMPERATURE_SOURCES}
 #: the numbers a parameter file must hold, besides h_w_per_m2k with one value per cooling
@@ -211,16 +215,25 @@ def option_problems(options: Optional[dict], ns: int, np_cells: int) -> list[str
             low, high = LIMITS[key]
             if not _is_number(value) or not low <= value <= high:
                 problems.append(f"{key} must be a number from {low:g} to {high:g} (it is {value!r})")
-    if merged["thermal_model"] == "none" and merged["temperature_source"] in TEMPERATURE_SOURCES[1:]:
+    if merged["thermal_model"] == "none" and merged["temperature_source"] in ("pack_max", "pack_min"):
         problems.append(f"temperature_source {merged['temperature_source']!r} needs the thermal_model 'lumped': with the "
                         "thermal_model 'none' the pack has no cell temperatures")
+    if merged["temperature_source"] == "sensor" and merged["thermal_model"] != "network":
+        problems.append("temperature_source 'sensor' needs the thermal_model 'network': the sensors are those of the "
+                        "layout file of a thermal network")
     if merged["thermal_model"] == "network":
-        for key in NETWORK_OPTION_DEFAULTS:
+        for key in NETWORK_FILE_OPTIONS:
             value = options.get(key)
             if value is None and key == "network_file":
                 problems.append("the thermal_model 'network' needs network_file: the thermal network file of the layout")
             elif value is not None and not (isinstance(value, str) and value.strip()):
                 problems.append(f"{key} must be the path of a file (it is {value!r})")
+        sensor = options.get("temperature_sensor")
+        if merged["temperature_source"] == "sensor" and not (isinstance(sensor, str) and sensor.strip()):
+            problems.append("temperature_source 'sensor' needs temperature_sensor: the id of a temperature sensor of the "
+                            f"network file (it is {sensor!r})")
+        elif merged["temperature_source"] != "sensor" and sensor is not None:
+            problems.append(f"temperature_sensor {sensor!r} needs the temperature_source 'sensor'")
     return problems + _size_problems(ns, np_cells)
 
 
@@ -451,10 +464,38 @@ def network_job_section(options: dict, ns: int, np_cells: int, pack_temperature_
         section["layout_file"] = o["layout_file"]
     section.update({
         "layout_sha256": n["layout"]["sha256"], "ambient_c": _rounded(ambient), "initial_temperature_c": _rounded(temperature),
-        "temperature_source": o["temperature_source"], "thermal_mass_j_per_k": n["thermal_mass_j_per_k"],
+        "temperature_source": o["temperature_source"]})
+    if o["temperature_source"] == "sensor":
+        section["temperature_sensor"] = o["temperature_sensor"]
+        section["temperature_cell"] = sensor_cell(n, o["temperature_sensor"], o["network_file"])
+    section.update({
+        "thermal_mass_j_per_k": n["thermal_mass_j_per_k"],
         "r_ambient_k_per_w": n["r_ambient_k_per_w"], "heat_paths": n["paths"], "r_plate_k_per_w": n["r_plate_k_per_w"],
         "parameters_sha256": n["parameters"]["sha256"], "assumptions": n["assumptions"]})
     return section
+
+
+def temperature_sensors(network: dict) -> list[dict]:
+    """The temperature sensors of a checked thermal network that sit on a cell, in the file's order: {"id", "cell"}
+    with cell [k, j]. A sensor at a free place of the layout, and a voltage sensor, are not among them."""
+    return [{"id": s["id"], "cell": list(s["cell"])} for s in network.get("sensors") or []
+            if s.get("kind") == "temperature" and s.get("cell") is not None]
+
+
+def sensor_cell(network: dict, sensor_id: str, file_name: str = "the thermal network file") -> list[int]:
+    """[k, j]: the cell the temperature sensor ``sensor_id`` of a checked network sits on. ValueError with one sentence
+    for an id the file has not, a voltage sensor, or a sensor at a free place of the layout."""
+    for s in network.get("sensors") or []:
+        if s.get("id") != sensor_id:
+            continue
+        if s.get("kind") != "temperature":
+            raise ValueError(f"the sensor {sensor_id!r} of {file_name} is a {s.get('kind')} sensor, not a temperature sensor")
+        if s.get("cell") is None:
+            raise ValueError(f"the sensor {sensor_id!r} of {file_name} sits at a free place of the layout, not on a cell: "
+                             "the firmware can get the temperature of a sensor on a cell")
+        return [int(s["cell"][0]), int(s["cell"][1])]
+    usable = ", ".join(s["id"] for s in temperature_sensors(network)) or "none"
+    raise ValueError(f"{file_name} has no sensor {sensor_id!r} (its temperature sensors on a cell: {usable})")
 
 
 # ---------------------------------------------------------------------------------------------- the picture

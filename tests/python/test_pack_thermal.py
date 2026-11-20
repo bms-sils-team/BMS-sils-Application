@@ -181,7 +181,7 @@ def test_the_options_and_their_limits_are_the_documented_ones():
     assert LIMITS == {"cell_spacing_mm": (0.0, 50.0), "h_w_per_m2k": (1.0, 500.0), "ambient_c": (-40.0, 85.0)}
     assert (TOPOLOGIES, COOLING) == (("square", "hexagonal"), ("natural", "forced"))
     assert pt.CHOICES["thermal_model"] == ("none", "lumped", "network")          # "network": addition of 2026-11-20
-    assert pt.CHOICES["temperature_source"] == ("stimulus", "pack_max", "pack_min")
+    assert pt.CHOICES["temperature_source"] == ("stimulus", "pack_max", "pack_min", "sensor")   # "sensor": 2026-11-20
 
 
 def test_no_option_is_needed(shipped):
@@ -204,8 +204,8 @@ def test_no_option_is_needed(shipped):
     ({"topology": "triangular"}, 3, 4, "topology must be one of square, hexagonal (it is 'triangular')"),
     ({"topology": ["square"]}, 3, 4, "topology must be one of square, hexagonal (it is ['square'])"),
     ({"cooling": "liquid"}, 3, 4, "cooling must be one of natural, forced (it is 'liquid')"),
-    ({"temperature_source": "pack_mean"}, 3, 4, "temperature_source must be one of stimulus, pack_max, pack_min (it is "
-                                                "'pack_mean')"),
+    ({"temperature_source": "pack_mean"}, 3, 4, "temperature_source must be one of stimulus, pack_max, pack_min, sensor "
+                                                "(it is 'pack_mean')"),
     ({"cell_spacing_mm": -0.1}, 3, 4, "cell_spacing_mm must be a number from 0 to 50 (it is -0.1)"),
     ({"cell_spacing_mm": 50.5}, 3, 4, "cell_spacing_mm must be a number from 0 to 50 (it is 50.5)"),
     ({"cell_spacing_mm": float("nan")}, 3, 4, "cell_spacing_mm must be a number from 0 to 50 (it is nan)"),

@@ -10,6 +10,11 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 실행에서는 실제로 끝난 시각입니다. 2026-11-17에 선택 키 `pack_initial_fets`(FET을 열어 둔 채 시작한 실행의 엔진
 사실)를 더했습니다. 2026-11-20에 `pack_thermal.model`이 `network`(열 회로망 파일의 열 모델)도 받게 했습니다.
 
+## 1, second addition of 2026-11-20 (additive)
+
+- `pack_thermal.temperature_source` may be `sensor` (job/1: the cell a temperature sensor of the layout file sits on,
+  named by the job's `temperature_cell`). No new key.
+
 ## 1, addition of 2026-11-20 (additive)
 
 - `pack_thermal.model` is `lumped` or `network` (job/1, `pack.thermal` of the model `network`); for `network`,

@@ -56,6 +56,11 @@ page ① of the app, and the key `pack.thermal` of a closed-loop scenario.
   - 하네스 전체(3S4P, 24 A 방전 900초): 셀마다 받은 열이 모두 같다(810.0 J, 차이 0.0000 %)는 것이 파일의 경로로 계산할 때만
     맞고, 경로를 빼고 계산하면 2.49 % 어긋납니다(경로가 실제로 연결됐다는 뜻). 열 수지 1.0000, 열 모델 유무에 따른 전기 값
     차이 1e-6 이하. 바닥판이 없으면 모든 셀이 더 뜨겁게 끝납니다.
+- **배치 파일의 온도 센서(2026-11-20)**: 열 회로망을 쓸 때 ① 화면에서 "Temperature sensor of the layout file that the firmware
+  reads"로 센서(예: t1, 셀 2-2)를 고르면, 펌웨어가 그 센서가 붙은 셀의 온도를 받습니다. 배치 편집기에서 센서를 옮기고 다시
+  내보내면 펌웨어가 읽는 셀이 바뀝니다. 셀이 아닌 빈 자리의 센서와 전압 센서는 고를 수 없습니다. 엔진 시험에서 펌웨어가
+  받은 온도는 그 셀의 온도와 0.0000 K 차이였고, 가장 뜨거운 셀보다 0.70 K 낮게 끝났습니다(하네스 빌더 0.4.1, 모든 모델을
+  한 번 다시 만듦).
 
 ## Layout files of the pack repository (since 2026-11-19)
 
@@ -94,6 +99,7 @@ The closed loop can take the numbers of a thermal network file instead of comput
 | harness | `bms_engine.build_harness` Thermal model `network`, `bms_engine.build_heat_paths` | one Simscape Component block "Heat paths" with one thermal resistance per path and, with a plate, one from every cell to the node Plate, which is joined to the ambient; its node `G<k>` is the port InterCellH of group k. The pairs and the plate flag name the model (name key, build signature); the resistances are the variables `pack_r_paths` and `pack_r_plate` of the run. The resistance the pack library places between neighbours of a group is made 1e9 K/W (default of the harness and value of every job), so that every path between cells is one of the file |
 | run | `bms_engine.run_job` (`network_of_job`) | as for the model `lumped`: `temp_cell_<k>_<j>_c` and `temp_amb_c` in `plant.csv`, `pack_thermal` in `result.json` with `model` `network` and `intergroup_paths` the number of the file's paths between two groups |
 | show | page ⑥ | the cell temperatures at the moment the hottest cell peaked, drawn at the positions of the layout file the job names |
+| sensor | page ①: "Temperature sensor of the layout file that the firmware reads"; or `temperature_source: sensor` and `temperature_sensor: <id>` in a scenario | the writer checks that the sensor is a temperature sensor on a cell (`bms_core.pack_thermal.sensor_cell`) and writes that cell as `temperature_cell`; the harness gives the firmware the temperature of that cell (block "T cell", the fourth input of "T source", harness builder 0.4.1). A sensor at a free place of the layout and a voltage sensor cannot be chosen |
 
 What was checked on 2026-11-20 (MATLAB R2026a, `engine/tests/test_heat_paths.m`, 277 s):
 
@@ -109,6 +115,8 @@ What was checked on 2026-11-20 (MATLAB R2026a, `engine/tests/test_heat_paths.m`,
   0.0000 %), and 2.49 % apart when the paths are left out of that sum: the paths of the file are the ones in the
   model. Heat balance against the ohmic loss 1.0000. Without the plate every cell ends warmer, in a model of its own;
   the firmware can get the hottest cell in the same model.
+- The same with the firmware on cell (1, 1) (`temperature_source` `sensor`): the same model from the cache; the
+  temperature the firmware got follows that cell within 0.0000 K and ends 0.70 K below the hottest cell.
 
 ## The layout
 

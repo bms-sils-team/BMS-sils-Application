@@ -9,6 +9,11 @@
 더했습니다. 2026-11-20에 열 회로망 파일로 만든 열 모델의 하네스만 갖는 변수 두 개(`pack_r_paths`, `pack_r_plate`)를
 `thermal_variables`에 더했습니다.
 
+## 1.0 draft, second addition of 2026-11-20
+
+- `thermal_variables`: `temp_cell_index`, the cell the DUT gets with `temp_source` 4 ((k - 1) * Np + j of
+  `log_t_cells`; block "T cell" of every harness with heat paths, harness builder 0.4.1). Still a draft, not enforced.
+
 ## 1.0 draft, addition of 2026-11-20
 
 - `thermal_variables`: `pack_r_paths` (1 x M, K/W, one resistance per path of a thermal network file) and

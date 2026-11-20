@@ -32,7 +32,9 @@
 %   for every cell within 0.5 %, and at least three times less alike when the paths are left out of that sum (the
 %   paths matter); the sum is the ohmic loss of the cells within 3 %.
 %   D3 the same, the DUT gets the hottest cell: the same model, from the cache. D4 the network without the plate:
-%   another model, and every cell ends warmer than in D2.
+%   another model, and every cell ends warmer than in D2. D5 the same as D2, the DUT gets one cell (temperature_source
+%   "sensor", temperature_cell [1 1], as for a sensor of the layout on that cell): the same model, from the cache; the
+%   DUT temperature follows cell (1, 1) within 0.02 K and ends more than 0.1 K below the hottest cell.
 
 repo = bms_engine.repo_root();
 addpath(fullfile(repo, "engine"));
@@ -155,7 +157,7 @@ base.pack.initial_soc = 0.9;
 base.pack.deviation = struct("capacity_pct", 0, "r0_pct", 0, "ocv_pct", 0);
 base.stimulus.stop_time_s = 900.0;
 base.stimulus.request = struct("t", 0.0, "i_a", -24.0);   % 6 A per cell; the discharge trip of the DUT is at -26.19 A
-djobs = struct("name", {"plain", "plate", "plate_max", "grid"}, "job", cell(1, 4));
+djobs = struct("name", {"plain", "plate", "plate_max", "grid", "plate_cell"}, "job", cell(1, 5));
 djobs(1).job = base;
 djobs(2).job = base;
 djobs(2).job.pack.thermal = network_section(plate_net, "stimulus");
@@ -163,6 +165,9 @@ djobs(3).job = base;
 djobs(3).job.pack.thermal = network_section(plate_net, "pack_max");
 djobs(4).job = base;
 djobs(4).job.pack.thermal = network_section(grid_net, "stimulus");
+djobs(5).job = base;
+djobs(5).job.pack.thermal = network_section(plate_net, "sensor");
+djobs(5).job.pack.thermal.temperature_cell = [1 1];
 druns = cell(1, numel(djobs));
 for q = 1:numel(djobs)
     j = djobs(q).job;
@@ -236,10 +241,20 @@ d4 = druns{4};
 T4 = d4.P{:, cells};
 assert(d4.r.model == k_grid.model && d4.r.model ~= d2.r.model, "D4: a network without the plate is another model");
 assert(min(T4(end, :) - T2(end, :)) > 0.1, "D4: without the plate every cell must end warmer");
+% the DUT gets one cell (a sensor of the layout on cell (1, 1)), in the same model
+d5 = druns{5};
+assert(d5.r.model == d2.r.model && d5.r.harness.status == "cached", "D5: the choice of the cell must not need another model");
+T5 = d5.P{:, cells};
+corner = interp1(d5.P.t, T5(:, 1), d5.S.t);
+gap5 = max(abs(d5.S.temperature_c - corner));
+below = max(T5(end, :)) - d5.S.temperature_c(end);
+assert(gap5 < 0.02 && string(d5.r.pack_thermal.temperature_source) == "sensor", "D5: DUT temperature off cell (1, 1) by %.4f K", gap5);
+assert(below > 0.1, "D5: the DUT must get cell (1, 1), not the hottest cell (%.3f K below it)", below);
+fprintf("D5: DUT temperature off cell (1, 1) by %.4f K, %.2f K below the hottest cell at the end\n", gap5, below);
 summary.part_d = struct("models", [d1.r.model, d2.r.model, d4.r.model], "worst_electrical_difference", worst, ...
     "heat_per_cell_j", mean(e_net), "spread_with_paths", spread, "spread_without_paths", spread_open, ...
     "heat_balance_ratio", balance, "end_temperatures_c", T2(end, :), "end_temperatures_no_plate_c", T4(end, :), ...
-    "dut_temperature_gap_k", gap);
+    "dut_temperature_gap_k", gap, "dut_cell_gap_k", gap5, "dut_cell_below_hottest_k", below);
 
 out = fullfile(repo, "runs", "heat_paths");
 if ~isfolder(out)
