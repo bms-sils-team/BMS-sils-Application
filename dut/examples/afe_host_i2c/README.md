@@ -37,6 +37,9 @@ of charge, whose algorithm is taken from open source.
     - 전압·전류 채널 20건: 임계값에서 float 한 칸 떨어진 값(`thr-1ulp`, `rec+1ulp`)을 쓰는 다섯 변형 × 4채널
     - 온도 채널 6건: 두 단위의 정확히 중간에 놓인 임계값(55·50·−20·−15 °C = 3281.5·3231.5·2531.5·2581.5 dK) 위의 값
     - 보호 논리의 결함이 아니라 측정 분해능의 한계이며, 플랫폼이 그 지점을 정확히 찾아냈습니다.
+  - **분해능 선언(2026-11-21 추가)**: 설명 파일에 `measurement_resolution`(1 mV·10 mA·0.1 K)을 적었습니다. Tier A는 이 26건을
+    INCONCLUSIVE(BELOW_RESOLUTION)로 판정하고, 임계값에서 2단위 떨어진 탐침 18건을 더해 **159 PASS / 0 FAIL / 33 INCONCLUSIVE**가
+    됩니다. PASS는 그대로이고, 임계값이 2단위 넘게 틀린 펌웨어는 탐침이 FAIL로 잡습니다.
   - **폐루프에서 찾은 것**: 처음에는 임계값을 가장 가까운 단위로 반올림했습니다. 그러자 더운 공기 과온 실행에서
     회복 임계값 50 °C(3231.5 dK)가 3232가 되어, 펌웨어가 50.1 °C부터 회복을 세기 시작했습니다. 참조 모델보다 53틱
     (5.3초) 일찍 회복했고, 궤적 검사가 FAIL로 잡았습니다. 반 단위 임계값은 조건이 향하는 쪽의 단위로 바꾸도록 고쳤고,
@@ -141,14 +144,17 @@ voltage does not follow the charge):
 | Tier A, the 174 scenarios of `REQSET-M50T-3S4P-V0` | 141 PASS / 26 FAIL / 7 INCONCLUSIVE. The reference firmware `protection_v2` gives 167 / 0 / 7; 148 scenarios have the same verdict |
 | the 26 differences | all of them PASS -> FAIL, and in each the registers cannot separate the deciding value from a threshold. 20 on the voltage and current channels: five variants on each of COV, CUV, OCC, OCD (`THR-JUSTBELOW`, `REC-JUSTBEYOND`, `TIM-INTERRUPT`, `REC-INTERRUPT`, `INT-DUTY`), each needing a value one float32 step from a whole-unit threshold (`thr-1ulp` or `rec+1ulp`) told apart from it. 6 on the temperature channels: `OT-REC-AT`, `OT-REC-INTERRUPT`, `UT-THR-AT`, `UT-TIM-INTERRUPT` put a temperature exactly on 50 or -20 degC, and the two `SENS-QUANT` scenarios quantise it onto such a point; these thresholds lie half-way between two units of 0.1 K, and a reading rounds the half-way point itself to the unit above. The protection logic is the same; the measurement resolution is not |
 | Tier A with the first conversion (every threshold rounded to the nearest unit) | 137 / 30 / 7: the five whole-unit variants on all six channels |
+| Tier A with the declared measurement resolution (`measurement_resolution` of the descriptor, since 2026-11-21) | 159 PASS / 0 FAIL / 33 INCONCLUSIVE: the 26 above become INCONCLUSIVE with BELOW_RESOLUTION, every PASS stays, and the 18 probes two steps from each threshold (family RES) PASS ([`docs/dut_interface.md`](../../../docs/dut_interface.md), "Measurement resolution") |
 | closed loop | see the table below |
 
 The Tier A requirement set judges with no tolerance (`threshold_abs_tierA: 0.0`), because a Tier A DUT is meant to get
 the contract values themselves. This DUT reads them through a monitor that rounds, so no firmware of this kind can meet
 all of these scenarios: moving a threshold by one unit only moves the failures to the scenarios on the other side
 (converting every threshold to the safe side, trips no later and recoveries no earlier, gave 92 / 75 / 7, because the
-recovery scenarios at exactly 4.1 V and the like no longer recover). Whether the platform should know the resolution of
-a DUT's measurement path and judge such scenarios as unobservable instead is a decision that has not been taken.
+recovery scenarios at exactly 4.1 V and the like no longer recover). On 2026-11-21 it was decided that a DUT can declare
+the resolution of its measurement path: a FAIL the declared steps explain is then INCONCLUSIVE (BELOW_RESOLUTION), every
+PASS stays, and probes two steps from each threshold keep a wrong threshold visible (the row above; the rule is
+described in `docs/dut_interface.md`, "Measurement resolution"). This example declares the steps of its monitor.
 
 ## Closed loop
 

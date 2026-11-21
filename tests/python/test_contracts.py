@@ -726,8 +726,9 @@ def _written_reason_codes() -> tuple[dict, list]:
 def test_registry_reason_codes_equal_those_the_code_can_write():
     """Both directions: every reason code a CheckResult call can write is registered for its check id (with its verdict
     where the code states both), and every registered code of an in-force id is one the code can write: directly, as a
-    DUT problem code (CHK-DUT), as the designed-outcome rewrite of reconcile (NOT_REACHED_BY_DESIGN) or through the plant
-    validity gate on the gated outcome bounds."""
+    DUT problem code (CHK-DUT), as the designed-outcome rewrite of reconcile (NOT_REACHED_BY_DESIGN), through the plant
+    validity gate on the gated outcome bounds, or as the rewrite of a FAIL a declared measurement resolution explains
+    (BELOW_RESOLUTION, suite.RESOLUTION_CHECKS; added on 2026-11-21)."""
     from bms_core.evidence import suite
     from bms_core.oracle import plant_validity
 
@@ -738,6 +739,8 @@ def test_registry_reason_codes_equal_those_the_code_can_write():
             extra.setdefault(cid, set()).add("NOT_REACHED_BY_DESIGN")
     for cid in plant_validity.GATED_CHECKS:
         extra.setdefault(cid, set()).update({"PLANT_OUT_OF_VALIDITY", "PLANT_UNVALIDATED"})
+    for cid in suite.RESOLUTION_CHECKS:
+        extra.setdefault(cid, set()).add("BELOW_RESOLUTION")
     bad = []
     for cid in sorted(IN_FORCE | set(written)):
         registered = set(REGISTRY["checks"].get(cid, {}).get("reason_codes", {}))

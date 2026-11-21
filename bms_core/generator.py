@@ -12,6 +12,9 @@ from data rather than maintained by hand.
     SENS : OFFSET, NOISE, FROZEN, DROPOUT-NAN, QUANT       (sensor faults)
     FS   : INPUT classes                                   (fail-safe)
     COMB : two channels at once
+    RES  : BEYOND, SHORT, LATCHED                          (two declared measurement steps from each threshold; only for
+                                                            a DUT that declares its measurement resolution, added by
+                                                            bms_core/evidence/suite.py run_suite, not by generate)
     MISMATCH is not generated here: it is a fixed oracle self-test (tests/python).
 
 Expected outcome classes are derived from the requirement semantics only.
@@ -304,6 +307,59 @@ def _one_ulp_into(req: dict) -> float:
     thr = np.float32(req["condition"]["threshold"]["value"])
     direction = np.float32(np.inf) if req["condition"]["operator"] == ">=" else np.float32(-np.inf)
     return float(np.nextafter(thr, direction))
+
+
+RESOLUTION_STEPS = 2      # the probes of a declared measurement resolution lie this many steps from each threshold
+
+
+def gen_resolution(req: dict, steps: dict) -> list[ScenarioSpec]:
+    """RES: the probes of a declared measurement resolution (``steps``: the measurement_resolution of the DUT, step per
+    input). Inside one step a Tier A suite of such a DUT does not judge a deviation (BELOW_RESOLUTION), and the other
+    families put their boundary values one float step from the thresholds, so without these probes a threshold of the
+    firmware could be off by much more than a step unnoticed. Two steps from each threshold the firmware can tell the
+    value apart: BEYOND must trip on tick PRE+N-1 and recover two steps inside the recovery side, SHORT must never trip,
+    and LATCHED must stay latched two steps short of the recovery threshold before it recovers. A requirement whose
+    input has no declared step gets none."""
+    sig = req["condition"]["signal"]
+    step = float(steps.get(sig) or 0.0)
+    if step <= 0.0:
+        return []
+    ch, rid, n, m = req["channel"], req["id"], _n(req), _m(req)
+    d = f"{RESOLUTION_STEPS * step:.6g}"
+    into, away = ("+", "-") if req["condition"]["operator"] == ">=" else ("-", "+")
+    beyond, short = f"thr{into}{d}", f"thr{away}{d}"
+    out = [_spec(rid, ch, "RES", "SHORT", "no_trip",
+                 [_seg(PRE, sig, "nominal"), _seg(2 * n, sig, short), _seg(POST, sig, "nominal")],
+                 notes=f"{RESOLUTION_STEPS} declared steps on the non-tripping side held 2N ticks: must never trip")]
+    if req.get("recovery"):
+        r_into, r_away = ("+", "-") if req["recovery"]["condition"]["operator"] == ">=" else ("-", "+")
+        rec_in, rec_out = f"rec{r_into}{d}", f"rec{r_away}{d}"
+        out += [
+            _spec(rid, ch, "RES", "BEYOND", "trip",
+                  [_seg(PRE, sig, "nominal"), _seg(n + POST, sig, beyond), _seg(m + POST, sig, rec_in)],
+                  notes=f"{RESOLUTION_STEPS} declared steps beyond the trip threshold: trips on tick PRE+N-1; then "
+                        f"{RESOLUTION_STEPS} steps inside the recovery side: recovers on the M-th tick"),
+            _spec(rid, ch, "RES", "LATCHED", "trip",
+                  [_seg(PRE, sig, "nominal"), _seg(n + POST, sig, beyond), _seg(2 * m, sig, rec_out),
+                   _seg(m + POST, sig, rec_in)],
+                  notes=f"after the trip {RESOLUTION_STEPS} declared steps short of the recovery threshold for 2M ticks: "
+                        "stays latched, then recovers inside the recovery side"),
+        ]
+    else:
+        out.append(_spec(rid, ch, "RES", "BEYOND", "trip",
+                         [_seg(PRE, sig, "nominal"), _seg(n + POST, sig, beyond)],
+                         notes=f"{RESOLUTION_STEPS} declared steps beyond the trip threshold: trips on tick PRE+N-1"))
+    return out
+
+
+def resolution_probes(reqs: Iterable[dict], steps: dict) -> list[ScenarioSpec]:
+    """The RES scenarios of every trip requirement in ``reqs`` (gen_resolution), each id once."""
+    out: dict = {}
+    for r in reqs:
+        if r.get("kind") == "trip" and r["channel"] in SIGNAL_OF:
+            for s in gen_resolution(r, steps):
+                out.setdefault(s.id, s)
+    return list(out.values())
 
 
 def generate(reqs: Iterable[dict], families: Iterable[str] | None = None) -> list[ScenarioSpec]:

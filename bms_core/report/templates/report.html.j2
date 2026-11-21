@@ -144,7 +144,8 @@
 {% for s in suites %}
 <h3>{{ s.reqset_id }} · {{ s.n }} scenarios · DUT {{ s.dut_dll }} ({{ s.dut_sha }}, entry {{ s.dut_entry }})</h3>
 <div class="muted">{{ s.created }} · reqset sha {{ s.reqset_sha }} · <code>{{ s.path }}</code></div>{% if s.adapter %}
-<div class="muted"><strong>Adapter:</strong> the DUT of this suite is {{ s.adapter }}.</div>{% endif %}
+<div class="muted"><strong>Adapter:</strong> the DUT of this suite is {{ s.adapter }}.</div>{% endif %}{% if s.resolution %}
+<div class="muted"><strong>Measurement resolution:</strong> {{ s.resolution }}.</div>{% endif %}
 <table>
 <tr><th>family</th><th class="num">PASS</th><th class="num">FAIL</th><th class="num">INCONCLUSIVE</th></tr>
 {% for f in s.by_family %}<tr><td>{{ f.family }}</td><td class="num">{{ f.PASS }}</td><td class="num">{{ f.FAIL }}</td><td class="num">{{ f.INCONCLUSIVE }}</td></tr>{% endfor %}
