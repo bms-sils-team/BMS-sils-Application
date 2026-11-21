@@ -184,6 +184,15 @@ PAGES = ["① Pack & cell", "② Firmware (DUT)", "③ Requirements & thresholds
 DUT_CHOICES = {
     "native v2 example (dut/examples/protection_v2)": {"desc": ROOT / "dut" / "dut_v2_example.json", "dll": DEFAULT_DLL_V2},
     "v1 example behind the v2 adapter (dut/Core)": {"desc": ROOT / "dut" / "dut_v1_as_v2.json", "dll": DEFAULT_DLL_V1_AS_V2},
+    # the two host examples: host MCU firmware with internal state behind a simulated bus (built by tools/build_dut_dll.ps1)
+    "AFE IC + host MCU example (dut/examples/afe_host_i2c: a virtual TI BQ76952 over I2C, the host decides every "
+    "protection and estimates the state of charge)": {
+        "desc": ROOT / "dut" / "dut_afe_host_i2c_example.json",
+        "dll": ROOT / "build" / "dut_afe_host_i2c" / "bms_dut_v2.dll"},
+    "gauge IC + host MCU example (dut/examples/gauge_host_smbus: a virtual TI BQ41Z50 over SMBus, the gauge protects "
+    "and reports the state of charge, the host adds its policy)": {
+        "desc": ROOT / "dut" / "dut_gauge_host_smbus_example.json",
+        "dll": ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll"},
 }
 TEAM_DUT = "team firmware (your C sources and headers)"
 DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
@@ -3382,6 +3391,36 @@ def _cell_capacity_ah(pack: dict) -> float | None:
         return None
 
 
+LIVE_TICKS = 600                    # the curves of the live panel show the last 600 ticks
+
+
+def _live_frames(view: dict) -> dict:
+    """The curves of the live panel of page ⑤ over the last LIVE_TICKS ticks, {title: DataFrame with a column "t [s]"},
+    in the order they are drawn: the group voltages, the pack current with the requested one, the state of charge of
+    each group when the job gives an initial state of charge, and with a heat model the hottest and the coldest cell
+    and the temperature the firmware gets."""
+    tail = slice(-LIVE_TICKS, None)
+    t = view["t"][tail]
+    frames = {
+        "voltages": pd.DataFrame({"t [s]": t} | {f"group {k + 1} [V]": view["v_group"][tail, k] for k in range(view["ns"])}),
+        "current": pd.DataFrame({"t [s]": t, "pack current [A]": view["i_pack_a"][tail],
+                                 "requested [A]": view["i_cmd_a"][tail]}),
+    }
+    if view.get("soc") is not None:
+        frames["state of charge"] = pd.DataFrame({"t [s]": t} | {f"group {k + 1} SOC [%]": 100.0 * view["soc"][tail, k]
+                                                                  for k in range(view["ns"])})
+    temps = {}
+    if view.get("temp_max_c") is not None:
+        temps["hottest cell [°C]"] = view["temp_max_c"][tail]
+    if view.get("temp_min_c") is not None:
+        temps["coldest cell [°C]"] = view["temp_min_c"][tail]
+    if temps and (view.get("seen") or {}).get("temperature_c") is not None:
+        temps["the firmware gets [°C]"] = view["seen"]["temperature_c"][tail]
+    if temps:
+        frames["temperatures"] = pd.DataFrame({"t [s]": t} | temps)
+    return frames
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
     """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
@@ -3413,14 +3452,15 @@ def _live_panel() -> None:
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
     st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
-    tail = slice(-600, None)
-    c1, c2 = st.columns(2)
-    c1.line_chart(pd.DataFrame({"t [s]": view["t"][tail]} | {f"group {k + 1} [V]": view["v_group"][tail, k]
-                                                              for k in range(view["ns"])}), x="t [s]", height=180)
-    c2.line_chart(pd.DataFrame({"t [s]": view["t"][tail], "pack current [A]": view["i_pack_a"][tail],
-                                "requested [A]": view["i_cmd_a"][tail]}), x="t [s]", height=180)
-    st.caption("The picture and the two curves (the last 600 ticks) show what the engine wrote so far. The state of charge "
-               "is counted from the pack current; the plant does not log it.")
+    frames = list(_live_frames(view).values())
+    for k in range(0, len(frames), 2):
+        cols = st.columns(2)
+        for col, frame in zip(cols, frames[k:k + 2]):
+            col.line_chart(frame, x="t [s]", height=180)
+    st.caption("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
+               "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
+               "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
+               "log it.")
 
 
 @st.cache_data(show_spinner=False)

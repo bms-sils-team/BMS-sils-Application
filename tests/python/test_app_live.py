@@ -86,11 +86,18 @@ def recorder(tmp_path, monkeypatch):
         if kw.get("live") and kw.get("hold", True) and getattr(spec, "id", "").startswith("SCN-LOAD"):
             out = Path(out_dir)
             out.mkdir(parents=True, exist_ok=True)
-            (out / LIVE_CSV).write_text(
-                "t,max_group_voltage_v,min_group_voltage_v,pack_current_a,temperature_c,charge_enable,discharge_enable,"
-                "fault_mask,v_group_1,v_group_2,v_group_3,i_pack_a,i_cmd_a\n"
-                "0,3.9,3.8,-25,25,1,1,0,3.8,3.85,3.9,-25,-25\n0.1,3.899,3.799,-25,25,1,1,0,3.799,3.849,3.899,-25,-25\n",
-                encoding="utf-8")
+            if getattr(spec, "id", "").startswith("SCN-LOAD-HEAT"):     # a pack with a heat model also logs its cells
+                (out / LIVE_CSV).write_text(
+                    "t,max_group_voltage_v,min_group_voltage_v,pack_current_a,temperature_c,charge_enable,discharge_enable,"
+                    "fault_mask,v_group_1,v_group_2,v_group_3,i_pack_a,i_cmd_a,temp_cell_max_c,temp_cell_min_c\n"
+                    "0,3.9,3.8,-25,25,1,1,0,3.8,3.85,3.9,-25,-25,25,25\n"
+                    "0.1,3.899,3.799,-25,25.01,1,1,0,3.799,3.849,3.899,-25,-25,25.02,25.0\n", encoding="utf-8")
+            else:
+                (out / LIVE_CSV).write_text(
+                    "t,max_group_voltage_v,min_group_voltage_v,pack_current_a,temperature_c,charge_enable,discharge_enable,"
+                    "fault_mask,v_group_1,v_group_2,v_group_3,i_pack_a,i_cmd_a\n"
+                    "0,3.9,3.8,-25,25,1,1,0,3.8,3.85,3.9,-25,-25\n0.1,3.899,3.799,-25,25,1,1,0,3.799,3.849,3.899,-25,-25\n",
+                    encoding="utf-8")
             stopped = kw["stop"].wait(30)
         calls[-1]["returned"] = True
         return {"engine": {"engine_status": "ok", "live": {"stopped_on_request": stopped}}, "results": {"verdict": "PASS", "checks": []}}
@@ -250,12 +257,29 @@ def test_a_queued_run_is_a_run_in_pieces_by_default_and_stop_ends_it(ui_dir, rec
     assert len(svg) == 1, "the picture of the closed loop must be drawn while the run goes on"
     assert "SCN-LOAD-STOP-01 · 3S4P" in svg[0] and "running   t = 0.1 s" in svg[0] and "3.899 V" in svg[0]
     assert "Load" in svg[0] and "no protection channel tripped" in svg[0]
+    assert len(at.get("vega_lite_chart")) == 3, "voltages, current and the state of charge of each group (2026-11-21)"
     stop = next(b for b in at.button if b.label == "Stop")
     assert not stop.disabled
     stop.click().run()
     assert call["kw"]["stop"].is_set() and not call["cancel"].is_set(), "Stop is an end of the run, never a cancel"
     _wait(lambda: call.get("returned") is True)                                  # the run ended because Stop was asked for
     _wait(lambda: "Live: SCN-LOAD-STOP-01" not in _texts(at.run().subheader), 30)  # and the live picture goes with it
+
+
+def test_the_live_panel_draws_the_cell_temperatures_of_a_heat_model(ui_dir, recorder):
+    """Requested on 2026-11-21 for the presentation: the live curves show the state of charge of each group and, when
+    the pack has a heat model (live.csv logs its cells), the hottest and the coldest cell and what the firmware gets."""
+    at = _add_load(_start(), "SCN-LOAD-HEAT-01")
+    _page(at, "⑤ Run")
+    _button(at, QUEUE).click().run()
+    _wait(lambda: len(recorder) == 1)
+    _wait(lambda: (recorder[0]["out_dir"] / LIVE_CSV).exists())
+    at.run()
+    assert "Live: SCN-LOAD-HEAT-01" in _texts(at.subheader)
+    assert len(at.get("vega_lite_chart")) == 4, "voltages, current, state of charge and temperatures"
+    assert "the hottest and the coldest cell" in _texts(at.caption)
+    next(b for b in at.button if b.label == "Stop").click().run()
+    _wait(lambda: recorder[0].get("returned") is True)
 
 
 def test_the_speed_reaches_the_run_and_without_live_the_run_is_one_call(ui_dir, recorder):

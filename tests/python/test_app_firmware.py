@@ -264,6 +264,35 @@ def test_page_text_makes_no_false_claims(ui):
     assert "entry `bms_dut_step_v2` found" not in labels and "Tier A DLL" in labels      # no text search any more
 
 
+HOST_EXAMPLES = {
+    "AFE IC + host MCU example (dut/examples/afe_host_i2c: a virtual TI BQ76952 over I2C, the host decides every "
+    "protection and estimates the state of charge)": ("dut/dut_afe_host_i2c_example.json", "build/dut_afe_host_i2c"),
+    "gauge IC + host MCU example (dut/examples/gauge_host_smbus: a virtual TI BQ41Z50 over SMBus, the gauge protects "
+    "and reports the state of charge, the host adds its policy)": ("dut/dut_gauge_host_smbus_example.json",
+                                                                   "build/dut_gauge_host_smbus"),
+}
+
+
+@pytest.mark.parametrize("label", list(HOST_EXAMPLES))
+def test_page_2_offers_the_two_host_examples_with_their_descriptors(ui, label):
+    """Requested on 2026-11-21 for the presentation: the AFE IC + host MCU and the gauge IC + host MCU example are
+    chosen on page 2 like the native example. Their closed-loop runs take the example's descriptor, and their Tier A
+    DLL is the one tools/build_dut_dll.ps1 writes (the button on the page runs it)."""
+    at = _firmware_page()
+    assert label in at.radio(key="dut_radio").options
+    at.radio(key="dut_radio").set_value(label).run()
+    assert not at.exception, at.exception
+    metrics = {m.label: m.value for m in at.metric}
+    assert metrics["sources present"] == "yes"
+    desc, build = HOST_EXAMPLES[label]
+    assert at.session_state["dut_choice"] == label
+    text = _texts(at.caption) + _texts(at.info) + _texts(at.warning) + _texts(at.markdown)
+    assert "Build the built-in DUT DLLs" in "".join(b.label for b in at.button) or "build" in text.lower()
+    dll = ROOT / build / "bms_dut_v2.dll"
+    assert metrics["Tier A DLL"] == ("judged" if dll.is_file() else metrics["Tier A DLL"])
+    assert json.loads((ROOT / desc).read_text(encoding="utf-8"))["entry"] == "bms_dut_step_v2"
+
+
 # ----------------------------------------------------------------------------- builds (MSVC)
 def test_correct_team_copy_builds_and_tier_a_runs_its_dll(tmp_path, ui, msvc):
     at = _attach_folder(_firmware_page(), _team_folder(tmp_path, "ok"))

@@ -57,7 +57,9 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | gauge IC + host MCU example with SMBus | `dut/examples/gauge_host_smbus` (descriptor `dut/dut_gauge_host_smbus_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test) and a simulated board: virtual gauge with registers, simulated SMBus, step, reset and telemetry entry; same verdicts as the v2 example; README in the folder |
 | AFE IC + host MCU example with I2C | `dut/examples/afe_host_i2c` (descriptor `dut/dut_afe_host_i2c_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test): it reads a virtual TI BQ76952 over a simulated I2C bus, makes every protection decision in the units of the monitor (1 mV, 10 mA, 0.1 K) and estimates the state of charge with the algorithm of foxBMS 2 (BSD-3-Clause); Tier A 141 / 26 / 7, the 26 FAILs being scenarios whose deciding value the registers cannot separate from a threshold ([README](../dut/examples/afe_host_i2c/README.md)) |
 
-Build all three with `tools\build_dut_dll.ps1`. Since 2026-11-06 every target goes
+Build these with `tools\build_dut_dll.ps1` (five targets since 2026-11-21: the v1, v2 and v1-as-v2 examples, and the
+AFE IC + host MCU and gauge IC + host MCU examples, whose sources come from their descriptors; page ② offers both as
+built-in choices). Since 2026-11-06 every target goes
 through `bms_core/dut_build.py`, the same builder team firmware uses (rules below), and
 writes a `build_record.json` that the Tier A loader checks against the DLL and the run
 records embed. The v1 and v2 DLLs are byte-identical to the ones built before
