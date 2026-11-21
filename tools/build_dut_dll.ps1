@@ -6,6 +6,12 @@
     v1        dut/Core (unchanged example DUT)            -> build/dut/bms_protection.dll + unit-test exe (run)
     v2        dut/examples/protection_v2 (native v2 DUT)  -> build/dut_v2/bms_dut_v2.dll
     v1_as_v2  dut/Core wrapped by dut/adapters/v1_to_v2.c -> build/dut_v1_as_v2/bms_dut_v2.dll
+    afe_host_i2c      dut/examples/afe_host_i2c (AFE IC + host MCU, descriptor dut/dut_afe_host_i2c_example.json)
+                      -> build/dut_afe_host_i2c/bms_dut_v2.dll
+    gauge_host_smbus  dut/examples/gauge_host_smbus (gauge IC + host MCU, descriptor
+                      dut/dut_gauge_host_smbus_example.json) -> build/dut_gauge_host_smbus/bms_dut_v2.dll
+  The two host examples take their sources and include folders from their descriptors, and the builder writes their
+  .def with the optional entries their sources define (reset, telemetry, command, report).
 
   Every target is built by bms_core/dut_build.py, the same rules every team DUT build uses:
     - the previous DLL (.lib, .exp) and build_record.json are deleted first, so a failed build never
@@ -20,7 +26,7 @@
   tools, else a newer one with those tools; the environment variable BMS_VCVARS64 (full path of
   vcvars64.bat) overrides the search.
 
-.PARAMETER Targets  Subset of v1, v2, v1_as_v2 (default: all). A comma list in one argument also works.
+.PARAMETER Targets  Subset of v1, v2, v1_as_v2, afe_host_i2c, gauge_host_smbus (default: all). A comma list in one argument also works.
 .PARAMETER Flags    Optimisation flags (default: /O2 /fp:precise). Use '/fp:fast' only for the documented
                     negative experiment. Warning, language and output flags are fixed by the build rules.
 .PARAMETER OutRoot  Output root folder (default: <repo>\build); each target writes into its own subfolder.
@@ -32,7 +38,7 @@
   build_record.json and build.log).
 #>
 param(
-    [string[]]$Targets = @('v1', 'v2', 'v1_as_v2'),
+    [string[]]$Targets = @('v1', 'v2', 'v1_as_v2', 'afe_host_i2c', 'gauge_host_smbus'),
     [string]$Flags = '/O2 /fp:precise',
     [string]$OutRoot = '',
     [string]$Python = ''
@@ -59,13 +65,21 @@ $spec = [ordered]@{
         sources = @('dut\Core\Src\bms_protection.c', 'dut\adapters\v1_to_v2.c')
         includes = @('dut\Core\Inc', 'dut\interface')
     }
+    afe_host_i2c = @{
+        out = 'dut_afe_host_i2c'; name = 'bms_dut_v2'; entry = 'bms_dut_step_v2'
+        header = 'dut\interface\bms_dut_v2.h'; desc = 'dut\dut_afe_host_i2c_example.json'
+    }
+    gauge_host_smbus = @{
+        out = 'dut_gauge_host_smbus'; name = 'bms_dut_v2'; entry = 'bms_dut_step_v2'
+        header = 'dut\interface\bms_dut_v2.h'; desc = 'dut\dut_gauge_host_smbus_example.json'
+    }
 }
 
 # '-Targets v1,v2' through 'powershell -File' arrives as one string: split it
 $Targets = @($Targets | ForEach-Object { $_ -split ',' } | ForEach-Object { $_.Trim() } | Where-Object { $_ })
 foreach ($t in $Targets) {
     if (-not $spec.Contains($t)) {
-        Write-Host "unknown target '$t' (v1, v2, v1_as_v2)"
+        Write-Host "unknown target '$t' (v1, v2, v1_as_v2, afe_host_i2c, gauge_host_smbus)"
         exit 2
     }
 }
@@ -89,9 +103,18 @@ try {
         $t = $spec[$name]
         $outDir = Join-Path $OutRoot $t.out
         $a = @('-m', 'bms_core.dut_build', 'build', '--out', $outDir, '--name', $t.name, '--entry', $t.entry,
-               '--def', (Join-Path $repo $t.def), '--interface-header', (Join-Path $repo $t.header), "--flags=$Flags")
-        foreach ($s in $t.sources) { $a += @('--source', (Join-Path $repo $s)) }
-        foreach ($i in $t.includes) { $a += @('--include', (Join-Path $repo $i)) }
+               '--interface-header', (Join-Path $repo $t.header), "--flags=$Flags")
+        if ($t.ContainsKey('desc')) {
+            # a host example: its descriptor names the sources and include folders, and the builder writes the .def
+            $d = Get-Content -Raw -Encoding UTF8 (Join-Path $repo $t.desc) | ConvertFrom-Json
+            $sources = @($d.sources); $includes = @($d.include_dirs)
+        }
+        else {
+            $a += @('--def', (Join-Path $repo $t.def))
+            $sources = $t.sources; $includes = $t.includes
+        }
+        foreach ($s in $sources) { $a += @('--source', (Join-Path $repo $s)) }
+        foreach ($i in $includes) { $a += @('--include', (Join-Path $repo $i)) }
         if ($t.ContainsKey('test')) { $a += @('--unit-test', (Join-Path $repo $t.test), '--unit-test-exe', $t.testExe) }
         Write-Host "== target $name -> $outDir"
         try {

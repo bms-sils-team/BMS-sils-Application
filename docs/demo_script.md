@@ -23,7 +23,8 @@ of the earlier script are kept in the appendix, for questions.
 
 ## Pre-flight (the day before, online)
 
-1. `.\tools\build_dut_dll.ps1` (all three DUT targets build through `bms_core.dut_build`, unit test PASS, exit code 0),
+1. `.\tools\build_dut_dll.ps1` (all five DUT targets build through `bms_core.dut_build`: the three examples and, since
+   2026-11-21, the AFE IC + host MCU and the gauge IC + host MCU example that page ② offers; unit test PASS, exit code 0),
    then `py -3.12 -m bms_core healthcheck`: the three DLL rows say "build record verified", the MSVC row is OK and the
    harness cache lists `bms_harness_3s4p_<key>.slx`.
 2. `py -3.12 -m pytest tests/python -q` (all green). If the closed-loop snapshot test fails with "snapshot written by generator ... regenerate it" or "snapshot designed on ..., but the shipped stage is ...", regenerate the snapshot (`py -3.12 -m bms_core generate-b --reqset requirements\REQSET-M50T-3S4P-V0.yaml`) and rerun the closed-loop suite before the demo; the two network tests of `test_get_data.py` skip unless `BMS_SILS_NET_TESTS=1`.

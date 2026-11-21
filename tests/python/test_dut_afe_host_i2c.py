@@ -223,6 +223,31 @@ def test_the_c_unit_test_of_the_example_passes(built):
     assert re.search(r"afe_host_i2c unit test: \d+ checks passed", info["output_tail"]), info["output_tail"]
 
 
+# ---------------------------------------------------------------- the build script
+
+@needs_msvc
+def test_the_build_script_builds_both_host_examples_from_their_descriptors(tmp_path):
+    """tools/build_dut_dll.ps1 has the two host examples as targets (requested on 2026-11-21: page 2 offers them, and its
+    build button runs the script). Their sources come from the descriptors, and the builder exports the optional
+    entries of each."""
+    import subprocess
+    r = subprocess.run(["powershell", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File",
+                        str(ROOT / "tools" / "build_dut_dll.ps1"), "-Targets", "afe_host_i2c,gauge_host_smbus",
+                        "-OutRoot", str(tmp_path)], capture_output=True, text=True, timeout=600)
+    assert r.returncode == 0, r.stdout[-2000:] + r.stderr[-2000:]
+    for out, descriptor, report in (("dut_afe_host_i2c", DESCRIPTOR, None),
+                                    ("dut_gauge_host_smbus", ROOT / "dut" / "dut_gauge_host_smbus_example.json",
+                                     "bms_dut_report_v2")):
+        record = json.loads((tmp_path / out / "build_record.json").read_text(encoding="utf-8"))
+        assert record["status"] == "ok", out
+        d = json.loads(descriptor.read_text(encoding="utf-8"))
+        assert sorted(Path(s["path"]).as_posix().rsplit("/dut/", 1)[1] for s in record["sources"]) == \
+            sorted(s.split("dut/", 1)[1] for s in d["sources"]), out
+        assert record["internal_state"]["reset_entry"] == "bms_dut_reset_v2", out
+        assert record["telemetry"]["entry"] == "bms_dut_telemetry_v2", out
+        assert (record["report"] or {}).get("entry") == report, out
+
+
 # ---------------------------------------------------------------- separation and notices
 
 def test_firmware_does_not_know_the_simulation():
