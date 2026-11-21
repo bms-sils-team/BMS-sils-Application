@@ -59,6 +59,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterable, Optional
 
+import numpy as np
+
 from bms_core.harness_a import DutConfig, DutDll
 from bms_core.harness_a import run_sequence as _run_sequence_here
 from bms_core.harness_a.dll_runner import (COMMAND_DEFAULT_OF, DutRuntimeError, command_onset, commands_from_segments,
@@ -66,8 +68,9 @@ from bms_core.harness_a.dll_runner import (COMMAND_DEFAULT_OF, DutRuntimeError, 
 from bms_core.oracle import FAIL, INCONCLUSIVE, PASS, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (applicability_record, assess, assess_requirement, follow_logged_channels,
                                            lead_in_ticks, not_applicable_check, responses_of, startup_of, tier_a_conditions)
-from bms_core.oracle.checks import CheckResult, evaluate_fail_safe_requirement
-from bms_core.oracle.reference_model import compare_trace, reference_trace, rules_from_requirements
+from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
+from bms_core.oracle.reference_model import (CHARGE_INHIBIT, DISCHARGE_INHIBIT, compare_trace, reference_trace,
+                                            rules_from_requirements)
 from bms_core.oracle.responses import response_plan, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
@@ -705,6 +708,8 @@ class SuiteResult:
     profile: Optional[dict] = None
     settings: Optional[dict] = None
     provenance: Optional[dict] = None
+    # the measurement resolution the DUT declares (Tier A, run_suite): written only when declared
+    measurement_resolution: Optional[dict] = None
 
     @property
     def counts(self) -> dict:
@@ -751,6 +756,8 @@ class SuiteResult:
         for key in ("dut_check", "dut_problem", "run_conditions", "applicability"):   # written only when set (Tier A run_suite)
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
+        if self.measurement_resolution is not None:                                  # only when the DUT declares one
+            d["measurement_resolution"] = self.measurement_resolution
         for key in ("tier", "profile", "settings", "provenance"):                    # safety layer: only when given
             if getattr(self, key) is not None:
                 d[key] = getattr(self, key)
@@ -847,8 +854,180 @@ def run_sequence(dll, cfg: DutConfig, stim, **kw) -> dict:
     return _run_sequence_here(dll, cfg, stim, **kw)
 
 
+RESOLUTION_SIGNALS = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c")
+RESOLUTION_UNITS = {"max_group_voltage_v": "V", "min_group_voltage_v": "V", "pack_current_a": "A", "temperature_c": "degC"}
+
+
+def resolution_problems(resolution, rs: RequirementSet) -> list[str]:
+    """Why a declared measurement resolution cannot be used in a Tier A suite ([] when it can).
+
+    The declaration (the optional ``measurement_resolution`` of a DUT descriptor, decided on 2026-11-21) names, for
+    some of the four inputs of the contract, the step in which the firmware reads that value, for example 0.001 V for
+    a monitor that reports cell voltages in mV. It must be a mapping of those input names to finite numbers above 0,
+    and no step may be coarser than the Tier B tolerance of a requirement on that input (threshold_abs_tierB): a
+    coarser declaration could hide a deviation the closed loop would judge."""
+    if not isinstance(resolution, dict) or not resolution:
+        return ["measurement_resolution must be a mapping of input names to steps, for example "
+                "{\"max_group_voltage_v\": 0.001}"]
+    out = []
+    for name, value in resolution.items():
+        if name not in RESOLUTION_SIGNALS:
+            out.append(f"measurement_resolution names {name!r}, which is not an input of the contract "
+                       f"({', '.join(RESOLUTION_SIGNALS)})")
+            continue
+        try:
+            step = float(value)
+        except (TypeError, ValueError):
+            out.append(f"measurement_resolution of {name} is not a number: {value!r}")
+            continue
+        if not np.isfinite(step) or step <= 0.0:
+            out.append(f"measurement_resolution of {name} must be a finite number above 0, not {value!r}")
+            continue
+        views = [oracle_view(r) for r in rs.requirements]
+        bounds = [float(v["tolerance"]["threshold_abs_tierB"]) for v in views
+                  if (v.get("condition") or {}).get("signal") == name
+                  and (v.get("tolerance") or {}).get("threshold_abs_tierB") is not None]
+        if bounds and step > min(bounds):
+            out.append(f"measurement_resolution of {name} ({step:g} {RESOLUTION_UNITS[name]}) is coarser than the Tier B "
+                       f"tolerance of the requirements on it ({min(bounds):g} {RESOLUTION_UNITS[name]})")
+    return out
+
+
+def resolution_text(resolution: dict) -> str:
+    """The declared steps in words, for reasons and reports: '1 mV (voltages), 10 mA, 0.1 degC'."""
+    parts = []
+    volts = {resolution.get("max_group_voltage_v"), resolution.get("min_group_voltage_v")} - {None}
+    if volts:
+        parts.append(" / ".join(f"{1000 * float(v):g} mV" for v in sorted(volts)) + " (voltages)")
+    if resolution.get("pack_current_a") is not None:
+        parts.append(f"{1000 * float(resolution['pack_current_a']):g} mA (current)")
+    if resolution.get("temperature_c") is not None:
+        parts.append(f"{float(resolution['temperature_c']):g} degC (temperature)")
+    return ", ".join(parts)
+
+
+def _shifted_log(slog: SignalLog, resolution: dict, sign: float) -> SignalLog:
+    """The log with every declared input moved by one step in direction ``sign``, valid ticks kept valid (voltages not
+    below 0, temperatures inside the range of the contract) and invalid ticks left as they are."""
+    signals = {}
+    for name, x in slog.signals.items():
+        x = np.asarray(x, dtype=np.float64)
+        step = float(resolution.get(name, 0.0) or 0.0)
+        y = x + sign * step
+        valid = np.isfinite(x)
+        if name in ("max_group_voltage_v", "min_group_voltage_v"):
+            valid &= x >= 0.0
+            y = np.maximum(y, 0.0)
+        elif name == "temperature_c":
+            valid &= (x >= -100.0) & (x <= 200.0)
+            y = np.clip(y, -100.0, 200.0)
+        signals[name] = np.where(valid, y, x)
+    return SignalLog(t=slog.t, ts_s=slog.ts_s, signals=signals, tripped=slog.tripped, charge_enable=slog.charge_enable,
+                     discharge_enable=slog.discharge_enable, status=slog.status, fault_mask=slog.fault_mask)
+
+
+def _trace_within_resolution(trip_reqs: list[dict], slog: SignalLog, resolution: dict) -> tuple[int, int]:
+    """(mismatching samples of the trace, those of them at ticks the resolution leaves open). A tick is left open for
+    an output when the reference trace of the inputs moved one step down or one step up differs there from the exact
+    one: for a trip flag that of its channel, for an enable and the channel bits of the mask the channels behind them.
+    The status is never left open."""
+    rules = rules_from_requirements(trip_reqs)
+    exact = reference_trace(rules, slog)
+    low = reference_trace(rules, _shifted_log(slog, resolution, -1.0))
+    high = reference_trace(rules, _shifted_log(slog, resolution, +1.0))
+    open_ch = {ch: (low["tripped"][ch] != exact["tripped"][ch]) | (high["tripped"][ch] != exact["tripped"][ch])
+               for ch in exact["tripped"]}
+
+    def union(names):
+        acc = np.zeros(len(slog.t), dtype=bool)
+        for ch in names:
+            if ch in open_ch:
+                acc |= open_ch[ch]
+        return acc
+
+    defined = ~exact["undefined"]
+    total = left_open = 0
+    for ch, flags in exact["tripped"].items():
+        if ch in slog.tripped:
+            bad = (flags != slog.tripped[ch]) & defined
+            total += int(bad.sum())
+            left_open += int((bad & open_ch[ch]).sum())
+    for name, names in (("charge_enable", CHARGE_INHIBIT), ("discharge_enable", DISCHARGE_INHIBIT)):
+        bad = (exact[name] != getattr(slog, name)) & defined
+        total += int(bad.sum())
+        left_open += int((bad & union(names)).sum())
+    total += int(((exact["status"] != slog.status) & defined).sum())
+    bits = int(exact.get("channel_bits", 0xF))
+    bad = ((exact["fault_mask"] & bits) != (slog.fault_mask & bits)) & defined
+    total += int(bad.sum())
+    left_open += int((bad & union(list(exact["tripped"]))).sum())
+    return total, left_open
+
+
+def _below_resolution(check: CheckResult, resolution: dict) -> CheckResult:
+    return replace(check, verdict=INCONCLUSIVE, reason_code="BELOW_RESOLUTION",
+                   reason=(f"the exact check gives {check.reason_code}, but every deviation lies where the measurement "
+                           f"resolution the DUT declares ({resolution_text(resolution)}) cannot tell the deciding value "
+                           "apart from the threshold, so it is not judged"
+                           + (f" ({check.reason})" if check.reason else "")))
+
+
+# the checks of a trip requirement that a declared measurement resolution can excuse: those evaluate_trip_requirement
+# writes, and the trace; never a fail-safe check, a reaction budget or anything else
+RESOLUTION_EXCUSABLE = ("CHK-FALSE-TRIP", "CHK-TRIP-LATENCY", "CHK-RECOVERY-LATENCY", "CHK-FET-CHARGE_ENABLE-DURING",
+                        "CHK-FET-DISCHARGE_ENABLE-DURING", "CHK-FAULTMASK")
+# every check whose FAIL the rule can rewrite to INCONCLUSIVE with BELOW_RESOLUTION (contracts/check_registry.yaml)
+RESOLUTION_CHECKS = RESOLUTION_EXCUSABLE + ("CHK-TRACE-REFMODEL",)
+
+
+def excuse_below_resolution(checks: list[CheckResult], trip_reqs: list[dict], part: SignalLog, slog: SignalLog,
+                            resolution: dict, *, startup=None, plan=None, out_of_scope=()) -> list[CheckResult]:
+    """The asymmetric rule of the measurement resolution (decided on 2026-11-21): a FAIL that the declared resolution
+    explains becomes INCONCLUSIVE with BELOW_RESOLUTION, and every other result stays as it is (a PASS shows that the
+    firmware did what the requirement asks for these inputs).
+
+    - The checks of one trip requirement: when any of them FAILs, the requirement is judged again with its Tier A
+      tolerance band widened to the step of its input and an ambiguous recovery allowed (evaluate_trip_requirement).
+      When that judgement has no FAIL, every FAIL of the requirement among RESOLUTION_EXCUSABLE is excused;
+      otherwise all of them stand.
+    - CHK-TRACE-REFMODEL: a FAIL is excused when every mismatching sample lies at a tick the resolution leaves open
+      (_trace_within_resolution). Not for a run with a start condition, response rules or channels out of scope, whose
+      trace is compared in another way.
+    Fail-safe and every other check are never excused."""
+    excused: set = set()
+    for req in trip_reqs:
+        rid = req["id"]
+        if not any(c.req_id == rid and c.verdict == FAIL and c.check_id in RESOLUTION_EXCUSABLE for c in checks):
+            continue
+        step = float(resolution.get(req["condition"]["signal"], 0.0) or 0.0)
+        if step <= 0.0:
+            continue
+        tol = dict(req.get("tolerance") or {})
+        tol["threshold_abs_tierA"] = max(step, float(tol.get("threshold_abs_tierA", 0.0) or 0.0))
+        band = evaluate_trip_requirement({**req, "tolerance": tol}, part, tier="A", startup=startup, responses=plan,
+                                         ambiguous_recovery=True)
+        if not any(c.verdict == FAIL for c in band):
+            excused.add(rid)
+    trace_open = None
+    out = []
+    for c in checks:
+        if c.verdict != FAIL:
+            out.append(c)
+        elif c.check_id == "CHK-TRACE-REFMODEL":
+            if trace_open is None:
+                plain = startup is None and plan is None and not set(out_of_scope)
+                trace_open = _trace_within_resolution(trip_reqs, slog, resolution) if plain and trip_reqs else (1, 0)
+            total, left_open = trace_open
+            out.append(_below_resolution(c, resolution) if total and left_open == total else c)
+        elif c.req_id in excused and c.check_id in RESOLUTION_EXCUSABLE:
+            out.append(_below_resolution(c, resolution))
+        else:
+            out.append(c)
+    return out
+
+
 def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id: dict, rs: RequirementSet,
-                      *, ts_s: float, conditions=None) -> tuple[str, list[CheckResult], dict]:
+                      *, ts_s: float, conditions=None, resolution: Optional[dict] = None) -> tuple[str, list[CheckResult], dict]:
     """Run one Tier A scenario and judge it. Returns (verdict, checks, raw log dict).
 
     ``conditions``: the conditions declared for the run (a dict with ns / np / temperature_c, or a RunConditions);
@@ -866,7 +1045,9 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
     that shuts the pack down the checks of the single requirements see the log before it only. A call into the DUT that does not complete is a
     DutCallError, never a FAIL: one that raised
     (ctypes OSError, e.g. an access violation inside the DUT) gives DUT_INTERFACE, a DUT that ended its worker process
-    or did not return in time gives DUT_RUNTIME. Any other error is the harness's own and is raised as it is."""
+    or did not return in time gives DUT_RUNTIME. Any other error is the harness's own and is raised as it is.
+    ``resolution`` (the measurement_resolution of the DUT, checked by resolution_problems): FAILs it explains become
+    INCONCLUSIVE with BELOW_RESOLUTION (excuse_below_resolution). None: as before."""
     cond = tier_a_conditions(conditions)
     # the lead-in of the run (conditions lead_in_s; none: the scenario as it is): nominal input in front of the scenario,
     # so that a pack that starts with its FETs off has connected before the scenario's first tick. The log holds it.
@@ -922,6 +1103,9 @@ def evaluate_scenario(dll: DutDll, cfg: DutConfig, spec: ScenarioSpec, req_by_id
             checks.append(CheckResult("CHK-KIND", rid, INCONCLUSIVE, reason_code="KIND_NOT_EVALUATED",
                                       reason=f"kind '{r['kind']}' has no Tier A check yet", basis=lr.effective_status))
     checks += trace_checks(trip_reqs, slog, out_of_scope=out_of_scope, startup=startup, responses=plan)
+    if resolution:
+        checks = excuse_below_resolution(checks, trip_reqs, part, slog, resolution, startup=startup, plan=plan,
+                                         out_of_scope=out_of_scope)
     if command is not None:
         checks.append(command_response_check(spec.verifies, command[0], command[1], len(log["t"]), declared=bool(rules)))
     checks = reconcile(checks, spec.expect)
@@ -933,7 +1117,8 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
               progress: Optional[Callable[[int, int, ScenarioResult], None]] = None, conditions=None,
               isolate: bool = True, allow_unverified: bool = False, time_limit_s: Optional[float] = None,
               setting_checks=None, settings: Optional[dict] = None, profile: Optional[dict] = None,
-              provenance: Optional[dict] = None, tier: Optional[str] = None) -> SuiteResult:
+              provenance: Optional[dict] = None, tier: Optional[str] = None,
+              measurement_resolution: Optional[dict] = None) -> SuiteResult:
     """Judge every scenario against one DUT DLL. A DUT that cannot be judged (open_dut) gives every scenario one
     CHK-DUT INCONCLUSIVE with a DUT_* reason code, and the suite result is still built and written; ``conditions``
     are the run conditions declared for the applicability guard (see evaluate_scenario). The DUT runs in a worker
@@ -946,7 +1131,17 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
     (setting_pseudo_results), also when the DUT cannot be judged; ``settings`` is the settings record of the run's
     tier (settings_record), ``profile`` {role, label} the calibration profile (default: calibration_profile),
     ``provenance`` {safety_concept {id, version, sha256}} and ``tier`` the harness tier ("A"). The scenario verdicts
-    do not depend on any of them."""
+    do not depend on any of them.
+
+    ``measurement_resolution`` (the optional field of the DUT descriptor): the steps in which the firmware reads its
+    inputs; a declaration resolution_problems refuses raises ValueError before anything runs. FAILs the steps explain
+    become INCONCLUSIVE with BELOW_RESOLUTION (evaluate_scenario), the suite gets the RES probes of the verified trip
+    requirements (bms_core.generator.resolution_probes: two steps from each threshold, so that a threshold of the
+    firmware cannot be off unnoticed), and the suite result records the declaration."""
+    if measurement_resolution is not None:
+        problems = resolution_problems(measurement_resolution, rs)
+        if problems:
+            raise ValueError("; ".join(problems))
     if tier is not None and tier != "A":
         raise ValueError(f"run_suite judges Tier A: tier must be 'A' (the harness tier of the suite), not {tier!r}")
     if settings is not None and not isinstance(settings, dict):
@@ -954,6 +1149,12 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
     specs = list(specs)
     pseudo = setting_pseudo_results(setting_checks, settings)        # refuses anything but CHK-SETTING-ENVELOPE rows
     req_by_id = {r.id: oracle_view(r) for r in rs.requirements}
+    if measurement_resolution:          # the probes two steps from each threshold of the verified trip requirements
+        from bms_core.generator import resolution_probes
+        verified_trips = [req_by_id[rid] for rid in dict.fromkeys(rid for s in specs for rid in s.verifies)
+                          if rid in req_by_id and req_by_id[rid].get("kind") == "trip"]
+        have = {s.id for s in specs}
+        specs += [p for p in resolution_probes(verified_trips, measurement_resolution) if p.id not in have]
     cond = tier_a_conditions(conditions)
     prof = calibration_profile(rs, settings=settings, profile=profile)
     prov = provenance_block(provenance, settings)
@@ -965,7 +1166,8 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
                          dut_check=dut.info(), dut_problem=dut.problem.to_dict() if dut.problem else None,
                          run_conditions=cond.to_dict(),
                          applicability=applicability_record(assess([req_by_id[rid] for rid in verified], cond), cond),
-                         tier=tier, profile=prof, settings=settings, provenance=prov)
+                         tier=tier, profile=prof, settings=settings, provenance=prov,
+                         measurement_resolution=dict(measurement_resolution) if measurement_resolution else None)
         for i, spec in enumerate(specs):
             missing = [v for v in spec.verifies if v not in req_by_id]
             if missing:
@@ -977,7 +1179,8 @@ def run_suite(specs: Iterable[ScenarioSpec], rs: RequirementSet, cfg: DutConfig,
                 verdict, ticks = INCONCLUSIVE, 0
             else:
                 try:
-                    verdict, checks, log = evaluate_scenario(dut.dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s, conditions=cond)
+                    verdict, checks, log = evaluate_scenario(dut.dll, cfg, spec, req_by_id, rs, ts_s=rs.ts_s, conditions=cond,
+                                                             resolution=measurement_resolution)
                     ticks = int(len(log["t"]))
                 except DutCallError as e:
                     checks = [dut_problem_check(spec.verifies, e.problem)]

@@ -546,10 +546,23 @@ def cmd_suite(args) -> int:
         print("ERROR: no scenarios found", file=sys.stderr)
         return EXIT_USAGE
     cfg, dll_path, _ = _dut(args)
+    resolution = None
+    if args.dut_desc:                     # the descriptor of the DUT: its optional measurement_resolution
+        try:
+            resolution = json.loads(Path(args.dut_desc).read_text(encoding="utf-8-sig")).get("measurement_resolution")
+        except (OSError, ValueError, AttributeError) as e:
+            print(f"ERROR: --dut-desc {args.dut_desc}: {e}", file=sys.stderr)
+            return EXIT_USAGE
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     out = Path(args.out) if args.out else ROOT / "runs" / f"SUITE-{stamp}" / "suite_result.json"
-    sr = run_suite(specs, rs, cfg, dll_path, out=out, entry=args.entry, conditions=_declared_conditions(args),
-                   allow_unverified=args.allow_unverified_dll)
+    try:
+        sr = run_suite(specs, rs, cfg, dll_path, out=out, entry=args.entry, conditions=_declared_conditions(args),
+                       allow_unverified=args.allow_unverified_dll, measurement_resolution=resolution)
+    except ValueError as e:
+        if resolution is None:
+            raise
+        print(f"ERROR: the measurement resolution of {args.dut_desc} cannot be used: {e}", file=sys.stderr)
+        return EXIT_USAGE
     jsonl = out.with_suffix(".jsonl")
     with jsonl.open("w", encoding="utf-8") as fh:
         for r in sr.results:
@@ -557,6 +570,10 @@ def cmd_suite(args) -> int:
                                  "verifies": r.verifies, "expect": r.expect, "verdict": r.verdict,
                                  "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
     print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
+    if resolution:
+        from bms_core.evidence.suite import resolution_text
+        print(f"  measurement resolution declared by the DUT: {resolution_text(resolution)}; a FAIL these steps explain "
+              "is INCONCLUSIVE (BELOW_RESOLUTION)")
     _print_dut_problem(sr.dut_problem)
     _print_internal_state_note((sr.dut_check or {}).get("build_record"), "host")
     _print_adapter_note(dll_path)
@@ -1407,6 +1424,9 @@ def main(argv=None) -> int:
     s.add_argument("--reqset", required=True)
     s.add_argument("--dut-params")
     s.add_argument("--dll")
+    s.add_argument("--dut-desc", help="the descriptor of the DUT: its optional measurement_resolution (the steps in which the "
+                                      "firmware reads its inputs) turns a FAIL these steps explain into INCONCLUSIVE "
+                                      "(BELOW_RESOLUTION)")
     s.add_argument("--entry", choices=["caller", "step"], default="caller", help="DUT entry point (caller = the Simulink C Caller path)")
     s.add_argument("--out")
     _conditions(s)

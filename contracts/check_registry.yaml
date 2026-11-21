@@ -26,6 +26,11 @@
 #   PACK_HELD_OFF on CHK-PHYS-RESUME, for a run that declares response rules of its pack (responses). Only such a run
 #   can hold them: no recorded run does, and the checks of every other run keep their ids, their order and their
 #   reason texts.
+# - 2026-11-21 (additive): the reason code BELOW_RESOLUTION (INCONCLUSIVE) on CHK-FALSE-TRIP, CHK-TRIP-LATENCY,
+#   CHK-RECOVERY-LATENCY, CHK-FET-CHARGE_ENABLE-DURING, CHK-FET-DISCHARGE_ENABLE-DURING, CHK-FAULTMASK and
+#   CHK-TRACE-REFMODEL, for a Tier A suite of a DUT that declares the measurement resolution of its inputs
+#   (measurement_resolution of its descriptor; bms_core/evidence/suite.py excuse_below_resolution). Only such a suite
+#   can hold it: no recorded run does, and the checks of every other run keep their ids, verdicts, order and texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -65,7 +70,7 @@ checks:
     tiers: [A, B]
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     what: the channel tripped although its condition never qualified
-    reason_codes: {FALSE_TRIP: [FAIL]}
+    reason_codes: {FALSE_TRIP: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-ONSET:
     status: in force
     producers: [ORC]
@@ -79,7 +84,7 @@ checks:
     tiers: [A, B]
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     what: the trip tick against the expected window (qualification ticks, latency and threshold tolerance)
-    reason_codes: {OK: [PASS], MISSED_TRIP: [FAIL], EARLY_TRIP: [FAIL], LATE_TRIP: [FAIL]}
+    reason_codes: {OK: [PASS], MISSED_TRIP: [FAIL], EARLY_TRIP: [FAIL], LATE_TRIP: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-FET-CHARGE_ENABLE-DURING:
     status: in force
     producers: [ORC]
@@ -87,7 +92,7 @@ checks:
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     built_as: 'f"CHK-FET-{name.upper()}-DURING" with name charge_enable (expected_outputs.while_tripped)'
     what: the charge enable while the channel is tripped, against expected_outputs.while_tripped
-    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL]}
+    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-FET-DISCHARGE_ENABLE-DURING:
     status: in force
     producers: [ORC]
@@ -95,14 +100,14 @@ checks:
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     built_as: 'f"CHK-FET-{name.upper()}-DURING" with name discharge_enable (expected_outputs.while_tripped)'
     what: the discharge enable while the channel is tripped, against expected_outputs.while_tripped
-    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL]}
+    reason_codes: {OK: [PASS], FET_MISMATCH: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-FAULTMASK:
     status: in force
     producers: [ORC]
     tiers: [A, B]
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     what: the fault-mask bit of the channel at the trip tick
-    reason_codes: {OK: [PASS], FAULTMASK_BIT_MISSING: [FAIL]}
+    reason_codes: {OK: [PASS], FAULTMASK_BIT_MISSING: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-RECOVERY-COND:
     status: in force
     producers: [ORC, JDG]
@@ -116,7 +121,7 @@ checks:
     tiers: [A, B]
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
     what: the recovery tick against the expected window
-    reason_codes: {OK: [PASS], EARLY_RECOVERY: [FAIL], LATE_RECOVERY: [FAIL], MISSED_RECOVERY: [FAIL]}
+    reason_codes: {OK: [PASS], EARLY_RECOVERY: [FAIL], LATE_RECOVERY: [FAIL], MISSED_RECOVERY: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ fail-safe requirements (kind fail_safe)
   CHK-FS-SPEC:
     status: in force
@@ -153,7 +158,7 @@ checks:
     tiers: [A, B]
     sources: ["bms_core/oracle/reference_model.py:compare_trace", "bms_core/evidence/suite.py:trace_checks", "bms_core/tier_b.py:judge_tier_b_full"]
     what: the logged trip flags, enables, status and channel mask bits against the reference trace of the requirements
-    reason_codes: {OK: [PASS], TRACE_MISMATCH: [FAIL], REQ_AMBIGUOUS: [INCONCLUSIVE]}
+    reason_codes: {OK: [PASS], TRACE_MISMATCH: [FAIL], REQ_AMBIGUOUS: [INCONCLUSIVE], BELOW_RESOLUTION: [INCONCLUSIVE]}
   CHK-TRACE-AFTER-INVALID:
     status: in force
     producers: [ORC]
@@ -292,6 +297,7 @@ reason_codes:   # every reason code of the checks above, with its meaning
   NOT_REACHED_BY_DESIGN: an INCONCLUSIVE that is the designed outcome of the scenario's expect class, reported as PASS (bms_core/evidence/suite.py:DESIGNED_INCONCLUSIVE)
   FALSE_TRIP: a trip without a qualifying condition
   ONSET_AMBIGUOUS: qualifying samples lie only inside the tolerance band
+  BELOW_RESOLUTION: the exact check FAILs, but the measurement resolution the DUT declares explains every deviation (a value the firmware cannot tell apart from a threshold); Tier A only
   MISSED_TRIP: no trip although the condition qualified
   EARLY_TRIP: the trip came before the expected window
   LATE_TRIP: the trip came after the expected window

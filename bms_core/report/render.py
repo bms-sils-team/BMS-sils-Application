@@ -708,7 +708,17 @@ def _suite_context(path: Path, dut_notes=None) -> dict:
                            for r in results if r.get("scenario_id")],
             "dut_sha256": d.get("dut_dll_sha256") or "",
             "adapter": _dut_note(dut_notes, {"dll": d.get("dut_dll") or None, "dll_sha256": d.get("dut_dll_sha256") or None,
-                                             "sources": None})}
+                                             "sources": None}),
+            "resolution": _resolution_note(d.get("measurement_resolution"))}
+
+
+def _resolution_note(resolution) -> str:
+    """The measurement resolution a Tier A suite records (its DUT declares it), in words; "" when there is none."""
+    if not isinstance(resolution, dict) or not resolution:
+        return ""
+    from bms_core.evidence.suite import resolution_text
+    return (f"the DUT reads its inputs in steps of {resolution_text(resolution)}; a FAIL these steps explain is reported "
+            "INCONCLUSIVE with BELOW_RESOLUTION")
 
 
 def _counted_by_suite(run: dict, suites: list[dict]) -> bool:

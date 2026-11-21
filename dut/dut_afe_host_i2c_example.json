@@ -1,5 +1,5 @@
 {
-  "_comment": "DUT descriptor: the AFE IC + host MCU example with a simulated I2C bus (dut/examples/afe_host_i2c/README.md). The host firmware makes every protection decision on the values it reads from a virtual TI BQ76952 and estimates the state of charge with the algorithm of foxBMS 2. It keeps internal state. Paths are relative to the repo root.",
+  "_comment": "DUT descriptor: the AFE IC + host MCU example with a simulated I2C bus (dut/examples/afe_host_i2c/README.md). The host firmware makes every protection decision on the values it reads from a virtual TI BQ76952 and estimates the state of charge with the algorithm of foxBMS 2. It keeps internal state. Paths are relative to the repo root. measurement_resolution: the steps in which the host reads its inputs from the monitor (1 mV cell voltages, 10 mA current, 0.1 K temperature); a Tier A suite reports a FAIL these steps explain as INCONCLUSIVE (BELOW_RESOLUTION).",
   "name": "AFE IC + host MCU example DUT with I2C",
   "entry": "bms_dut_step_v2",
   "sources": [
@@ -11,5 +11,15 @@
     "dut/examples/afe_host_i2c/sim/sim_telemetry.c",
     "dut/examples/afe_host_i2c/sim/virtual_afe.c"
   ],
-  "include_dirs": ["dut/examples/afe_host_i2c/firmware", "dut/examples/afe_host_i2c/sim", "dut/interface"]
+  "include_dirs": [
+    "dut/examples/afe_host_i2c/firmware",
+    "dut/examples/afe_host_i2c/sim",
+    "dut/interface"
+  ],
+  "measurement_resolution": {
+    "max_group_voltage_v": 0.001,
+    "min_group_voltage_v": 0.001,
+    "pack_current_a": 0.01,
+    "temperature_c": 0.1
+  }
 }

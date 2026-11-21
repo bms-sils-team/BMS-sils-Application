@@ -1746,6 +1746,12 @@ def page_pack() -> None:
 def _builtin_firmware(choice: str) -> None:
     d = DUT_CHOICES[choice]
     desc = json.loads(d["desc"].read_text(encoding="utf-8"))
+    if desc.get("measurement_resolution"):
+        from bms_core.evidence.suite import resolution_text
+        st.caption(f"This firmware reads its inputs in steps of {resolution_text(desc['measurement_resolution'])} (the "
+                   "measurement_resolution of its descriptor). A Tier A suite reports a FAIL these steps explain, a value "
+                   "the firmware cannot tell apart from a threshold, as INCONCLUSIVE with BELOW_RESOLUTION; every PASS "
+                   "and every other FAIL stays as it is.")
     missing = [s for s in desc["sources"] if not (ROOT / s).exists()]
     dll = Path(d["dll"])
     judged, code, why = _tier_a_precheck(dll)
@@ -3236,7 +3242,8 @@ def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
     out = UI_DIR / f"SUITE-ui-{datetime.now().strftime('%Y%m%d-%H%M%S')}" / "suite_result.json"
     try:
         with st.spinner("running..."):
-            sr = run_suite(specs, rs, cfg, dut["dll"], out=out, conditions=_run_conditions())
+            sr = run_suite(specs, rs, cfg, dut["dll"], out=out, conditions=_run_conditions(),
+                           measurement_resolution=(dut.get("desc") or {}).get("measurement_resolution"))
     except Exception as e:  # noqa: BLE001 - shown, never turned into a verdict
         st.error(f"Tier A stopped on {dut['label']} ({type(e).__name__}: {e}); no verdict was recorded.")
         return

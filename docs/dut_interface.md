@@ -55,7 +55,7 @@ channels (OTC/UTC/OTD/UTD, the BQ76952 naming) are a documented stretch item.
 | v2 example (native) | `dut/examples/protection_v2` | `build/dut_v2/bms_dut_v2.dll` | 6 channels, used for the M50T demo |
 | gauge IC + host MCU example | `dut/examples/gauge_host` (descriptor `dut/dut_gauge_host_example.json`) | built on demand: UI page ② as team firmware, or `bms_core.dut_build build` | a model of the gauge IC, the host application (the firmware under test) and a bridge to the v2 entry; same verdicts as the v2 example; README in the folder |
 | gauge IC + host MCU example with SMBus | `dut/examples/gauge_host_smbus` (descriptor `dut/dut_gauge_host_smbus_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test) and a simulated board: virtual gauge with registers, simulated SMBus, step, reset and telemetry entry; same verdicts as the v2 example; README in the folder |
-| AFE IC + host MCU example with I2C | `dut/examples/afe_host_i2c` (descriptor `dut/dut_afe_host_i2c_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test): it reads a virtual TI BQ76952 over a simulated I2C bus, makes every protection decision in the units of the monitor (1 mV, 10 mA, 0.1 K) and estimates the state of charge with the algorithm of foxBMS 2 (BSD-3-Clause); Tier A 141 / 26 / 7, the 26 FAILs being scenarios whose deciding value the registers cannot separate from a threshold ([README](../dut/examples/afe_host_i2c/README.md)) |
+| AFE IC + host MCU example with I2C | `dut/examples/afe_host_i2c` (descriptor `dut/dut_afe_host_i2c_example.json`) | built on demand, as above | host MCU firmware with internal state (the firmware under test): it reads a virtual TI BQ76952 over a simulated I2C bus, makes every protection decision in the units of the monitor (1 mV, 10 mA, 0.1 K) and estimates the state of charge with the algorithm of foxBMS 2 (BSD-3-Clause); Tier A 141 / 26 / 7, the 26 FAILs being scenarios whose deciding value the registers cannot separate from a threshold; with its declared measurement resolution (below) 159 / 0 / 33 ([README](../dut/examples/afe_host_i2c/README.md)) |
 
 Build these with `tools\build_dut_dll.ps1` (five targets since 2026-11-21: the v1, v2 and v1-as-v2 examples, and the
 AFE IC + host MCU and gauge IC + host MCU examples, whose sources come from their descriptors; page ② offers both as
@@ -135,6 +135,42 @@ come from state left by an earlier scenario).
 Example: `dut/examples/gauge_host_smbus`. Its host firmware keeps a static status block, its
 simulated board keeps the registers of a virtual gauge, and its reset entry is a power-on reset of
 the whole board.
+
+### Measurement resolution (Tier A, since 2026-11-21)
+
+Decided on 2026-11-21 (the asymmetric rule). Firmware that reads its inputs through a monitor that rounds (the AFE IC +
+host MCU example reads cell voltages in mV, the current in 10 mA and the temperature in 0.1 K) cannot tell a value one
+float step from a threshold apart from the threshold, and the Tier A requirement set judges without tolerance. Its
+descriptor can declare the steps:
+
+```json
+"measurement_resolution": {"max_group_voltage_v": 0.001, "min_group_voltage_v": 0.001, "pack_current_a": 0.01,
+                           "temperature_c": 0.1}
+```
+
+- **What it changes.** A FAIL that the steps explain becomes INCONCLUSIVE with the reason code `BELOW_RESOLUTION`; the
+  reason text names the exact result. For the checks of a trip requirement (false trip, trip and recovery latency, the
+  enables while tripped, the fault-mask bit) the requirement is judged again with its band widened to the step of its
+  input, and the FAILs are excused only when that judgement has none. For the trace (`CHK-TRACE-REFMODEL`) they are
+  excused only when every mismatching sample lies at a tick where the reference trace of the inputs moved one step
+  down or up differs from the exact one. Every PASS and every other FAIL stays as it is: a PASS shows that the firmware
+  did what the requirement asks for these inputs (`bms_core/evidence/suite.py` `excuse_below_resolution`).
+- **The probes.** The boundary values of the generated scenarios lie one float step from the thresholds, so with the
+  rule alone a threshold of the firmware could be off by much more than a step unnoticed. With a declaration the suite
+  therefore gets the scenarios of the family `RES` for every verified trip requirement whose input has a step: two
+  steps beyond the trip threshold the firmware must trip and later recover two steps inside the recovery side
+  (`BEYOND`), two steps short of it it must never trip (`SHORT`), and two steps short of the recovery threshold it must
+  stay latched (`LATCHED`) (`bms_core/generator.py` `gen_resolution`). A threshold off by more than two steps FAILs.
+- **What is refused.** The steps must belong to inputs of the contract, be finite numbers above 0, and none may be
+  coarser than the Tier B tolerance of a requirement on that input (`resolution_problems`); otherwise the suite does
+  not run. Only Tier A reads the declaration; the closed loop judges with its own tolerances, as before.
+- **Where it comes from.** `python -m bms_core suite ... --dut-desc <descriptor>`; page ⑤ passes it for a built-in
+  choice of page ②, which shows it. The suite result records it (`measurement_resolution`), and the report prints it
+  above the suite's table.
+- **The example.** The AFE IC + host MCU example declares the steps of its monitor. Its 174 Tier A scenarios give
+  141 PASS / 26 FAIL / 7 INCONCLUSIVE without the declaration and, with it and its 18 probes,
+  159 PASS / 0 FAIL / 33 INCONCLUSIVE. The native example run with a COV trip 10 mV late, an OT trip 1 degC late or a
+  CUV recovery 50 mV off FAILs on the probes with the same declaration.
 
 ### Telemetry: what the firmware has
 

@@ -214,7 +214,7 @@ def enable_masks(log: SignalLog, startup: Optional[dict] = None, responses: Opti
 # checks
 # --------------------------------------------------------------------------
 def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", startup: Optional[dict] = None,
-                              responses: Optional[dict] = None) -> list[CheckResult]:
+                              responses: Optional[dict] = None, ambiguous_recovery: bool = False) -> list[CheckResult]:
     """Evaluate one ``kind: trip`` requirement (with optional ``recovery``).
 
     ``req`` is a validated requirement from the requirement set. The DUT's own
@@ -223,6 +223,10 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
     has connected or its deadline is reached. ``responses``: the plan of the response rules the run declares
     (enable_masks); an enable a rule holds off is expected off while tripped, and one whose answer is still due is
     not compared. None for both: every tick, as before.
+    ``ambiguous_recovery`` (the measurement resolution a DUT declares, bms_core/evidence/suite.py
+    excuse_below_resolution): a recovery whose condition holds only inside the tolerance band, no earlier than that band
+    allows, is INCONCLUSIVE (BELOW_RESOLUTION) instead of an EARLY_RECOVERY FAIL, as an onset inside the band is for the
+    trip. False: as before.
     """
     rid = req["id"]
     ch = req["channel"]
@@ -366,7 +370,13 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
         r_late = _first_run_start(rc, m_ticks)
         k_rec = _first_index(tripped, 0, k_trip)
         if r_late is None:
-            if k_rec is not None:
+            if (k_rec is not None and ambiguous_recovery and r_early is not None
+                    and k_rec >= r_early + m_ticks - 1 - lat_tol):
+                out.append(CheckResult("CHK-RECOVERY-LATENCY", rid, INCONCLUSIVE, reason_code="BELOW_RESOLUTION",
+                                       expected="recovery only if its condition qualifies",
+                                       measured={"recovery_tick": k_rec, "possible_from_tick": r_early + m_ticks - 1},
+                                       reason="the recovery condition holds only inside the tolerance band", basis=basis))
+            elif k_rec is not None:
                 out.append(CheckResult("CHK-RECOVERY-LATENCY", rid, FAIL, reason_code="EARLY_RECOVERY",
                                        expected="latched: recovery condition never qualified",
                                        measured={"recovery_tick": k_rec}, basis=basis))

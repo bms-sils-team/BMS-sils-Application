@@ -290,6 +290,8 @@ def test_page_2_offers_the_two_host_examples_with_their_descriptors(ui, label):
     assert "Build the built-in DUT DLLs" in "".join(b.label for b in at.button) or "build" in text.lower()
     dll = ROOT / build / "bms_dut_v2.dll"
     assert metrics["Tier A DLL"] == ("judged" if dll.is_file() else metrics["Tier A DLL"])
+    steps = "This firmware reads its inputs in steps of 1 mV (voltages), 10 mA (current), 0.1 degC (temperature)"
+    assert (steps in _texts(at.caption)) == ("afe_host_i2c" in desc)     # the measurement resolution of its descriptor
     assert json.loads((ROOT / desc).read_text(encoding="utf-8"))["entry"] == "bms_dut_step_v2"
 
 
