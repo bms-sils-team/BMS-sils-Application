@@ -1235,9 +1235,11 @@ def report_note(dut: dict) -> Optional[str]:
                     "adapter is not recorded")
         return _report_text(record)
     for source in sources or []:
-        # a drafted file lies in the adapter folder of its work folder, or in a folder below it
-        folder = next((p for p in Path(str(source)).parents if p.name == ADAPTER_DIR), None)
-        record = _record_file(folder.parent / RECORD_NAME) if folder is not None else None
+        # a drafted file lies in the adapter folder of its work folder, or in a folder below it. A folder below it can
+        # have the same name (a draft that keeps its files in adapter/adapter/), so every folder of that name above the
+        # file is tried, the nearest first, until one has a record beside it
+        record = next((r for r in (_record_file(p.parent / RECORD_NAME) for p in Path(str(source)).parents
+                                   if p.name == ADAPTER_DIR) if r is not None), None)
         if record is None:
             continue
         text = _report_text(record)

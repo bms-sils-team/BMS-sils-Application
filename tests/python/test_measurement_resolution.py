@@ -232,3 +232,23 @@ def test_the_command_line_refuses_a_coarse_declaration(tmp_path):
                        env={**__import__("os").environ, "PYTHONPATH": str(ROOT)})
     assert r.returncode == 2, r.stdout + r.stderr
     assert "cannot be used" in r.stderr and "coarser than the Tier B tolerance" in r.stderr
+
+
+def test_the_command_line_counts_the_probes_it_adds(reference_dll, tmp_path, capsys):
+    # the summary line counts every scenario that ran: those of the folder and the probes the declaration adds
+    from bms_core.cli import main
+    scen = ROOT / "scenarios" / "generated" / "REQSET-M50T-3S4P-V0" / "SCN-COV-THR-AT-01.yaml"
+    common = ["suite", str(scen), "--reqset", str(REQSET), "--dut-params", str(ROOT / "dut" / "dut_params_v2.json"),
+              "--dll", str(reference_dll), "--allow-unverified-dll"]
+    out = tmp_path / "with" / "suite_result.json"
+    code = main(common + ["--dut-desc", str(AFE_DESCRIPTOR), "--out", str(out)])
+    text = capsys.readouterr().out
+    results = json.loads(out.read_text(encoding="utf-8"))["results"]
+    probes = sum(1 for r in results if r["family"] == "RES")
+    assert code == 0 and probes > 0 and len(results) == 1 + probes, text
+    assert (f"suite: {1 + probes} scenarios (1 of the folder and {probes} probe(s) of the measurement resolution), "
+            f"DUT {reference_dll.name} ") in text
+    # without a declaration nothing is added and the line names the scenarios of the folder only
+    code = main(common + ["--out", str(tmp_path / "without" / "suite_result.json")])
+    text = capsys.readouterr().out
+    assert code == 0 and f"suite: 1 scenarios, DUT {reference_dll.name} " in text and "probe(s)" not in text

@@ -214,7 +214,7 @@
 
 {% if coverage_union %}
 <h2>5b. Structural coverage of the DUT source (union over {{ coverage_union.n_runs }} closed-loop runs)</h2>
-<div class="muted">{{ coverage_union.created }} · Simulink Coverage, custom-code analysis · <code>{{ coverage_union.path }}</code></div>
+<div class="muted">{{ coverage_union.created }} · Simulink Coverage, custom-code analysis · <code>{{ coverage_union.path }}</code>{% if coverage_union.missing %} · {{ coverage_union.missing }} closed-loop run(s) of this report with coverage data are not in this union (section 6){% endif %}</div>
 <table>
 <tr><th>file</th><th>statement</th><th>decision</th><th>condition</th><th>MC/DC</th></tr>
 {% for c in coverage_union.rows %}<tr><td><code>{{ c.file }}</code></td><td>{{ c.statement }}</td><td>{{ c.decision }}</td><td>{{ c.condition }}</td><td>{{ c.mcdc }}</td></tr>{% endfor %}

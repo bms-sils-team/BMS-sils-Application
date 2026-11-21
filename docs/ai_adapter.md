@@ -685,7 +685,9 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
   platform shows the mapping and the lines to read first; whether the mapping is right is the reviewer's decision.
 - The HTML report names the adapter behind a DUT since 2026-11-18, by a look-up when the report is built
   (`bms_core.adapter_ai.report_note`): next to the DLL that a suite or a Tier A run names, and in the work folder
-  of the adapter whose drafted files a closed-loop run compiled. It says who approved, the backend, the platform
+  of the adapter whose drafted files a closed-loop run compiled (also when a draft keeps its files in a folder of
+  its own named `adapter`, as in `adapter/adapter/`: since 2026-11-21 the look-up goes on to the work folder above
+  it, where before such a run got no line). It says who approved, the backend, the platform
   parts, the size of a register front and of the settings a draft read, and the documents. A record that was moved
   or deleted since the run is not found, and the report then says nothing about an adapter; a suite result or a run
   record itself still does not hold the fact, so a report without the line is no record of a run without an
