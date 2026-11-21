@@ -615,3 +615,60 @@ def test_report_shows_the_compiler_of_old_and_new_build_records(tmp_path):
     assert [c["compiler"] for c in ctx] == ["MSVC cl 19.44.35215 (x64)", "cl 19.44.35215 x64"]
     html = build_report(out=tmp_path / "r.html", runs=runs, reqset=M50T).read_text(encoding="utf-8")
     assert "MSVC cl 19.44.35215 (x64) /W4 /WX /TC /O2 /fp:precise /LD" in html and "{&#39;path&#39;" not in html and "{'path'" not in html
+
+
+def _covered_run(run_dir: Path) -> Path:
+    """A closed-loop run folder with the coverage data a merge reads (the file's content is not read here)."""
+    _tier_b_record(run_dir, "SCN-CL-COV-CHARGE-01", "PASS", {"designed_outcome_met": None},
+                   [{"check_id": "CHK-TRIP-LATENCY", "req_id": "REQ-COV-TRIP-01", "verdict": "PASS", "reason_code": "OK"}])
+    (run_dir / "coverage").mkdir()
+    (run_dir / "coverage" / "coverage.cvt").write_bytes(b"cvt")
+    return run_dir
+
+
+def _union(path: Path, runs, n=None) -> Path:
+    """coverage_union.json as bms_engine.merge_coverage writes it; one run is a string there, not a list."""
+    cvts = [(Path(r) / "coverage" / "coverage.cvt").as_posix() for r in runs]
+    path.write_text(json.dumps({"status": "ok", "runs": cvts[0] if len(cvts) == 1 else cvts, "n_runs": n or len(cvts),
+                                "created_utc": "2026-11-21T12:05:04Z",
+                                "files": {"file": "bms_protection_v2.c", "statement": {"executed": 70, "total": 89},
+                                          "decision": {"executed": 42, "total": 56}, "condition": {"executed": 64, "total": 98},
+                                          "mcdc": {"executed": 8, "total": 43}}}), encoding="utf-8")
+    return path
+
+
+def test_the_coverage_union_is_shown_only_for_the_runs_of_the_report(tmp_path):
+    # the union is the coverage of the runs it merged: a report of other runs does not show it as theirs (2026-11-21:
+    # a report of three runs showed the union of 22 others), and says why it shows the coverage per run only
+    r1, r2, r3 = (_covered_run(tmp_path / f"RUN-{k}") for k in (1, 2, 3))
+    both = _union(tmp_path / "union12.json", [r1, r2])
+    html = build_report(out=tmp_path / "a.html", runs=[r1, r2], coverage_union=both).read_text(encoding="utf-8")
+    assert "5b. Structural coverage of the DUT source (union over 2 closed-loop runs)" in html and "70/89" in html
+    assert "not in this union" not in html
+    # a run of the report that the union lacks is named in section 5b and in the limitations
+    html = build_report(out=tmp_path / "b.html", runs=[r1, r2, r3], coverage_union=both).read_text(encoding="utf-8")
+    assert "union over 2 closed-loop runs" in html
+    assert "1 closed-loop run(s) of this report with coverage data are not in this union (section 6)" in html
+    assert "1 closed-loop run(s) of this report with coverage data are not in that union" in html
+    # a union that merged a run the report does not hold is not shown
+    html = build_report(out=tmp_path / "c.html", runs=[r1], coverage_union=both).read_text(encoding="utf-8")
+    assert "5b. Structural coverage" not in html and "70/89" not in html
+    assert (f"Structural coverage of the DUT source is shown per closed-loop run only: the union of {both} was merged over "
+            "other runs (1 of its 2 run(s) are not runs of this report)") in html
+    # one merged run (a string in the file) and a union that lists no run
+    one = _union(tmp_path / "union1.json", [r1])
+    assert "union over 1 closed-loop runs" in build_report(out=tmp_path / "d.html", runs=[r1], coverage_union=one).read_text(encoding="utf-8")
+    bare = tmp_path / "bare.json"
+    bare.write_text(json.dumps({**json.loads(one.read_text(encoding="utf-8")), "runs": []}), encoding="utf-8")
+    html = build_report(out=tmp_path / "e.html", runs=[r1], coverage_union=bare).read_text(encoding="utf-8")
+    assert "5b. Structural coverage" not in html and "does not list the runs it merged" in html
+
+
+def test_the_report_command_takes_a_coverage_union(tmp_path, capsys):
+    from bms_core.cli import main
+    r1 = _covered_run(tmp_path / "RUN-1")
+    (tmp_path / "cov").mkdir()
+    union = _union(tmp_path / "cov" / "coverage_union.json", [r1])
+    assert main(["report", "--run", str(r1), "--coverage-union", str(union), "--out", str(tmp_path / "r.html")]) == 0
+    capsys.readouterr()
+    assert "union over 1 closed-loop runs" in (tmp_path / "r.html").read_text(encoding="utf-8")

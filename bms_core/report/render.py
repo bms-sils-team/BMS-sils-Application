@@ -15,6 +15,7 @@ import base64
 import collections
 import io
 import json
+import os
 import platform
 import re
 from datetime import datetime, timezone
@@ -1185,7 +1186,7 @@ def _inside_outcome_limitation(runs: list[dict]) -> Optional[str]:
     return " ".join(out)
 
 
-def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None, pv=None) -> list[str]:
+def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None, pv=None, cov_note: str = "") -> list[str]:
     out = []
     if rs_ctx:
         bs = rs_ctx["by_status"]
@@ -1242,8 +1243,14 @@ def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None, pv=None
         out.append("Temperature protection uses one OT/UT pair with the discharge window for both directions (assumption A-OT/UT-1); "
                    "charge-specific windows are not enforced.")
     if cov_union:
+        missing = cov_union.get("missing") or 0
         out.append(f"Structural coverage is the union over {cov_union.get('n_runs')} closed-loop run(s) of the DUT source instrumented by "
-                   f"Simulink Coverage (custom-code analysis); Tier A runs are not instrumented, so the Tier A suites add no coverage here.")
+                   f"Simulink Coverage (custom-code analysis); Tier A runs are not instrumented, so the Tier A suites add no coverage here."
+                   + (f" {missing} closed-loop run(s) of this report with coverage data are not in that union (merged before them "
+                      f"or left out of it): python -m bms_core coverage --run <the runs of this report> merges every one."
+                      if missing else ""))
+    elif cov_note:
+        out.append(f"Structural coverage of the DUT source is shown per closed-loop run only: {cov_note}.")
     else:
         out.append("Structural coverage of the DUT source is shown per closed-loop run only; no union over runs was merged for this report "
                    "(python -m bms_core coverage).")
@@ -1286,6 +1293,36 @@ def _validity_map_limitations(pv: Optional[dict], runs: list[dict]) -> list[str]
     return out
 
 
+def _coverage_union(path: Path, runs: list) -> tuple:
+    """(the coverage union the report shows or None, why it shows none: "" when there is no union to show). The union
+    of ``path`` (coverage_union.json of ``python -m bms_core coverage``) is shown only when every run it merged is a
+    closed-loop run of this report: merged over other runs, its numbers would not be those of the runs shown here.
+    Runs of the report that have coverage data and are not in the union are counted ("missing")."""
+    if not path.exists():
+        return None, ""
+    cu = _load_json(path)
+    if cu.get("status") != "ok":
+        return None, ""
+
+    def folder(p) -> str:
+        return os.path.normcase(os.path.abspath(str(p)))
+
+    listed = cu.get("runs") or []
+    listed = [listed] if isinstance(listed, str) else listed       # MATLAB writes one run as a string, not a list
+    merged = {folder(Path(str(c)).parent.parent) for c in listed}   # <run folder>/coverage/coverage.cvt
+    here = {folder(p) for p in runs}
+    if not merged:
+        return None, f"the union of {path} does not list the runs it merged"
+    outside = merged - here
+    if outside:
+        return None, (f"the union of {path} was merged over other runs ({len(outside)} of its {len(merged)} run(s) are not "
+                      "runs of this report); python -m bms_core coverage --run <the runs of this report> --out <folder> "
+                      "merges theirs, and report --coverage-union <folder>/coverage_union.json shows it")
+    with_data = {folder(p) for p in runs if (Path(p) / "coverage" / "coverage.cvt").exists()}
+    return {"rows": coverage_rows(cu), "n_runs": cu.get("n_runs"), "created": cu.get("created_utc", ""), "path": str(path),
+            "missing": len(with_data - merged)}, ""
+
+
 # ----------------------------------------------------------------------------- entry point
 def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path] = (), kill_matrix: Optional[Path] = None,
                  reqset: Optional[Path] = None, title: str = "BMS SILS verification report",
@@ -1294,19 +1331,16 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
                  plant_dir: Optional[Path] = None, dut_notes=None) -> Path:
     rs_ctx = reqset_context(Path(reqset)) if reqset else None
     suite_ctx = [_suite_context(Path(p), dut_notes) for p in suites]
-    run_ctx = [c for c in (_run_context(Path(p), rs_ctx, dut_notes) for p in runs) if c]
+    run_pairs = [(Path(p), _run_context(Path(p), rs_ctx, dut_notes)) for p in runs]
+    run_ctx = [c for _p, c in run_pairs if c]
     run_ctx.sort(key=lambda r: (VERDICT_ORDER.get(r["verdict"], 9), r["run_id"] or ""))
     for r in run_ctx:
         r["counted_by_suite"] = _counted_by_suite(r, suite_ctx)
     kill = _kill_context(Path(kill_matrix)) if kill_matrix else None
     std_path = Path(standards_map) if standards_map else ROOT / "docs" / "standards_evidence_map.yaml"
     standards = yaml.safe_load(std_path.read_text(encoding="utf-8")) if std_path.exists() else {"disclaimer": "", "items": []}
-    cov_union = None
     cu_path = Path(coverage_union) if coverage_union else ROOT / "reports" / "coverage" / "coverage_union.json"
-    if cu_path.exists():
-        cu = _load_json(cu_path)
-        if cu.get("status") == "ok":
-            cov_union = {"rows": coverage_rows(cu), "n_runs": cu.get("n_runs"), "created": cu.get("created_utc", ""), "path": str(cu_path)}
+    cov_union, cov_note = _coverage_union(cu_path, [p for p, c in run_pairs if c])
     ident_path = Path(identification) if identification else ROOT / "reports" / "identification" / "study.json"
     ident = identification_context(ident_path if ident_path.exists() else None)
     pv = plant_validity_context(plant_dir)
@@ -1324,7 +1358,8 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
         "tool": {"bms_core": __version__, "python": platform.python_version(), "host": platform.node()},
         "reqset": rs_ctx, "suites": suite_ctx, "runs": run_ctx, "trace": _traceability(rs_ctx, suite_ctx, run_ctx),
         "kill": kill, "overall": {v: overall.get(v, 0) for v in ("PASS", "FAIL", "INCONCLUSIVE")},
-        "limitations": _limitations(rs_ctx, suite_ctx, run_ctx, kill, cov_union, ident, pv) + _adapter_limitation(suite_ctx, run_ctx),
+        "limitations": (_limitations(rs_ctx, suite_ctx, run_ctx, kill, cov_union, ident, pv, cov_note)
+                        + _adapter_limitation(suite_ctx, run_ctx)),
         "standards": standards,
         "coverage_union": cov_union, "identification": ident, "plant_validity": pv, "pc_label": POSITIVE_CONTROL_LABEL,
     }

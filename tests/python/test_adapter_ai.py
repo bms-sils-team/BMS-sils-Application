@@ -865,3 +865,31 @@ def test_the_draft_command_returns_3_when_no_draft_builds(tmp_path, capsys, monk
     out = capsys.readouterr().out
     assert code == 3 and "no adapter: attempt 1: adapter_hal.c, line 1, holds a #pragma" in out
     assert "not a FAIL of the firmware" in out
+
+
+def test_a_report_finds_the_record_of_drafted_files_kept_in_a_folder_named_like_the_adapter_folder(tmp_path):
+    # a draft may keep its files in a folder of its own named adapter (two drafts of 2026-11-21 wrote adapter/adapter/):
+    # the look-up of a closed-loop run goes on to the work folder above that folder instead of stopping at it
+    work = tmp_path / "work"
+    fw = tmp_path / "fw" / "pack_host.c"
+    drafted = work / aa.ADAPTER_DIR / "adapter" / "dut_entry.c"
+    for f in (fw, drafted):
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text("/* a source */\n", encoding="ascii")
+    sources = [fw.as_posix(), drafted.as_posix()]
+    record = {"schema": aa.RECORD_SCHEMA, "status": "approved",
+              "approval": {"approved": True, "by": "a person", "utc": "2026-11-21T13:05:09+00:00"},
+              "backend": {"backend": "claude_cli", "model": "opus"}, "draft": {"mapping": {}}, "build": {"sources": sources}}
+    (work / aa.RECORD_NAME).write_text(json.dumps(record), encoding="utf-8")
+    note = aa.report_note({"dll": None, "dll_sha256": None, "sources": sources})
+    assert note is not None and note.startswith("firmware behind a host adapter that a language model drafted and a person "
+                                                "approved on 2026-11-21 (backend claude_cli, model opus)")
+    assert "This run compiled other sources" not in note
+    # the nearest folder of that name with a record beside it is the one: a record of another work folder further up
+    # is not taken while a nearer one exists, and without any record there is no note
+    outer = dict(record, approval=dict(record["approval"], by="someone else"))
+    (tmp_path / aa.RECORD_NAME).write_text(json.dumps(outer), encoding="utf-8")
+    assert aa.report_note({"dll": None, "dll_sha256": None, "sources": sources}) == note
+    (work / aa.RECORD_NAME).unlink()
+    (tmp_path / aa.RECORD_NAME).unlink()
+    assert aa.report_note({"dll": None, "dll_sha256": None, "sources": sources}) is None

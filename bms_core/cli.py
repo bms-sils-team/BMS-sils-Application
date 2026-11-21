@@ -569,7 +569,10 @@ def cmd_suite(args) -> int:
             fh.write(json.dumps({"scenario_id": r.scenario_id, "family": r.family, "variant": r.variant,
                                  "verifies": r.verifies, "expect": r.expect, "verdict": r.verdict,
                                  "reason_codes": r.reason_codes, "ticks": r.ticks}) + "\n")
-    print(f"suite: {len(specs)} scenarios, DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
+    added = len(sr.results) - len(specs)       # run_suite adds the probes of a declared measurement resolution (family RES)
+    print(f"suite: {len(sr.results)} scenarios"
+          + (f" ({len(specs)} of the folder and {added} probe(s) of the measurement resolution)" if added > 0 else "")
+          + f", DUT {dll_path.name} sha {(sr.dut_dll_sha256 or 'none')[:12]}, reqset {rs.id}")
     if resolution:
         from bms_core.evidence.suite import resolution_text
         print(f"  measurement resolution declared by the DUT: {resolution_text(resolution)}; a FAIL these steps explain "
@@ -819,7 +822,8 @@ def cmd_report(args) -> int:
     from bms_core.adapter_ai import report_note       # an adapter behind a DUT, looked up when the report is built
 
     path = build_report(out=out, suites=suites, runs=runs, kill_matrix=kill, reqset=args.reqset, title=args.title,
-                        identification=Path(args.identification) if args.identification else None, dut_notes=report_note)
+                        identification=Path(args.identification) if args.identification else None, dut_notes=report_note,
+                        coverage_union=Path(args.coverage_union) if args.coverage_union else None)
     print(f"report: {len(suites)} suite(s), {len(runs)} run(s), kill matrix {'yes' if kill and kill.exists() else 'no'} -> {path} ({path.stat().st_size // 1024} kB)")
     return 0
 
@@ -1317,6 +1321,9 @@ def main(argv=None) -> int:
     rpt.add_argument("--latest", action="store_true", help="add the latest suite (by its created_utc, Tier A or B), every RUN-* folder "
                      "and reports/kill_matrix.json; runs that the suite executed itself are counted once")
     rpt.add_argument("--identification", help="study.json of the identification study (default reports/identification/study.json)")
+    rpt.add_argument("--coverage-union", help="coverage_union.json of the coverage command (default "
+                     "reports/coverage/coverage_union.json); the report shows it only when every run it merged is a run "
+                     "of the report")
     rpt.add_argument("--title", default="BMS SILS verification report")
     rpt.add_argument("--out")
     rpt.set_defaults(fn=cmd_report)
