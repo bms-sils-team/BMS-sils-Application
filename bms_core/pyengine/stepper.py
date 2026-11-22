@@ -1,0 +1,99 @@
+"""The firmware of a Python closed-loop run: the entries of a v2 DUT DLL called once per tick as the harness calls them.
+
+The DLL is checked and loaded by ``bms_core.harness_a.dll_runner.DutDll`` (its build record, the x64 machine, the v2
+entry). The entries are then bound by name, and only the ones the job names are called, in the order of the C Callers
+of the harness (bms_engine.build_harness):
+
+1. the command entry (``job.dut.command_entry``) with the sixteen command values of the tick;
+2. the step entry with the four inputs, the thresholds and delays of the job, and the counts and trip states of the
+   tick before (the unit delays of the harness, zeros at the start);
+3. the telemetry entry and the report entry (``telemetry_entry``, ``report_entry``).
+
+The reset entry (``reset_entry``) is called once, before the first tick. As the output ports of a C Caller, the output
+buffers keep their values from one tick to the next (zeros before the first call); nothing is cleared before a call.
+"""
+
+from __future__ import annotations
+
+import ctypes as C
+from pathlib import Path
+from typing import Optional
+
+import numpy as np
+
+from bms_core.harness_a.dll_runner import DutDll
+
+N_CHANNELS = 6
+N_COMMANDS = 16
+N_TELEMETRY = 8
+N_REPORT = 16
+
+
+class FirmwareError(RuntimeError):
+    """An entry the job names is missing from the DLL."""
+
+
+class Firmware:
+    def __init__(self, dll_path: Path, *, entry: str, thresholds, delays, reset_entry: Optional[str] = None,
+                 telemetry_entry: Optional[str] = None, command_entry: Optional[str] = None,
+                 report_entry: Optional[str] = None):
+        self.dll = DutDll(Path(dll_path), interface="v2", require_record=True)
+        self.lib = C.CDLL(str(self.dll.loaded_path))
+        self.step_fn = self._bind(entry, C.c_int, [C.c_float, C.c_float, C.c_float, C.c_float,
+                                                   C.POINTER(C.c_float), C.POINTER(C.c_uint32),
+                                                   C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
+                                                   C.POINTER(C.c_uint32), C.POINTER(C.c_int32),
+                                                   C.POINTER(C.c_int32), C.POINTER(C.c_int32), C.POINTER(C.c_uint32)])
+        self.reset_fn = self._bind(reset_entry, None, []) if reset_entry else None
+        self.telemetry_fn = self._bind(telemetry_entry, None, [C.POINTER(C.c_float)]) if telemetry_entry else None
+        self.command_fn = self._bind(command_entry, None, [C.POINTER(C.c_float)]) if command_entry else None
+        self.report_fn = self._bind(report_entry, None, [C.POINTER(C.c_float)]) if report_entry else None
+        thr = [float(np.float32(x)) for x in thresholds]
+        dly = [int(x) for x in delays]
+        if len(thr) != 12 or len(dly) != 12:
+            raise FirmwareError("a v2 DUT needs 12 thresholds and 12 delays")
+        self.thresholds = (C.c_float * 12)(*thr)
+        self.delays = (C.c_uint32 * 12)(*dly)
+        self.count_in = (C.c_uint32 * N_CHANNELS)()
+        self.tripped_in = (C.c_int32 * N_CHANNELS)()
+        self.count_out = (C.c_uint32 * N_CHANNELS)()
+        self.tripped_out = (C.c_int32 * N_CHANNELS)()
+        self.ce, self.de, self.mask = C.c_int32(), C.c_int32(), C.c_uint32()
+        self._refs = (C.byref(self.ce), C.byref(self.de), C.byref(self.mask))
+        self.command_buffer = (C.c_float * N_COMMANDS)()
+        self.telemetry_buffer = (C.c_float * N_TELEMETRY)()
+        self.report_buffer = (C.c_float * N_REPORT)()
+        self.status = 0
+
+    def _bind(self, name: str, restype, argtypes):
+        try:
+            fn = getattr(self.lib, str(name))
+        except AttributeError:
+            raise FirmwareError(f"{self.dll.path.name} does not provide {name}") from None
+        fn.restype = restype
+        fn.argtypes = argtypes
+        return fn
+
+    @property
+    def sha256(self) -> str:
+        return self.dll.sha256
+
+    def reset(self) -> None:
+        if self.reset_fn is not None:
+            self.reset_fn()
+
+    def tick(self, vmax: float, vmin: float, current: float, temperature: float, commands=None) -> None:
+        """One tick: command (when named), step, telemetry and report (when named). The inputs are the float32
+        values of the tick."""
+        if self.command_fn is not None:
+            for i, v in enumerate(commands):
+                self.command_buffer[i] = v
+            self.command_fn(self.command_buffer)
+        C.memmove(self.count_in, self.count_out, C.sizeof(self.count_in))
+        C.memmove(self.tripped_in, self.tripped_out, C.sizeof(self.tripped_in))
+        self.status = int(self.step_fn(vmax, vmin, current, temperature, self.thresholds, self.delays, self.count_in,
+                                       self.tripped_in, self.count_out, self.tripped_out, *self._refs))
+        if self.telemetry_fn is not None:
+            self.telemetry_fn(self.telemetry_buffer)
+        if self.report_fn is not None:
+            self.report_fn(self.report_buffer)

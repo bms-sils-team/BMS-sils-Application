@@ -26,7 +26,7 @@
 | contract | C14 `bms-sils/signals-csv/1` |
 | status | in force (today's format, unchanged); no version marker in the file |
 | rules | [`columns.yaml`](columns.yaml) (machine-readable) |
-| producers | LOOP in Tier B: `engine/+bms_engine/run_job.m` l.240-260 (MATLAB `writetable`); DUT in Tier A: `bms_core/cli.py:_write_signals_csv` from `bms_core/harness_a/dll_runner.py:run_sequence` |
+| producers | LOOP in Tier B: `engine/+bms_engine/run_job.m` l.240-260 (MATLAB `writetable`); since 2026-11-22 also the Python engine in Tier B, RUN: `bms_core/pyengine/loop.py` (chosen by name only, the same columns and format); DUT in Tier A: `bms_core/cli.py:_write_signals_csv` from `bms_core/harness_a/dll_runner.py:run_sequence` |
 | consumers | ORC (`bms_core/oracle/checks.py:SignalLog.from_csv`, by column name), JDG, RPT, the comparison tools |
 | owner | the lead |
 

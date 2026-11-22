@@ -56,6 +56,7 @@ files:   # default owner of every Python file
   bms_core/oracle/**: ORC
   bms_core/pack_host.py: PHOST                      # added 2026-11-19 (planned for S3d): the reader of layout files (pure)
   bms_core/pack_thermal.py: PHOST                   # added 2026-11-16: layout and heat numbers of the pack (pure)
+  bms_core/pyengine/**: RUN                         # added 2026-11-22: the Python closed-loop engine (chosen by name only)
   bms_core/recommend.py: SAF
   bms_core/report/**: RPT
   bms_core/requirements.py: REQ
@@ -73,6 +74,7 @@ files:   # default owner of every Python file
   tools/verify_data.py: CELL
   tools/mutants/make_mutants.py: DUT
   tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
+  tools/regression/compare_engines.py: RUN         # added 2026-11-22: the Python engine against recorded MATLAB runs
   tools/regression/compare_suites.py: EVD
   tools/safety/apply_approvals.py: SAF
 planned_files:   # files that later steps create, with their owner
@@ -239,7 +241,9 @@ modules:
   RUN:   {name: runners, orchestration and run preparation, owner: lead, repo: platform,
           today: ["bms_core/tier_b.py (default owner)", "bms_core/evidence/suite.py: evaluate_scenario, run_suite", "bms_core/evidence/kill_matrix.py: run_kill_matrix",
                   "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above",
-                  "bms_core/long_run.py (long runs of the host runner, not judged)"],
+                  "bms_core/long_run.py (long runs of the host runner, not judged)",
+                  "bms_core/pyengine/** (the Python closed-loop engine, chosen by name only)", "tools/regression/compare_engines.py",
+                  "tools/standalone/** (reference export of the Python engine)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
           allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}
   CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py],

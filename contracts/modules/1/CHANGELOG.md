@@ -10,7 +10,21 @@
 등록했습니다. 2026-11-18에 새 파일 `bms_core/adapter_docs.py`(어댑터 초안 요청에 첨부하는 문서를 텍스트로 읽는 코드)를
 DUT 모듈의 파일로 등록했습니다. 같은 날 리포트를 만들 때 DUT의 어댑터 기록을 조회하는 앱 이름 `_report_dut_note`를
 DUT 이름으로 등록했습니다. 2026-11-19에 S3d에서 만들기로 했던 `bms_core/pack_host.py`를 배치 파일 판독기로 먼저 만들어
-PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22에 Python 폐루프 엔진 `bms_core/pyengine/**`, 비교 도구
+`tools/regression/compare_engines.py`, 기준 자료 추출 도구 `tools/standalone/**`를 RUN 모듈의 파일로 등록했습니다.
+허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-22 (additive)
+
+- New package `bms_core/pyengine/**` with the default owner RUN (`files`, and the `today` list of RUN): the Python
+  closed-loop engine, run only when a caller names it (`adapter="python"`). It imports DUT
+  (`bms_core.harness_a.dll_runner.DutDll`, `bms_core.dut_build`) and LOOP (`bms_core.adapters.live`), both in the
+  `allowed` list of RUN, and nothing private.
+- New RUN tool `tools/regression/compare_engines.py` (`files`, `today`): the Python engine against the recorded MATLAB
+  runs, by tolerance; it imports `bms_core.pyengine` and the public names of `tools/regression/compare_closed_loop.py`.
+- `tools/standalone/**` (`today` of RUN): `matlab/export_refs.m`, which exports the tick grid and the noise sequences of
+  jobs from MATLAB for the comparisons (it calls no `bms_engine` function).
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-19 (additive)
 

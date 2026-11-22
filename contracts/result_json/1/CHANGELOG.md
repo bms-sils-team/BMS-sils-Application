@@ -9,6 +9,21 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 더했습니다. 같은 날 선택 키 `live`(구간 단위로 돌린 실행의 엔진 사실)를 더했고, `stop_time_s`는 Stop 요청으로 끝난
 실행에서는 실제로 끝난 시각입니다. 2026-11-17에 선택 키 `pack_initial_fets`(FET을 열어 둔 채 시작한 실행의 엔진
 사실)를 더했습니다. 2026-11-20에 `pack_thermal.model`이 `network`(열 회로망 파일의 열 모델)도 받게 했습니다.
+2026-11-22에 Python 엔진(`bms_core/pyengine`)의 실행을 위해 `solver.name` 값 `bms_pyengine`과 선택 키 `kernel`을
+더했습니다. MATLAB 엔진의 결과는 그대로입니다.
+
+## 1, addition of 2026-11-22 (additive)
+
+- `solver.name` may be `bms_pyengine`: a run of the Python closed-loop engine (`bms_core/pyengine`, chosen only by
+  name, `adapter="python"`). `max_step_s` is then its largest sub-step (0.002 s).
+- Optional key `kernel`, written only by the Python engine: its name and version, one SHA-256 over its sources, the
+  firmware DLL it called (path, SHA-256, toolchain), the origin of every noise sequence (numpy does not reproduce MATLAB
+  `randn`; a test may replay a recorded sequence) and `heat_losses` (null without a heat model).
+- A run of the Python engine writes every key an ok run requires, with its own values: `model`
+  `bms_pyengine_<ns>s<np>p_<dut key>`, `model_file` the engine folder, `model_sha256` the SHA-256 of its sources,
+  `harness_built` false, `pack_library` `bms_pyengine_pack_<np>p_rc2h`, `env` with the Python version in place of the
+  MATLAB keys. No `harness` block.
+- A result of the MATLAB engine is unchanged; every recorded file is unchanged.
 
 ## 1, second addition of 2026-11-20 (additive)
 

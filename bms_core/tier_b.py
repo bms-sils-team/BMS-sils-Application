@@ -849,7 +849,16 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     else:
         try:
             used_adapter = choose_adapter(adapter)
-            run = run_job_engine if used_adapter == "engine" else run_job_batch
+            if used_adapter == "python":
+                # the Python closed-loop engine (bms_core/pyengine), only when a caller names it; it builds the job's
+                # sources itself, with the compiler flags of the descriptor as the pre-flight does
+                from bms_core.pyengine.adapter import run_job_python
+                py_flags = descriptor_flags(desc)[0]
+
+                def run(job_file, run_dir, **kw):
+                    return run_job_python(job_file, run_dir, flags=py_flags, **kw)
+            else:
+                run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
             engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback

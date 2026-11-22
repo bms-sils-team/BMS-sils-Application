@@ -5,7 +5,15 @@
 signals.csv 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 형식을 처음 문서와 열 규칙으로 적었고 파일 형식은 바뀌지
 않았습니다. 2026-11-13에 1.1을 더했습니다. 텔레메트리 진입점을 가진 DUT의 실행 폴더에 `telemetry.csv`가 함께
 생기며, `signals.csv`는 그대로입니다. 2026-11-14에 1.2를 더했습니다. 명령 진입점이나 보고 진입점을 가진 DUT의 호스트
-실행 폴더에 `commands.csv`와 `report.csv`가 함께 생깁니다.
+실행 폴더에 `commands.csv`와 `report.csv`가 함께 생깁니다. 2026-11-22에 Python 엔진(`bms_core/pyengine`)이 폐루프의
+두 번째 생산자가 되었습니다. 파일 형식은 그대로입니다.
+
+## 1.2, addition of 2026-11-22 (additive)
+
+- A second Tier B producer of `signals.csv`, `telemetry.csv`, `commands.csv` and `report.csv`: the Python closed-loop
+  engine (`bms_core/pyengine/loop.py`, RUN), chosen by name only. Same columns, order and number format as the MATLAB
+  engine (CRLF, 15 significant digits, NaN; the DUT inputs logged as doubles before the cast to float32).
+- Nothing changes for the existing producers.
 
 ## 1.2 (2026-11-14, additive)
 

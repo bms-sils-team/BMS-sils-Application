@@ -1360,7 +1360,7 @@ def main(argv=None) -> int:
     sb.add_argument("--out")
     sb.add_argument("--timeout", type=int, default=1200)
     sb.add_argument("--no-coverage", action="store_true")
-    sb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
+    sb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
                     help="as for run-b; engine = one private MATLAB engine for the whole suite (shut down at the end)")
     _start_condition(sb, "default: what the pack section of each scenario says, else on")
     sb.set_defaults(fn=cmd_suite_b)
@@ -1373,8 +1373,9 @@ def main(argv=None) -> int:
     rb.add_argument("--out")
     rb.add_argument("--timeout", type=int, default=1200, help="MATLAB batch timeout in seconds")
     rb.add_argument("--no-coverage", action="store_true", help="skip Simulink Coverage instrumentation of the DUT source")
-    rb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
-                    help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch")
+    rb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
+                    help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch; "
+                         "python = the Python closed-loop engine (no MATLAB; bms_core/pyengine), only when named")
     _start_condition(rb, "default: what the pack section of the scenario says, else on")
     rb.set_defaults(fn=cmd_run_b)
 

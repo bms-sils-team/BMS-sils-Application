@@ -68,7 +68,25 @@
       "type": "object",
       "required": ["name", "max_step_s"],
       "additionalProperties": false,
-      "properties": {"name": {"const": "ode23t"}, "max_step_s": {"type": "number", "exclusiveMinimum": 0}}
+      "properties": {"name": {"enum": ["ode23t", "bms_pyengine"], "description": "ode23t: the MATLAB engine (variable step, max_step_s the MaxStep). bms_pyengine (addition of 2026-11-22): the Python engine of bms_core/pyengine, exact steps of the group solver, max_step_s its largest sub-step."}, "max_step_s": {"type": "number", "exclusiveMinimum": 0}}
+    },
+    "kernel": {
+      "type": "object",
+      "description": "Only for a run of the Python engine (addition of 2026-11-22): the facts of that engine, never a verdict. A run of the MATLAB engine has no such key.",
+      "required": ["name", "version", "sources_sha256", "dut_dll", "noise", "heat_losses"],
+      "additionalProperties": false,
+      "properties": {
+        "name": {"const": "bms_pyengine"},
+        "version": {"type": "string"},
+        "sources_sha256": {"$ref": "#/$defs/sha256", "description": "One SHA-256 over the source files of bms_core/pyengine."},
+        "dut_dll": {"type": "object", "required": ["path", "sha256", "toolchain"], "additionalProperties": false,
+                    "properties": {"path": {"type": "string"}, "sha256": {"$ref": "#/$defs/sha256"}, "toolchain": {"type": "string"}},
+                    "description": "The firmware DLL the run called (built from the job's sources) and the toolchain that built it."},
+        "noise": {"type": "array", "items": {"type": "object", "required": ["signal", "seed", "sigma", "source"], "additionalProperties": false,
+                  "properties": {"signal": {"type": "string"}, "seed": {"type": "integer"}, "sigma": {"type": "number"}, "source": {"type": "string"}}},
+                  "description": "One entry per noise fault: where its sequence came from (numpy, which does not reproduce MATLAB randn, or a replayed sequence)."},
+        "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."}
+      }
     },
     "sim_wall_s": {"type": "number", "minimum": 0},
     "wall_s": {"type": "number", "minimum": 0},
