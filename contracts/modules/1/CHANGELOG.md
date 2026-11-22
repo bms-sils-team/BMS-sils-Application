@@ -12,8 +12,21 @@ DUT 모듈의 파일로 등록했습니다. 같은 날 리포트를 만들 때 D
 DUT 이름으로 등록했습니다. 2026-11-19에 S3d에서 만들기로 했던 `bms_core/pack_host.py`를 배치 파일 판독기로 먼저 만들어
 PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22에 Python 폐루프 엔진 `bms_core/pyengine/**`, 비교 도구
 `tools/regression/compare_engines.py`, 기준 자료 추출 도구 `tools/standalone/**`를 RUN 모듈의 파일로 등록했습니다.
-같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
+같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
+MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
+CLI 모듈의 파일로 등록했습니다. 허용 목록,
 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, third addition of 2026-11-22 (additive)
+
+- New file `bms_core/standalone.py` with the default owner CLI (`files`, and the `today` list of CLI): the launcher of
+  the standalone bundle (PyInstaller, `tools/standalone/bms_sils.spec`). It starts the app with Streamlit and runs the
+  child processes that bms_core starts with `sys.executable` (`-m bms_core.harness_a.worker`, `bms_core.long_run`,
+  `bms_core.pyengine`, `bms_core.dut_build_clang`, `bms_core`) through their public `main(argv)`; `bms_core.harness_a.worker`
+  and `bms_core.long_run` gained that public `main`, with the behaviour of their `__main__` blocks, so that no private
+  name is imported across modules.
+- New files `tools/standalone/bms_sils_entry.py`, `collect_licenses.py` and `smoke_standalone.py` with the owner CLI.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, second addition of 2026-11-22 (additive)
 

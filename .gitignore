@@ -12,6 +12,8 @@ slprj/
 *.asv
 *.mexw64
 build/
+# the standalone bundle (tools/standalone/build_standalone.ps1)
+dist/
 # --- run outputs and reports (large, regenerated) ---
 runs/
 Output/

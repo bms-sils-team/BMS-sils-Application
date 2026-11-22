@@ -38,6 +38,7 @@ resolution:   # how the boundary test maps code to modules (rules R-A1..R-A8 of 
 files:   # default owner of every Python file
   bms_core/__init__.py: CON
   bms_core/__main__.py: CLI
+  bms_core/standalone.py: CLI                       # added 2026-11-22: the launcher of the standalone bundle
   bms_core/adapter_ai.py: DUT                       # added 2026-11-16: host adapter drafted by a language model
   bms_core/adapter_docs.py: DUT                     # added 2026-11-18: documents of an adapter request as text (pure)
   bms_core/adapters/**: LOOP
@@ -76,6 +77,9 @@ files:   # default owner of every Python file
   tools/mutants/make_mutants.py: DUT
   tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
   tools/regression/compare_engines.py: RUN         # added 2026-11-22: the Python engine against recorded MATLAB runs
+  tools/standalone/bms_sils_entry.py: CLI          # added 2026-11-22: the entry script of the standalone bundle
+  tools/standalone/collect_licenses.py: CLI        # added 2026-11-22: the licence files of the standalone bundle
+  tools/standalone/smoke_standalone.py: CLI        # added 2026-11-22: the smoke check of the standalone bundle
   tools/regression/compare_suites.py: EVD
   tools/safety/apply_approvals.py: SAF
 planned_files:   # files that later steps create, with their owner
@@ -248,7 +252,9 @@ modules:
                   "tools/standalone/** (reference export of the Python engine)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
           allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}
-  CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py],
+  CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py,
+                  "bms_core/standalone.py (the launcher of the standalone bundle)",
+                  "tools/standalone/*.py (entry, licence files and smoke check of the standalone bundle)"],
           allowed: [RUN, CON, VOCAB, REQ, CELL, SCN, GEN, DCFG, DUT, LOOP, JDG, EVD, SAF, RPT, {ORC: [validity_text]}]}
   UI:    {name: Streamlit app (thin client), owner: lead, repo: platform, today: ["app/** (default owner)"], target: ["app/streamlit_app.py stays the entry that AppTest loads; one file per page next to it"],
           allowed: [RUN, CON, VOCAB, RPT, {REQ: [load_requirement_set, oracle_view]},
