@@ -71,6 +71,18 @@ class Pack:
         self.v1 = np.zeros((self.ns, self.np))
         self.v2 = np.zeros((self.ns, self.np))
         self.h = np.asarray(hyst0, dtype=float).copy()
+        self.heat_mode: str | None = None
+        self.heat_j = np.zeros((self.ns, self.np))
+
+    # -- heat ----------------------------------------------------------------------------------------------------
+    def track_heat(self, mode: str) -> None:
+        """Count the losses of every cell from now on: "r0" i^2 R0, "r0_rc" also v1^2/R1 + v2^2/R2 (thermal.LOSSES)."""
+        self.heat_mode = mode
+
+    def take_heat(self) -> np.ndarray:
+        """The heat (J per cell, ns x np) counted since the last call."""
+        out, self.heat_j = self.heat_j, np.zeros((self.ns, self.np))
+        return out
 
     # -- tables ------------------------------------------------------------------------------------------------
     def _lookup(self, s: np.ndarray):
@@ -122,8 +134,14 @@ class Pack:
             Z = r0 + R1 * (1.0 - a1) + R2 * (1.0 - a2) + docv * dt / self.Q
             V = (I + np.sum(E / Z, axis=1)) / np.sum(1.0 / Z, axis=1)
             i = (V[:, None] - E) / Z
+            v1s, v2s = self.v1, self.v2
             self.v1 = a1 * self.v1 + R1 * (1.0 - a1) * i
             self.v2 = a2 * self.v2 + R2 * (1.0 - a2) * i
+            if self.heat_mode is not None:
+                loss = i * i * r0
+                if self.heat_mode == "r0_rc":
+                    loss = loss + 0.5 * (v1s * v1s + self.v1 * self.v1) / R1 + 0.5 * (v2s * v2s + self.v2 * self.v2) / R2
+                self.heat_j = self.heat_j + loss * dt
             if self.with_hyst:
                 if self.rate_const:
                     rate = self.tab[0, 7]

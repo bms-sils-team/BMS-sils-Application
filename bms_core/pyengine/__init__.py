@@ -3,8 +3,9 @@
 The plant (series groups of parallel M50T cells, the group reference of the MATLAB tests), the sensor-fault injector
 and the firmware DLL, tick by tick, writing the files of ``bms_engine.run_job`` so that the judge, the app and the report
 read them unchanged. It runs only when it is asked for (``adapter="python"``); the MATLAB engine stays the default.
-Modules: cells (the stage tables), pack (the group solver), grid (tick grid, held profiles), faults (the injector),
-stepper (the firmware entries), csvout (the CSV format), loop (one job), adapter (the DUT build and the child process).
+Modules: cells (the stage tables), pack (the group solver), thermal (the heat model of pack.thermal), grid (tick grid,
+held profiles), faults (the injector), stepper (the firmware entries), csvout (the CSV format), loop (one job), adapter
+(the DUT build and the child process).
 """
 
 from __future__ import annotations

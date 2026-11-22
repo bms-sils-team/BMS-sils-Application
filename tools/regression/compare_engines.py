@@ -9,7 +9,9 @@ which were fixed before the first comparison (plan of 2026-11-22):
 * DUT outputs (status, trip states, enables, fault mask, counts) equal on every tick; a tick where they differ is
   listed, and it is an allowed exception only when a float32 input of that tick or the tick before differs and lies
   within 1 mV of a threshold of the job (target: none);
-* telemetry, commands and report (when the run has them): equal on every tick (NaN equals NaN);
+* telemetry, commands and report (when the run has them): equal on every tick (NaN equals NaN); since the first
+  heat-model comparison (2026-11-22) a telemetry value may differ by one step of the firmware's measurement resolution
+  at a tick whose inputs differ (compare_extra), each such tick listed;
 * the verdict, its checks and the plant envelope: the Python logs judged again (``bms_core.tier_b.judge_tier_b_full``,
   as ``compare_closed_loop.rejudge``) give the recorded verdict, the recorded checks (check id, requirement, verdict,
   reason code, basis, tolerance, in order) and the recorded status of the plant envelope. Fields that count the rows of
@@ -46,12 +48,16 @@ SCHEMA = "bms-sils/compare-engines/1"
 
 TOL_V = 1e-3
 TOL_I = 1e-6
+TOL_T = 0.1                     # K: cell temperatures and the firmware's temperature of a run with a heat model
 INPUTS_V = ("max_group_voltage_v", "min_group_voltage_v")
 INPUT_I = "pack_current_a"
 INPUT_T = "temperature_c"
 OUTPUTS = ("status", "trip_cov", "trip_cuv", "trip_occ", "trip_ocd", "trip_ot", "trip_ut", "charge_enable",
            "discharge_enable", "fault_mask", "count_cov", "count_cuv", "count_occ", "count_ocd", "count_ot", "count_ut")
 EXTRA_FILES = ("telemetry.csv", "commands.csv", "report.csv")
+# one step of the measurement resolution of the shipped host examples (dut/*_example.json measurement_resolution)
+QUANT_STEP = {"fw_max_group_voltage_v": 1e-3, "fw_min_group_voltage_v": 1e-3, "fw_pack_current_a": 1e-2,
+              "fw_temperature_c": 0.1}
 
 
 def read_csv(path: Path) -> tuple[list, list]:
@@ -78,10 +84,12 @@ def _f32(x: float) -> float:
     return float(np.float32(x))
 
 
-def compare_signals(ref: Path, new: Path, thresholds: list, *, skip_inputs: bool = False) -> dict:
+def compare_signals(ref: Path, new: Path, thresholds: list, *, skip_inputs: bool = False, tol_t: float = 0.0) -> dict:
+    """``tol_t``: 0 (the temperature input must be equal: a profile) or TOL_T for a run with a heat model, whose
+    temperature input comes from the cell temperatures."""
     hr, rr = read_csv(ref / "signals.csv")
     hn, rn = read_csv(new / "signals.csv")
-    out: dict = {"rows": [len(rr), len(rn)], "header_same": hr == hn, "max_dv": 0.0, "max_di": 0.0,
+    out: dict = {"rows": [len(rr), len(rn)], "header_same": hr == hn, "max_dv": 0.0, "max_di": 0.0, "max_dt": 0.0,
                  "temperature_same": True, "output_ticks": [], "exceptions": []}
     if hr != hn or len(rr) != len(rn):
         out["ok"] = False
@@ -93,7 +101,8 @@ def compare_signals(ref: Path, new: Path, thresholds: list, *, skip_inputs: bool
         for name in INPUTS_V:
             out["max_dv"] = max(out["max_dv"], _diff(a[col[name]], b[col[name]]))
         out["max_di"] = max(out["max_di"], _diff(a[col[INPUT_I]], b[col[INPUT_I]]))
-        if not _same(a[col[INPUT_T]], b[col[INPUT_T]]):
+        out["max_dt"] = max(out["max_dt"], _diff(a[col[INPUT_T]], b[col[INPUT_T]]))
+        if _diff(a[col[INPUT_T]], b[col[INPUT_T]]) > tol_t:
             out["temperature_same"] = False
         if any(not _same(a[col[o]], b[col[o]]) for o in OUTPUTS):
             out["output_ticks"].append(k)
@@ -106,6 +115,10 @@ def compare_signals(ref: Path, new: Path, thresholds: list, *, skip_inputs: bool
                 xa, xb = rr[kk][col[name]], rn[kk][col[name]]
                 if _f32(xa) != _f32(xb) and any(abs(xa - th) <= TOL_V for th in thresholds):
                     near.append({"tick": kk, "input": name, "ref": xa, "new": xb})
+            if tol_t > 0:
+                xa, xb = rr[kk][col[INPUT_T]], rn[kk][col[INPUT_T]]
+                if _f32(xa) != _f32(xb) and any(abs(xa - th) <= tol_t for th in thresholds):
+                    near.append({"tick": kk, "input": INPUT_T, "ref": xa, "new": xb})
         if near:
             out["exceptions"].append({"tick": k, "near_threshold": near})
     unexplained = [k for k in out["output_ticks"] if not any(e["tick"] == k for e in out["exceptions"])]
@@ -122,11 +135,13 @@ def compare_signals(ref: Path, new: Path, thresholds: list, *, skip_inputs: bool
 def compare_plant(ref: Path, new: Path) -> dict:
     hr, rr = read_csv(ref / "plant.csv")
     hn, rn = read_csv(new / "plant.csv")
-    out: dict = {"header_same": hr[:len(hn)] == hn[:len(hr)], "common_rows": 0, "max_dv": 0.0, "max_di": 0.0}
+    out: dict = {"header_same": hr == hn, "common_rows": 0, "max_dv": 0.0, "max_di": 0.0, "max_dt_cell": 0.0,
+                 "max_dt_air": 0.0}
     cr = {name: j for j, name in enumerate(hr)}
     cn = {name: j for j, name in enumerate(hn)}
     by_t = {round(r[0], 9): r for r in rn}
     vcols = [c for c in hr if c.startswith("v_group_") and c in cn]
+    tcols = [c for c in hr if c.startswith("temp_cell_") and c in cn]
     for a in rr:
         b = by_t.get(round(a[0], 9))
         if b is None:
@@ -137,12 +152,32 @@ def compare_plant(ref: Path, new: Path) -> dict:
         for c in ("i_pack_a", "i_cmd_a"):
             if c in cr and c in cn:
                 out["max_di"] = max(out["max_di"], _diff(a[cr[c]], b[cn[c]]))
-    out["ok"] = out["header_same"] and out["common_rows"] > 0 and out["max_dv"] <= TOL_V and out["max_di"] <= TOL_I
+        for c in tcols:
+            out["max_dt_cell"] = max(out["max_dt_cell"], _diff(a[cr[c]], b[cn[c]]))
+        if "temp_amb_c" in cr and "temp_amb_c" in cn:
+            out["max_dt_air"] = max(out["max_dt_air"], _diff(a[cr["temp_amb_c"]], b[cn["temp_amb_c"]]))
+    out["ok"] = (out["header_same"] and out["common_rows"] > 0 and out["max_dv"] <= TOL_V and out["max_di"] <= TOL_I
+                 and out["max_dt_cell"] <= TOL_T and out["max_dt_air"] <= TOL_T)
     return out
 
 
+def _inputs_differ(sr: list, sn: list, k: int) -> bool:
+    """True when a DUT input of tick k or k - 1 differs between the two signal logs."""
+    for kk in (k - 1, k):
+        if 0 <= kk < len(sr) and any(not _same(sr[kk][j], sn[kk][j]) for j in range(1, 5)):
+            return True
+    return False
+
+
 def compare_extra(ref: Path, new: Path) -> dict:
+    """telemetry.csv, commands.csv, report.csv: equal on every tick, with one listed exception for telemetry (addition
+    of 2026-11-22, found on the first comparison of heat-model runs; telemetry is never judged): a value the firmware
+    reads through its measurement resolution may differ by at most one step (QUANT_STEP) at a tick whose DUT inputs
+    (or those of the tick before) differ, because an input within the tolerances can fall on the other side of a
+    rounding edge of the firmware's own quantisation."""
     out: dict = {}
+    _hs, sr = read_csv(ref / "signals.csv")
+    _hs2, sn = read_csv(new / "signals.csv")
     for name in EXTRA_FILES:
         a, b = (ref / name).is_file(), (new / name).is_file()
         if not a and not b:
@@ -152,8 +187,20 @@ def compare_extra(ref: Path, new: Path) -> dict:
             continue
         hr, rr = read_csv(ref / name)
         hn, rn = read_csv(new / name)
-        bad = [k for k, (x, y) in enumerate(zip(rr, rn)) if any(not _same(p, q) for p, q in zip(x, y))]
-        out[name] = {"ok": hr == hn and len(rr) == len(rn) and not bad, "differing_ticks": bad[:20]}
+        bad, exceptions = [], []
+        for k, (x, y) in enumerate(zip(rr, rn)):
+            cols = [j for j, (p, q) in enumerate(zip(x, y)) if not _same(p, q)]
+            if not cols:
+                continue
+            step_ok = name == "telemetry.csv" and all(
+                hr[j] in QUANT_STEP and abs(x[j] - y[j]) <= QUANT_STEP[hr[j]] * 1.001 for j in cols)
+            if step_ok and _inputs_differ(sr, sn, k):
+                exceptions.append({"tick": k, "columns": [hr[j] for j in cols],
+                                   "ref": [x[j] for j in cols], "new": [y[j] for j in cols]})
+            else:
+                bad.append(k)
+        out[name] = {"ok": hr == hn and len(rr) == len(rn) and not bad, "differing_ticks": bad[:20],
+                     "quantisation_exceptions": exceptions[:50], "n_quantisation_exceptions": len(exceptions)}
     return out
 
 
@@ -222,7 +269,9 @@ def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api, toolchain: 
         return rep
     shutil.copyfile(ref / "run_record.json", out / "run_record.json")
     thresholds = [float(x) for x in job["dut"]["params"]["thresholds"]]
-    rep["signals"] = compare_signals(ref, out, thresholds, skip_inputs=bool(nf) and noise is None)
+    heat = bool((job.get("pack") or {}).get("thermal"))
+    rep["signals"] = compare_signals(ref, out, thresholds, skip_inputs=bool(nf) and noise is None,
+                                     tol_t=TOL_T if heat else 0.0)
     rep["plant"] = compare_plant(ref, out)
     rep["extra"] = compare_extra(ref, out)
     try:
@@ -264,7 +313,8 @@ def main(argv: Optional[list] = None) -> int:
         sig, pl = rep.get("signals", {}), rep.get("plant", {})
         print(f"{'ok  ' if rep['ok'] else 'DIFF'} {rel}  {rep.get('job_id')}  status {rep['engine_status']}  "
               f"dV {sig.get('max_dv', float('nan')):.2e}  dI {sig.get('max_di', float('nan')):.1e}  "
-              f"out-ticks {len(sig.get('output_ticks', []))}  plant dV {pl.get('max_dv', float('nan')):.2e}  "
+              f"dT {sig.get('max_dt', float('nan')):.1e}  out-ticks {len(sig.get('output_ticks', []))}  "
+              f"plant dV {pl.get('max_dv', float('nan')):.2e} dTcell {pl.get('max_dt_cell', float('nan')):.1e}  "
               f"verdict {rep.get('judge', {}).get('verdict')}/{rep.get('judge', {}).get('recorded_verdict')} "
               f"checks {rep.get('judge', {}).get('same', {}).get('checks')}  "
               f"envelope {rep.get('judge', {}).get('envelope_status')}/{rep.get('judge', {}).get('recorded_envelope_status')}"

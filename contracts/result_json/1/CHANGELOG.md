@@ -10,7 +10,17 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 실행에서는 실제로 끝난 시각입니다. 2026-11-17에 선택 키 `pack_initial_fets`(FET을 열어 둔 채 시작한 실행의 엔진
 사실)를 더했습니다. 2026-11-20에 `pack_thermal.model`이 `network`(열 회로망 파일의 열 모델)도 받게 했습니다.
 2026-11-22에 Python 엔진(`bms_core/pyengine`)의 실행을 위해 `solver.name` 값 `bms_pyengine`과 선택 키 `kernel`을
-더했습니다. MATLAB 엔진의 결과는 그대로입니다.
+더했습니다. MATLAB 엔진의 결과는 그대로입니다. 같은 날 Python 엔진이 열 모델(`pack.thermal`)이 있는 job도 돌리게 되어,
+그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다.
+
+## 1, second addition of 2026-11-22 (additive)
+
+- The Python engine runs a job with `pack.thermal` (models `lumped` and `network`): `pack_library` is then
+  `bms_pyengine_thermal_pack_<np>p_rc2h`, `pack_thermal` has the keys and meaning of the MATLAB engine's, and
+  `kernel.heat_losses` names the heat of a cell, `i^2 R0 + v1^2/R1 + v2^2/R2` (all ohmic losses of the equivalent
+  circuit; chosen by comparison with recorded MATLAB runs, see `tests/fixtures/pyengine_refs/README.md`).
+- `live` of a run in pieces of the Python engine has the meaning of the MATLAB engine's (`stop_time_requested_s`
+  is the job's `stimulus.stop_time_s`). No new key; a result of the MATLAB engine is unchanged.
 
 ## 1, addition of 2026-11-22 (additive)
 

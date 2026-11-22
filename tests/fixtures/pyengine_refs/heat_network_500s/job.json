@@ -1,0 +1,337 @@
+{
+  "id": "JOB-SCN-CL-OT-AIR-TWO-SENSOR-01-500S",
+  "pack": {
+    "ns": 3,
+    "np": 4,
+    "cell_stage": "S5",
+    "initial_soc": 0.9,
+    "temperature_c": 44.0,
+    "deviation": {
+      "capacity_pct": 0,
+      "r0_pct": 0,
+      "ocv_pct": 0,
+      "rc_pct": 0,
+      "tau_pct": 0
+    },
+    "thermal": {
+      "model": "network",
+      "network_file": "docs/demo/heat_sensor/3s4p_t1_center.thermal.json",
+      "network_sha256": "c7c1a8283356784a9b12b92e454f999bef320f334f2efbdc28aa0ee855f05ad5",
+      "layout_file": "docs/demo/heat_sensor/3s4p_t1_center.layout.json",
+      "layout_sha256": "d26cb13c1b735199dc02e91bdfbe19e94d66ebd7657ef55b4fe6300ecef58991",
+      "ambient_c": 60.0,
+      "initial_temperature_c": 44.0,
+      "temperature_source": "sensor",
+      "ambient_profile": {
+        "t": [
+          0.0,
+          420.0,
+          421.0
+        ],
+        "c": [
+          60.0,
+          60.0,
+          30.0
+        ]
+      },
+      "temperature_cells": [
+        [
+          2,
+          2
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "temperature_split_c": 17.5,
+      "thermal_mass_j_per_k": 67.1472,
+      "r_ambient_k_per_w": [
+        [
+          8.4250997,
+          10.8373142,
+          10.8373142,
+          8.4250997
+        ],
+        [
+          10.8373142,
+          16.9352547,
+          16.9352547,
+          10.8373142
+        ],
+        [
+          8.4250997,
+          10.8373142,
+          10.8373142,
+          8.4250997
+        ]
+      ],
+      "heat_paths": [
+        [
+          1,
+          1,
+          1,
+          2,
+          74.1210184
+        ],
+        [
+          1,
+          1,
+          2,
+          1,
+          74.1210184
+        ],
+        [
+          1,
+          1,
+          2,
+          2,
+          173.368192
+        ],
+        [
+          1,
+          2,
+          1,
+          3,
+          74.1210184
+        ],
+        [
+          1,
+          2,
+          2,
+          1,
+          173.368192
+        ],
+        [
+          1,
+          2,
+          2,
+          2,
+          74.1210184
+        ],
+        [
+          1,
+          2,
+          2,
+          3,
+          173.368192
+        ],
+        [
+          1,
+          3,
+          1,
+          4,
+          74.1210184
+        ],
+        [
+          1,
+          3,
+          2,
+          2,
+          173.368192
+        ],
+        [
+          1,
+          3,
+          2,
+          3,
+          74.1210184
+        ],
+        [
+          1,
+          3,
+          2,
+          4,
+          173.368192
+        ],
+        [
+          1,
+          4,
+          2,
+          3,
+          173.368192
+        ],
+        [
+          1,
+          4,
+          2,
+          4,
+          74.1210184
+        ],
+        [
+          2,
+          1,
+          2,
+          2,
+          74.1210184
+        ],
+        [
+          2,
+          1,
+          3,
+          1,
+          74.1210184
+        ],
+        [
+          2,
+          1,
+          3,
+          2,
+          173.368192
+        ],
+        [
+          2,
+          2,
+          2,
+          3,
+          74.1210184
+        ],
+        [
+          2,
+          2,
+          3,
+          1,
+          173.368192
+        ],
+        [
+          2,
+          2,
+          3,
+          2,
+          74.1210184
+        ],
+        [
+          2,
+          2,
+          3,
+          3,
+          173.368192
+        ],
+        [
+          2,
+          3,
+          2,
+          4,
+          74.1210184
+        ],
+        [
+          2,
+          3,
+          3,
+          2,
+          173.368192
+        ],
+        [
+          2,
+          3,
+          3,
+          3,
+          74.1210184
+        ],
+        [
+          2,
+          3,
+          3,
+          4,
+          173.368192
+        ],
+        [
+          2,
+          4,
+          3,
+          3,
+          173.368192
+        ],
+        [
+          2,
+          4,
+          3,
+          4,
+          74.1210184
+        ],
+        [
+          3,
+          1,
+          3,
+          2,
+          74.1210184
+        ],
+        [
+          3,
+          2,
+          3,
+          3,
+          74.1210184
+        ],
+        [
+          3,
+          3,
+          3,
+          4,
+          74.1210184
+        ]
+      ],
+      "r_plate_k_per_w": null,
+      "parameters_sha256": "2745c11cbec03b4c7074147eff38b7e1dc9d34a89dfd0fa85a4b98c873e8cdad",
+      "assumptions": "Estimate for comparing layouts: one lumped node per cell; neighbours within one diameter hide part of a cell's side from the air and conduct heat through the gap medium (two-cylinder shape factor); both effects of spacing are assumptions that no measured pack has checked."
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 500.0,
+    "request": {
+      "t": [
+        0.0,
+        421.0
+      ],
+      "i_a": [
+        -24.0,
+        -5.0
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [],
+  "sim": {
+    "coverage": true
+  }
+}

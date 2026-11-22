@@ -17,4 +17,11 @@ noise 수열만 뽑았습니다.
 The tests check that `bms_core.pyengine.grid.colon` gives this grid bit for bit, and that the engine, given this
 sequence, logs the inputs and outputs the MATLAB run recorded.
 
+- `heat_network_500s/`: the first 500 s of a closed-loop run with the heat model "network" that MATLAB R2026a recorded
+  on 2026-11-21 (the run RUN-20261121-0003 of the demonstration folder, SCN-CL-OT-AIR-TWO-SENSOR-01: 3S4P, 29 heat
+  paths, the sensor cells 2-2 and 1-1, the air at 60 degC until 420 s and 30 degC after 421 s, 24 A discharge until
+  421 s, OT trip at 291.7 s). `job.json` is the run's job with `stop_time_s` 500 and the id suffix `-500S`;
+  `signals.csv` holds the run's rows up to 500 s byte for byte; `plant.csv` holds its rows at whole seconds (the
+  comparison uses the rows both logs have). Nothing was simulated for the fixture.
+
 Made with: `matlab -batch "cd('<tree>'); addpath('tools/standalone/matlab'); export_refs('<out>', '<job.json>')"`.

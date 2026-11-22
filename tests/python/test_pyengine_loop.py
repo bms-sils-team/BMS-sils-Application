@@ -102,7 +102,7 @@ def test_a_pack_that_starts_with_its_fets_off_carries_no_current_in_the_first_ti
 
 
 @needs_msvc
-def test_a_job_with_the_heat_model_is_refused(tmp_path):
+def test_an_incomplete_heat_model_is_refused_as_the_matlab_engine_refuses_it(tmp_path):
     out = tmp_path / "heat"
     out.mkdir()
     job = json.loads((SPREAD / "job.json").read_text(encoding="utf-8-sig"))
@@ -110,7 +110,7 @@ def test_a_job_with_the_heat_model_is_refused(tmp_path):
     (out / "job.json").write_text(json.dumps(job), encoding="utf-8")
     res = run_job_python(out / "job.json", out, in_process=True)
     assert res["engine_status"] == "error" and res["error_class"] == "engine_error"
-    assert "heat model" in res["error_reason"]
+    assert res["error_reason"] == "pack.thermal needs thermal_mass_j_per_k"
 
 
 def test_a_missing_source_is_reported_as_such(tmp_path):

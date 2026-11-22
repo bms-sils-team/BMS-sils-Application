@@ -14,8 +14,9 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
 
 The run writes the files of bms_engine.run_job: signals.csv (the tick log), telemetry.csv, commands.csv and report.csv
 (for the entries the job names), plant.csv (the group voltages and the pack current on a grid of ts / 2, i.e. 0.05 s
-for the 0.1 s tick) and result.json, with the facts of this engine in ``kernel`` and ``solver``. A job with
-``pack.thermal`` is refused (no heat model in this engine yet).
+for the 0.1 s tick; with ``pack.thermal`` also every cell temperature and the air), live.csv for a run in pieces, and
+result.json, with the facts of this engine in ``kernel`` and ``solver``. The heat model (bms_core/pyengine/thermal.py)
+advances with the losses the group solver counts; the firmware's temperature then comes from it.
 """
 
 from __future__ import annotations
@@ -39,8 +40,10 @@ from .faults import injectors
 from .grid import colon, hold_profile, sub_grid
 from .pack import DT_MAX_S, Pack, PackError, job_matrix
 from .stepper import Firmware, FirmwareError
+from .thermal import LOSSES, HeatError, HeatModel
 
 ROOT = Path(__file__).resolve().parents[2]
+HEAT_LOSSES = "r0_rc"            # the losses that heat a cell (thermal.LOSSES); chosen against the MATLAB runs
 CHANNELS = ("cov", "cuv", "occ", "ocd", "ot", "ut")
 TELEMETRY_NAMES = ("fw_max_group_voltage_v", "fw_min_group_voltage_v", "fw_pack_current_a", "fw_temperature_c",
                    "fw_soc_pct", "fw_status", "fw_supply_hold", "fw_spare")
@@ -140,7 +143,7 @@ class _Live:
     """A run in pieces (bms_engine.run_job live): rows appended to live.csv after every piece, stop.request looked for,
     the clock paced."""
 
-    def __init__(self, out_dir: Path, live: dict, ts: float, ns: int):
+    def __init__(self, out_dir: Path, live: dict, ts: float, ns: int, has_cells: bool = False):
         self.path = out_dir / "live.csv"
         self.stop_file = out_dir / "stop.request"
         chunk = float(live.get("chunk_s", 1.0) or 1.0)
@@ -150,34 +153,37 @@ class _Live:
         self.pieces = 0
         self.t0 = time.perf_counter()
         self.ns = ns
-        cols = (["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "status"]
-                + [f"trip_{c}" for c in CHANNELS] + ["charge_enable", "discharge_enable", "fault_mask"]
-                + [f"v_group_{k + 1}" for k in range(ns)] + ["i_pack_a"])
-        self.path.write_bytes(("\r\n".join([",".join(cols)]) + "\r\n").encode("ascii"))
-        self.requested: Optional[float] = None
+        # the columns of bms_engine.run_job append_live (LF line ends, %.10g)
+        cols = (["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "charge_enable",
+                 "discharge_enable", "fault_mask"] + [f"v_group_{k + 1}" for k in range(ns)] + ["i_pack_a", "i_cmd_a"]
+                + (["temp_cell_max_c", "temp_cell_min_c"] if has_cells else []))
+        self.path.write_bytes((",".join(cols) + "\n").encode("ascii"))
 
-    def piece(self, rows: list, t_end: float) -> bool:
-        """Append the rows of one piece; True when the run is to end here."""
+    def piece(self, rows: list, t_end: float, may_stop: bool) -> bool:
+        """Append the rows of one piece (the ticks up to and including the pause at ``t_end``); True when a stop request
+        ends the run there (run_job simulate_live: the file is there and, when it holds a number, t_end has reached
+        it). Then the clock is paced, as run_job does after the stop check."""
         with self.path.open("ab") as fh:
-            fh.write("".join(",".join(_live_number(v) for v in r) + "\r\n" for r in rows).encode("ascii"))
+            fh.write("".join(",".join(_live_number(v) for v in r) + "\n" for r in rows).encode("ascii"))
         self.pieces += 1
+        if may_stop and self.stop_file.is_file():
+            try:
+                txt = self.stop_file.read_text(encoding="utf-8").strip()
+                not_before = float(txt) if txt else float("nan")
+            except (OSError, ValueError):
+                not_before = float("nan")
+            if not_before != not_before or t_end >= not_before - 1e-9:
+                return True
         if self.pace > 0:
             wait = self.t0 + t_end / self.pace - time.perf_counter()
             if wait > 0:
                 time.sleep(wait)
-        if self.stop_file.is_file():
-            try:
-                txt = self.stop_file.read_text(encoding="utf-8").strip()
-                self.requested = float(txt) if txt else None
-            except (OSError, ValueError):
-                self.requested = None
-            return self.requested is None or t_end >= self.requested
         return False
 
 
 def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: str = "msvc",
                  noise_override: Optional[dict] = None, live: Optional[dict] = None,
-                 dt_max: float = DT_MAX_S) -> dict:
+                 dt_max: float = DT_MAX_S, heat_losses: str = HEAT_LOSSES) -> dict:
     """Run the job in this process and write the files of the run into ``out_dir``; returns result.json."""
     t_wall = time.perf_counter()
     out_dir = Path(out_dir)
@@ -192,9 +198,13 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         ns, np_ = int(pk["ns"]), int(pk["np"])
         st = job["stimulus"]
         ts, stop_time = float(st["ts_s"]), float(st["stop_time_s"])
-        if pk.get("thermal"):
-            raise EngineError("bms_pyengine:thermal", "pack.thermal: the Python engine has no heat model yet; run this "
-                              "job with the MATLAB engine")
+        heat = None
+        if pk.get("thermal") and str((pk["thermal"] or {}).get("model") or "none") != "none":
+            try:
+                heat = HeatModel(pk["thermal"], ns, np_, float(pk["temperature_c"]), losses=heat_losses)
+            except HeatError as e:
+                raise EngineError("bms_pyengine:thermal", str(e)) from None
+            warnings.extend(heat.warnings)
         stage = str(pk.get("cell_stage") or "S0")
         try:
             cell = load_cell(stage, _abs([pk["cell_file"]])[0] if pk.get("cell_file") else None)
@@ -271,9 +281,24 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         except PackError as e:
             raise EngineError("bms_pyengine:pack", str(e)) from None
         m = sub_grid(ts)
+        h = ts / m
+        if heat is not None:
+            plant.track_heat(heat.losses)
         ce_prev = de_prev = 0 if initial_fets == "off" else 1
-        live_run = _Live(out_dir, live, ts, ns) if live else None
+        live_run = _Live(out_dir, live, ts, ns, has_cells=heat is not None) if live else None
         sig_rows, tlm_rows, cmd_rows, rpt_rows, plant_rows, live_rows = [], [], [], [], [], []
+        span = {"min": None, "max": None}
+
+        def plant_row(t_row: float, vg_row, i_row: float) -> None:
+            row = [t_row, *[float(v) for v in vg_row], i_row, i_row]
+            if heat is not None:
+                cells = heat.cells_c()
+                lo, hi = min(cells), max(cells)
+                span["min"] = lo if span["min"] is None else min(span["min"], lo)
+                span["max"] = hi if span["max"] is None else max(span["max"], hi)
+                row += [*cells, heat.air_c(t_row)]
+            plant_rows.append(row)
+
         t_sim = time.perf_counter()
         last = n - 1
         for k in range(n):
@@ -281,9 +306,10 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             i_req = float(req[k])
             i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
             vg, _ic, _s = plant.group_out(i_cmd)
-            plant_rows.append([t, *[float(v) for v in vg], i_cmd, i_cmd])
+            plant_row(t, vg, i_cmd)
             if syn is None:
-                raw = (float(np.max(vg)), float(np.min(vg)), i_cmd, float(temp[k]))
+                t_dut = float(temp[k]) if heat is None else heat.dut_temperature_c(float(temp[k]))
+                raw = (float(np.max(vg)), float(np.min(vg)), i_cmd, t_dut)
             else:
                 raw = (float(syn["vmax"][k]), float(syn["vmin"][k]), float(syn["i"][k]), float(syn["temp"][k]))
             x = [inj[s](raw[j], t, k) for j, s in enumerate(("vmax", "vmin", "i", "temp"))]
@@ -302,20 +328,26 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             if has_report:
                 rpt_rows.append([t, *[float("nan") if v < NONE_BELOW else float(v) for v in fw.report_buffer]])
             if live_run is not None:
-                live_rows.append([t, *x, fw.status, *trip, ce, de, mask, *[float(v) for v in vg], i_cmd])
-                if (k + 1) % live_run.ticks_per_piece == 0 or k == last:
-                    if live_run.piece(live_rows, t) and k < last:
-                        last = k
-                        live_rows = []
-                        break
+                lrow = [t, *x, ce, de, mask, *[float(v) for v in vg], i_cmd, i_cmd]
+                if heat is not None:
+                    cells = heat.cells_c()
+                    lrow += [max(cells), min(cells)]
+                live_rows.append(lrow)
+                if (k > 0 and k % live_run.ticks_per_piece == 0) or k == n - 1:
+                    stop_here = live_run.piece(live_rows, t, may_stop=k < n - 1)
                     live_rows = []
+                    if stop_here:
+                        last = k
+                        break
             ce_prev, de_prev = ce, de
             if k < last:
-                for j in range(1, m):
-                    plant.advance(i_cmd, ts / m)
-                    vg2, _, _ = plant.group_out(i_cmd)
-                    plant_rows.append([t + j * ts / m, *[float(v) for v in vg2], i_cmd, i_cmd])
-                plant.advance(i_cmd, ts / m)
+                for j in range(1, m + 1):
+                    plant.advance(i_cmd, h)
+                    if heat is not None:
+                        heat.advance(plant.take_heat() / h, h, t + (j - 1) * h)
+                    if j < m:
+                        vg2, _, _ = plant.group_out(i_cmd)
+                        plant_row(t + j * h, vg2, i_cmd)
         sim_wall = time.perf_counter() - t_sim
         stop_time = last * ts if live_run is not None and last < n - 1 else stop_time
 
@@ -330,8 +362,10 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             write_table(out_dir / "commands.csv", ["t", *[f"cmd_{c}" for c in COMMAND_NAMES]], cmd_rows)
         if has_report:
             write_table(out_dir / "report.csv", ["t", *[f"rpt_{c}" for c in REPORT_NAMES]], rpt_rows)
-        write_table(out_dir / "plant.csv", ["t", *[f"v_group_{k + 1}" for k in range(ns)], "i_pack_a", "i_cmd_a"],
-                    plant_rows)
+        plant_cols = ["t", *[f"v_group_{k + 1}" for k in range(ns)], "i_pack_a", "i_cmd_a"]
+        if heat is not None:
+            plant_cols += [f"temp_cell_{k}_{j}_c" for k in range(1, ns + 1) for j in range(1, np_ + 1)] + ["temp_amb_c"]
+        write_table(out_dir / "plant.csv", plant_cols, plant_rows)
 
         src_sha = kernel_sources_sha256()
         result.update({"engine_status": "ok",
@@ -339,7 +373,9 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                        "model_file": str(Path(__file__).resolve().parent),
                        "model_sha256": src_sha, "harness_built": False})
         result.update(cell.result_facts())
-        result["pack_library"] = f"bms_pyengine_pack_{np_}p_rc2h"
+        result["pack_library"] = f"bms_pyengine_{'thermal_' if heat is not None else ''}pack_{np_}p_rc2h"
+        if heat is not None:
+            result["pack_thermal"] = heat.facts(span["min"], span["max"])
         result.update({"ticks": len(sig_rows), "ts_s": ts, "stop_time_s": stop_time,
                        "solver": {"name": KERNEL_NAME, "max_step_s": dt_max},
                        "sim_wall_s": sim_wall, "wall_s": time.perf_counter() - t_wall, "env": _env(toolchain)})
@@ -353,10 +389,10 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         result["artifacts"] = artifacts
         result["kernel"] = {"name": KERNEL_NAME, "version": KERNEL_VERSION, "sources_sha256": src_sha,
                             "dut_dll": {"path": str(dll_path), "sha256": fw.sha256, "toolchain": toolchain},
-                            "noise": noise_notes, "heat_losses": None}
+                            "noise": noise_notes, "heat_losses": LOSSES[heat.losses] if heat is not None else None}
         if live_run is not None:
             result["live"] = {"chunk_s": live_run.chunk_s, "pace": live_run.pace, "pieces": live_run.pieces,
-                              "stop_time_requested_s": live_run.requested, "stopped_on_request": last < n - 1}
+                              "stop_time_requested_s": float(st["stop_time_s"]), "stopped_on_request": last < n - 1}
     except EngineError as e:
         result.update({"engine_status": "error", "error": str(e), "error_identifier": e.identifier,
                        "error_report": traceback.format_exc(), "error_class": e.error_class, "error_reason": str(e)})
