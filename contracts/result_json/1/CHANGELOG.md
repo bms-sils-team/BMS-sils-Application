@@ -11,7 +11,20 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 사실)를 더했습니다. 2026-11-20에 `pack_thermal.model`이 `network`(열 회로망 파일의 열 모델)도 받게 했습니다.
 2026-11-22에 Python 엔진(`bms_core/pyengine`)의 실행을 위해 `solver.name` 값 `bms_pyengine`과 선택 키 `kernel`을
 더했습니다. MATLAB 엔진의 결과는 그대로입니다. 같은 날 Python 엔진이 열 모델(`pack.thermal`)이 있는 job도 돌리게 되어,
-그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다.
+그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다. 또 같은 날 Python 엔진이 clang 빌드에서 펌웨어의
+코드 커버리지를 LLVM으로 재게 되어, `coverage` 블록에 측정 도구를 나타내는 `tool` 키(`llvm`)를 더했습니다.
+
+## 1, third addition of 2026-11-22 (additive)
+
+- `coverage.tool` (optional, the one value `llvm`): the coverage of a run of the Python engine, LLVM source-based
+  coverage of a firmware DLL built with clang for coverage (`bms_core/pyengine/coverage.py`). `coverage.files` is then
+  a list of {`file`, `line`, `region`, `branch`, `mcdc`, `function`}, each metric {`executed`, `total`};
+  `coverage.html` is `coverage/llvm/index.html`, and `coverage.profile` (`coverage/dut.profdata`) and
+  `coverage.binary` (`coverage/dut.dll`) name the indexed profile and the DLL it describes. These metrics are counted
+  otherwise than those of Simulink Coverage (statement, decision, condition, MC/DC), so readers keep the two apart
+  and never merge them. A run of the Python engine whose DLL has no instrumentation (an MSVC build) has `coverage`
+  with `status` `error`, `tool` `llvm` and the reason in `error`.
+- A block without `tool` is Simulink Coverage, as before; every result of the MATLAB engine is unchanged.
 
 ## 1, second addition of 2026-11-22 (additive)
 

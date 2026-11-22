@@ -831,13 +831,39 @@ def cmd_report(args) -> int:
 
     path = build_report(out=out, suites=suites, runs=runs, kill_matrix=kill, reqset=args.reqset, title=args.title,
                         identification=Path(args.identification) if args.identification else None, dut_notes=report_note,
-                        coverage_union=Path(args.coverage_union) if args.coverage_union else None)
+                        coverage_union=Path(args.coverage_union) if args.coverage_union else None,
+                        coverage_union_llvm=Path(args.coverage_union_llvm) if getattr(args, "coverage_union_llvm", None) else None)
     print(f"report: {len(suites)} suite(s), {len(runs)} run(s), kill matrix {'yes' if kill and kill.exists() else 'no'} -> {path} ({path.stat().st_size // 1024} kB)")
     return 0
 
 
+def cmd_coverage_llvm(args) -> int:
+    """Union of the LLVM coverage of Python-engine runs of one clang build (bms_core.pyengine.coverage.union); writes
+    coverage_union_llvm.json and the HTML pages in <out>/llvm. Never merged with Simulink Coverage."""
+    from bms_core.pyengine.coverage import CoverageError, union
+    from bms_core.report.render import coverage_rows
+
+    runs = [Path(p) for p in (args.run or [])] or sorted(p for p in (ROOT / "runs").glob("RUN-*"))
+    out = Path(args.out) if args.out else ROOT / "reports" / "coverage"
+    try:
+        d = union(runs, out)
+    except CoverageError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    print(f"LLVM coverage union over {d['n_runs']} run(s) of DLL {d['dll_sha256'][:12]} "
+          f"({len(d['skipped_runs'])} run(s) without LLVM coverage left out):")
+    for row in coverage_rows(d):
+        print(f"  {row['file']}: line {row['line']}, region {row['region']}, branch {row['branch']}, MC/DC {row['mcdc']}, "
+              f"function {row['function']}")
+    print(f"-> {out / 'coverage_union_llvm.json'} and {out / 'llvm' / 'index.html'}")
+    return 0
+
+
 def cmd_coverage(args) -> int:
-    """Union of the per-run coverage data (.cvt) through MATLAB; writes coverage_union.json + cvhtml."""
+    """Union of the per-run coverage data (.cvt) through MATLAB; writes coverage_union.json + cvhtml. With --tool llvm
+    the union of the LLVM coverage of Python-engine runs instead (cmd_coverage_llvm)."""
+    if getattr(args, "tool", "simulink") == "llvm":
+        return cmd_coverage_llvm(args)
     from bms_core.adapters.batch import matlab_exe
 
     runs = [Path(p) for p in (args.run or [])] or sorted(p for p in (ROOT / "runs").glob("RUN-*"))
@@ -1355,6 +1381,8 @@ def main(argv=None) -> int:
     rpt.add_argument("--coverage-union", help="coverage_union.json of the coverage command (default "
                      "reports/coverage/coverage_union.json); the report shows it only when every run it merged is a run "
                      "of the report")
+    rpt.add_argument("--coverage-union-llvm", help="coverage_union_llvm.json of coverage --tool llvm (default "
+                     "reports/coverage/coverage_union_llvm.json), shown under the same rule")
     rpt.add_argument("--title", default="BMS SILS verification report")
     rpt.add_argument("--out")
     rpt.set_defaults(fn=cmd_report)
@@ -1417,6 +1445,9 @@ def main(argv=None) -> int:
     cv = sub.add_parser("coverage", help="merge the Simulink Coverage of Tier B runs (union) into reports/coverage")
     cv.add_argument("--run", nargs="*", help="RUN-* folders with coverage/coverage.cvt (default: all)")
     cv.add_argument("--out", help="output folder (default reports/coverage)")
+    cv.add_argument("--tool", choices=["simulink", "llvm"], default="simulink",
+                    help="simulink (default): the Simulink Coverage of MATLAB runs; llvm: the LLVM coverage of Python-engine "
+                         "runs of one clang build (coverage_union_llvm.json); the two are never merged")
     cv.set_defaults(fn=cmd_coverage)
 
     dc = sub.add_parser("dut-config", help="derive dut_params JSON from a requirement set at given run conditions")

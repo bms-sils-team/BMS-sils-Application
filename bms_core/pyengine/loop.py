@@ -16,7 +16,9 @@ The run writes the files of bms_engine.run_job: signals.csv (the tick log), tele
 (for the entries the job names), plant.csv (the group voltages and the pack current on a grid of ts / 2, i.e. 0.05 s
 for the 0.1 s tick; with ``pack.thermal`` also every cell temperature and the air), live.csv for a run in pieces, and
 result.json, with the facts of this engine in ``kernel`` and ``solver``. The heat model (bms_core/pyengine/thermal.py)
-advances with the losses the group solver counts; the firmware's temperature then comes from it.
+advances with the losses the group solver counts; the firmware's temperature then comes from it. A job that wants
+coverage (``sim.coverage``) gets the ``coverage`` block of bms_core/pyengine/coverage.py: LLVM coverage when the DLL
+was built with clang for coverage, else the reason why there is none.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ import numpy as np
 
 from . import KERNEL_NAME, KERNEL_VERSION, kernel_sources_sha256
 from .cells import CellError, load_cell
+from .coverage import measure as measure_coverage
 from .csvout import write_table
 from .faults import injectors
 from .grid import colon, hold_profile, sub_grid
@@ -274,6 +277,9 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                           report_entry=dut.get("report_entry"))
         except FirmwareError as e:
             raise EngineError("bms_pyengine:dutInterface", str(e), "dut_interface") from None
+        want_coverage = bool((job.get("sim") or {}).get("coverage"))
+        if want_coverage:
+            fw.coverage_start()                  # before the reset entry, which is code of the firmware too
         fw.reset()
         try:
             plant = Pack(cell, ns, np_, soc0=soc, hyst0=hyst0, deviation=dev,
@@ -393,6 +399,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         if live_run is not None:
             result["live"] = {"chunk_s": live_run.chunk_s, "pace": live_run.pace, "pieces": live_run.pieces,
                               "stop_time_requested_s": float(st["stop_time_s"]), "stopped_on_request": last < n - 1}
+        if want_coverage:
+            result["coverage"] = measure_coverage(fw, Path(dll_path), out_dir, result["dut"]["sources"], toolchain)
     except EngineError as e:
         result.update({"engine_status": "error", "error": str(e), "error_identifier": e.identifier,
                        "error_report": traceback.format_exc(), "error_class": e.error_class, "error_reason": str(e)})

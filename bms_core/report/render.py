@@ -424,20 +424,28 @@ def plot_run(run_dir: Path, record: dict, rs_ctx: Optional[dict]) -> Optional[st
     return base64.b64encode(buf.getvalue()).decode("ascii")
 
 
+LLVM_METRICS = ("line", "region", "branch", "mcdc", "function")
+
+
 def coverage_rows(cov: Optional[dict]) -> list[dict]:
-    """Normalise a coverage block (engine result or union JSON) into rows with percentages."""
+    """Normalise a coverage block (engine result or union JSON) into rows with percentages. A block of LLVM coverage
+    (``tool`` "llvm": the Python engine with a clang build, addition of 2026-11-22) gives rows of its own metrics, marked
+    with the tool, since they are counted otherwise; a block of Simulink Coverage gives the rows it always gave."""
     if not cov or cov.get("status") != "ok":
         return []
     files = cov.get("files") or []
     if isinstance(files, dict):
         files = [files]
+    llvm = cov.get("tool") == "llvm"
     rows = []
     for f in files:
         row = {"file": f.get("file", "")}
-        for m in ("statement", "decision", "condition", "mcdc"):
+        for m in (LLVM_METRICS if llvm else ("statement", "decision", "condition", "mcdc")):
             v = f.get(m) or {}
             ex, tot = v.get("executed"), v.get("total")
             row[m] = f"{ex}/{tot} ({100 * ex / tot:.0f} %)" if tot else "n/a"
+        if llvm:
+            row["tool"] = "llvm"
         rows.append(row)
     return rows
 
@@ -824,12 +832,24 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optio
             "engine": {"status": eng.get("engine_status", ""), "model": eng.get("model", ""), "model_sha": _short(eng.get("model_sha256")),
                        "matlab": env.get("matlab_version", ""), "kernel": _kernel_text(eng.get("kernel")),
                        "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
-                       "cell_stage": eng.get("cell_stage", ""), "ticks": eng.get("ticks"), **engine_notes},
+                       "cell_stage": eng.get("cell_stage", ""), "ticks": eng.get("ticks"),
+                       "toolchain": ((eng.get("kernel") or {}).get("dut_dll") or {}).get("toolchain", ""), **engine_notes},
             "adapter": _dut_note(dut_notes, {"dll": dut.get("dll") or None, "dll_sha256": dut.get("dll_sha256") or None,
                                              "sources": list(dut.get("sources") or []) or None}),
             "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
-            "coverage": coverage_rows(eng.get("coverage")), "coverage_html": str(run_dir / "coverage" / "coverage.html") if (run_dir / "coverage" / "coverage.html").exists() else ""}
+            "coverage": coverage_rows(eng.get("coverage")), "coverage_html": _coverage_html(run_dir, eng.get("coverage"))}
+
+
+def _coverage_html(run_dir: Path, cov) -> str:
+    """The coverage page of a run: Simulink Coverage's coverage/coverage.html, or the index page of LLVM coverage
+    (``coverage.html`` of a block with ``tool`` "llvm"); "" when there is none."""
+    simulink = run_dir / "coverage" / "coverage.html"
+    if simulink.exists():
+        return str(simulink)
+    if isinstance(cov, dict) and cov.get("tool") == "llvm" and cov.get("html") and (run_dir / str(cov["html"])).is_file():
+        return str(run_dir / str(cov["html"]))
+    return ""
 
 
 def _kernel_text(kernel) -> str:
@@ -1263,7 +1283,12 @@ def _limitations(rs_ctx, suites, runs, kill, cov_union=None, ident=None, pv=None
     else:
         out.append("Structural coverage of the DUT source is shown per closed-loop run only; no union over runs was merged for this report "
                    "(python -m bms_core coverage).")
-    out.append("The DUT is compiled for the host (MSVC x64, /fp:precise); target compiler, timing and HAL behaviour are out of scope.")
+    if any((r.get("engine") or {}).get("toolchain") == "clang" for r in runs):
+        out.append("The DUT is compiled for the host (MSVC x64, /fp:precise; the closed-loop runs of the Python engine whose "
+                   "firmware was built with clang: clang of llvm-mingw x64 with the same floating-point rules); target "
+                   "compiler, timing and HAL behaviour are out of scope.")
+    else:
+        out.append("The DUT is compiled for the host (MSVC x64, /fp:precise); target compiler, timing and HAL behaviour are out of scope.")
     if kill and kill.get("survived"):
         out.append(f"Mutation testing: {len(kill['survived'])} mutant(s) survived ({', '.join(kill['survived'])}); the suite has blind spots there.")
     if kill and kill.get("not_run"):
@@ -1332,12 +1357,45 @@ def _coverage_union(path: Path, runs: list) -> tuple:
             "missing": len(with_data - merged)}, ""
 
 
+def _llvm_limitation(cov_union_llvm: Optional[dict]) -> list[str]:
+    """The limitation line of a shown union of LLVM coverage; none without it."""
+    if not cov_union_llvm:
+        return []
+    missing = cov_union_llvm.get("missing") or 0
+    return [f"Structural coverage of section 5c is the union over {cov_union_llvm.get('n_runs')} closed-loop run(s) of the "
+            f"Python engine of one clang build with coverage (LLVM source-based coverage: line, region, branch, MC/DC, "
+            f"function); it is counted otherwise than Simulink Coverage and never merged with it."
+            + (f" {missing} closed-loop run(s) of this report with LLVM coverage data are not in that union." if missing else "")]
+
+
+def _coverage_union_llvm(path: Path, runs: list) -> Optional[dict]:
+    """The union of LLVM coverage the report shows (coverage_union_llvm.json of ``python -m bms_core coverage --tool
+    llvm``, addition of 2026-11-22), or None. As for Simulink Coverage it is shown only when every run it merged is a
+    closed-loop run of this report; it is never merged with Simulink Coverage."""
+    if not path.exists():
+        return None
+    cu = _load_json(path)
+    if cu.get("status") != "ok" or cu.get("tool") != "llvm":
+        return None
+
+    def folder(p) -> str:
+        return os.path.normcase(os.path.abspath(str(p)))
+
+    merged = {folder(p) for p in cu.get("runs") or []}
+    here = {folder(p) for p in runs}
+    if not merged or merged - here:
+        return None
+    with_data = {folder(p) for p in runs if (Path(p) / "coverage" / "dut.profdata").exists()}
+    return {"rows": coverage_rows(cu), "n_runs": cu.get("n_runs"), "created": cu.get("created", ""), "path": str(path),
+            "dll": str(cu.get("dll_sha256", ""))[:12], "missing": len(with_data - merged)}
+
+
 # ----------------------------------------------------------------------------- entry point
 def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path] = (), kill_matrix: Optional[Path] = None,
                  reqset: Optional[Path] = None, title: str = "BMS SILS verification report",
                  standards_map: Optional[Path] = None, direction_doc: Optional[Path] = None,
                  coverage_union: Optional[Path] = None, identification: Optional[Path] = None,
-                 plant_dir: Optional[Path] = None, dut_notes=None) -> Path:
+                 plant_dir: Optional[Path] = None, dut_notes=None, coverage_union_llvm: Optional[Path] = None) -> Path:
     rs_ctx = reqset_context(Path(reqset)) if reqset else None
     suite_ctx = [_suite_context(Path(p), dut_notes) for p in suites]
     run_pairs = [(Path(p), _run_context(Path(p), rs_ctx, dut_notes)) for p in runs]
@@ -1350,6 +1408,8 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
     standards = yaml.safe_load(std_path.read_text(encoding="utf-8")) if std_path.exists() else {"disclaimer": "", "items": []}
     cu_path = Path(coverage_union) if coverage_union else ROOT / "reports" / "coverage" / "coverage_union.json"
     cov_union, cov_note = _coverage_union(cu_path, [p for p, c in run_pairs if c])
+    cul_path = Path(coverage_union_llvm) if coverage_union_llvm else ROOT / "reports" / "coverage" / "coverage_union_llvm.json"
+    cov_union_llvm = _coverage_union_llvm(cul_path, [p for p, c in run_pairs if c])
     ident_path = Path(identification) if identification else ROOT / "reports" / "identification" / "study.json"
     ident = identification_context(ident_path if ident_path.exists() else None)
     pv = plant_validity_context(plant_dir)
@@ -1368,9 +1428,10 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
         "reqset": rs_ctx, "suites": suite_ctx, "runs": run_ctx, "trace": _traceability(rs_ctx, suite_ctx, run_ctx),
         "kill": kill, "overall": {v: overall.get(v, 0) for v in ("PASS", "FAIL", "INCONCLUSIVE")},
         "limitations": (_limitations(rs_ctx, suite_ctx, run_ctx, kill, cov_union, ident, pv, cov_note)
-                        + _adapter_limitation(suite_ctx, run_ctx)),
+                        + _llvm_limitation(cov_union_llvm) + _adapter_limitation(suite_ctx, run_ctx)),
         "standards": standards,
         "coverage_union": cov_union, "identification": ident, "plant_validity": pv, "pc_label": POSITIVE_CONTROL_LABEL,
+        "coverage_union_llvm": cov_union_llvm,
     }
     env = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)), autoescape=select_autoescape(["html", "j2"]))
     html = env.get_template("report.html.j2").render(**ctx)

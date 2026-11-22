@@ -2,8 +2,9 @@
 
 1. The DUT DLL of the job: its sources are built once per content (the entry, every source and header of the include
    folders by SHA-256, the toolchain, the builder version and the descriptor flags) into ``build/pyengine/<key>/`` with
-   the platform builder (``bms_core.dut_build.build_dut``, MSVC), and reused while that content is unchanged. A source
-   or folder that does not exist, a failed build and an interface problem become the ``error_class`` of the run
+   the platform builder (``bms_core.dut_build.build_dut``, MSVC) or the clang builder (``toolchain="clang"``; for a job
+   that wants coverage a build with coverage, under a key of its own), and reused while that content is unchanged. A
+   source or folder that does not exist, a failed build and an interface problem become the ``error_class`` of the run
    (dut_missing_source, dut_build_failed, dut_interface), as the MATLAB engine reports them.
 2. The run, in a child process (``python -m bms_core.pyengine run``), so that a crash of the firmware ends that process
    and not the caller; cancel and timeout end it. A run in pieces (``live``) writes live.csv, and the stop event of the
@@ -36,31 +37,47 @@ def _sha_file(p: Path) -> str:
     return hashlib.sha256(Path(p).read_bytes()).hexdigest()
 
 
-def dll_key(job: dict, toolchain: str, flags: Optional[list] = None) -> str:
-    """The content key of the DUT build of a job (sources and headers by SHA-256)."""
+def wants_coverage(job: dict, toolchain: str) -> bool:
+    """A job that wants coverage (``sim.coverage``) gets a clang build with coverage; an MSVC build has none."""
+    return toolchain == "clang" and bool((job.get("sim") or {}).get("coverage"))
+
+
+def dll_key(job: dict, toolchain: str, flags: Optional[list] = None, coverage: bool = False) -> str:
+    """The content key of the DUT build of a job (sources and headers by SHA-256, the toolchain and its builder)."""
     from bms_core.dut_build import BUILDER_VERSION
+    builder = BUILDER_VERSION
+    if toolchain == "clang":
+        from bms_core.dut_build_clang import BUILDER_VERSION as CLANG_BUILDER_VERSION
+        builder = f"{BUILDER_VERSION}+clang {CLANG_BUILDER_VERSION}"
     ident = dut_identity(job)
     data = {"entry": ident["entry"], "sources": [f["sha256"] for f in ident["source_files"]],
             "names": [Path(f["path"]).name for f in ident["source_files"]],
             "headers": sorted(h["sha256"] for h in ident["headers"]), "include_dirs": len(ident["include_dirs"]),
-            "toolchain": toolchain, "builder": BUILDER_VERSION, "flags": list(flags or [])}
+            "toolchain": toolchain, "builder": builder, "flags": list(flags or [])}
+    if coverage:
+        data["coverage"] = True
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
 
 
 def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list] = None):
-    """(dll path, None) or (None, {"error_class", "error_reason", "error_identifier"})."""
+    """(dll path, None) or (None, {"error_class", "error_reason", "error_identifier"}). With clang, a job that wants
+    coverage gets a build with coverage (bms_core.dut_build_clang), kept apart from the build without it."""
     if toolchain not in TOOLCHAINS:
         return None, {"error_class": "engine_error", "error_identifier": "bms_pyengine:toolchain",
                       "error_reason": f"toolchain '{toolchain}' is unknown ({' | '.join(TOOLCHAINS)})"}
+    coverage = wants_coverage(job, toolchain)
     try:
-        key = dll_key(job, toolchain, flags)
+        key = dll_key(job, toolchain, flags, coverage)
     except EngineError as e:
         return None, {"error_class": e.error_class, "error_identifier": e.identifier, "error_reason": str(e)}
     out = BUILD_DIR / key[:16]
     dll = out / DLL_NAME
     from bms_core.dut_build import build_dut, check_build_record
+    extra = {}
     if toolchain == "clang":
         from bms_core.dut_build_clang import build_dut_clang as build_dut
+        if coverage:
+            extra["coverage"] = True
     if dll.is_file():
         ok, _reason, _code, _rec = check_build_record(dll, _sha_file(dll))
         if ok:
@@ -69,7 +86,7 @@ def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list]
     with_flags = {} if flags is None else {"flags": list(flags)}
     try:
         res = build_dut([Path(p) for p in ident["sources"]], [Path(p) for p in ident["include_dirs"]], out,
-                        entry=ident["entry"], **with_flags)
+                        entry=ident["entry"], **with_flags, **extra)
     except ValueError as e:
         return None, {"error_class": "dut_build_failed", "error_identifier": "bms_pyengine:dutBuild",
                       "error_reason": f"the DUT build was refused: {e}"}

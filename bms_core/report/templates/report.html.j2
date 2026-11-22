@@ -186,7 +186,7 @@
 {% endif %}{% if r.envelope %}<div class="muted">plant envelope: {{ r.envelope.summary }}</div>{% if r.envelope.first_violation %}<div class="muted"><strong>{{ r.envelope.first_violation }}</strong></div>{% endif %}{% endif %}
 {% if r.engine.hyst_ignored %}<div class="muted"><strong>initial hysteresis state ignored:</strong> the job sets pack.initial_hysteresis_state, but cell stage {{ r.engine.cell_stage }} has no hysteresis model, so it has no effect on the plant (engine flag pack_initial_hysteresis_state_ignored).</div>{% endif %}
 {% if r.engine.warnings %}<div class="muted">engine warnings ({{ r.engine.warnings|length }}, run information, not verdicts):<ul>{% for w in r.engine.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
-{% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
+{% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> {% if c.tool == 'llvm' %}line {{ c.line }}, region {{ c.region }}, branch {{ c.branch }}, MC/DC {{ c.mcdc }}, function {{ c.function }} (LLVM source-based coverage){% else %}statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endif %}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
 {% if r.plot %}<img class="plot" alt="signals of {{ r.scenario.id }}" src="data:image/png;base64,{{ r.plot }}">{% endif %}
 <table>
 <tr><th>check</th><th>requirement</th><th>verdict</th><th>reason</th><th>expected</th><th>measured</th></tr>
@@ -218,6 +218,13 @@
 <table>
 <tr><th>file</th><th>statement</th><th>decision</th><th>condition</th><th>MC/DC</th></tr>
 {% for c in coverage_union.rows %}<tr><td><code>{{ c.file }}</code></td><td>{{ c.statement }}</td><td>{{ c.decision }}</td><td>{{ c.condition }}</td><td>{{ c.mcdc }}</td></tr>{% endfor %}
+</table>
+{% endif %}{% if coverage_union_llvm %}
+<h2>5c. Structural coverage of the DUT source, LLVM (union over {{ coverage_union_llvm.n_runs }} closed-loop runs of the Python engine)</h2>
+<div class="muted">{{ coverage_union_llvm.created }} · LLVM source-based coverage of one clang build with coverage (DLL sha256 {{ coverage_union_llvm.dll }}...), counted otherwise than Simulink Coverage and never merged with it · <code>{{ coverage_union_llvm.path }}</code>{% if coverage_union_llvm.missing %} · {{ coverage_union_llvm.missing }} closed-loop run(s) of this report with LLVM coverage data are not in this union{% endif %}</div>
+<table>
+<tr><th>file</th><th>line</th><th>region</th><th>branch</th><th>MC/DC</th><th>function</th></tr>
+{% for c in coverage_union_llvm.rows %}<tr><td><code>{{ c.file }}</code></td><td>{{ c.line }}</td><td>{{ c.region }}</td><td>{{ c.branch }}</td><td>{{ c.mcdc }}</td><td>{{ c.function }}</td></tr>{% endfor %}
 </table>
 {% endif %}
 

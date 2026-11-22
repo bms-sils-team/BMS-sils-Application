@@ -231,3 +231,55 @@ def _boundary_ticks(thresholds, n: int, seed: int):
         if k % 997 == 0:
             commands = [float(rng.integers(0, 2)) for _ in range(10)] + [math.nan] * 6
         yield vals, commands
+
+
+# ------------------------------------------------------------------------------------------- builds with coverage
+COVERAGE_TARGETS = ("v2", "afe_host_i2c")          # afe_host_i2c keeps state between calls
+
+
+@pytest.fixture(scope="module")
+def coverage_builds(tmp_path_factory):
+    root = tmp_path_factory.mktemp("clang_coverage")
+    return {t: dbc.build_example(t, root, coverage=True) for t in COVERAGE_TARGETS}
+
+
+@pytest.mark.parametrize("target", COVERAGE_TARGETS)
+def test_a_build_with_coverage_adds_the_profile_entries_and_nothing_else(coverage_builds, examples, target):
+    """The DLL of a build with coverage passes the checks of every build, exports the entries of the plain build and
+    the three entries of the profile runtime, needs no other DLL, and reports the internal state of the plain build
+    (the counters of the instrumentation are no state of the firmware). The plain build has no coverage block."""
+    r, plain = coverage_builds[target], examples[1][target]
+    assert r.ok, r.reason
+    rec = json.loads(r.record_path.read_text(encoding="utf-8"))
+    assert db.verify_build_record(r.dll)[0]
+    assert DutDll(r.dll, interface="v2", require_record=True).record_status == "ok"
+    assert rec["coverage"]["tool"] == "llvm" and rec["coverage"]["exports"] == list(dbc.PROFILE_EXPORTS)
+    assert "-fcoverage-mcdc" in rec["flags"] and "-fprofile-instr-generate" in rec["link_flags"]
+    assert set(rec["dll"]["exports"]) == set(plain.record["dll"]["exports"]) | set(dbc.PROFILE_EXPORTS)
+    assert rec["internal_state"] == plain.record["internal_state"]
+    assert "coverage" not in plain.record
+    names = _imports(r.dll)
+    assert all(n == "kernel32.dll" or n.startswith("api-ms-win-crt-") for n in names), names
+    if target == "afe_host_i2c":
+        assert rec["internal_state"]["objects"], "the AFE host example keeps state between calls"
+
+
+def test_a_build_with_coverage_writes_its_profile_only_when_asked(coverage_builds, tmp_path, monkeypatch):
+    """Without the start-up code of the profile runtime the DLL writes no file when it is loaded; the caller resets
+    the counters and writes the profile where it says."""
+    import ctypes
+    import shutil
+
+    work = tmp_path / "cwd"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    copy = tmp_path / "copy" / "bms_dut_v2.dll"
+    copy.parent.mkdir()
+    shutil.copyfile(coverage_builds["v2"].dll, copy)
+    lib = ctypes.CDLL(str(copy))
+    assert not list(work.iterdir())
+    lib.__llvm_profile_reset_counters()
+    name = ctypes.create_string_buffer(str(tmp_path / "run.profraw").encode("mbcs"))
+    lib.__llvm_profile_set_filename(name)
+    assert lib.__llvm_profile_write_file() == 0 and (tmp_path / "run.profraw").stat().st_size > 0
+    assert not list(work.iterdir())

@@ -11,6 +11,10 @@ of the harness (bms_engine.build_harness):
 
 The reset entry (``reset_entry``) is called once, before the first tick. As the output ports of a C Caller, the output
 buffers keep their values from one tick to the next (zeros before the first call); nothing is cleared before a call.
+
+A DLL built with coverage (bms_core.dut_build_clang, ``coverage=True``) exports the three entries of the LLVM profile
+runtime (PROFILE_ENTRIES): ``coverage_start`` sets its counters to zero before the run, ``coverage_write`` writes the
+profile of the run to a file. A DLL without them has no coverage (``instrumented`` False).
 """
 
 from __future__ import annotations
@@ -27,6 +31,7 @@ N_CHANNELS = 6
 N_COMMANDS = 16
 N_TELEMETRY = 8
 N_REPORT = 16
+PROFILE_ENTRIES = ("__llvm_profile_set_filename", "__llvm_profile_reset_counters", "__llvm_profile_write_file")
 
 
 class FirmwareError(RuntimeError):
@@ -64,6 +69,41 @@ class Firmware:
         self.telemetry_buffer = (C.c_float * N_TELEMETRY)()
         self.report_buffer = (C.c_float * N_REPORT)()
         self.status = 0
+        self.profile = self._profile_entries()
+        self._profile_name = None                # the runtime keeps the pointer to the file name: kept alive here
+
+    def _profile_entries(self):
+        """The three entries of the LLVM profile runtime of a DLL built with coverage, or None."""
+        try:
+            set_name, reset, write = (getattr(self.lib, n) for n in PROFILE_ENTRIES)
+        except AttributeError:
+            return None
+        set_name.argtypes, set_name.restype = [C.c_char_p], None
+        reset.argtypes, reset.restype = [], None
+        write.argtypes, write.restype = [], C.c_int
+        return set_name, reset, write
+
+    @property
+    def instrumented(self) -> bool:
+        return self.profile is not None
+
+    def coverage_start(self) -> None:
+        """The counters to zero, so that the profile counts the calls of this run only (one loaded DLL may serve several
+        runs of a process)."""
+        if self.profile is not None:
+            self.profile[1]()
+
+    def coverage_write(self, path: Path) -> bool:
+        """Write the profile of the run to ``path`` (an old file there is removed first, so it holds one profile)."""
+        if self.profile is None:
+            return False
+        path = Path(path)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            path.unlink()
+        self._profile_name = C.create_string_buffer(str(path).encode("mbcs"))
+        self.profile[0](self._profile_name)
+        return self.profile[2]() == 0 and path.is_file()
 
     def _bind(self, name: str, restype, argtypes):
         try:

@@ -193,7 +193,10 @@
         "html": {"type": "string"},
         "cvt": {"type": "string"},
         "metrics": {"type": "string"},
-        "error": {"type": "string"}
+        "error": {"type": "string"},
+        "tool": {"enum": ["llvm"], "description": "Addition of 2026-11-22: LLVM source-based coverage of a run of the Python engine (files with line, region, branch, mcdc and function); absent for Simulink Coverage. The two are never merged."},
+        "profile": {"type": "string", "description": "With tool llvm: the indexed profile of the run, relative to the run folder."},
+        "binary": {"type": "string", "description": "With tool llvm: the firmware DLL the profile describes, relative to the run folder."}
       }
     }
   }

@@ -44,7 +44,9 @@ DUT and harness identity, written as soon as they are known (so also on a later 
 
 When the run is ok: `model`, `model_file`, `model_sha256`, `harness_built`; the cell facts `cell_stage`, `cell_source`,
 `cell_capacity_ah`, `cell_has_rc`, `cell_n_rc`, `cell_hysteresis_model` and, when they apply, `cell_file`,
-`cell_file_sha256`, `cell_source_citation`, `cell_validity`; `pack_library`; `coverage` (when `job.sim.coverage`);
+`cell_file_sha256`, `cell_source_citation`, `cell_validity`; `pack_library`; `coverage` (when `job.sim.coverage`;
+Simulink Coverage of the DUT source, or for a run of the Python engine the block with `tool` `llvm`, addition of
+2026-11-22: see CHANGELOG);
 `ticks` (the rows of signals.csv), `ts_s`, `stop_time_s`, `solver` {`name` ode23t, `max_step_s` 0.05}, `sim_wall_s`,
 `env`, `artifacts` {`signals_csv`, `plant_csv`}.
 

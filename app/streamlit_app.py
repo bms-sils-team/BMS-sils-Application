@@ -3190,7 +3190,9 @@ def _engine_choice() -> tuple[str, str, str]:
                       help="The Python engine runs the job of a closed-loop run without MATLAB: the cells of every group "
                            "solved together in steps of at most 2 ms, the heat model, the sensor faults and the firmware "
                            "DLL tick by tick. It writes the files the MATLAB engine writes, judged the same way, and was "
-                           "compared with recorded MATLAB runs. It measures no code coverage yet.")
+                           "compared with recorded MATLAB runs. With the clang build it measures the code coverage of the "
+                           "firmware with LLVM (line, region, branch, MC/DC, function), counted otherwise than Simulink "
+                           "Coverage; with MSVC it measures none.")
     engine = ENGINE_CHOICES[choice]
     if engine != "python":
         return engine, "msvc", ""
@@ -3816,6 +3818,10 @@ def _show_run() -> None:
     cov = (rec.get("engine") or {}).get("coverage")
     if cov and cov.get("status") == "ok":
         from bms_core.report.render import coverage_rows
+        if cov.get("tool") == "llvm":
+            st.caption("Code coverage of the firmware in this run: LLVM source-based coverage of the clang build (line, "
+                       "region, branch, MC/DC, function), counted otherwise than the Simulink Coverage of MATLAB runs and "
+                       f"never merged with it. Pages with the counts per line: {cov.get('html', '')} in the run folder.")
         st.dataframe(pd.DataFrame(coverage_rows(cov)), hide_index=True, width="stretch")
     with st.expander("Provenance (run_record.json)"):
         st.json({k: rec[k] for k in ("dut", "reqset", "harness", "engine") if k in rec}, expanded=False)

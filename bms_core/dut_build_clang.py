@@ -17,13 +17,21 @@ The builder class is the platform's own; only the steps that call the compiler d
   the header is a hard error of clang, which no pragma switches off;
 * link: ``-shared -static`` with the export file (lld) and ``--no-insert-timestamp``: the DLL needs only KERNEL32 and the
   Windows C runtime (``api-ms-win-crt-*``), and two builds of the same inputs are byte-identical.
+* a build with coverage (``coverage=True``, 2026-11-22; the Python engine asks for it when a job wants coverage and the
+  firmware is built with clang): the sources compiled with ``-fprofile-instr-generate -fcoverage-mapping
+  -fcoverage-mcdc`` and linked with the profile runtime of LLVM, without its start-up code (a one-line object defines
+  ``__llvm_profile_runtime``, so the DLL writes no file when it is loaded or unloaded); the export file adds the three
+  entries with which the caller resets the counters and writes the profile of one run (PROFILE_EXPORTS). The counters
+  and records of the instrumentation are no internal state of the firmware and are not listed as such. The record
+  holds the block ``coverage`` (tool, flags, exports); a build without coverage is unchanged.
 
 The toolchain is named by ``tools/standalone/toolchain.json``; its folder is ``BMS_CLANG_ROOT``, else ``toolchain/<folder>``
 next to the executable of a standalone bundle, else ``<parent of the repository>/_toolchains/<folder>``. The output
 goes to folders of its own (default ``build/clang/<target>``), never to the MSVC build folders.
 
 Command line: ``python -m bms_core.dut_build_clang build-examples [--out DIR] [--targets v2,afe_host_i2c]`` and
-``python -m bms_core.dut_build_clang build --source F [--source F] [--include D] --out DIR [--entry E] [--name N]``.
+``python -m bms_core.dut_build_clang build --source F [--source F] [--include D] --out DIR [--entry E] [--name N]
+[--coverage]``.
 Exit codes as ``bms_core.dut_build``: 0 every build ok, 3 a build or interface check failed, 2 a usage error.
 """
 
@@ -46,13 +54,22 @@ from . import dut_build as db
 ROOT = db.ROOT
 TOOLCHAIN_FILE = ROOT / "tools" / "standalone" / "toolchain.json"
 ENV_CLANG_ROOT = "BMS_CLANG_ROOT"
-BUILDER_VERSION = "1.0.0"
+BUILDER_VERSION = "1.1.0"            # 1.1.0 (2026-11-22): builds with coverage; a build without it is unchanged
 TARGET = "x86_64-w64-mingw32"
 WARNING_FLAGS = ("-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", "-Wno-unknown-pragmas")
 FP_RULES = ("-ffp-contract=off", "-fno-fast-math", "-fno-strict-aliasing", "-fwrapv")
 DEFAULT_OPT_FLAGS = ("-O2",) + FP_RULES
 LINK_FLAGS = ("-shared", "-static", "-Wl,--no-insert-timestamp")
 DEFAULT_OUT = ROOT / "build" / "clang"
+# a build with coverage (module docstring)
+COVERAGE_FLAGS = ("-fprofile-instr-generate", "-fcoverage-mapping", "-fcoverage-mcdc")
+COVERAGE_LINK_FLAGS = ("-fprofile-instr-generate",)
+PROFILE_EXPORTS = ("__llvm_profile_set_filename", "__llvm_profile_reset_counters", "__llvm_profile_write_file")
+PROFILE_OBJECT_PREFIXES = ("__profc_", "__profd_", "__profbm_", "__profvp_", "__llvm_", "__covrec_")
+PROFILE_RUNTIME_SOURCE = ("/* Written by bms_core/dut_build_clang.py for a build with coverage: defining this symbol leaves\n"
+                          "   out the start-up code of the LLVM profile runtime, so the DLL writes no profile file by itself;\n"
+                          "   the caller writes the profile of a run with __llvm_profile_write_file. */\n"
+                          "int __llvm_profile_runtime = 0;\n")
 
 _MARKER_FLAGS_RE = re.compile(r'^([ \t]*#[ \t]*\d+[ \t]+"(?:[^"\\]|\\.)*")(?:[ \t]+\d+)+[ \t]*$', re.M)
 _DIAG_PRAGMA_RE = re.compile(r"^[ \t]*#[ \t]*pragma[ \t]+(?:clang|GCC)[ \t]+diagnostic\b.*$", re.M)
@@ -205,14 +222,70 @@ def _first(diags) -> Optional[object]:
 class _ClangBuilder(db._Builder):
     """The platform builder with the compiler steps of clang (module docstring)."""
 
-    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, opt):
+    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, opt, coverage=False):
         super().__init__(sources, include_dirs, out_dir, name, entry, interface_header, def_file, list(opt))
-        self.compile_flags = [f"--target={TARGET}", *WARNING_FLAGS, *opt] + (["-include", str(self.ih)] if self.ih else [])
+        self.coverage = bool(coverage)
+        cov = COVERAGE_FLAGS if self.coverage else ()
+        self.compile_flags = [f"--target={TARGET}", *WARNING_FLAGS, *opt, *cov] + (
+            ["-include", str(self.ih)] if self.ih else [])
+        self.clang_link_flags = LINK_FLAGS + (COVERAGE_LINK_FLAGS if self.coverage else ())
         self.rec["flags"] = " ".join(self.compile_flags[:-2] if self.ih else self.compile_flags) + (
             f" -include {db._posix(self.ih)}" if self.ih else "")
-        self.rec["link_flags"] = " ".join(LINK_FLAGS) + (f" {db._posix(self.df)}" if self.df else "")
+        self.rec["link_flags"] = " ".join(self.clang_link_flags) + (f" {db._posix(self.df)}" if self.df else "")
         self.rec["builder"] = {"module": "bms_core.dut_build_clang", "version": BUILDER_VERSION,
                                "platform_builder": db.BUILDER_VERSION}
+        if self.coverage:
+            self.rec["coverage"] = {"tool": "llvm", "flags": list(COVERAGE_FLAGS), "link_flags": list(COVERAGE_LINK_FLAGS),
+                                    "exports": list(PROFILE_EXPORTS),
+                                    "runtime": "LLVM profile runtime without its start-up code (__llvm_profile_runtime "
+                                               "defined by the build); the caller writes the profile of a run"}
+
+    # -- a build with coverage ---------------------------------------------------------------------------------
+    def find_internal_state(self, objs: list) -> dict:
+        """As the platform builder; the counters and records of the coverage instrumentation are left out."""
+        found = super().find_internal_state(objs)
+        if self.coverage:
+            found["objects"] = [o for o in found["objects"] if not str(o.get("name", "")).startswith(PROFILE_OBJECT_PREFIXES)]
+        return found
+
+    def write_export_file(self) -> Optional[tuple]:
+        """As the platform builder; a build with coverage then gets an export file of its own: the entries of the
+        export file the build would use (the platform's, the one written for the optional entries or the caller's),
+        and the three entries of the profile runtime (PROFILE_EXPORTS)."""
+        problem = super().write_export_file()
+        if problem is not None or not self.coverage:
+            return problem
+        path = self.out_dir / f"{self.name}.def"
+        if self.df is not None:
+            try:
+                lines = Path(self.df).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError as e:
+                return (db.STATUS_BUILD_FAILED, f"build failed: the export file {db._posix(self.df)} could not be read "
+                        f"({e.strerror or e})", db.DUT_BUILD_FAILED)
+            if not any(re.match(r"\s*EXPORTS\b", ln) for ln in lines):
+                lines.append("EXPORTS")
+        else:
+            lines = [f"LIBRARY {self.name}", "EXPORTS", f"    {self.entry}"]
+        lines = ["; Export list written by bms_core/dut_build_clang.py for a build with coverage: the entries of the",
+                 "; build's export file and the entries of the LLVM profile runtime the caller needs.",
+                 *[ln for ln in lines if not ln.lstrip().startswith(";")], *[f"    {s}" for s in PROFILE_EXPORTS]]
+        try:
+            path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
+        except OSError as e:
+            return (db.STATUS_BUILD_FAILED, f"build failed: the export file {db._posix(path)} could not be written "
+                    f"({e.strerror or e})", db.DUT_BUILD_FAILED)
+        self.df = path
+        self.rec["def_file"] = {"path": db._posix(self.df), "sha256": db._sha256_file(self.df), "generated": True}
+        return None
+
+    def profile_runtime_object(self, objdir: Path) -> Optional[Path]:
+        """The one-line object of a build with coverage (PROFILE_RUNTIME_SOURCE), or None when it did not compile."""
+        src = objdir / "zz_profile_runtime.c"
+        obj = objdir / "zz_profile_runtime.o"
+        src.write_text(PROFILE_RUNTIME_SOURCE, encoding="ascii", newline="\n")
+        rc, _out = self.run_tool([self.tc.clang, f"--target={TARGET}", "-O2", "-c", str(src), "-o", str(obj)], objdir,
+                                 "compile the profile runtime switch")
+        return obj if rc == 0 and obj.is_file() else None
 
     # -- the compiler ------------------------------------------------------------------------------------------
     def run_tool(self, args: list, cwd: Path, title: str) -> tuple[int, str]:
@@ -375,7 +448,7 @@ class _ClangBuilder(db._Builder):
                 problem = check()
                 if problem:
                     return self.finish(*problem)
-            self.rec["link_flags"] = " ".join(LINK_FLAGS) + (f" {db._posix(self.df)}" if self.df else "")
+            self.rec["link_flags"] = " ".join(self.clang_link_flags) + (f" {db._posix(self.df)}" if self.df else "")
             if self.ih is not None:
                 problem = self.interface_probe()
                 if problem:
@@ -383,7 +456,15 @@ class _ClangBuilder(db._Builder):
             link_dir = self.tmp / "link"
             link_dir.mkdir()
             tmp_dll = link_dir / self.dll_path.name
-            args = [self.tc.clang, f"--target={TARGET}", *LINK_FLAGS, "-o", str(tmp_dll), *[str(o) for o in objs]]
+            link_objs = list(objs)
+            if self.coverage:
+                switch = self.profile_runtime_object(self.tmp / "obj")
+                if switch is None:
+                    return self.finish(db.STATUS_BUILD_FAILED, "build failed: the switch of the profile runtime of a build "
+                                       "with coverage did not compile", db.DUT_BUILD_FAILED)
+                link_objs.append(switch)
+            args = [self.tc.clang, f"--target={TARGET}", *self.clang_link_flags, "-o", str(tmp_dll),
+                    *[str(o) for o in link_objs]]
             if self.df is not None:
                 args.append(str(self.df))
             rc, out = self.run_tool(args, link_dir, "link")
@@ -431,9 +512,9 @@ def build_dut_clang(sources: Sequence[Union[str, Path]], include_dirs: Sequence[
                     out_dir: Union[str, Path], *, name: str = db.DEFAULT_NAME, entry: str = db.DEFAULT_ENTRY,
                     interface_header: Union[str, Path, None] = db.DEFAULT_INTERFACE_HEADER,
                     def_file: Union[str, Path, None] = db.DEFAULT_DEF_FILE,
-                    flags: Union[str, Sequence[str], None] = None) -> "db.BuildResult":
+                    flags: Union[str, Sequence[str], None] = None, coverage: bool = False) -> "db.BuildResult":
     """As ``bms_core.dut_build.build_dut``, with clang (module docstring). ``flags``: the MSVC flags of a DUT descriptor
-    (translate_flags)."""
+    (translate_flags). ``coverage``: a build with the coverage instrumentation of LLVM (module docstring)."""
     stem = db._check_name(name)
     if not re.fullmatch(r"[A-Za-z_]\w*", entry or ""):
         raise ValueError(f"entry must be a C identifier, got {entry!r}")
@@ -445,7 +526,8 @@ def build_dut_clang(sources: Sequence[Union[str, Path]], include_dirs: Sequence[
         raise ValueError(f"the output folder {db._posix(out)} exists and is not a folder")
     out.mkdir(parents=True, exist_ok=True)
     with db._out_dir_lock(out):
-        return _ClangBuilder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt).run()
+        return _ClangBuilder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt,
+                             coverage=coverage).run()
 
 
 # ---------------------------------------------------------------------------------------------- the examples
@@ -468,7 +550,8 @@ EXAMPLES = {
 }
 
 
-def build_example(target: str, out_root: Path = DEFAULT_OUT):
+def build_example(target: str, out_root: Path = DEFAULT_OUT, *, coverage: bool = False):
+    """One example of EXAMPLES into ``<out_root>/<out>``; ``coverage``: a build with coverage (module docstring)."""
     spec = EXAMPLES[target]
     flags = None
     if spec.get("desc"):
@@ -479,7 +562,7 @@ def build_example(target: str, out_root: Path = DEFAULT_OUT):
         sources, includes = spec["sources"], spec["includes"]
     return build_dut_clang([ROOT / s for s in sources], [ROOT / d for d in includes], Path(out_root) / spec["out"],
                            name=spec["name"], entry=spec["entry"], interface_header=ROOT / spec["header"],
-                           def_file=ROOT / spec["def"], flags=flags)
+                           def_file=ROOT / spec["def"], flags=flags, coverage=coverage)
 
 
 def main(argv: Optional[list] = None) -> int:
@@ -495,6 +578,7 @@ def main(argv: Optional[list] = None) -> int:
     b.add_argument("--entry", default=db.DEFAULT_ENTRY)
     b.add_argument("--name", default=db.DEFAULT_NAME)
     b.add_argument("--flags", default=None, help="the MSVC flags of a descriptor, as one string")
+    b.add_argument("--coverage", action="store_true", help="a build with the coverage instrumentation of LLVM")
     a = ap.parse_args(argv)
     try:
         if a.cmd == "build-examples":
@@ -505,7 +589,8 @@ def main(argv: Optional[list] = None) -> int:
                 return 2
             results = [(t, build_example(t, Path(a.out))) for t in targets]
         else:
-            results = [("build", build_dut_clang(a.source, a.include, a.out, entry=a.entry, name=a.name, flags=a.flags))]
+            results = [("build", build_dut_clang(a.source, a.include, a.out, entry=a.entry, name=a.name, flags=a.flags,
+                                                 coverage=a.coverage))]
     except ValueError as e:
         print(f"usage error: {e}")
         return 2
