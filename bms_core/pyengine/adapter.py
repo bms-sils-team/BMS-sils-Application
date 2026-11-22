@@ -28,7 +28,7 @@ from bms_core.adapters.live import clear_live_files, live_options, request_stop
 from .loop import ROOT, EngineError, dut_identity, run_job_file
 
 BUILD_DIR = ROOT / "build" / "pyengine"
-TOOLCHAINS = ("msvc",)
+TOOLCHAINS = ("msvc", "clang")
 DLL_NAME = "bms_dut_v2.dll"
 
 
@@ -59,6 +59,8 @@ def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list]
     out = BUILD_DIR / key[:16]
     dll = out / DLL_NAME
     from bms_core.dut_build import build_dut, check_build_record
+    if toolchain == "clang":
+        from bms_core.dut_build_clang import build_dut_clang as build_dut
     if dll.is_file():
         ok, _reason, _code, _rec = check_build_record(dll, _sha_file(dll))
         if ok:

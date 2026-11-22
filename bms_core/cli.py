@@ -706,6 +706,12 @@ def _is_matlab_missing(rec: dict) -> bool:
     return str(((rec or {}).get("engine") or {}).get("adapter_exception") or "") == "MatlabNotFound"
 
 
+
+def _toolchain_kw(args) -> dict:
+    """The toolchain keyword for run_tier_b: only when it is not the default (MSVC), so a call stays as before."""
+    tc = getattr(args, "toolchain", "msvc") or "msvc"
+    return {} if tc == "msvc" else {"toolchain": tc}
+
 def cmd_suite_b(args) -> int:
     """Run a folder of closed-loop scenarios sequentially (MATLAB batch) and write a Tier B suite result. A DUT that
     cannot be built is found by the pre-flight before MATLAB starts: every run still gets its run record and the suite
@@ -731,7 +737,8 @@ def cmd_suite_b(args) -> int:
         print(f"[{k}/{len(specs)}] {spec.id} ...", flush=True)
         _print_not_applicable(spec, rs, indent="      ")
         rec = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout,
-                                coverage=not args.no_coverage, adapter=args.adapter)
+                                coverage=not args.no_coverage, adapter=args.adapter,
+                                **_toolchain_kw(args))
         res = rec.get("results") or {}
         checks = res.get("checks") or []
         sr.results.append(ScenarioResult(
@@ -773,7 +780,8 @@ def cmd_run_b(args) -> int:
     out_dir = _new_run_dir(out_root)
     _print_not_applicable(spec, rs)
     record = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
-                               timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter)
+                               timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter,
+                               **_toolchain_kw(args))
     verdict = record["results"]["verdict"]
     eng = record["engine"]
     print(f"{out_dir.name}  {spec.id}  {verdict}   ({eng.get('adapter') or record['harness'].get('adapter') or 'no adapter'}: "
@@ -1360,6 +1368,8 @@ def main(argv=None) -> int:
     sb.add_argument("--out")
     sb.add_argument("--timeout", type=int, default=1200)
     sb.add_argument("--no-coverage", action="store_true")
+    sb.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="compiler of the firmware for --adapter python: msvc (default) or the bundled clang of llvm-mingw")
     sb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
                     help="as for run-b; engine = one private MATLAB engine for the whole suite (shut down at the end)")
     _start_condition(sb, "default: what the pack section of each scenario says, else on")
@@ -1373,6 +1383,8 @@ def main(argv=None) -> int:
     rb.add_argument("--out")
     rb.add_argument("--timeout", type=int, default=1200, help="MATLAB batch timeout in seconds")
     rb.add_argument("--no-coverage", action="store_true", help="skip Simulink Coverage instrumentation of the DUT source")
+    rb.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="compiler of the firmware for --adapter python: msvc (default) or the bundled clang of llvm-mingw")
     rb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
                     help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch; "
                          "python = the Python closed-loop engine (no MATLAB; bms_core/pyengine), only when named")

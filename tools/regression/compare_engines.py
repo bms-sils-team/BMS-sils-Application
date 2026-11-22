@@ -196,7 +196,7 @@ def _noise_faults(job: dict) -> list:
     return [f for f in (job.get("faults") or []) if str(f.get("type")) == "noise"]
 
 
-def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api) -> dict:
+def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api, toolchain: str = "msvc") -> dict:
     sys.path.insert(0, str(REPO))
     from bms_core.pyengine.adapter import run_job_python
     job = json.loads((ref / "job.json").read_text(encoding="utf-8-sig"))
@@ -212,7 +212,7 @@ def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api) -> dict:
     out.mkdir(parents=True)
     shutil.copyfile(ref / "job.json", out / "job.json")
     t0 = time.perf_counter()
-    res = run_job_python(out / "job.json", out, in_process=True, noise_override=noise)
+    res = run_job_python(out / "job.json", out, in_process=True, noise_override=noise, toolchain=toolchain)
     rep: dict = {"run": str(ref.relative_to(ref.parents[2])) if len(ref.parents) > 2 else str(ref),
                  "job_id": job.get("id"), "engine_status": res.get("engine_status"),
                  "wall_s": round(time.perf_counter() - t0, 3), "sim_wall_s": res.get("sim_wall_s"),
@@ -241,6 +241,8 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--only", nargs="*", default=None, help="run ids to compare (default: every run)")
     ap.add_argument("--noise-dir", default=None, help="noise sequences of the MATLAB runs (<run id>.json)")
     ap.add_argument("--json", default=None, help="write the report as JSON")
+    ap.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="compiler of the firmware DLL the Python engine calls")
     a = ap.parse_args(argv)
     fixture = Path(a.fixture)
     refs = sorted(p.parent for p in fixture.rglob("job.json") if (p.parent / "signals.csv").is_file())
@@ -256,7 +258,8 @@ def main(argv: Optional[list] = None) -> int:
     reports = []
     for ref in refs:
         rel = ref.relative_to(fixture)
-        rep = run_one(ref, out_root / rel, noise_dir=Path(a.noise_dir) if a.noise_dir else None, api=api)
+        rep = run_one(ref, out_root / rel, noise_dir=Path(a.noise_dir) if a.noise_dir else None, api=api,
+                      toolchain=a.toolchain)
         reports.append(rep)
         sig, pl = rep.get("signals", {}), rep.get("plant", {})
         print(f"{'ok  ' if rep['ok'] else 'DIFF'} {rel}  {rep.get('job_id')}  status {rep['engine_status']}  "

@@ -12,7 +12,17 @@ DUT 모듈의 파일로 등록했습니다. 같은 날 리포트를 만들 때 D
 DUT 이름으로 등록했습니다. 2026-11-19에 S3d에서 만들기로 했던 `bms_core/pack_host.py`를 배치 파일 판독기로 먼저 만들어
 PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22에 Python 폐루프 엔진 `bms_core/pyengine/**`, 비교 도구
 `tools/regression/compare_engines.py`, 기준 자료 추출 도구 `tools/standalone/**`를 RUN 모듈의 파일로 등록했습니다.
-허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
+계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, second addition of 2026-11-22 (additive)
+
+- New file `bms_core/dut_build_clang.py` with the default owner DUT (`files`, and the `today` list of DUT): firmware
+  DLLs built with the bundled clang of llvm-mingw under the contract of `bms_core/dut_build.py` (record C13, statuses,
+  reason codes, checks). It imports only `bms_core.dut_build`, private names included, which R-A5 allows inside one
+  module; `bms_core/dut_build.py` itself still imports nothing from bms_core.
+- `tools/standalone/toolchain.json` (under `tools/standalone/**`, RUN): the llvm-mingw release the builder expects.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-22 (additive)
 
