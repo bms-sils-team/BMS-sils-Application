@@ -181,18 +181,33 @@ if (CLIENT["where"] == "remote" or (CLIENT["where"] == "unknown" and not _server
 UI_DIR = Path(os.environ.get("BMS_SILS_UI_DIR") or ROOT / "runs" / "ui")
 UI_DIR.mkdir(parents=True, exist_ok=True)
 PAGES = ["① Pack & cell", "② Firmware (DUT)", "③ Requirements & thresholds", "④ Scenarios", "⑤ Run", "⑥ Results", "⑦ Report"]
+# The engine of closed-loop runs and the compiler of DUT DLLs (2026-11-22). The defaults keep every page as it was:
+# closed-loop runs on MATLAB, DLLs built with MSVC. The standalone build (bms_core/standalone.py) sets
+# BMS_SILS_ENGINE=python and BMS_SILS_TOOLCHAIN=clang for a PC without MATLAB and MSVC; page ⑤ offers both engines.
+APP_ENGINE = "python" if os.environ.get("BMS_SILS_ENGINE", "").strip().lower() == "python" else "matlab"
+APP_TOOLCHAIN = "clang" if os.environ.get("BMS_SILS_TOOLCHAIN", "").strip().lower() == "clang" else "msvc"
+
+
+def _example_dll(dll: Path) -> Path:
+    """The DLL of a built-in example: tools/build_dut_dll.ps1 (MSVC) writes build/<target>/<name>.dll; with APP_TOOLCHAIN
+    "clang", bms_core.dut_build_clang writes the same layout under build/clang."""
+    return ROOT / "build" / "clang" / Path(dll).parent.name / Path(dll).name if APP_TOOLCHAIN == "clang" else Path(dll)
+
+
 DUT_CHOICES = {
-    "native v2 example (dut/examples/protection_v2)": {"desc": ROOT / "dut" / "dut_v2_example.json", "dll": DEFAULT_DLL_V2},
-    "v1 example behind the v2 adapter (dut/Core)": {"desc": ROOT / "dut" / "dut_v1_as_v2.json", "dll": DEFAULT_DLL_V1_AS_V2},
+    "native v2 example (dut/examples/protection_v2)": {"desc": ROOT / "dut" / "dut_v2_example.json",
+                                                       "dll": _example_dll(DEFAULT_DLL_V2)},
+    "v1 example behind the v2 adapter (dut/Core)": {"desc": ROOT / "dut" / "dut_v1_as_v2.json",
+                                                    "dll": _example_dll(DEFAULT_DLL_V1_AS_V2)},
     # the two host examples: host MCU firmware with internal state behind a simulated bus (built by tools/build_dut_dll.ps1)
     "AFE IC + host MCU example (dut/examples/afe_host_i2c: a virtual TI BQ76952 over I2C, the host decides every "
     "protection and estimates the state of charge)": {
         "desc": ROOT / "dut" / "dut_afe_host_i2c_example.json",
-        "dll": ROOT / "build" / "dut_afe_host_i2c" / "bms_dut_v2.dll"},
+        "dll": _example_dll(ROOT / "build" / "dut_afe_host_i2c" / "bms_dut_v2.dll")},
     "gauge IC + host MCU example (dut/examples/gauge_host_smbus: a virtual TI BQ41Z50 over SMBus, the gauge protects "
     "and reports the state of charge, the host adds its policy)": {
         "desc": ROOT / "dut" / "dut_gauge_host_smbus_example.json",
-        "dll": ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll"},
+        "dll": _example_dll(ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll")},
 }
 TEAM_DUT = "team firmware (your C sources and headers)"
 DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
@@ -237,6 +252,14 @@ BUILD_FAILURE = {
                           "compiles the sources with its own settings without that check, so a closed-loop run starts only "
                           "after a passed build"),
 }
+if APP_TOOLCHAIN == "clang":       # the standalone build compiles with the bundled clang of llvm-mingw (bms_core.dut_build_clang)
+    BUILD_STEPS["toolchain_missing"] = ("not run: the bundled clang (llvm-mingw) was not found", "not reached")
+    BUILD_FAILURE["toolchain_missing"] = (
+        "No C compiler found", "",
+        "put the llvm-mingw release that tools/standalone/toolchain.json names where that file says, or set BMS_CLANG_ROOT "
+        "to its folder, then build again; the sources were not compiled, so nothing is known about them yet",
+        "only this host build checks the entry signature against the contract header, so a closed-loop run starts only "
+        "after a passed build")
 
 
 def _build_failure(b: dict) -> tuple[str, str, str, str]:
@@ -275,13 +298,15 @@ class JobRunner:
         self.thread: threading.Thread | None = None
 
     def submit(self, spec: ScenarioSpec, reqset_path: Path, dut_desc: dict, dut_params: dict, out_root: Path,
-               live: dict | None = None) -> dict:
+               live: dict | None = None, engine: dict | None = None) -> dict:
         """``live`` ({"chunk_s", "pace"}, bms_core/adapters/live.py) runs the job in pieces: the run folder gets live.csv
-        while it runs and stop() ends it at the end of its piece, with everything up to there recorded and judged."""
+        while it runs and stop() ends it at the end of its piece, with everything up to there recorded and judged.
+        ``engine`` ({"adapter": "python", "toolchain": ...}, page ⑤) goes to tier_b.run_tier_b as it is; None, the default
+        engine (MATLAB), passes nothing, so such a job starts exactly as before."""
         job = {"id": f"{spec.id}@{datetime.now().strftime('%H%M%S')}", "spec": spec, "reqset": Path(reqset_path),
                "dut_desc": dut_desc, "dut_params": dut_params, "out_root": Path(out_root), "status": "QUEUED",
                "cancel": threading.Event(), "record": None, "out_dir": None, "error": "", "submitted": time.time(),
-               "live": live, "stop": threading.Event()}
+               "live": live, "stop": threading.Event(), "engine_kw": dict(engine or {})}
         with self.lock:
             self.jobs.append(job)
             if self.thread is None or not self.thread.is_alive():
@@ -327,7 +352,7 @@ class JobRunner:
                 if job.get("live"):
                     in_pieces = {"live": job["live"], "stop": job["stop"], "timeout_s": _live_timeout_s(job["spec"], job["live"])}
                 rec = tier_b.run_tier_b(job["spec"], rs, job["dut_desc"], job["dut_params"], out_dir=out_dir, cancel=job["cancel"],
-                                        **in_pieces)
+                                        **in_pieces, **job.get("engine_kw", {}))
                 job["record"] = rec
                 job["status"] = "CANCELLED" if rec["engine"].get("engine_status") == "cancelled" else "DONE"
             except Exception as e:  # noqa: BLE001 - surfaced in the UI
@@ -1378,16 +1403,21 @@ def _team_descriptor(fw: dict, sources: list[str], include_dirs: list[str]) -> d
 
 
 def _build_team(desc: dict, fw: dict) -> dict:
-    """bms_core.dut_build.build_dut on the copy; returns what the run page needs (never raises)."""
+    """bms_core.dut_build.build_dut on the copy (with APP_TOOLCHAIN "clang": bms_core.dut_build_clang.build_dut_clang, in a
+    folder of its own); returns what the run page needs (never raises)."""
     dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
-    out_dir = Path(fw["folder"]) / "build" / dsha[:12]
+    out_dir = Path(fw["folder"]) / "build" / (f"clang_{dsha[:12]}" if APP_TOOLCHAIN == "clang" else dsha[:12])
     base = {"descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(out_dir), "dll": None, "record_path": None,
             "record": {}, "log_tail": "", "reason_code": "DUT_BUILD_FAILED",
             "built_local": datetime.now().isoformat(timespec="seconds")}
+    builder = "bms_core.dut_build_clang" if APP_TOOLCHAIN == "clang" else "bms_core.dut_build"
     try:
-        from bms_core.dut_build import build_dut
+        if APP_TOOLCHAIN == "clang":
+            from bms_core.dut_build_clang import build_dut_clang as build_dut
+        else:
+            from bms_core.dut_build import build_dut
     except ImportError as e:
-        return {**base, "status": "build_failed", "reason": f"the DUT builder bms_core.dut_build is not available ({e})"}
+        return {**base, "status": "build_failed", "reason": f"the DUT builder {builder} is not available ({e})"}
     try:
         with_flags = {"flags": list(desc["flags"])} if desc.get("flags") else {}
         r = build_dut([ROOT / s for s in desc["sources"]], [ROOT / i for i in desc["include_dirs"]], out_dir, entry=desc["entry"],
@@ -1781,6 +1811,9 @@ def _builtin_firmware(choice: str) -> None:
                    f"{why}. Build the built-in DLLs again with the button below.")
     st.code("\n".join(desc["sources"] + ["include: " + i for i in desc["include_dirs"]]), language="text")
     allowed, not_here = _host_actions()
+    if APP_TOOLCHAIN == "clang":
+        _build_examples_clang(allowed, not_here)
+        return
     if st.button("Build the built-in DUT DLLs (tools/build_dut_dll.ps1, MSVC)", disabled=not allowed,
                  help=None if allowed else not_here[:1].upper() + not_here[1:]):
         if not allowed:
@@ -1791,6 +1824,30 @@ def _builtin_firmware(choice: str) -> None:
                                capture_output=True, text=True, encoding="utf-8", errors="replace", cwd=ROOT, timeout=600)
         st.code((r.stdout + r.stderr)[-3000:], language="text")
         st.success("built") if r.returncode == 0 else st.error(f"build failed (exit {r.returncode})")
+
+
+def _build_examples_clang(allowed: bool, not_here: str) -> None:
+    """Page ② with APP_TOOLCHAIN "clang": the built-in examples built with the bundled clang of llvm-mingw
+    (bms_core.dut_build_clang.build_example), every DLL with its build record under build/clang/<target>."""
+    if not st.button("Build the example DLLs with the bundled clang (llvm-mingw)", disabled=not allowed,
+                     help=None if allowed else not_here[:1].upper() + not_here[1:]):
+        return
+    if not allowed:
+        st.error(f"Not built: {not_here}.")
+        return
+    from bms_core.dut_build_clang import EXAMPLES, build_example
+    lines, failed = [], 0
+    with st.spinner("building with clang..."):
+        for target in EXAMPLES:
+            try:
+                r = build_example(target)
+                status, why = str(r.status), str(r.reason or "")
+            except Exception as e:  # noqa: BLE001 - a builder that stops is shown as the build problem of that example
+                status, why = "build_failed", f"{type(e).__name__}: {e}"
+            failed += status != "ok"
+            lines.append(f"{target}: {status}" + (f" ({why})" if status != "ok" and why else ""))
+    st.code("\n".join(lines), language="text")
+    st.success("built") if not failed else st.error(f"{failed} of {len(lines)} example(s) not built")
 
 
 def _internal_state_note(build_record: dict | None, where: str) -> str | None:
@@ -1950,8 +2007,10 @@ def _team_firmware() -> None:
         st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
                    f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
                    "editing your sources, copy them again (above), then build.")
-        if st.button("Build for Tier A (MSVC)", type="primary", disabled=not sources):
-            with st.spinner("building with MSVC..."):
+        clang = APP_TOOLCHAIN == "clang"
+        if st.button("Build for Tier A with the bundled clang (llvm-mingw)" if clang else "Build for Tier A (MSVC)",
+                     type="primary", disabled=not sources):
+            with st.spinner("building with clang..." if clang else "building with MSVC..."):
                 fw["build"] = _build_team(desc, fw)
                 fw["build"]["origin_note"] = _origin_changes(fw)
         b = fw.get("build")
@@ -3099,6 +3158,59 @@ def _dut_banner(dut: dict) -> None:
         st.warning(f"Closed-loop runs are not started for {dut['label']}: {dut['tier_b_why']}.")
 
 
+ENGINE_CHOICES = {"MATLAB (Simulink with Simscape Battery)": "matlab", "Python engine (no MATLAB)": "python"}
+TOOLCHAIN_CHOICES = {"MSVC (Visual Studio Build Tools)": "msvc", "clang (llvm-mingw)": "clang"}
+
+
+def _compilers() -> dict:
+    """{toolchain: (found, text)}: the C compilers the Python engine can build its firmware DLL with, looked up once per
+    session (MSVC: bms_core.dut_build.find_vcvars; clang: bms_core.dut_build_clang.get_clang_toolchain)."""
+    found = st.session_state.get("_compilers")
+    if found is None:
+        from bms_core import dut_build, dut_build_clang
+        vcvars, how = dut_build.find_vcvars()
+        found = {"msvc": (vcvars is not None, f"MSVC x64 ({how})" if vcvars is not None else f"MSVC x64 not found: {how}")}
+        try:
+            tc = dut_build_clang.get_clang_toolchain()
+            found["clang"] = (True, f"clang {tc.version} of llvm-mingw {tc.release}")
+        except Exception as e:  # noqa: BLE001 - ClangMissing or an unreadable toolchain file: shown as text
+            found["clang"] = (False, f"clang not found: {e}")
+        st.session_state["_compilers"] = found
+    return found
+
+
+def _engine_choice() -> tuple[str, str, str]:
+    """(engine, toolchain, problem) of the closed-loop runs that page ⑤ queues. MATLAB is the default (APP_ENGINE); the
+    Python engine (bms_core/pyengine) runs the same job without MATLAB and writes the same files, which are judged the
+    same way. For it, the compiler of the firmware DLL it calls: APP_TOOLCHAIN when that one is found, else one that is.
+    ``problem``: why the chosen compiler cannot build ("" when it can)."""
+    engines = list(ENGINE_CHOICES.values())
+    choice = st.radio("Closed-loop engine", list(ENGINE_CHOICES), index=engines.index(APP_ENGINE), key="run_engine",
+                      horizontal=True,
+                      help="The Python engine runs the job of a closed-loop run without MATLAB: the cells of every group "
+                           "solved together in steps of at most 2 ms, the heat model, the sensor faults and the firmware "
+                           "DLL tick by tick. It writes the files the MATLAB engine writes, judged the same way, and was "
+                           "compared with recorded MATLAB runs. It measures no code coverage yet.")
+    engine = ENGINE_CHOICES[choice]
+    if engine != "python":
+        return engine, "msvc", ""
+    found = _compilers()
+    default = APP_TOOLCHAIN if found[APP_TOOLCHAIN][0] else next((t for t, (ok, _) in found.items() if ok), APP_TOOLCHAIN)
+    toolchains = list(TOOLCHAIN_CHOICES.values())
+    tc = TOOLCHAIN_CHOICES[st.radio("Compiler of the firmware DLL the Python engine calls", list(TOOLCHAIN_CHOICES),
+                                    index=toolchains.index(default), key="run_toolchain", horizontal=True)]
+    ok, text = found[tc]
+    return engine, tc, "" if ok else f"The Python engine cannot build the firmware DLL: {text}."
+
+
+def _python_engine_text(toolchain: str) -> str:
+    """The engine line of page ⑤ for the Python engine."""
+    from bms_core.pyengine import KERNEL_NAME, KERNEL_VERSION
+    ok, text = _compilers()[toolchain]
+    return (f"Python engine {KERNEL_NAME} {KERNEL_VERSION}, no MATLAB (it starts in seconds); the firmware DLL is built "
+            f"with {text if ok else toolchain}")
+
+
 def _matlab_status() -> tuple[list, str]:
     """(shared MATLAB sessions, why no MATLAB can run a job: "" when one can). Without a shared session a job runs through
     matlab -batch (bms_core.adapters.choose_adapter "auto"), which needs the executable."""
@@ -3310,15 +3422,22 @@ def page_run() -> None:
                        f"Every scenario begins with {start['startup_s']:g} s of nominal input, so that the pack has "
                        "connected when the scenario's own ticks begin.")
     with c2:
-        sessions, no_matlab = _matlab_status()
-        if sessions:
-            mode = f"shared MATLAB session {sessions[0]} (fast)"
-        elif no_matlab:
-            mode = f"none: {no_matlab}"
-        else:
-            mode = "matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)"
         st.subheader(f"Closed loop ({len(tier_b)} scenarios)")
+        engine, toolchain, engine_problem = _engine_choice()
+        if engine == "python":
+            sessions, no_matlab = [], ""
+            mode = _python_engine_text(toolchain)
+        else:
+            sessions, no_matlab = _matlab_status()
+            if sessions:
+                mode = f"shared MATLAB session {sessions[0]} (fast)"
+            elif no_matlab:
+                mode = f"none: {no_matlab}"
+            else:
+                mode = "matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)"
         st.caption(f"engine: {mode}")
+        if engine_problem:
+            st.error(engine_problem)
         if no_matlab:
             st.error(f"Closed-loop runs cannot start: {no_matlab}. Install MATLAB R2026a or set BMS_MATLAB_EXE to its "
                      "matlab.exe, or start MATLAB R2026a and run matlab.engine.shareEngine('BMS_SILS'); then open this page "
@@ -3340,9 +3459,12 @@ def page_run() -> None:
         if st.session_state.ui_faults:
             st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
         if dut["kind"] == "team" and dut["tier_b"] == "run":
-            st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes).")
+            st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
+                       if engine == "matlab" else
+                       "The Python engine compiles the firmware's sources into a DLL of its own before the first run of new "
+                       "firmware (seconds; kept in build/pyengine).")
         runner = get_runner()
-        if st.button("Stop private MATLAB engine (if one was started by this app)"):
+        if engine == "matlab" and st.button("Stop private MATLAB engine (if one was started by this app)"):
             from bms_core.adapters import shutdown_engine
             st.info(shutdown_engine())
         live_on = st.checkbox("Live: show the run while it runs, and let Stop end it", value=True, key="run_live",
@@ -3350,11 +3472,14 @@ def page_run() -> None:
                                    "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
         speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
         if st.button("Queue closed-loop selection",
-                     disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)):
+                     disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)
+                     or bool(engine_problem)):
             pace = LOAD_SPEEDS[speed]
             live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
+            chosen = {"adapter": "python", "toolchain": toolchain} if engine == "python" else None
             for s in tier_b:
-                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live)
+                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live,
+                              engine=chosen)
             st.success(f"{len(tier_b)} job(s) queued")
 
     @st.fragment(run_every=2)

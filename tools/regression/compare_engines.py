@@ -12,6 +12,9 @@ which were fixed before the first comparison (plan of 2026-11-22):
 * telemetry, commands and report (when the run has them): equal on every tick (NaN equals NaN); since the first
   heat-model comparison (2026-11-22) a telemetry value may differ by one step of the firmware's measurement resolution
   at a tick whose inputs differ (compare_extra), each such tick listed;
+* live.csv of a reference that ran in pieces (result.json ``live``; addition of 2026-11-22): the Python engine runs the
+  job in pieces of the same length as fast as it can, and the two files have the same header, rows and times, values
+  within the tolerances above and the firmware's enables and fault mask equal on every row (compare_live);
 * the verdict, its checks and the plant envelope: the Python logs judged again (``bms_core.tier_b.judge_tier_b_full``,
   as ``compare_closed_loop.rejudge``) give the recorded verdict, the recorded checks (check id, requirement, verdict,
   reason code, basis, tolerance, in order) and the recorded status of the plant envelope. Fields that count the rows of
@@ -204,6 +207,51 @@ def compare_extra(ref: Path, new: Path) -> dict:
     return out
 
 
+LIVE_STATES = ("charge_enable", "discharge_enable", "fault_mask")
+
+
+def _ref_live(ref: Path) -> Optional[dict]:
+    """The ``live`` block of a reference that ran in pieces and kept its live.csv, else None. A reference that a stop
+    request ended is not replayed (its stop came from a person, at a time the job does not hold)."""
+    try:
+        live = json.loads((ref / "result.json").read_text(encoding="utf-8-sig")).get("live")
+    except (OSError, ValueError):
+        return None
+    if not isinstance(live, dict) or not (ref / "live.csv").is_file() or live.get("stopped_on_request"):
+        return None
+    return live
+
+
+def compare_live(ref: Path, new: Path, *, tol_t: float = 0.0, allowed_ticks=()) -> dict:
+    """live.csv of two runs in pieces (one row per tick): header, rows and times equal; voltages within TOL_V, currents
+    within TOL_I, temperatures within ``tol_t`` (0: equal); the enables and the fault mask equal on every row except at
+    ``allowed_ticks``, the ticks whose DUT outputs compare_signals explained."""
+    hr, rr = read_csv(ref / "live.csv")
+    hn, rn = read_csv(new / "live.csv")
+    out: dict = {"rows": [len(rr), len(rn)], "header_same": hr == hn, "max_dv": 0.0, "max_di": 0.0, "max_dt": 0.0,
+                 "state_rows": []}
+    if hr != hn or len(rr) != len(rn):
+        out["ok"] = False
+        return out
+    col = {name: j for j, name in enumerate(hr)}
+    vcols = [col[c] for c in hr if c in INPUTS_V or c.startswith("v_group_")]
+    icols = [col[c] for c in hr if c in (INPUT_I, "i_pack_a", "i_cmd_a")]
+    tcols = [col[c] for c in hr if c == INPUT_T or c.startswith("temp_cell_")]
+    scols = [col[c] for c in LIVE_STATES if c in col]
+    out["times_same"] = all(_same(a[0], b[0]) for a, b in zip(rr, rn))
+    for k, (a, b) in enumerate(zip(rr, rn)):
+        out["max_dv"] = max([out["max_dv"]] + [_diff(a[j], b[j]) for j in vcols])
+        out["max_di"] = max([out["max_di"]] + [_diff(a[j], b[j]) for j in icols])
+        out["max_dt"] = max([out["max_dt"]] + [_diff(a[j], b[j]) for j in tcols])
+        if any(not _same(a[j], b[j]) for j in scols):
+            out["state_rows"].append(k)
+    unexplained = [k for k in out["state_rows"] if k not in set(allowed_ticks)]
+    out["state_rows"] = out["state_rows"][:50]
+    out["ok"] = (out["times_same"] and out["max_dv"] <= TOL_V and out["max_di"] <= TOL_I and out["max_dt"] <= tol_t
+                 and not unexplained)
+    return out
+
+
 def _check_key(c: dict) -> tuple:
     return (c.get("check_id"), c.get("req_id"), c.get("verdict"), c.get("reason_code"), c.get("basis"),
             json.dumps(c.get("tolerance"), sort_keys=True))
@@ -258,8 +306,10 @@ def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api, toolchain: 
         shutil.rmtree(out)
     out.mkdir(parents=True)
     shutil.copyfile(ref / "job.json", out / "job.json")
+    ref_live = _ref_live(ref)
     t0 = time.perf_counter()
-    res = run_job_python(out / "job.json", out, in_process=True, noise_override=noise, toolchain=toolchain)
+    res = run_job_python(out / "job.json", out, in_process=True, noise_override=noise, toolchain=toolchain,
+                         **({"live": {"chunk_s": float(ref_live["chunk_s"]), "pace": 0.0}} if ref_live else {}))
     rep: dict = {"run": str(ref.relative_to(ref.parents[2])) if len(ref.parents) > 2 else str(ref),
                  "job_id": job.get("id"), "engine_status": res.get("engine_status"),
                  "wall_s": round(time.perf_counter() - t0, 3), "sim_wall_s": res.get("sim_wall_s"),
@@ -274,12 +324,15 @@ def run_one(ref: Path, out: Path, *, noise_dir: Optional[Path], api, toolchain: 
                                      tol_t=TOL_T if heat else 0.0)
     rep["plant"] = compare_plant(ref, out)
     rep["extra"] = compare_extra(ref, out)
+    if ref_live:
+        explained = {e["tick"] for e in rep["signals"].get("exceptions", [])}
+        rep["live"] = compare_live(ref, out, tol_t=TOL_T if heat else 0.0, allowed_ticks=explained)
     try:
         rep["judge"] = judge_again(api, out, ref)
     except Exception as e:  # noqa: BLE001 - reported as a difference, never a traceback
         rep["judge"] = {"ok": False, "error": f"{type(e).__name__}: {e}"}
     rep["ok"] = bool(rep["signals"]["ok"] and rep["plant"]["ok"] and all(v["ok"] for v in rep["extra"].values())
-                     and rep["judge"]["ok"])
+                     and rep.get("live", {"ok": True})["ok"] and rep["judge"]["ok"])
     return rep
 
 

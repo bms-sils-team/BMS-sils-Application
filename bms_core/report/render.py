@@ -822,13 +822,22 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optio
                     "flags": build.get("flags", "") if isinstance(build.get("flags", ""), str) else " ".join(map(str, build["flags"])),
                     "git": (dut.get("git") or {}).get("commit") or ""},
             "engine": {"status": eng.get("engine_status", ""), "model": eng.get("model", ""), "model_sha": _short(eng.get("model_sha256")),
-                       "matlab": env.get("matlab_version", ""), "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
+                       "matlab": env.get("matlab_version", ""), "kernel": _kernel_text(eng.get("kernel")),
+                       "sim_wall_s": eng.get("sim_wall_s"), "wall_s": eng.get("wall_s"),
                        "cell_stage": eng.get("cell_stage", ""), "ticks": eng.get("ticks"), **engine_notes},
             "adapter": _dut_note(dut_notes, {"dll": dut.get("dll") or None, "dll_sha256": dut.get("dll_sha256") or None,
                                              "sources": list(dut.get("sources") or []) or None}),
             "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
             "coverage": coverage_rows(eng.get("coverage")), "coverage_html": str(run_dir / "coverage" / "coverage.html") if (run_dir / "coverage" / "coverage.html").exists() else ""}
+
+
+def _kernel_text(kernel) -> str:
+    """'bms_pyengine 0.1.0' for a run of the Python engine (result.json ``kernel``, addition of 2026-11-22); "" for a run
+    of the MATLAB engine, whose report line keeps its MATLAB version."""
+    if not isinstance(kernel, dict) or not kernel.get("name"):
+        return ""
+    return f"{kernel['name']} {kernel.get('version', '')}".strip()
 
 
 def _trace_scenarios(a: dict, positive_controls: Iterable[str] = ()) -> str:

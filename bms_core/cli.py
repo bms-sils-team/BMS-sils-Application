@@ -1272,9 +1272,31 @@ def cmd_adapter_gauge(args) -> int:
     return EXIT_OK
 
 
+def standalone_rows() -> list[tuple[str, bool, str]]:
+    """The two rows of the healthcheck for a closed loop without MATLAB (2026-11-22), never required: the Python engine
+    (--adapter python) and the bundled clang of llvm-mingw (--toolchain clang)."""
+    rows: list[tuple[str, bool, str]] = []
+    try:
+        import numpy
+
+        from bms_core.pyengine import KERNEL_NAME, KERNEL_VERSION
+        rows.append(("Python closed-loop engine", True, f"{KERNEL_NAME} {KERNEL_VERSION} with numpy {numpy.__version__} "
+                                                         "(--adapter python: closed loop without MATLAB)"))
+    except ImportError as e:
+        rows.append(("Python closed-loop engine", False, f"not importable: {e}"))
+    try:
+        from bms_core.dut_build_clang import get_clang_toolchain
+        tc = get_clang_toolchain()
+        rows.append(("clang (llvm-mingw)", True, f"clang {tc.version} of llvm-mingw {tc.release} at {tc.root} "
+                                                  "(--toolchain clang: DUT builds without MSVC)"))
+    except Exception as e:  # noqa: BLE001 - ClangMissing or an unreadable tools/standalone/toolchain.json
+        rows.append(("clang (llvm-mingw)", False, f"not found: {e}"))
+    return rows
+
+
 def cmd_healthcheck(args) -> int:
     """Demo pre-flight: DUT DLLs and their build records, MSVC, requirement sets, MATLAB, shared session, harness cache,
-    latest evidence."""
+    latest evidence; and, never required, the Python engine and the bundled clang (standalone_rows)."""
     from bms_core.adapters import engine_available, shared_sessions
     from bms_core.adapters.batch import DEFAULT_MATLAB
     from bms_core.harness_a.dll_runner import DEFAULT_DLL, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2
@@ -1292,6 +1314,7 @@ def cmd_healthcheck(args) -> int:
                                                          "Build Tools with the C++ x64 tools, or set BMS_VCVARS64)"))
     except ImportError as e:
         rows.append(("MSVC x64 (DUT builds)", False, f"bms_core.dut_build not importable: {e}"))
+    rows.extend(standalone_rows())
     for f in sorted((ROOT / "requirements").glob("REQSET-*.yaml")):
         try:
             rs = load_requirement_set(f)
