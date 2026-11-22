@@ -331,3 +331,25 @@ def test_the_results_page_draws_a_finished_closed_loop_run_at_a_moment(ui_dir, r
     (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
     at.run()
     assert "This run was ended with Stop at 12 s; it could have gone on to 3600 s." in _texts(at.caption)
+
+
+def test_the_live_charts_span_the_values_of_their_curves(ui_dir, recorder):
+    """2026-11-22, for the presentation: the y axis of a live chart spans the values of its curves with a margin and
+    never less than a set width, instead of starting at 0, where group voltages near 4 V and cells near 50 degC looked
+    flat. A constant curve sits in the middle of its chart."""
+    at = _add_load(_start(), "SCN-LOAD-HEAT-AXES-01")
+    _page(at, "⑤ Run")
+    _button(at, QUEUE).click().run()
+    _wait(lambda: len(recorder) == 1)
+    _wait(lambda: (recorder[0]["out_dir"] / LIVE_CSV).exists())
+    at.run()
+    specs = [json.loads(c.proto.spec) for c in at.get("vega_lite_chart")]
+    assert len(specs) == 4, "voltages, current, state of charge and temperatures"
+    scales = [s["encoding"]["y"]["scale"] for s in specs]
+    assert all(sc["zero"] is False for sc in scales)
+    lo, hi = scales[0]["domain"]                      # group voltages 3.799 to 3.9 V in the fake engine's live.csv
+    assert 3.7 < lo < 3.799 and 3.9 < hi < 4.0
+    lo, hi = scales[1]["domain"]                      # a constant -25 A: the narrowest range of a current, around it
+    assert lo < -25.0 < hi and abs((lo + hi) / 2 + 25.0) < 1e-9 and hi - lo >= 2.0
+    next(b for b in at.button if b.label == "Stop").click().run()
+    _wait(lambda: recorder[0].get("returned") is True)

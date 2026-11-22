@@ -3428,6 +3428,36 @@ def _live_frames(view: dict) -> dict:
     return frames
 
 
+#: the narrowest y range of a live curve, by the name _live_frames gives it: a change smaller than this still shows,
+#: and a constant curve sits in the middle of its chart
+LIVE_MIN_SPAN = {"voltages": 0.02, "current": 2.0, "state of charge": 1.0, "temperatures": 2.0}
+
+
+def _live_domain(frame: pd.DataFrame, min_span: float) -> list[float]:
+    """The y range of a live chart: the range of its curves' finite values, at least ``min_span`` wide, with a margin.
+    A chart of st.line_chart starts its y axis at 0, where group voltages near 4 V and cells near 50 degC look flat
+    (seen in the captures for the presentation, 2026-11-22)."""
+    values = pd.to_numeric(frame.drop(columns=["t [s]"]).stack(), errors="coerce").dropna()
+    if values.empty:
+        return [0.0, 1.0]
+    lo, hi = float(values.min()), float(values.max())
+    half = 0.5 * max(hi - lo, float(min_span), 1e-9) * 1.15
+    mid = 0.5 * (lo + hi)
+    return [mid - half, mid + half]
+
+
+def _live_chart(name: str, frame: pd.DataFrame):
+    """One chart of the live panel: its curves over time, the y axis on the range of its values (_live_domain)."""
+    import altair as alt
+
+    long = frame.rename(columns={"t [s]": "t"}).melt(id_vars="t", var_name="curve", value_name="value")
+    domain = _live_domain(frame, LIVE_MIN_SPAN.get(name, 0.0))
+    return (alt.Chart(long, height=180).mark_line(clip=True)
+            .encode(x=alt.X("t:Q", title="t [s]", scale=alt.Scale(zero=False, nice=False)),
+                    y=alt.Y("value:Q", title=None, scale=alt.Scale(domain=domain, zero=False, nice=False)),
+                    color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=3))))
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
     """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
@@ -3459,11 +3489,11 @@ def _live_panel() -> None:
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
     st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
-    frames = list(_live_frames(view).values())
+    frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
-        for col, frame in zip(cols, frames[k:k + 2]):
-            col.line_chart(frame, x="t [s]", height=180)
+        for col, (name, frame) in zip(cols, frames[k:k + 2]):
+            col.altair_chart(_live_chart(name, frame), width="stretch")
     st.caption("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
                "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
                "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
