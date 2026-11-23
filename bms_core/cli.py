@@ -7,6 +7,7 @@
     python -m bms_core replay <signals.csv> --reqset <set.yaml> --req <REQ-ID> [--ts 0.1] [--tier B]
     python -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work dir] [--attempts N]
                                      [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
+                                     [--pdf-as text|pages] [--toolchain msvc|clang]
     python -m bms_core adapter-approve <work dir> --by <name>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
     python -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out dir]
@@ -40,6 +41,9 @@ ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FA
 Its ``--doc FILE`` attaches a reference document to the request (the data sheet, the reference manual or a settings
 export of a gauge IC whose register map the platform's virtual gauge does not have; ``file.pdf#12-40,55`` chooses
 pages of a PDF): the draft then adds the register front of that IC on top of the virtual gauge (bms_core/adapter_docs.py).
+``--pdf-as pages`` sends the chosen pages of a PDF as they are to the Claude API, which reads them itself (the way of a
+PC without the package that reads PDFs, as the standalone build); ``--toolchain clang`` makes every build of the adapter
+with the bundled clang of llvm-mingw in place of MSVC, and the approval and later builds follow the draft.
 ``adapter-settings`` writes the DUT configuration from the settings such a draft read from the export of that IC, once
 a person approved the adapter (bms_core.gauge_gg.drafted_settings); it judges nothing and ends with 0, or 2 when the
 adapter is not approved or lists no settings.
@@ -962,14 +966,18 @@ def _print_adapter_record(record: dict, work: Path) -> None:
     m = draft.get("mapping") or {}
     print(f"  backend {record['backend']['backend']}, model {record['backend']['model']}; "
           f"{len(record['attempts'])} attempt(s); firmware alone: {record['firmware']['plain_build']['status']}")
+    if record.get("toolchain"):                  # an MSVC draft has no such key and prints what it printed
+        print(f"  builds of this adapter: {record['toolchain']}")
     asked = record.get("requester_notes")
     if asked:
         print(f"  notes of the requester in every request (rule 13): {asked['bytes']} bytes, sha256 {asked['sha256'][:12]}; "
               "the record holds the text")
     sent = record.get("documents") or []
     if sent:
-        from bms_core.adapter_docs import describe
-        print(f"  documents in every request (rule 14): {len(sent)}; the text of each as it was sent is in {work.as_posix()}")
+        from bms_core.adapter_docs import describe, is_pdf_pages
+        kept = ("what was sent of each (its text, or the pages of a PDF as they went)" if any(is_pdf_pages(d) for d in sent)
+                else "the text of each as it was sent")
+        print(f"  documents in every request (rule 14): {len(sent)}; {kept} is in {work.as_posix()}")
         for d in sent:
             print(f"    {describe(d)} -> {d['file']}")
     for a in record["attempts"]:
@@ -1028,24 +1036,38 @@ def cmd_adapter_draft(args) -> int:
         except (OSError, UnicodeDecodeError) as e:
             raise UsageError(f"the notes file {args.notes_file} cannot be read as UTF-8 text: {e}") from None
     from bms_core import adapter_docs
+    try:
+        backend = aa.backend_by_name(args.backend, model=args.model)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
     documents = []
     try:
+        # a PDF goes as text, read on this PC, or as its pages for a backend that reads PDFs (--pdf-as; adapter_docs.pdf_mode)
+        pdf_as = adapter_docs.pdf_mode(bool(getattr(backend, "takes_pdf_pages", False)), getattr(args, "pdf_as", None))
         for spec in args.doc or []:
             # a file whose own name ends like a choice of pages ("notes#3") is that file
             path, pages = (spec, None) if Path(spec).is_file() else adapter_docs.split_spec(spec)
-            documents.append(adapter_docs.read_document_file(path, pages=pages))
+            documents.append(adapter_docs.read_document_file(path, pages=pages, pdf=pdf_as))
     except adapter_docs.DocumentError as e:
         raise UsageError(str(e)) from None
+    estimate = adapter_docs.pages_token_estimate(documents)
+    toolchain = getattr(args, "toolchain", None) or "msvc"
     try:
-        backend = aa.backend_by_name(args.backend, model=args.model)
         where = backend.describe()
         if not args.send_sources:
             also = f" and the text of {len(documents)} document(s)" if documents else ""
+            if estimate:
+                also = f" and {len(documents)} document(s), {estimate[0]} page(s) of PDF among them as they are"
             raise UsageError(f"adapter-draft sends the .c and .h files of {folder}{also} to Anthropic ({where['backend']}, "
                              f"{where['account']}); pass --send-sources when the owner of the files agrees")
         print(f"adapter draft for {folder} -> {work}", flush=True)
         for d in documents:
             print(f"  document {adapter_docs.describe(d)}", flush=True)
+        if estimate:
+            print(f"  {estimate[0]} page(s) of PDF go as they are: about {estimate[1]:,} to {estimate[2]:,} input tokens of "
+                  "every request of this draft (what the Claude API counts for a page)", flush=True)
+        if toolchain != "msvc":
+            print(f"  every build of this adapter is made with {toolchain} (the bundled clang of llvm-mingw)", flush=True)
         flags = args.flags.split() if args.flags else None
         if flags is None:
             # files saved as UTF-8 with characters outside ASCII need /utf-8 on a Windows with another code page
@@ -1056,7 +1078,8 @@ def cmd_adapter_draft(args) -> int:
                       flush=True)
         record = aa.draft_adapter(folder, work, backend, consent=True, max_attempts=args.attempts,
                                   control_period_ms=args.period_ms, flags=flags, notes=notes,
-                                  documents=documents or None, progress=lambda s: print(f"  {s}", flush=True))
+                                  documents=documents or None, progress=lambda s: print(f"  {s}", flush=True),
+                                  **({} if toolchain == "msvc" else {"toolchain": toolchain}))
     except aa.BackendError as e:
         raise UsageError(f"the backend {args.backend!r} cannot be used: {e}") from None
     except aa.AdapterError as e:
@@ -1567,6 +1590,15 @@ def main(argv=None) -> int:
                          "register map than the platform's virtual gauge. A text file, or a PDF (needs the package pymupdf); "
                          "\"manual.pdf#12-40,55\" sends those pages only. The text is sent with every request of this draft "
                          "and kept in the work folder; a document that is too large is refused, never cut short")
+    ad.add_argument("--pdf-as", choices=["text", "pages"], default=None,
+                    help="how a PDF of --doc is sent. text: its text, read on this PC with the package pymupdf (the default "
+                         "wherever that package is installed). pages: the chosen pages themselves, cut out with the package "
+                         "pypdf and read by the Claude API, which sees every page as an image with its text (--backend api "
+                         "only; the default where pymupdf is not installed, as in the standalone build)")
+    ad.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="the compiler of every build of this adapter: msvc (default), or clang, the bundled clang of "
+                         "llvm-mingw, for a PC without MSVC. The approval, a refresh of the platform parts and a build "
+                         "with the data flash of a gauge use the compiler the draft was built with")
     ad.set_defaults(fn=cmd_adapter_draft)
 
     ap = sub.add_parser("adapter-approve", help="a person takes a drafted adapter: build the firmware with it and record "
