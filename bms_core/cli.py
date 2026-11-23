@@ -41,9 +41,10 @@ ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FA
 Its ``--doc FILE`` attaches a reference document to the request (the data sheet, the reference manual or a settings
 export of a gauge IC whose register map the platform's virtual gauge does not have; ``file.pdf#12-40,55`` chooses
 pages of a PDF): the draft then adds the register front of that IC on top of the virtual gauge (bms_core/adapter_docs.py).
-``--pdf-as pages`` sends the chosen pages of a PDF as they are to the Claude API, which reads them itself (the way of a
-PC without the package that reads PDFs, as the standalone build); ``--toolchain clang`` makes every build of the adapter
-with the bundled clang of llvm-mingw in place of MSVC, and the approval and later builds follow the draft.
+``--pdf-as pages`` sends the chosen pages of a PDF as they are, and the model reads them itself (the way of a PC
+without the package that reads PDFs, as the standalone build; both backends take them); ``--toolchain clang`` makes
+every build of the adapter with the bundled clang of llvm-mingw in place of MSVC, and the approval and later builds
+follow the draft.
 ``adapter-settings`` writes the DUT configuration from the settings such a draft read from the export of that IC, once
 a person approved the adapter (bms_core.gauge_gg.drafted_settings); it judges nothing and ends with 0, or 2 when the
 adapter is not approved or lists no settings.
@@ -1065,7 +1066,7 @@ def cmd_adapter_draft(args) -> int:
             print(f"  document {adapter_docs.describe(d)}", flush=True)
         if estimate:
             print(f"  {estimate[0]} page(s) of PDF go as they are: about {estimate[1]:,} to {estimate[2]:,} input tokens of "
-                  "every request of this draft (what the Claude API counts for a page)", flush=True)
+                  "every request of this draft (the text of a page and an image of it are counted)", flush=True)
         if toolchain != "msvc":
             print(f"  every build of this adapter is made with {toolchain} (the bundled clang of llvm-mingw)", flush=True)
         flags = args.flags.split() if args.flags else None
@@ -1593,8 +1594,8 @@ def main(argv=None) -> int:
     ad.add_argument("--pdf-as", choices=["text", "pages"], default=None,
                     help="how a PDF of --doc is sent. text: its text, read on this PC with the package pymupdf (the default "
                          "wherever that package is installed). pages: the chosen pages themselves, cut out with the package "
-                         "pypdf and read by the Claude API, which sees every page as an image with its text (--backend api "
-                         "only; the default where pymupdf is not installed, as in the standalone build)")
+                         "pypdf and read by the model itself, which sees every page as an image with its text (both "
+                         "backends take them; the default where pymupdf is not installed, as in the standalone build)")
     ad.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
                     help="the compiler of every build of this adapter: msvc (default), or clang, the bundled clang of "
                          "llvm-mingw, for a PC without MSVC. The approval, a refresh of the platform parts and a build "

@@ -26,7 +26,11 @@ temporary folder only. The steps:
    for firmware that includes a vendor header, with two pages of a PDF, against a stand-in for the Claude API on
    127.0.0.1 that this script runs (the address the bundle is given in ANTHROPIC_BASE_URL; no key, nothing leaves the
    PC, no model is asked): the stand-in receives the two pages as a PDF document in front of the text, the bundle
-   builds the firmware alone and the draft with its clang, and the record names clang and the PDF as it went;
+   builds the firmware alone and the draft with its clang, and the record names clang and the PDF as it went. Then
+   the same draft through the command line backend (``--backend cli``), with a stand-in for the ``claude`` tool that
+   this script builds with the clang of the bundle and puts on the PATH: the tool is started with its stream-json
+   input, gets the two pages as a document block of one user message, and its answer becomes the draft; an answer
+   for which the tool counted fewer input tokens than the pages need is not taken;
 9. the DLL of that draft runs one Tier A scenario and the run says that nobody approved the adapter. The smoke check
    approves nothing: the approval of an adapter is a person's step;
 10. the folder that stood for the user's profile is still empty.
@@ -264,6 +268,122 @@ class _ApiStandIn(BaseHTTPRequestHandler):
         self.close_connection = True
 
 
+#: a stand-in for the claude command line tool, built with the clang of the bundle (step 8c): it keeps its arguments
+#: (each followed by a zero byte) and what it read from its standard input in the folder BMS_SMOKE_TOOL_DIR names, and
+#: answers with the lines of answer.jsonl in that folder. It asks no model.
+TOOL_STAND_IN_C = r'''#include <fcntl.h>
+#include <io.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static FILE *open_in(const char *dir, const char *name, const char *mode)
+{
+    char path[2048];
+    snprintf(path, sizeof path, "%s\\%s", dir, name);
+    return fopen(path, mode);
+}
+
+int main(int argc, char **argv)
+{
+    const char *dir = getenv("BMS_SMOKE_TOOL_DIR");
+    FILE *f;
+    int c, k;
+    if (dir == NULL) return 9;
+    _setmode(_fileno(stdin), _O_BINARY);
+    _setmode(_fileno(stdout), _O_BINARY);
+    f = open_in(dir, "arguments.bin", "wb");
+    if (f == NULL) return 8;
+    for (k = 1; k < argc; k++) { fwrite(argv[k], 1, strlen(argv[k]), f); fputc(0, f); }
+    fclose(f);
+    f = open_in(dir, "input.bin", "wb");
+    if (f == NULL) return 8;
+    while ((c = getchar()) != EOF) fputc(c, f);
+    fclose(f);
+    f = open_in(dir, "answer.jsonl", "rb");
+    if (f == NULL) return 7;
+    while ((c = fgetc(f)) != EOF) putchar(c);
+    fclose(f);
+    return 0;
+}
+'''
+
+
+def _tool_answer(input_tokens: int) -> bytes:
+    """The stream the stand-in for the tool writes: a line of its own, then the result with the prepared draft and
+    the input tokens it says it counted."""
+    result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "result": "",
+              "structured_output": ADAPTER_ANSWER, "modelUsage": {"stand-in": {}},
+              "usage": {"input_tokens": 2, "output_tokens": 100, "cache_read_input_tokens": 0,
+                        "cache_creation_input_tokens": int(input_tokens)}}
+    return (json.dumps({"type": "system", "subtype": "init"}) + "\n" + json.dumps(result) + "\n").encode("utf-8")
+
+
+def _adapter_cli_steps(s: Smoke, work: Path, fw: Path, manual: Path) -> None:
+    """Steps 8c and 8d (module docstring): the command line backend of the bundle with a stand-in for the tool."""
+    name = "8c adapter draft in the bundle through the command line tool: a PDF as its pages in the tool's input"
+    tool_dir = work / "tool_stand_in"
+    tool_dir.mkdir()
+    source = tool_dir / "stand_in.c"
+    source.write_text(TOOL_STAND_IN_C, encoding="ascii", newline="\n")
+    clang = next(iter(sorted((s.bundle / "toolchain").glob("*/bin/clang.exe"))), None)
+    built = None if clang is None else subprocess.run(
+        [str(clang), "--target=x86_64-w64-mingw32", "-O1", "-static", str(source), "-o", str(tool_dir / "claude.exe")],
+        capture_output=True, env=s.env(), cwd=str(tool_dir), timeout=300)
+    if built is None or built.returncode != 0 or not (tool_dir / "claude.exe").is_file():
+        s.check(name, False, "the stand-in for the tool was not built with the clang of the bundle: "
+                + ("no clang.exe under toolchain" if built is None else " ".join(_text(built).split())[-300:]))
+        return
+    env = {"PATH": f"{tool_dir}{os.pathsep}{s.env()['PATH']}", "BMS_SMOKE_TOOL_DIR": str(tool_dir)}
+    command = ["-m", "bms_core", "adapter-draft", fw, "--send-sources", "--backend", "cli", "--toolchain", "clang",
+               "--doc", f"{manual}#2-3"]
+    (tool_dir / "answer.jsonl").write_bytes(_tool_answer(40_000))
+    cli_work = work / "adapter_cli_work"
+    p = s.exe_run(*command, "--work", cli_work, timeout=900, extra_env=env)
+    out = _text(p)
+    record_file = cli_work / "adapter_record.json"
+    record = json.loads(record_file.read_text(encoding="utf-8")) if record_file.is_file() else {}
+    sent = (record.get("documents") or [{}])[0]
+    kept = cli_work / str(sent.get("file") or "missing")
+    kept_bytes = kept.read_bytes() if kept.is_file() else b""
+    arguments = (tool_dir / "arguments.bin").read_bytes().split(b"\0") if (tool_dir / "arguments.bin").is_file() else []
+
+    def after(flag: bytes):
+        return arguments[arguments.index(flag) + 1] if flag in arguments[:-1] else None
+
+    try:
+        message = json.loads((tool_dir / "input.bin").read_bytes())
+        content = message["message"]["content"]
+    except (OSError, ValueError, KeyError, TypeError):
+        message, content = {}, []
+    document = content[0] if content and isinstance(content[0], dict) else {}
+    carried = base64.standard_b64decode(((document.get("source") or {}).get("data") or "").encode("ascii"))
+    ok = (p.returncode == 0 and record.get("status") == "draft_built" and record.get("toolchain") == "clang"
+          and (record.get("backend") or {}).get("backend") == "claude_cli"
+          and b"-p" in arguments and after(b"--input-format") == b"stream-json" and after(b"--output-format") == b"stream-json"
+          and b"--verbose" in arguments and after(b"--tools") == b"" and b"--no-session-persistence" in arguments
+          and message.get("type") == "user" and [b.get("type") for b in content] == ["document", "text"]
+          and document.get("title") == "documents/manual.pdf"
+          and sent.get("kind") == "pdf_pages" and sent.get("sent_pages") == 2 and kept_bytes[:5] == b"%PDF-"
+          and carried == kept_bytes and hashlib.sha256(kept_bytes).hexdigest() == sent.get("sha256")
+          and "a draft built" in out)
+    s.check(name, ok,
+            f"exit {p.returncode}, status {record.get('status')}, backend {(record.get('backend') or {}).get('backend')}, "
+            f"input format {after(b'--input-format')}, content {[b.get('type') for b in content]}, the PDF the tool got is "
+            f"the one kept: {carried == kept_bytes and bool(kept_bytes)}" + ("" if ok else f": {' '.join(out.split())[-400:]}"))
+
+    (tool_dir / "answer.jsonl").write_bytes(_tool_answer(900))                 # fewer than 1,000 a page for two pages
+    dropped = work / "adapter_cli_dropped"
+    p = s.exe_run(*command, "--work", dropped, timeout=900, extra_env=env)
+    out = _text(p)
+    record_file = dropped / "adapter_record.json"
+    record = json.loads(record_file.read_text(encoding="utf-8")) if record_file.is_file() else {}
+    s.check("8d an answer for which the tool counted too few input tokens for the pages is not taken",
+            p.returncode == 3 and record.get("status") == "backend_error"
+            and "the pages did not reach the model" in str(record.get("reason")) and not (dropped / "draft_build").exists(),
+            f"exit {p.returncode}, status {record.get('status')}: {' '.join(str(record.get('reason') or out).split())[:200]}")
+
+
 def _adapter_draft_steps(s: Smoke, work: Path, scenario: Path | None) -> None:
     """Steps 8 and 9 (module docstring)."""
     fw = work / "adapter_fw"
@@ -319,6 +439,8 @@ def _adapter_draft_steps(s: Smoke, work: Path, scenario: Path | None) -> None:
             f"{carried == kept_bytes and bool(kept_bytes)}, builds "
             f"{ {k: (v.get('status'), (v.get('compiler') or {}).get('name')) for k, v in builds.items()} }"
             + ("" if ok else f": {' '.join(out.split())[-400:]}"))
+
+    _adapter_cli_steps(s, work, fw, manual)
 
     dll = adapter_work / "draft_build" / "bms_dut_v2.dll"
     if scenario is None or not dll.is_file():

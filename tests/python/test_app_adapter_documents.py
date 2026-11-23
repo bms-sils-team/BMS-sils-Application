@@ -155,14 +155,14 @@ def test_a_pdf_gets_a_field_for_the_pages_to_send(tmp_path, ui, msvc, monkeypatc
 
 def test_a_pdf_goes_as_its_pages_where_the_backend_reads_pdfs_and_no_reader_is_installed(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
     """The way of the standalone build (2026-11-23): no package of the PC reads PDFs, and the chosen backend reads
-    them itself, as the Claude API does. The page says how the PDF goes, the consent names the pages and what they
-    cost, and the draft keeps the PDF as it went."""
+    them itself, as both backends of the platform do. The page says how the PDF goes, the consent names the pages
+    and what they cost, and the draft keeps the PDF as it went."""
     monkeypatch.setattr(ad, "pdf_reader", lambda: None)
     monkeypatch.setattr(ad, "pdf_splitter", lambda: _FakePdfLib)
     backend = PagesBackend([front_draft()])
     monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
     at = _attached(tmp_path, firmware(tmp_path))
-    assert "A PDF is sent as its pages: the Claude API reads every page as an image with its text" in _texts(at.caption)
+    assert "A PDF is sent as its pages: the model reads every page as an image with its text" in _texts(at.caption)
     assert not [c for c in at.checkbox if c.key == f"adapter_pdf_pages_{_sha12(at)}"]         # there is one way only
     _uploader(at).set_value([("xg4_manual.pdf", _fake_pdf(["one", "two", "three"]), "application/pdf")]).run()
     assert not at.exception, at.exception
@@ -185,7 +185,27 @@ def test_a_pdf_goes_as_its_pages_where_the_backend_reads_pdfs_and_no_reader_is_i
     assert "%PDF-fake" not in backend.prompts[0] and "documents/xg4_manual.pdf: a PDF of 2 page(s)" in backend.prompts[0]
     shown = next(d.value for d in at.dataframe if "as it was sent" in d.value.columns)
     assert shown.iloc[0]["read"] == "pages 2-3 of 3, sent as PDF pages"
-    assert "The pages of a PDF went as they are: the Claude API read them" in _texts(at.caption)
+    assert "The pages of a PDF went as they are: the model read them itself" in _texts(at.caption)
+
+
+def test_the_page_says_when_the_pdfs_are_more_than_the_chosen_backend_takes(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
+    """A backend can take fewer bytes of PDFs than the platform sends at most (the command line tool gets them
+    through its standard input). The page says so before the button, which stays off, and nothing is asked."""
+    monkeypatch.setattr(ad, "pdf_reader", lambda: None)
+    monkeypatch.setattr(ad, "pdf_splitter", lambda: _FakePdfLib)
+    backend = PagesBackend([front_draft()])
+    backend.max_pdf_bytes = 12
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path, firmware(tmp_path))
+    _uploader(at).set_value([("xg4_manual.pdf", _fake_pdf(["one", "two", "three"]), "application/pdf")]).run()
+    assert not at.exception, at.exception
+    warned = _texts(at.warning)
+    assert "the PDFs that would be sent as their pages hold" in warned and "this choice takes at most" in warned
+    assert _button(at, "Draft an adapter").disabled and backend.prompts == [] and backend.attachments == []
+    backend.max_pdf_bytes = 10_000_000
+    at.run()
+    assert not at.exception, at.exception
+    assert "would be sent as their pages hold" not in _texts(at.warning)
 
 
 def test_where_a_pdf_can_go_both_ways_a_tick_box_sends_its_pages(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
@@ -196,11 +216,11 @@ def test_where_a_pdf_can_go_both_ways_a_tick_box_sends_its_pages(tmp_path, ui, m
     monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: PagesBackend([front_draft()]))
     at = _attached(tmp_path, firmware(tmp_path))
     box = at.checkbox(key=f"adapter_pdf_pages_{_sha12(at)}")
-    assert box.label.startswith("Send the pages of a PDF as they are (the Claude API reads them") and not box.value
+    assert box.label.startswith("Send the pages of a PDF as they are (the model reads them") and not box.value
     assert "A PDF is sent as its pages" not in _texts(at.caption)
     box.check().run()
     assert not at.exception, at.exception
-    assert "A PDF is sent as its pages: the Claude API reads every page as an image with its text" in _texts(at.caption)
+    assert "A PDF is sent as its pages: the model reads every page as an image with its text" in _texts(at.caption)
     monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([front_draft()]))
     at = _attached(tmp_path / "text_only", firmware(tmp_path / "text_only"))
     assert not [c for c in at.checkbox if c.key == f"adapter_pdf_pages_{_sha12(at)}"]

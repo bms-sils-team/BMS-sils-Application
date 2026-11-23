@@ -685,6 +685,91 @@ def test_the_command_line_backend_says_when_the_tool_is_missing(monkeypatch):
     assert backend.describe()["backend"] == "claude_cli" and "logged in" in backend.describe()["account"]
 
 
+# ----------------------------------------------------------------- a PDF as its pages for the command line backend
+def _cli_stream(**over) -> bytes:
+    """What the tool writes for a stream-json request: lines of its own, then the result."""
+    lines = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
+             {"type": "assistant", "message": {"content": [{"type": "text", "text": "..."}]}},
+             json.loads(_cli_answer(**over))]
+    return ("\n".join(json.dumps(line) for line in lines) + "\n").encode("utf-8")
+
+
+def _pdf_attachments() -> list:
+    return [{"name": "documents/manual.pdf", "media_type": "application/pdf", "data": b"%PDF-1.7 the pages of a manual",
+             "pages": 2, "sha256": "x"},
+            {"name": "documents/errata.pdf", "media_type": "application/pdf", "data": b"%PDF-1.4 one more page",
+             "pages": 1, "sha256": "y"}]
+
+
+def test_the_command_line_backend_hands_a_pdf_over_as_a_document_of_the_user_message(monkeypatch):
+    """Since 2026-11-23 the command line backend takes a PDF as its pages too, on the logged-in account: the request
+    is one user message in the tool's stream-json form, a document block for every PDF in front of the text, and the
+    answer is the result line of the tool's stream. The tool still gets no tools, no session and no API key."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-key")
+    usage = {"input_tokens": 3, "output_tokens": 400, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 9000}
+    seen = _fake_run(monkeypatch, _cli_stream(usage=usage))
+    backend = aa.ClaudeCliBackend(executable="claude-test", model="opus")
+    assert backend.takes_pdf_pages is True and backend.max_pdf_bytes == aa.CLI_MAX_PDF_BYTES
+    attachments = _pdf_attachments()
+    draft, info = backend.draft("the system text", "the prompt é", {"type": "object"}, attachments=attachments)
+    assert draft == hal_draft() and info["pdf_pages"] == 3 and info["usage"]["cache_creation_input_tokens"] == 9000
+    cmd = seen["cmd"]
+    for flag, value in (("--input-format", "stream-json"), ("--output-format", "stream-json"), ("--model", "opus"),
+                        ("--tools", ""), ("--permission-mode", "dontAsk"), ("--system-prompt", "the system text"),
+                        ("--json-schema", '{"type":"object"}')):
+        assert cmd[cmd.index(flag) + 1] == value
+    assert "--verbose" in cmd and "--no-session-persistence" in cmd and "--safe-mode" in cmd and "--strict-mcp-config" in cmd
+    assert cmd.count("--output-format") == 1 and "ANTHROPIC_API_KEY" not in seen["env"]
+    assert seen["cwd_listing"] == [] and not Path(seen["cwd"]).exists()
+    sent = seen["input"].decode("utf-8")
+    assert sent.endswith("\n") and sent.count("\n") == 1                                  # one line, one message
+    message = json.loads(sent)
+    assert message["type"] == "user" and message["parent_tool_use_id"] is None and message["message"]["role"] == "user"
+    first, second, text = message["message"]["content"]
+    assert text == {"type": "text", "text": "the prompt é"}
+    for block, attachment in zip((first, second), attachments):
+        assert block == {"type": "document", "title": attachment["name"],
+                         "source": {"type": "base64", "media_type": "application/pdf",
+                                    "data": base64.standard_b64encode(attachment["data"]).decode("ascii")}}
+    # a request without such a PDF goes as before: the prompt as text, one JSON object back
+    seen = _fake_run(monkeypatch, _cli_answer())
+    assert backend.draft("the system text", "the prompt", {"type": "object"})[0] == hal_draft()
+    assert seen["input"] == b"the prompt" and "--input-format" not in seen["cmd"] and "--verbose" not in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--output-format") + 1] == "json"
+
+
+def test_the_command_line_backend_takes_no_answer_that_was_made_without_the_pages(monkeypatch):
+    """The documentation of the tool does not describe documents in this input, so the backend checks what came back:
+    a tool that counted fewer input tokens than the pages alone need did not hand them to the model, and a draft made
+    without them would name registers from memory. Such an answer is refused, like a stream without a result."""
+    backend = aa.ClaudeCliBackend(executable="claude-test")
+    few = {"input_tokens": 3, "output_tokens": 400, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 700}
+    _fake_run(monkeypatch, _cli_stream(usage=few))
+    with pytest.raises(aa.BackendError, match=r"counted 1203 input tokens for a request with 3 page\(s\) of PDF, fewer than "
+                                              r"the pages alone need \(1000 a page\): the pages did not reach the model"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    enough = dict(few, cache_creation_input_tokens=aa.CLI_MIN_TOKENS_PER_PAGE * 3)
+    _fake_run(monkeypatch, _cli_stream(usage=enough))
+    assert backend.draft("s", "p", {}, attachments=_pdf_attachments())[0] == hal_draft()
+    _fake_run(monkeypatch, b'{"type":"system","subtype":"init"}\nnot json\n', returncode=1, stderr=b"unknown content block")
+    with pytest.raises(aa.BackendError, match="exit code 1 and no result for a request with PDF pages .*unknown content block"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    _fake_run(monkeypatch, _cli_stream(is_error=True, result="Prompt is too long"))
+    with pytest.raises(aa.BackendError, match="reported an error: Prompt is too long"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+
+
+def test_the_command_line_backend_takes_only_as_many_bytes_of_pdfs_as_go_through_its_input(monkeypatch):
+    seen = _fake_run(monkeypatch, _cli_stream())
+    backend = aa.ClaudeCliBackend(executable="claude-test")
+    backend.max_pdf_bytes = 40
+    with pytest.raises(aa.BackendError, match="the PDFs of the request hold 52 bytes, and the claude command line tool takes "
+                                              "at most 40 as pages with one request"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    assert seen == {}                                                   # the tool was not started
+    assert 7_000_000 <= aa.CLI_MAX_PDF_BYTES <= 7_500_000               # under the 10 MB of piped input, in base64
+
+
 # ------------------------------------------------------------------------------------------- the API backend
 class _Stream:
     def __init__(self, message):
@@ -1034,11 +1119,12 @@ def test_the_draft_and_approve_commands_build_with_clang_when_asked(tmp_path, ca
 # ------------------------------------------------------------------------------------------- a PDF for the API backend
 def test_the_api_backend_sends_a_pdf_as_a_document_in_front_of_the_text():
     """The Claude API reads a PDF itself: a PDF that is sent as its pages is a document block in front of the text,
-    in base64 and under the name the text gives it. Everything else of the request is what it is without one, and
-    the command line backend takes text only."""
+    in base64 and under the name the text gives it. Everything else of the request is what it is without one. (Until
+    the evening of 2026-11-23 this test also said that the command line backend takes text only; it takes such a PDF
+    too since then, and the tests of that backend say how.)"""
     client = _Client(_message(json.dumps(hal_draft())))
     backend = aa.AnthropicApiBackend(client=client)
-    assert backend.takes_pdf_pages is True and aa.ClaudeCliBackend().takes_pdf_pages is False
+    assert backend.takes_pdf_pages is True and getattr(backend, "max_pdf_bytes", None) is None
     pdf = b"%PDF-1.7 the pages of a manual"
     attachments = [{"name": "documents/manual.pdf", "media_type": "application/pdf", "data": pdf, "pages": 2, "sha256": "x"}]
     draft, _info = backend.draft("the system text", "the prompt", aa.DRAFT_SCHEMA, attachments=attachments)

@@ -38,8 +38,11 @@ Two backends, one interface (``draft(system, prompt, schema) -> (draft, info)``)
   terminal (``claude -p``): no API key, the usage of the logged-in account. It is meant for the owner of this PC on
   their own account; a product offered to others uses the API key backend.
 * :class:`AnthropicApiBackend` calls the Claude API through the ``anthropic`` package with an API key
-  (``ANTHROPIC_API_KEY``, or a profile of ``ant auth login``). It also takes a PDF as its pages (a fourth argument,
-  ``attachments``): the API reads the pages itself, so no package of this PC has to read the PDF.
+  (``ANTHROPIC_API_KEY``, or a profile of ``ant auth login``), which is billed by the token.
+
+Both also take a PDF as its pages (a fourth argument, ``attachments``): the model reads the pages itself, so no
+package of this PC has to read the PDF. The command line backend hands them over as document blocks of the one user
+message (stream-json input, since 2026-11-23).
 
 The builds of an adapter are made with MSVC (bms_core.dut_build) or, for a PC without it, with the clang of
 llvm-mingw (bms_core.dut_build_clang; ``toolchain`` of :func:`draft_adapter`, kept in the record): the same contract,
@@ -61,9 +64,9 @@ The work folder of one adapter::
 
 What reaches Anthropic: the request text (the rules, the two contract headers, the example adapter, every .c and .h
 file of the firmware folder, the text of the attached documents and the notes of the requester when there are any),
-and with the Claude API the pages of every PDF that is sent as its pages. The command line backend adds what that
-tool adds to every request of its own (the working folder, which is an empty temporary folder here, the platform and
-the account it is logged in with).
+and the pages of every PDF that is sent as its pages. The command line backend adds what that tool adds to every
+request of its own (the working folder, which is an empty temporary folder here, the platform and the account it is
+logged in with).
 """
 
 from __future__ import annotations
@@ -135,6 +138,14 @@ CLI_MODEL, API_MODEL = "opus", "claude-opus-5-5"
 #: how long the command line backend waits for one answer. 900 s until 2026-11-18; a request with 54 pages of a
 #: reference manual then took 468 s, and the answer for a larger register front needs more room
 CLI_TIMEOUT_S = 1800
+#: the PDFs of one request that the command line backend takes as their pages, in bytes. They go in through the
+#: standard input of the tool, in base64 (4 bytes for 3); the documentation of the tool names a cap of 10 MB for piped
+#: input, and this stays under it. (On 2026-11-23, with version 2.1.330, a PDF of 8.6 MB went through.)
+CLI_MAX_PDF_BYTES = 7 * 1024 * 1024
+#: the input tokens the command line tool must have counted for every page of a PDF that went as its pages: the model
+#: gets an image of every page, about 1,500 tokens of it for a page without text (measured 2026-11-23: 1,640 a page).
+#: Fewer means that the pages did not reach the model, and a draft made without them is not taken
+CLI_MIN_TOKENS_PER_PAGE = 1000
 #: what a record and a result say about a DUT that runs behind a drafted adapter
 ADAPTER_NOTE = ("This DUT is built with an adapter that a language model drafted and a person approved. The adapter is not "
                 "part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the mapping in "
@@ -686,15 +697,26 @@ class ClaudeCliBackend:
     (``--tools "" --no-session-persistence --safe-mode --permission-mode dontAsk --strict-mcp-config``); the prompt goes
     in through standard input, the answer comes back as one JSON object whose ``structured_output`` was checked against
     the schema. An API key in the environment is not handed on: with one the tool would bill that key instead of using
-    the logged-in account."""
+    the logged-in account.
+
+    A request with PDFs that are sent as their pages (``attachments``, :func:`pdf_attachments`) goes in as one user
+    message in the tool's stream-json form: a document block for every PDF, then the text. The answer is then the last
+    ``result`` line of the tool's stream. The model reads the pages itself, with no tool: nothing of the PDF is read on
+    this PC. The documentation of the tool describes image blocks for this input and is silent about documents (read
+    2026-11-23), so the backend checks what it got: a tool that does not take the message ends with an error, and an
+    answer for which the tool counted fewer input tokens than the pages need (CLI_MIN_TOKENS_PER_PAGE) is refused,
+    because a draft made without the pages would name registers from memory. A request without such a PDF goes as
+    before, as text."""
 
     model: str = CLI_MODEL
     effort: str = "high"
     executable: Optional[str] = None
     timeout_s: int = CLI_TIMEOUT_S
     name: str = field(default="claude_cli", init=False)
-    #: the tool gets its request as text: a PDF reaches it only as the text that was read on this PC
-    takes_pdf_pages: bool = field(default=False, init=False)
+    #: the model behind the tool reads PDFs itself (document blocks of the user message)
+    takes_pdf_pages: bool = field(default=True, init=False)
+    #: the bytes of PDFs that one request carries at most (they go through the standard input of the tool)
+    max_pdf_bytes: int = field(default=CLI_MAX_PDF_BYTES, init=False)
 
     def _exe(self) -> Optional[str]:
         return self.executable or shutil.which("claude")
@@ -709,31 +731,77 @@ class ClaudeCliBackend:
         return {"backend": self.name, "model": self.model, "effort": self.effort,
                 "account": "the account the claude command line tool is logged in with on this PC"}
 
-    def command(self, system: str, schema: dict) -> list:
-        return [self._exe() or "claude", "-p", "--output-format", "json", "--model", self.model, "--effort", self.effort,
+    def command(self, system: str, schema: dict, attachments: Optional[Sequence[dict]] = None) -> list:
+        """The command line of one request. With PDFs that are sent as their pages the tool reads a stream-json user
+        message and writes its stream (which the tool only does with --verbose); else the prompt is text, as before."""
+        form = (["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"] if attachments
+                else ["--output-format", "json"])
+        return [self._exe() or "claude", "-p", *form, "--model", self.model, "--effort", self.effort,
                 "--tools", "", "--no-session-persistence", "--safe-mode", "--permission-mode", "dontAsk",
                 "--strict-mcp-config", "--system-prompt", system, "--json-schema", json.dumps(schema, separators=(",", ":"))]
 
-    def draft(self, system: str, prompt: str, schema: dict) -> tuple:
+    @staticmethod
+    def message(prompt: str, attachments: Sequence[dict]) -> bytes:
+        """The one line the tool reads for a request with PDFs: a user message whose content is a document block for
+        every PDF, under the name the text gives it and with its bytes in base64, and then the text."""
+        import base64
+        content = [{"type": "document", "title": str(a["name"]),
+                    "source": {"type": "base64", "media_type": "application/pdf",
+                               "data": base64.standard_b64encode(bytes(a["data"])).decode("ascii")}} for a in attachments]
+        content.append({"type": "text", "text": prompt})
+        line = {"type": "user", "message": {"role": "user", "content": content}, "parent_tool_use_id": None}
+        return (json.dumps(line, separators=(",", ":")) + "\n").encode("utf-8")
+
+    @staticmethod
+    def _result_of_stream(text: str) -> Optional[dict]:
+        """The last ``result`` line of the tool's stream-json output, or None when there is none."""
+        found = None
+        for raw in text.splitlines():
+            raw = raw.strip()
+            if not raw.startswith("{"):
+                continue
+            try:
+                event = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(event, dict) and event.get("type") == "result":
+                found = event
+        return found
+
+    def draft(self, system: str, prompt: str, schema: dict, attachments: Optional[Sequence[dict]] = None) -> tuple:
         if self.problem():
             raise BackendError(self.problem())
+        attachments = list(attachments or [])
+        size = sum(len(bytes(a["data"])) for a in attachments)
+        if size > self.max_pdf_bytes:
+            raise BackendError(f"the PDFs of the request hold {size} bytes, and the claude command line tool takes at most "
+                               f"{self.max_pdf_bytes} as pages with one request: choose fewer pages")
         env = {k: v for k, v in os.environ.items() if k.upper() not in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN")}
         env["NO_COLOR"] = "1"
         flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0
+        sent = self.message(prompt, attachments) if attachments else prompt.encode("utf-8")
         with tempfile.TemporaryDirectory(prefix="bms_adapter_") as empty:     # a folder with nothing in it to look at
             try:
-                done = subprocess.run(self.command(system, schema), input=prompt.encode("utf-8"), capture_output=True,
+                done = subprocess.run(self.command(system, schema, attachments), input=sent, capture_output=True,
                                       cwd=empty, env=env, timeout=self.timeout_s, creationflags=flags)
             except subprocess.TimeoutExpired:
                 raise BackendError(f"the claude command line tool gave no answer within {self.timeout_s} s") from None
             except OSError as e:
                 raise BackendError(f"the claude command line tool could not be started: {e}") from None
         text = done.stdout.decode("utf-8", errors="replace").strip()
-        try:
-            answer = json.loads(text)
-        except ValueError:
-            tail = " ".join((done.stderr.decode("utf-8", errors="replace") or text).split())[-400:]
-            raise BackendError(f"the claude command line tool ended with exit code {done.returncode} and no JSON answer: {tail}") from None
+        if attachments:
+            answer = self._result_of_stream(text)
+            if answer is None:
+                tail = " ".join((done.stderr.decode("utf-8", errors="replace") or text).split())[-400:]
+                raise BackendError(f"the claude command line tool ended with exit code {done.returncode} and no result for a "
+                                   f"request with PDF pages (does this version of the tool take them?): {tail}")
+        else:
+            try:
+                answer = json.loads(text)
+            except ValueError:
+                tail = " ".join((done.stderr.decode("utf-8", errors="replace") or text).split())[-400:]
+                raise BackendError(f"the claude command line tool ended with exit code {done.returncode} and no JSON "
+                                   f"answer: {tail}") from None
         if answer.get("is_error") or answer.get("subtype") not in (None, "success"):
             raise BackendError("the claude command line tool reported an error: "
                                + " ".join(str(answer.get("result") or answer.get("subtype") or "").split())[:400])
@@ -748,6 +816,15 @@ class ClaudeCliBackend:
                 "estimated_cost_usd": answer.get("total_cost_usd"), "models": sorted((answer.get("modelUsage") or {}).keys()),
                 "usage": {k: (answer.get("usage") or {}).get(k) for k in ("input_tokens", "output_tokens",
                                                                           "cache_read_input_tokens", "cache_creation_input_tokens")}}
+        if attachments:
+            pages = sum(int(a.get("pages") or 0) for a in attachments)
+            counted = sum(int(info["usage"].get(k) or 0) for k in ("input_tokens", "cache_read_input_tokens",
+                                                                   "cache_creation_input_tokens"))
+            info["pdf_pages"] = pages
+            if counted < CLI_MIN_TOKENS_PER_PAGE * pages:
+                raise BackendError(f"the claude command line tool counted {counted} input tokens for a request with {pages} "
+                                   f"page(s) of PDF, fewer than the pages alone need ({CLI_MIN_TOKENS_PER_PAGE} a page): the "
+                                   "pages did not reach the model, and its answer is not taken")
         return draft, info
 
 
@@ -1092,7 +1169,8 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     the text of each as it was sent, and the record keeps their names, sizes and hashes under ``documents`` (None
     without documents). A PDF that is sent as its pages (bms_core.adapter_docs.read_document with ``pdf="pages"``)
     goes with every request as that PDF and lies in ``<work>/documents`` as that PDF; only a backend that reads PDFs
-    takes one (``takes_pdf_pages``: the Claude API).
+    takes one (``takes_pdf_pages``: both backends of this module), and at most as many bytes of them as the backend
+    says (``max_pdf_bytes``, when it has one).
 
     ``toolchain`` is the compiler of every build of this adapter: "msvc" (bms_core.dut_build, as before) or "clang"
     (bms_core.dut_build_clang, for a PC without MSVC). Rule 7 of the request names it, the record keeps "clang" under
@@ -1103,8 +1181,8 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     ConsentRequired otherwise. BackendError when the backend cannot be called at all (nothing is sent and nothing is
     written then); AdapterError for a folder that cannot be sent (no source file, too large), for notes or documents
     that cannot be sent (requester_notes, reference_documents; a PDF as its pages for a backend that takes text
-    only), for an unknown toolchain, for flags the builder refuses, or for a folder that changed while the adapter was
-    drafted."""
+    only, or more bytes of such PDFs than the backend takes), for an unknown toolchain, for flags the builder refuses,
+    or for a folder that changed while the adapter was drafted."""
     say = progress or (lambda _text: None)
     root = Path(os.path.abspath(folder))
     _check_toolchain(toolchain)
@@ -1119,7 +1197,13 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     if attachments and not getattr(backend, "takes_pdf_pages", False):
         raise AdapterError(f"{attachments[0]['name'].split('/', 1)[1]} would be sent as the pages of a PDF, and the backend "
                            f"{backend.describe()['backend']} takes text only: send the PDF as text (read on this PC), "
-                           "attach the text of its pages as a .txt file, or use the Claude API")
+                           "attach the text of its pages as a .txt file, or use a backend that reads PDFs")
+    limit = getattr(backend, "max_pdf_bytes", None)
+    carried = sum(len(a["data"]) for a in attachments)
+    if limit is not None and carried > int(limit):
+        raise AdapterError(f"the PDFs that would be sent as their pages hold {carried} bytes, and the backend "
+                           f"{backend.describe()['backend']} takes at most {int(limit)} with one request: choose fewer "
+                           "pages")
     sources = collect_sources(root)
     before = {f["path"]: f["sha256"] for f in sources}
     work = Path(os.path.abspath(work_dir))

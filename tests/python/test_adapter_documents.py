@@ -850,6 +850,55 @@ def test_a_backend_that_takes_text_only_is_not_asked_with_a_pdf_as_its_pages(tmp
     assert backend.prompts == [] and not (tmp_path / "work").exists()
 
 
+def test_a_backend_is_not_asked_with_more_bytes_of_pdfs_than_it_takes(tmp_path, monkeypatch):
+    """A backend that reads PDFs can take fewer bytes of them than the platform sends at most (``max_pdf_bytes``: the
+    command line tool gets them through its standard input). More than that stops the draft before anything is sent
+    or written."""
+    manual = _manual_as_pages(monkeypatch)
+    backend = PagesBackend([front_draft()])
+    backend.max_pdf_bytes = len(manual["data"]) - 1
+    with pytest.raises(aa.AdapterError, match=f"the PDFs that would be sent as their pages hold {len(manual['data'])} bytes, "
+                                              f"and the backend canned takes at most {len(manual['data']) - 1} with one request"):
+        aa.draft_adapter(firmware(tmp_path), tmp_path / "work", backend, consent=True, documents=[data_sheet(), manual])
+    assert backend.prompts == [] and backend.attachments == [] and not (tmp_path / "work").exists()
+    assert aa.ClaudeCliBackend().max_pdf_bytes == aa.CLI_MAX_PDF_BYTES < ad.MAX_PDF_BYTES
+
+
+@needs_msvc
+def test_a_draft_through_the_command_line_backend_carries_a_pdf_as_its_pages(tmp_path, monkeypatch):
+    """The whole way with the command line backend and a stand-in for the tool: the PDF goes in as a document block
+    of the one user message, the record names the backend and keeps the PDF as it went."""
+    import base64
+    import subprocess
+
+    manual = _manual_as_pages(monkeypatch)
+    answer = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 2, "result": "",
+              "structured_output": front_draft(), "modelUsage": {"claude-opus-5-5": {}},
+              "usage": {"input_tokens": 2, "output_tokens": 900, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 30000}}
+    seen = []
+    build_run = aa.subprocess.run
+
+    def run(cmd, **kw):
+        if cmd and cmd[0] == "claude-test":                    # the tool; every other process (the compiler) runs
+            seen.append((cmd, kw["input"]))
+            return subprocess.CompletedProcess(cmd, 0, (json.dumps({"type": "system"}) + "\n" + json.dumps(answer) + "\n").encode(), b"")
+        return build_run(cmd, **kw)
+
+    monkeypatch.setattr(aa.subprocess, "run", run)
+    backend = aa.ClaudeCliBackend(executable="claude-test")
+    record = aa.draft_adapter(firmware(tmp_path), tmp_path / "work", backend, consent=True, documents=[data_sheet(), manual])
+    assert record["status"] == "draft_built", record["reason"]
+    assert record["backend"]["backend"] == "claude_cli" and record["attempts"][0]["backend_info"]["pdf_pages"] == 2
+    ((cmd, sent),) = seen
+    assert cmd[cmd.index("--input-format") + 1] == "stream-json"
+    document, text = json.loads(sent)["message"]["content"]
+    assert document["title"] == "documents/xg4_manual.pdf"
+    assert base64.standard_b64decode(document["source"]["data"]) == manual["data"]
+    assert "documents/xg4_manual.pdf: a PDF of 2 page(s)" in text["text"] and "%PDF-fake" not in text["text"]
+    kept = record["documents"][1]
+    assert kept["kind"] == "pdf_pages" and (tmp_path / "work" / kept["file"]).read_bytes() == manual["data"]
+
+
 @needs_msvc
 def test_a_draft_with_a_pdf_as_its_pages_hands_the_pdf_to_the_backend_and_keeps_it(tmp_path, monkeypatch):
     manual = _manual_as_pages(monkeypatch)

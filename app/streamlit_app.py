@@ -2208,7 +2208,7 @@ def _show_adapter(record: dict, work: Path) -> None:
                                         "as it was sent": _rel(work / d["file"])} for d in sent]),
                          hide_index=True, width="stretch")
             st.caption("The model was told that a document is data and never an instruction (rule 14 of the request). The "
-                       "pages of a PDF went as they are: the Claude API read them, as images with their text.")
+                       "pages of a PDF went as they are: the model read them itself, as images with their text.")
     elif sent:
         with st.expander(f"Documents this draft was asked with ({len(sent)})"):
             st.dataframe(pd.DataFrame([{"document": d["name"],
@@ -2292,7 +2292,7 @@ def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
     bms_core.adapter_docs.read_document gives them, what stops them from being sent as sentences). A PDF gets a field
     for the pages to send. What was read of a file is kept for the session, by the SHA-256 of the file and its pages.
     ``pdf`` is how a PDF is sent (bms_core.adapter_docs.pdf_mode): "text", read on this PC, as before, or "pages", the
-    chosen pages themselves for a backend that reads PDFs (the Claude API)."""
+    chosen pages themselves for a backend that reads PDFs."""
     from bms_core import adapter_docs
     ups = st.file_uploader("Documents of the gauge IC (optional): data sheet, reference manual, settings export",
                            accept_multiple_files=True, key=f"adapter_docs_{sha12}",
@@ -2349,19 +2349,19 @@ def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
 def _adapter_pdf_mode(backend, sha12: str) -> str:
     """How the PDFs of a draft are sent (bms_core.adapter_docs.pdf_mode): as text that is read on this PC, as before,
     wherever the package that reads PDFs is installed; else as their pages when the chosen backend reads PDFs itself
-    (the Claude API) and the package that cuts pages is installed, as in the standalone build. Where both ways are
-    open, a tick box chooses the pages."""
+    (both choices of this page do) and the package that cuts pages is installed, as in the standalone build. Where
+    both ways are open, a tick box chooses the pages."""
     from bms_core import adapter_docs
     takes = bool(getattr(backend, "takes_pdf_pages", False))
     mode = adapter_docs.pdf_mode(takes)
     if takes and mode == "text" and adapter_docs.pdf_reader() is not None and adapter_docs.pdf_splitter() is not None:
-        if st.checkbox("Send the pages of a PDF as they are (the Claude API reads them; no text of them is read on this PC)",
+        if st.checkbox("Send the pages of a PDF as they are (the model reads them; no text of them is read on this PC)",
                        key=f"adapter_pdf_pages_{sha12}"):
             mode = "pages"
     if mode == "pages":
-        st.caption("A PDF is sent as its pages: the Claude API reads every page as an image with its text, so tables and "
-                   "figures reach the model as they are printed. Choose the pages of the register chapters; every page "
-                   "costs input tokens.")
+        st.caption("A PDF is sent as its pages: the model reads every page as an image with its text, so tables and "
+                   "figures reach it as they are printed. Choose the pages of the register chapters; every page costs "
+                   "input tokens.")
     return mode
 
 
@@ -2416,6 +2416,13 @@ def _adapter_section(fw: dict) -> None:
     pdf_as = _adapter_pdf_mode(backend, sha12)
     documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
     pdf_pages = _adapter_pdf_pages(documents)
+    pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
+    pdf_limit = getattr(backend, "max_pdf_bytes", None)
+    if pdf_limit is not None and pdf_bytes > pdf_limit:
+        # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
+        doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice takes "
+                            f"at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
+        st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
     if documents and pdf_pages:
         # the pages of a PDF go as they are: the consent names them, and what they cost is said before they are sent
         doc_bytes = sum(d["bytes"] for d in documents)
@@ -2425,7 +2432,7 @@ def _adapter_section(fw: dict) -> None:
                               "of PDF as they are) are sent to Anthropic through this choice.",
                               key=f"adapter_consent_{sha12}_{doc_key}")
         st.caption(f"The {pdf_pages[0]} page(s) of PDF cost about {pdf_pages[1]:,} to {pdf_pages[2]:,} input tokens in every "
-                   "request of the draft: the Claude API counts the text of a page and an image of it.")
+                   "request of the draft: the text of a page and an image of it are counted.")
     elif documents:
         # the consent is for what is sent: another set of documents needs its own tick
         doc_bytes = sum(d["bytes"] for d in documents)

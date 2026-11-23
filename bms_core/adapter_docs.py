@@ -18,8 +18,8 @@ This module turns attached files into what is sent:
   only carry the layout of a page are shortened;
 * a PDF as its pages (``pdf="pages"``, since 2026-11-23) is not read here at all: the chosen pages are cut out of
   the file with pypdf (``py -3.12 -m pip install --user pypdf``) and go to a backend that reads PDFs itself (the
-  Claude API, which sees every page as an image with its text). The whole file is sent as it is when no page is
-  chosen. This needs no PyMuPDF, which the standalone build does not hold.
+  model then sees every page as an image with its text). The whole file is sent as it is when no page is chosen.
+  This needs no PyMuPDF, which the standalone build does not hold.
 
 Nothing is guessed and nothing is cut short. A file that is no text, a PDF without text on the chosen pages (a scan,
 when it is sent as text), a PDF that is protected (when it is sent as its pages), a page the file does not have, a
@@ -208,8 +208,8 @@ def _pdf_text(name: str, data: bytes, pages: Optional[str]) -> dict:
     reader = pdf_reader()
     if reader is None:
         raise DocumentError(f"{name} is a PDF and the package that reads PDFs is not installed ({PDF_INSTALL}); "
-                            "or send its pages as they are through a backend that reads PDFs (the Claude API), "
-                            "or attach the text of its pages as a .txt file")
+                            "or send its pages as they are, which the model then reads itself (--pdf-as pages; needs "
+                            "the package pypdf), or attach the text of its pages as a .txt file")
     try:
         doc = reader.open(stream=data, filetype="pdf")
     except Exception as e:  # noqa: BLE001 - whatever the reader says about a file that is no PDF

@@ -38,7 +38,7 @@ for dist in ("altair", "pandas", "numpy", "pyarrow", "jsonschema", "jinja2", "py
     except Exception:  # noqa: BLE001 - a package without metadata of its own name
         pass
 
-# anthropic (the Claude API backend of the adapter draft) and pypdf (the pages of a PDF for it) are imported inside
+# anthropic (the Claude API backend of the adapter draft) and pypdf (the pages of a PDF for a draft) are imported inside
 # functions of bms_core.adapter_ai and bms_core.adapter_docs; their own modules are listed so that none is missed
 hiddenimports = (collect_submodules("bms_core") + collect_submodules("streamlit") + collect_submodules("anthropic")
                  + collect_submodules("pypdf")

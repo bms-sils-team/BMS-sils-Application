@@ -10,9 +10,12 @@ MATLAB 실행과 비교했습니다(아래 "Compared with MATLAB"). 묶음은 `t
 
 2026-11-23에 더한 것:
 
-- **어댑터 초안도 MSVC 없이**: ② 화면의 "Host MCU adapter" 탭이 함께 넣은 clang으로 빌드합니다. 모델은 Claude API(API
-  키)로 부르고, 게이지 IC 문서의 PDF는 고른 쪽을 그대로 보내 Claude API가 직접 읽습니다([`ai_adapter.md`](ai_adapter.md)).
-  실제 Claude API로 보낸 확인은 아직 없습니다(API 키가 없어서). 점검은 이 PC 안의 대역 서버로 했습니다.
+- **어댑터 초안도 MSVC 없이**: ② 화면의 "Host MCU adapter" 탭이 함께 넣은 clang으로 빌드합니다. 모델은 그 PC에
+  로그인된 `claude` 명령줄 도구(월정액 계정)나 Claude API(API 키, 토큰만큼 과금)로 부릅니다. 게이지 IC 문서의 PDF는
+  고른 쪽을 그대로 보내 모델이 직접 읽습니다([`ai_adapter.md`](ai_adapter.md)).
+  - 명령줄 경로는 묶음 안에서 실제 초안으로 확인했습니다(PDF 2쪽을 읽고 초안을 만들어 clang으로 빌드).
+  - API 키 경로는 실제 Claude API로 보낸 확인이 없습니다(이 PC에 API 키가 없음). 이 PC 안의 대역 서버로만
+    점검했습니다.
 - **clang과 MSVC의 차이를 쟀습니다**: 작은 C 구문 217개를 두 컴파일러로 빌드해 비교했습니다. 처음 설정에서는 88개에서
   결과가 갈렸고, 그중 43개는 MSVC가 받는 코드를 clang이 거부한 것이었습니다. 지금은 clang이 MSVC도 거부하는 것만
   오류로 처리합니다. 남은 차이는 clang만 거부하는 2개(MSVC 전용 문법)와 MSVC만 거부하는 36개이고, 아래 "What the clang
@@ -31,8 +34,9 @@ One folder, `dist\bms_sils`, with `bms_sils.exe`:
   (`bms_core/dut_build_clang.py`) under the build contract of the MSVC build, and measures code coverage with LLVM;
 - since 2026-11-23 what the draft of a host MCU adapter needs without MSVC ([`ai_adapter.md`](ai_adapter.md)): its
   builds are made with that clang, the bundle holds the `anthropic` package for the Claude API backend (the user
-  gives the API key in `ANTHROPIC_API_KEY` before starting `bms_sils.exe`; the command line backend needs the
-  `claude` tool on the PC), and pypdf, which cuts the chosen pages out of a PDF that the Claude API then reads;
+  gives the API key in `ANTHROPIC_API_KEY` before starting `bms_sils.exe`, and the key is billed by the token; the
+  command line backend needs the `claude` tool on the PC, logged in, and uses that account), and pypdf, which cuts
+  the chosen pages out of a PDF that the model then reads itself, through either backend;
 - the files the platform reads at run time (requirement sets, scenarios, DUT examples, cell parameters, contracts).
 
 The launcher (`bms_core/standalone.py`) sets `BMS_SILS_ENGINE=python` and `BMS_SILS_TOOLCHAIN=clang` (a value set in
@@ -54,7 +58,7 @@ adapter draft).
 The smoke check copies the bundle to another folder, as onto another PC, and runs the copy as on a PC without MATLAB,
 MSVC or Python (PATH reduced to System32, MATLAB and MSVC pointed to files that do not exist, the user's profile replaced
 by an empty folder that must stay empty, no API key in the environment). Its steps and the result of 2026-11-23
-(13 of 13):
+(15 of 15):
 
 | step | result |
 |---|---|
@@ -67,14 +71,22 @@ by an empty folder that must stay empty, no API key in the environment). Its ste
 | the app | answers on 127.0.0.1 only; headless Edge shows its seven pages |
 | `adapter-draft --backend api` without an API key | ends with 2 and says that no credentials were found: the `anthropic` package is in the bundle, and nothing is written |
 | `adapter-draft --backend api --toolchain clang` with pages 2-3 of a PDF, for firmware that includes a vendor header | a draft built: the firmware alone fails to build and the draft builds, both with the bundled clang; the request holds the two pages as a PDF in front of the text, byte for byte the file kept in the work folder |
-| Tier A with the DLL of that draft | runs, and the run says that nobody approved the adapter |
+| `adapter-draft --backend cli --toolchain clang` with the same pages, with a stand-in for the `claude` tool on the PATH | a draft built: the bundle starts the tool with its stream-json input, the tool gets the two pages as a document block of one user message, byte for byte the file kept in the work folder |
+| the same with an answer for which the tool counted 902 input tokens for the two pages | no draft: the answer is not taken, because the pages did not reach the model |
+| Tier A with the DLL of the draft of the API step | runs, and the run says that nobody approved the adapter |
 | the user's profile | still empty |
 
-The adapter draft of the smoke check asks no model. The script runs a stand-in for the Claude API on 127.0.0.1 and
-points the bundle to it with `ANTHROPIC_BASE_URL`; the stand-in answers with a prepared draft and keeps the request it
-got. This checks that the `anthropic` package of the bundle makes the request and reads a streamed answer, that pypdf
-cuts the pages, and that clang builds the draft. It does not check what the Claude API says to such a request. The
-smoke check approves nothing: the approval of an adapter is a person's step.
+The adapter drafts of the smoke check ask no model. For the API backend the script runs a stand-in for the Claude API
+on 127.0.0.1 and points the bundle to it with `ANTHROPIC_BASE_URL`; for the command line backend it builds a stand-in
+for the `claude` tool with the clang of the bundle and puts it on the PATH. Each stand-in answers with a prepared
+draft and keeps what it got. This checks that the bundle makes both requests and reads both answers, that pypdf cuts
+the pages, and that clang builds the draft. It does not check what the Claude API or the tool says to such a
+request. The smoke check approves nothing: the approval of an adapter is a person's step.
+
+With the real tool, by hand (2026-11-23, a copy of the bundle, the `claude` tool 2.1.330 logged in on this PC):
+`bms_sils.exe -m bms_core adapter-draft <firmware> --send-sources --backend cli --toolchain clang --doc <PDF>#2-3`
+for the firmware of the smoke check and a made-up register map of three pages. The draft built with the bundled clang
+after 55 s, and its answer quotes what is printed on pages 2 and 3. No request has gone to the Claude API with a key.
 
 ## Use it (on any Windows PC, x64)
 
@@ -112,8 +124,8 @@ run were 1.7 K off.
 - Code coverage is LLVM source-based coverage (line, region, branch, MC/DC, function), counted otherwise than Simulink
   Coverage (statement, decision, condition, MC/DC); the two are never merged (`coverage.tool`, report section 5c).
 - Not in the bundle: the MATLAB engine (page ⑤ still offers MATLAB, which needs MATLAB R2026a on the PC), scipy, and
-  PyMuPDF, the package that reads a PDF into text on the PC. A PDF for an adapter draft goes to the Claude API as its
-  pages instead; with the command line backend, which takes text only, attach the text of the pages as a file.
+  PyMuPDF, the package that reads a PDF into text on the PC. A PDF for an adapter draft goes as its pages instead,
+  through either backend, and the model reads them itself.
 
 ## What the clang build refuses and what the MSVC build refuses
 
