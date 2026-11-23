@@ -38,6 +38,11 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 안 되는 값을 사용자가 FET 데이터시트를 보고 선언한 것입니다. 엔진은 읽지 않고 판정기만 읽습니다. 시나리오가 선언할 때만
 쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
 
+같은 날 `pack`에 선택 키 `regeneration`(스스로 멈추지 않는 충전 전류원, 곧 회생하는 부하)도 생겼습니다. 충전 FET이 꺼져
+있을 때 들어오려는 충전 전류는 팩으로 갈 길이 없어 팩 단자의 캐패시턴스를 충전하고, 그 전압이 꺼진 충전 FET에 걸립니다.
+단자의 캐패시턴스와 FET이 견디는 드레인-소스 전압을 사용자가 선언한 것입니다. 엔진은 읽지 않고 판정기만 읽으며, 시나리오가
+선언할 때만 쓰므로 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -90,6 +95,7 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `startup_s` | C07, INIT; addition of 2026-11-17 | number >= 0, s | with `initial_fets` `off`: the scenario's value, else 5.0; otherwise not written | not read by `run_job.m`; the judge reads it (below) |
 | `responses` | addition of 2026-11-18 | list of response rules (below) | the scenario's rules, checked; not written when it has none | not read by `run_job.m`; the judge reads it (below) |
 | `body_diode` | addition of 2026-11-24 | object (below) | the scenario's limit, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
+| `regeneration` | addition of 2026-11-24 | object (below) | the scenario's declaration, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
@@ -161,6 +167,28 @@ the job, and CHK-BODY-DIODE says whether the power in a body diode (the forward 
 ticks in which one FET was off, the other on and the current flowed in the direction the open FET does not block)
 stayed within it (`docs/body_diode_check.md`). The pack model has no diode: the forward voltage is the declared
 number, and neither the heat of a FET nor the voltage drop at the load is simulated.
+
+### `pack.regeneration`: a source of charge current that does not stop by itself (addition of 2026-11-24)
+
+When the charge FET is off, a current in the charge direction has no way into the pack. A charger then holds its
+voltage and its current falls to zero. A load that regenerates goes on: its current charges the capacitance at the
+pack terminals, and the voltage there, which lies across the open charge FET, climbs with dV/dt = I / C. The pack
+model has no bus and simulates nothing of it. The person who runs the pack declares that the source of this run
+does not stop by itself, with the two numbers an estimate needs; the job carries them for the judge. `run_job.m`
+does not read them. A run with a charger declares nothing and gets no check.
+
+| key | type | meaning |
+|---|---|---|
+| `bus_capacitance_f` | number above 0, at most 10, F | the capacitance between the pack terminals on the load side of the FETs |
+| `max_fet_voltage_v` | number above 0, at most 2000, V | the largest voltage the open charge FET takes between drain and source (its data sheet) |
+
+The writer (`scenario_to_job`, with `bms_core/oracle/refused_charge.py:regeneration_limit`) checks the two values. A
+declaration it cannot use ends the run as CHK-SCENARIO SCENARIO_INVALID before MATLAB. Judging:
+`bms_core/oracle/applicability.py:tier_b_conditions` reads the declaration from the job, and CHK-REFUSED-CHARGE says
+whether the scenario asked to charge while the charge FET was off and whether the voltage that the refused current
+builds on the declared capacitance stayed within the declared limit (`docs/refused_charge_check.md`). It is an
+estimate of the case in which nothing else takes the current: a source with a voltage limit of its own, a brake
+resistor or a suppressor diode is not in it.
 
 ### `pack.thermal`: the heat model (addition of 2026-11-16)
 

@@ -1,4 +1,4 @@
-"""The body diode limit on page ① (asked for by the team lead on 2026-11-24), headless with Streamlit AppTest.
+"""The body diode limit on page ① (asked for by the lead on 2026-11-24), headless with Streamlit AppTest.
 
 A pack whose charge FET and discharge FET are back to back can carry a current through the body diode of the FET that
 is off. Page ① asks whether the pack is built that way and, if so, what a body diode takes: the forward voltage, the

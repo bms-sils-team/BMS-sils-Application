@@ -131,6 +131,16 @@
             "for_s": {"type": "number", "minimum": 0, "description": "For how long the power may be above the limit, in s. The writer writes 0 when the scenario names no time."}
           }
         },
+        "regeneration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bus_capacitance_f", "max_fet_voltage_v"],
+          "description": "Optional (addition of 2026-11-24): the source of the charge current of the run does not stop by itself when the charge FET refuses its current (a load that regenerates). Declared by the person who runs the pack; run_job.m does not read it, the judge does (bms_core/oracle/refused_charge.py, CHK-REFUSED-CHARGE). The writer checks it and writes it only when the scenario declares it.",
+          "properties": {
+            "bus_capacitance_f": {"type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Capacitance between the pack terminals on the load side of the FETs, in F."},
+            "max_fet_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 2000, "description": "The largest voltage the open charge FET takes between drain and source, in V."}
+          }
+        },
         "thermal": {
           "type": "object",
           "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. Addition of 2026-11-20: the model 'network' takes them from a thermal network file of the pack repository's layout editor instead (bms_core.pack_thermal.network_job_section), an estimate for comparing layouts that was not compared with a measured pack either. The cell tables do not depend on temperature, so the heat model changes temperatures only.",

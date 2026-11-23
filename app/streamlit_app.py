@@ -552,6 +552,9 @@ def _pack_section(pack: dict) -> dict:
     # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
     if _body_diode(pack):
         sec["body_diode"] = _body_diode(pack)
+    # a load that regenerates and does not stop by itself (page ①): in the section only when it is declared
+    if _regeneration(pack):
+        sec["regeneration"] = _regeneration(pack)
     return sec
 
 
@@ -658,6 +661,61 @@ def _body_diode_input(p: dict) -> None:
     else:
         st.caption("Not checked. Tick the box for a pack whose charge FET and discharge FET are in series back to back, and "
                    "type what its FET takes.")
+
+
+# what the two inputs of a load that regenerates hold before a person has typed the values: placeholders, no data of
+# any load or FET
+REGENERATION_DEFAULTS = {"bus_capacitance_uf": 1000.0, "max_fet_voltage_v": 40.0}
+
+
+def _regeneration(pack: dict) -> dict:
+    """What page ① declares about a load that regenerates, in the form of a pack section
+    (bms_core/oracle/refused_charge.py; the capacitance in farads): {} for a pack that does not declare it."""
+    if not pack.get("regenerates"):
+        return {}
+    cap_uf = float(pack.get("regeneration_bus_capacitance_uf", REGENERATION_DEFAULTS["bus_capacitance_uf"]))
+    return {"bus_capacitance_f": cap_uf / 1e6,
+            "max_fet_voltage_v": float(pack.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"]))}
+
+
+def _regeneration_input(p: dict) -> None:
+    """Page ①: whether the load of the pack can push current back without stopping by itself, and if so the capacitance
+    at the pack terminals and the voltage the open charge FET takes, typed by the person. It goes to every closed-loop
+    run of the app through the pack section (_regeneration); the judge then adds CHK-REFUSED-CHARGE."""
+    st.subheader("Regeneration into an open charge FET")
+    p["regenerates"] = st.checkbox("The load regenerates and does not stop by itself: check what a refused charge current does",
+                                   value=bool(p.get("regenerates", False)), key="pack_regenerates",
+                                   help="With the charge FET off, a current in the charge direction has no way into the "
+                                        "pack. A charger then holds its voltage. A motor drive that brakes goes on: its "
+                                        "current charges the capacitance at the pack terminals, and the voltage across "
+                                        "the open charge FET climbs. Leave the box empty for a run with a charger: then "
+                                        "nothing is checked.")
+    on = p["regenerates"]
+    c1, c2 = st.columns(2)
+    p["regeneration_bus_capacitance_uf"] = c1.number_input(
+        "Capacitance at the pack terminals [µF]", 0.001, 10_000_000.0,
+        float(p.get("regeneration_bus_capacitance_uf", REGENERATION_DEFAULTS["bus_capacitance_uf"])), step=100.0,
+        key="pack_regeneration_bus_capacitance_uf", disabled=not on,
+        help="On the load side of the FETs: the input capacitors of the load (the DC link of a motor drive).")
+    p["regeneration_max_fet_voltage_v"] = c2.number_input(
+        "Largest voltage across the open charge FET [V]", 0.1, 2000.0,
+        float(p.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"])), step=1.0,
+        key="pack_regeneration_max_fet_voltage_v", disabled=not on,
+        help="Your limit from the data sheet of the FET: its drain-source voltage (often written V_DSS).")
+    if on:
+        limit = _regeneration(p)
+        cap_uf, volt = limit["bus_capacitance_f"] * 1e6, limit["max_fet_voltage_v"]
+        st.caption(f"A refused charge current I raises the voltage at the terminals with dV/dt = I / C: at {cap_uf:g} µF a "
+                   f"refused 10 A is {volt:g} V above the pack after {limit['bus_capacitance_f'] * volt / 10.0 * 1000.0:.3g} ms. "
+                   "A closed-loop run then gets CHK-REFUSED-CHARGE: FAIL when the scenario asks to charge while the charge "
+                   "FET is off and that current would take the terminals above the limit, and its reason names the current, "
+                   "for how long it was refused and how soon the limit is reached. The two numbers are yours: the fields "
+                   "start with placeholders, not with data of a load or a FET. The pack model has no bus, so this is an "
+                   "estimate of the case in which nothing else takes the current: no voltage limit of the source, no brake "
+                   "resistor, no suppressor diode. Tier A runs have no requested pack current and are not checked.")
+    else:
+        st.caption("Not checked. Tick the box for a load that can push current back into the pack and does not stop by "
+                   "itself (a motor drive that brakes), and type the two numbers.")
 
 
 def _thermal_options(pack: dict) -> dict:
@@ -1807,6 +1865,7 @@ def page_pack() -> None:
     _soc_table(p)
     _start_state_input(p)
     _body_diode_input(p)
+    _regeneration_input(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -3395,8 +3454,11 @@ def _pack_text(pack: dict, sec: dict) -> str:
     diode = sec.get("body_diode")
     diode = (f", body diode limit {diode['max_power_w']:g} W at {diode['forward_voltage_v']:g} V"
              + (f" for longer than {diode['for_s']:g} s" if diode["for_s"] > 0 else "")) if diode else ""
+    regen = sec.get("regeneration")
+    regen = (f", regenerating load ({regen['bus_capacitance_f'] * 1e6:g} µF at the terminals, {regen['max_fet_voltage_v']:g} V "
+             "across the open charge FET)") if regen else ""
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}{diode}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}{diode}{regen}")
 
 
 def _as_matrix(x, ns: int, np_: int):
