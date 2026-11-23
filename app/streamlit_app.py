@@ -3681,7 +3681,8 @@ def _live_panel() -> None:
         from bms_core.adapters import read_live
         rows = read_live(out_dir)
     pack = job["spec"].pack or {}
-    view = live_view(rows, pack, _cell_capacity_ah(pack))
+    stimulus = job["spec"].stimulus or {}
+    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {})
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
@@ -3705,7 +3706,9 @@ def _live_panel() -> None:
     st.caption("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
                "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
                "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
-               "log it.")
+               "log it. The status board under the circuit marks what is set: the protection lamps hold their last valid "
+               "state while the firmware gives no valid data (NO DATA), and the lamps the firmware reports about itself "
+               "(shut down, sleep, MCU off, fault pin) get their values when the run has ended.")
 
 
 @st.cache_data(show_spinner=False)
@@ -3733,7 +3736,10 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
     state = state_at(view, int(round(moment / ts)))
     st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}"), width="stretch")
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
-               "and the permissions and trips it gave. The state of charge is counted from the pack current with equal "
+               "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
+               "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "
+               "DATA), what the firmware reports about itself, and the commands from outside; a lamp the logs have no "
+               "value for says so. The state of charge is counted from the pack current with equal "
                "sharing among the Np cells; the plant does not log it. A picture is not a check: the verdict is the table "
                "below.")
 
