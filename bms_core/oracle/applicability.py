@@ -79,6 +79,7 @@ from bms_core.requirements import in_range
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
 from .body_diode import body_diode_limit
+from .refused_charge import regeneration_limit
 from .responses import response_rules
 
 CHECK_ID = "CHK-APPLICABILITY"
@@ -100,7 +101,8 @@ RULE = ("a verified requirement is judged only when every applicability dimensio
 INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
-DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode")   # the keys a run record holds only when the run declares them
+# the keys a run record holds only when the run declares them
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration")
 
 
 @dataclass
@@ -130,6 +132,10 @@ class RunConditions:
     # the body diode limit a closed-loop run declares for a pack whose FETs are back to back
     # (bms_core/oracle/body_diode.py): pack.body_diode of the job
     body_diode: Optional[dict] = None
+    # what a closed-loop run declares about a source of charge current that does not stop by itself (a load that
+    # regenerates): the capacitance at the pack terminals and the voltage the open charge FET takes
+    # (bms_core/oracle/refused_charge.py): pack.regeneration of the job
+    regeneration: Optional[dict] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
@@ -248,6 +254,27 @@ def _declare_body_diode(c: RunConditions, holder: dict, where: str) -> None:
 def body_diode_of(cond: Optional[RunConditions]) -> Optional[dict]:
     """The body diode limit a run declares (bms_core/oracle/body_diode.py); None for a run that declares none."""
     return dict(cond.body_diode) if cond is not None and cond.body_diode else None
+
+
+def _declare_regeneration(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills what ``c`` declares about a source that regenerates from ``holder`` (the pack of a job). A run that
+    gives nothing is left as it is. A declaration that cannot be read is recorded as not declared with the reason,
+    never raised: the writer of a job refuses it before a run."""
+    raw = holder.get("regeneration")
+    if raw is None:
+        return
+    try:
+        c.regeneration = regeneration_limit(raw)
+    except ValueError as e:
+        c.not_declared["regeneration"] = f"not read: {e}"
+        return
+    c.source["regeneration"] = where
+
+
+def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """What a run declares about a source of charge current that does not stop by itself
+    (bms_core/oracle/refused_charge.py); None for a run that declares nothing."""
+    return dict(cond.regeneration) if cond is not None and cond.regeneration else None
 
 
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
@@ -377,6 +404,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
     _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
     _declare_responses(c, pack, f"{source} pack.responses")
     _declare_body_diode(c, pack, f"{source} pack.body_diode")
+    _declare_regeneration(c, pack, f"{source} pack.regeneration")
     return c
 
 
