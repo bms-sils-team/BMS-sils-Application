@@ -160,9 +160,12 @@ word put together from two bytes with a shift, the complement of a `uint8_t`), `
 condition), `-Wimplicit-int-float-conversion` (`raw * 0.001f` with an unsigned `raw`), `-Wunreachable-code` (a block
 under `if (0)`), `-Wunused-variable` (a static variable of a file that is never used).
 
-What only clang would report is a warning in `build.log` of a build that ends ok. The firmware that has been built
-with both compilers so far gives the same logs with both; a difference in what a build refuses is a difference in
-which firmware gets a DLL, not in what the DLL does.
+A warning that is no error of the build is printed in `build.log` and ends no build: one that clang gives by default
+(a `switch` that leaves out a value of an enum, for example), and the members of a group on the list that MSVC does
+not report (`WARNING_ONLY` of the builder; `&&` inside `||` without parentheses, for example). The other warnings of
+`-Wall` and `-Wextra` are not asked for any more. What a build refuses decides which firmware gets a DLL; what the
+DLLs then do was compared apart from it (the Tier A logs and boundary inputs above), and the firmware that has been
+built with both compilers so far behaves alike with both.
 
 ## Licences
 

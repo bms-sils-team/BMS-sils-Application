@@ -34,7 +34,8 @@ without touching the firmware. This page describes the adapter that a language m
     (펌웨어 단독, 초안, 승인, 부품 새로 받기, 게이지 설정 빌드)를 함께 넣은 clang으로 합니다. 기록에 `toolchain`이
     남고, 승인과 그 뒤의 빌드는 초안을 만든 컴파일러를 따릅니다. 모델이 MSVC용으로 쓴 초안 14건(사람이 승인한 8건
     포함)을 기록된 파일 그대로 clang으로 빌드해 보니 14건 모두 빌드됐고, Tier A 로그가 MSVC 빌드와 비트 단위로
-    같았습니다.
+    같았습니다. 같은 날 실제 모델에게 clang 빌드로 초안 한 건(작은 시험 펌웨어)을 새로 요청했습니다. 첫 시도에
+    빌드됐고, 같은 파일을 MSVC도 빌드했으며, 두 DLL의 Tier A 로그가 비트 단위로 같았습니다. 승인은 하지 않았습니다.
   - **두 컴파일러의 차이**: clang 빌드는 MSVC도 거부하는 것만 오류로 처리합니다(빌더 1.2.0). 그 전에는 MSVC가 받는
     펌웨어를 clang이 거부하는 경우가 있었습니다. 반대로 MSVC만 거부하는 것(캐스트 없는 축소 변환, 쓰지 않는 지역
     변수 등)은 clang 빌드에서 걸러지지 않습니다. 목록은 [`standalone.md`](standalone.md)에 있습니다.
@@ -423,10 +424,18 @@ of the request names the compiler. For clang it says that the build makes the wa
 and it asks for code that MSVC compiles as well, because the closed loop of another PC may compile the same files
 with it.
 
-What was checked: the fourteen drafts that models wrote for MSVC between 2026-11-16 and 2026-11-21 (eight of them
+What was checked: the fourteen drafts that models wrote for MSVC between 2026-11-16 and 2026-11-22 (eight of them
 approved by a person) were built with clang from their recorded files, without a model and without an approval. 14
 of 14 build as they are, and the Tier A logs of the 174 generated M50T scenarios and 100,000 ticks of boundary inputs
 equal those of their MSVC DLLs bit for bit, 14 of 14.
+
+One new draft was then asked for with clang builds, on 2026-11-23 through the `cli` backend (`claude-opus-5-5`,
+effort high), for the test firmware `tests/fixtures/team_fw/broken_hal`: it includes a vendor header, and its own
+static variable is the one that builder 1.1.0 refused. The firmware alone does not build, and the first attempt
+built with clang: a stand-in for the header and a tick counter behind it, two files, 67 s for a request of 77 kB.
+MSVC builds the same files, and the Tier A logs and 100,000 ticks of boundary inputs of the two DLLs are equal bit
+for bit. Nobody approved the draft. It is one small draft: it shows that a model follows rule 7 as it is worded for
+clang, not that a larger draft written for a clang build is free of what MSVC alone refuses.
 
 **What the two compilers accept.** The clang build is not the MSVC build. Until builder 1.2.0 it made every warning of
 `-Wall -Wextra` an error and so refused firmware that MSVC builds. The test fixture `broken_hal` showed it: its own
