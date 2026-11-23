@@ -19,7 +19,7 @@
 | contract | C15 `bms-sils/plant-csv/1` (+1.1 columns later) |
 | status | in force (today's format, unchanged); no version marker in the file |
 | rules | [`columns.yaml`](columns.yaml) (machine-readable) |
-| producer | LOOP only: `engine/+bms_engine/run_job.m` l.262-273 (MATLAB `writetable`), in plant and in synthetic mode |
+| producer | LOOP: `engine/+bms_engine/run_job.m` l.262-273 (MATLAB `writetable`), in plant and in synthetic mode; since 2026-11-22 also the Python engine, RUN: `bms_core/pyengine/loop.py` (chosen by name only) |
 | consumers | ORC (`bms_core/oracle/physical.py:load_plant_csv`, `evaluate_physical_cutoff`, `evaluate_outcome_bound`, `plant_validity`, `safety_checks`), JDG, RPT (`plot_run`) |
 | owner | the lead |
 
@@ -30,7 +30,9 @@
 - Columns in this order: `t`; `v_group_1` .. `v_group_<Ns>` with Ns = `job.pack.ns`; `i_pack_a`; `i_cmd_a`.
 - `t` holds the solver output times of the continuous plant (variable step; `ode23t`, `MaxStep` 0.05 s): strictly
   increasing, first 0, last `stop_time_s`. It is not the tick grid; checks that compare plant samples with ticks map a
-  sample at time t to tick k when `t >= k * ts_s + 1e-9`.
+  sample at time t to tick k when `t >= k * ts_s + 1e-9`. The Python engine (addition of 2026-11-22) writes a fixed
+  grid instead: every tick and the points between two ticks at most 0.05 s apart (ts / 2 for the 0.1 s tick), so its
+  files have fewer rows than the MATLAB engine's for the same job; consumers count rows, never assume their number.
 - `v_group_<k>`: the voltage across series group k at its own terminals, in V; group 1 sits at the pack's + terminal.
 - `i_pack_a`: the true pack current in A, +charge, interpolated linearly onto the `v_group` times.
 - `i_cmd_a`: the FET-gated current command in A (the actuator's output, before the pack), previous-value interpolation

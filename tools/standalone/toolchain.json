@@ -1,0 +1,14 @@
+{
+  "schema": "bms-sils/standalone-toolchain/1",
+  "name": "llvm-mingw",
+  "release": "20261104",
+  "asset": "llvm-mingw-20261104-ucrt-x86_64.zip",
+  "url": "https://github.com/mstorsjo/llvm-mingw/releases/download/20261104/llvm-mingw-20261104-ucrt-x86_64.zip",
+  "sha256": "552191b5754c49a5a20723276a6fc56541ea1922c4c50b7b669022333fc1b40f",
+  "folder": "llvm-mingw-20261104-ucrt-x86_64",
+  "clang_version": "23.1.5",
+  "target": "x86_64-w64-mingw32",
+  "chosen": "2026-11-22: the latest release at least two weeks old (published 2026-11-04); its SHA-256 equals the digest GitHub lists for the asset",
+  "licenses": "LICENSE.TXT of the archive: LLVM (Apache-2.0 WITH LLVM-exception), mingw-w64 runtime and headers (ZPL 2.1 and public domain parts)",
+  "location": "BMS_CLANG_ROOT, else <standalone bundle>/toolchain/<folder>, else <parent of the repository folder>/_toolchains/<folder>"
+}

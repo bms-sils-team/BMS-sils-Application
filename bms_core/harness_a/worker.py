@@ -556,10 +556,16 @@ def _serve(parent_pid: Optional[int] = None) -> int:
         _send(proto_out, reply)
 
 
-if __name__ == "__main__":
-    argv = sys.argv[1:]
+def main(argv: Optional[list] = None) -> int:
+    """The command line of the worker process, ``python -m bms_core.harness_a.worker --serve [--parent-pid PID]``; the
+    launcher of the standalone bundle (bms_core/standalone.py) calls it for the same command."""
+    argv = sys.argv[1:] if argv is None else list(argv)
     if argv[:1] == ["--serve"] and (len(argv) == 1 or (len(argv) == 3 and argv[1] == "--parent-pid" and argv[2].isdigit())):
-        sys.exit(_serve(int(argv[2]) if len(argv) == 3 else None))
+        return _serve(int(argv[2]) if len(argv) == 3 else None)
     print("bms_core.harness_a.worker is started by bms_core (IsolatedDut); it serves requests on stdin with "
           "--serve [--parent-pid PID]", file=sys.stderr)
-    sys.exit(2)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

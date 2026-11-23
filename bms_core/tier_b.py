@@ -566,7 +566,7 @@ def descriptor_flags(dut_desc: dict) -> tuple:
 
 
 def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None,
-                       flags: Optional[list] = None) -> dict:
+                       flags: Optional[list] = None, toolchain: str = "msvc") -> dict:
     """Compile and export check of the DUT on the host with the platform flags (bms_core.dut_build.build_dut: /W4 /WX,
     /FI dut/interface/bms_dut_v2.h, the pragma-proof interface probe, export check after linking) into a temporary
     folder that is removed afterwards; with ``params`` (the job's 12 thresholds and delays) an ok build is also run once
@@ -575,13 +575,19 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
 
     Returns {"status": ok | build_failed | interface_failed | toolchain_missing | skipped, "reason", "record", "smoke",
     "cached"}. ``skipped`` when bms_core.dut_build is not available or the check itself could not run; a result for
-    the same sources, headers, params and flags (by content) is reused within the process."""
+    the same sources, headers, params and flags (by content) is reused within the process. ``toolchain`` "clang"
+    (2026-11-22) builds with bms_core.dut_build_clang (the bundled clang of llvm-mingw) instead of MSVC; the default
+    "msvc" is the check as before."""
     key = (_content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
-           + (f"|flags={_json_sha(list(flags))}" if flags is not None else ""))
+           + (f"|flags={_json_sha(list(flags))}" if flags is not None else "")
+           + (f"|toolchain={toolchain}" if toolchain != "msvc" else ""))
     if key in _HOST_CHECKS:
         return {**_HOST_CHECKS[key], "cached": True}
     try:
-        from bms_core.dut_build import build_dut
+        if toolchain == "clang":
+            from bms_core.dut_build_clang import build_dut_clang as build_dut
+        else:
+            from bms_core.dut_build import build_dut
     except ImportError as e:
         return {"status": "skipped", "reason": f"no host compile check: bms_core.dut_build is not available ({e})", "record": None,
                 "smoke": None, "cached": False}
@@ -645,7 +651,8 @@ class Preflight:
                 "problem": self.problem.to_dict() if self.problem else None}
 
 
-def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[dict] = None) -> Preflight:
+def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[dict] = None,
+                  toolchain: str = "msvc") -> Preflight:
     """Checks of a Tier B DUT descriptor before MATLAB starts, in this order: every source file and include folder
     exists (else DUT_MISSING_SOURCE); the descriptor names the v2 entry bms_dut_step_v2, the only entry the harness's C
     Caller can drive (else DUT_INTERFACE, without compiling); the host compile check (host_compile_check) passes
@@ -655,7 +662,7 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
     repository's dut/ folder (team firmware) is then DUT_BUILD_FAILED, while for the shipped examples MATLAB's own build
     decides. ``host_check=False`` skips the host checks on request. A descriptor may name compiler flags for the host
     build (descriptor_flags; flags that are no list of words are DUT_BUILD_FAILED); the job and the harness do not get
-    them. Never raises."""
+    them. ``toolchain`` "clang" makes the host compile check use the bundled clang (2026-11-22). Never raises."""
     desc = dut_desc if isinstance(dut_desc, dict) else {}
     entry = str(desc.get("entry") or "").strip()
     sources = [str(s) for s in (desc.get("sources") or [])] if isinstance(desc.get("sources"), (list, tuple)) else []
@@ -686,6 +693,8 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
     else:
         resolved = [_resolve(s) for s in sources]
         with_flags = {} if flags is None else {"flags": flags}
+        if toolchain != "msvc":
+            with_flags["toolchain"] = toolchain
         hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params, **with_flags)
         pf.host_build = hb
         status = hb.get("status")
@@ -777,8 +786,11 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
                cancel=None, coverage: bool = True, host_check: bool = True, settings: Optional[dict] = None,
                setting_checks=None, profile: Optional[dict] = None, provenance: Optional[dict] = None,
-               live=None, stop=None) -> dict:
+               live=None, stop=None, toolchain: str = "msvc") -> dict:
     """Run + judge one Tier B scenario; returns the run record (also written to out_dir/run_record.json, in every case).
+
+    ``toolchain`` "clang" (2026-11-22, with the Python engine of a standalone build) makes the DUT pre-flight and the
+    Python engine build the firmware with the bundled clang of llvm-mingw; the default "msvc" changes nothing.
 
     ``live`` (True or {"chunk_s", "pace"}; bms_core/adapters/live.py) runs the scenario in pieces: live.csv in the run
     folder grows while the run goes on, and ``stop`` (threading.Event) ends the run at the end of its piece. A run that
@@ -814,7 +826,9 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
     desc = dut_desc if isinstance(dut_desc, dict) else {}
-    pf = preflight_dut(desc, host_check=host_check, params=dut_params if isinstance(dut_params, dict) else None)
+    pf_toolchain = {} if toolchain == "msvc" else {"toolchain": toolchain}
+    pf = preflight_dut(desc, host_check=host_check, params=dut_params if isinstance(dut_params, dict) else None,
+                       **pf_toolchain)
     job, scenario_error = None, None
     try:
         job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
@@ -849,7 +863,16 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     else:
         try:
             used_adapter = choose_adapter(adapter)
-            run = run_job_engine if used_adapter == "engine" else run_job_batch
+            if used_adapter == "python":
+                # the Python closed-loop engine (bms_core/pyengine), only when a caller names it; it builds the job's
+                # sources itself, with the compiler flags of the descriptor as the pre-flight does
+                from bms_core.pyengine.adapter import run_job_python
+                py_flags = descriptor_flags(desc)[0]
+
+                def run(job_file, run_dir, **kw):
+                    return run_job_python(job_file, run_dir, flags=py_flags, toolchain=toolchain, **kw)
+            else:
+                run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
             engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback

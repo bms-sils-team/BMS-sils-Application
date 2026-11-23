@@ -1,0 +1,12 @@
+# Python packages of the standalone build (tools/standalone/build_standalone.ps1 installs them into its own virtual
+# environment, never into the user's Python). The versions are those the platform's tests ran with on 2026-11-22.
+# Not bundled: scipy (no module of bms_core or the app imports it), the MATLAB engine, anthropic (the API backend of
+# the adapter draft; the command-line backend needs no package), pytest.
+numpy==2.5.4
+pandas==3.1.0
+matplotlib==3.11.2
+PyYAML==6.0.3
+jsonschema==4.26.0
+Jinja2==3.1.6
+streamlit==1.66.1
+pyinstaller==6.22.3

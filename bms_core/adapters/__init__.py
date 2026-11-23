@@ -17,10 +17,11 @@ HYST_IGNORED_KEY = "pack_initial_hysteresis_state_ignored"
 
 
 def choose_adapter(requested: str = "auto") -> str:
-    """'batch' | 'engine' | 'auto'. Auto uses the engine only when a shared MATLAB session is
+    """'batch' | 'engine' | 'python' | 'auto'. Auto uses the engine only when a shared MATLAB session is
     already running (demo topology); otherwise batch, whose start-up cost equals a private
-    engine start but needs no engine package."""
-    if requested in ("batch", "engine"):
+    engine start but needs no engine package. 'python' (the Python closed-loop engine of
+    bms_core/pyengine, 2026-11-22) is used only when it is named; auto never chooses it."""
+    if requested in ("batch", "engine", "python"):
         return requested
     return "engine" if shared_sessions() else "batch"
 

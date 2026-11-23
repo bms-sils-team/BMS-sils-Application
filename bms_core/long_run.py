@@ -915,9 +915,16 @@ def _run_requested(out_dir: Path) -> int:
     return 0
 
 
-if __name__ == "__main__":
-    if len(sys.argv) == 3 and sys.argv[1] == "--run":
-        sys.exit(_run_requested(Path(sys.argv[2])))
+def main(argv: Optional[list] = None) -> int:
+    """The command line of the process of one long run, ``python -m bms_core.long_run --run <folder>``; the launcher of
+    the standalone bundle (bms_core/standalone.py) calls it for the same command."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if len(argv) == 2 and argv[0] == "--run":
+        return _run_requested(Path(argv[1]))
     print("this module runs one long run for bms_core.long_run.run_long_isolated; use: python -m bms_core long-run <profile>",
           file=sys.stderr)
-    sys.exit(2)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

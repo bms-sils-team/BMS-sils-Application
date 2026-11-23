@@ -38,11 +38,13 @@ resolution:   # how the boundary test maps code to modules (rules R-A1..R-A8 of 
 files:   # default owner of every Python file
   bms_core/__init__.py: CON
   bms_core/__main__.py: CLI
+  bms_core/standalone.py: CLI                       # added 2026-11-22: the launcher of the standalone bundle
   bms_core/adapter_ai.py: DUT                       # added 2026-11-16: host adapter drafted by a language model
   bms_core/adapter_docs.py: DUT                     # added 2026-11-18: documents of an adapter request as text (pure)
   bms_core/adapters/**: LOOP
   bms_core/cli.py: CLI
   bms_core/dut_build.py: DUT
+  bms_core/dut_build_clang.py: DUT                  # added 2026-11-22: firmware DLLs built with the clang of llvm-mingw
   bms_core/dut_config.py: DCFG
   bms_core/evidence/__init__.py: EVD
   bms_core/evidence/kill_matrix.py: EVD
@@ -56,6 +58,7 @@ files:   # default owner of every Python file
   bms_core/oracle/**: ORC
   bms_core/pack_host.py: PHOST                      # added 2026-11-19 (planned for S3d): the reader of layout files (pure)
   bms_core/pack_thermal.py: PHOST                   # added 2026-11-16: layout and heat numbers of the pack (pure)
+  bms_core/pyengine/**: RUN                         # added 2026-11-22: the Python closed-loop engine (chosen by name only)
   bms_core/recommend.py: SAF
   bms_core/report/**: RPT
   bms_core/requirements.py: REQ
@@ -73,6 +76,10 @@ files:   # default owner of every Python file
   tools/verify_data.py: CELL
   tools/mutants/make_mutants.py: DUT
   tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
+  tools/regression/compare_engines.py: RUN         # added 2026-11-22: the Python engine against recorded MATLAB runs
+  tools/standalone/bms_sils_entry.py: CLI          # added 2026-11-22: the entry script of the standalone bundle
+  tools/standalone/collect_licenses.py: CLI        # added 2026-11-22: the licence files of the standalone bundle
+  tools/standalone/smoke_standalone.py: CLI        # added 2026-11-22: the smoke check of the standalone bundle
   tools/regression/compare_suites.py: EVD
   tools/safety/apply_approvals.py: SAF
 planned_files:   # files that later steps create, with their owner
@@ -186,7 +193,8 @@ modules:
                   "app/streamlit_app.py: _conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings, _gauge_draft_settings"],
           target: [bms_core/dut/config.py], allowed: [CON, REQ]}
   DUT:   {name: DUT port, firmware build and Tier A execution, owner: lead, repo: platform,
-          today: ["dut/**", bms_core/dut_build.py, "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
+          today: ["dut/**", bms_core/dut_build.py, "bms_core/dut_build_clang.py (the clang build of the same contract, chosen by name)",
+                  "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
                   "bms_core/adapter_docs.py (documents of an adapter request as text, pure)",
                   "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
@@ -239,10 +247,14 @@ modules:
   RUN:   {name: runners, orchestration and run preparation, owner: lead, repo: platform,
           today: ["bms_core/tier_b.py (default owner)", "bms_core/evidence/suite.py: evaluate_scenario, run_suite", "bms_core/evidence/kill_matrix.py: run_kill_matrix",
                   "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above",
-                  "bms_core/long_run.py (long runs of the host runner, not judged)"],
+                  "bms_core/long_run.py (long runs of the host runner, not judged)",
+                  "bms_core/pyengine/** (the Python closed-loop engine, chosen by name only)", "tools/regression/compare_engines.py",
+                  "tools/standalone/** (reference export of the Python engine)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
           allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}
-  CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py],
+  CLI:   {name: command line, owner: lead, repo: platform, today: ["bms_core/cli.py (default owner)", bms_core/__main__.py,
+                  "bms_core/standalone.py (the launcher of the standalone bundle)",
+                  "tools/standalone/*.py (entry, licence files and smoke check of the standalone bundle)"],
           allowed: [RUN, CON, VOCAB, REQ, CELL, SCN, GEN, DCFG, DUT, LOOP, JDG, EVD, SAF, RPT, {ORC: [validity_text]}]}
   UI:    {name: Streamlit app (thin client), owner: lead, repo: platform, today: ["app/** (default owner)"], target: ["app/streamlit_app.py stays the entry that AppTest loads; one file per page next to it"],
           allowed: [RUN, CON, VOCAB, RPT, {REQ: [load_requirement_set, oracle_view]},

@@ -706,6 +706,12 @@ def _is_matlab_missing(rec: dict) -> bool:
     return str(((rec or {}).get("engine") or {}).get("adapter_exception") or "") == "MatlabNotFound"
 
 
+
+def _toolchain_kw(args) -> dict:
+    """The toolchain keyword for run_tier_b: only when it is not the default (MSVC), so a call stays as before."""
+    tc = getattr(args, "toolchain", "msvc") or "msvc"
+    return {} if tc == "msvc" else {"toolchain": tc}
+
 def cmd_suite_b(args) -> int:
     """Run a folder of closed-loop scenarios sequentially (MATLAB batch) and write a Tier B suite result. A DUT that
     cannot be built is found by the pre-flight before MATLAB starts: every run still gets its run record and the suite
@@ -731,7 +737,8 @@ def cmd_suite_b(args) -> int:
         print(f"[{k}/{len(specs)}] {spec.id} ...", flush=True)
         _print_not_applicable(spec, rs, indent="      ")
         rec = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=run_dir, timeout_s=args.timeout,
-                                coverage=not args.no_coverage, adapter=args.adapter)
+                                coverage=not args.no_coverage, adapter=args.adapter,
+                                **_toolchain_kw(args))
         res = rec.get("results") or {}
         checks = res.get("checks") or []
         sr.results.append(ScenarioResult(
@@ -773,7 +780,8 @@ def cmd_run_b(args) -> int:
     out_dir = _new_run_dir(out_root)
     _print_not_applicable(spec, rs)
     record = tier_b.run_tier_b(spec, rs, dut_desc, dut_params, out_dir=out_dir, scenario_path=Path(args.scenario),
-                               timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter)
+                               timeout_s=args.timeout, coverage=not args.no_coverage, adapter=args.adapter,
+                               **_toolchain_kw(args))
     verdict = record["results"]["verdict"]
     eng = record["engine"]
     print(f"{out_dir.name}  {spec.id}  {verdict}   ({eng.get('adapter') or record['harness'].get('adapter') or 'no adapter'}: "
@@ -823,13 +831,39 @@ def cmd_report(args) -> int:
 
     path = build_report(out=out, suites=suites, runs=runs, kill_matrix=kill, reqset=args.reqset, title=args.title,
                         identification=Path(args.identification) if args.identification else None, dut_notes=report_note,
-                        coverage_union=Path(args.coverage_union) if args.coverage_union else None)
+                        coverage_union=Path(args.coverage_union) if args.coverage_union else None,
+                        coverage_union_llvm=Path(args.coverage_union_llvm) if getattr(args, "coverage_union_llvm", None) else None)
     print(f"report: {len(suites)} suite(s), {len(runs)} run(s), kill matrix {'yes' if kill and kill.exists() else 'no'} -> {path} ({path.stat().st_size // 1024} kB)")
     return 0
 
 
+def cmd_coverage_llvm(args) -> int:
+    """Union of the LLVM coverage of Python-engine runs of one clang build (bms_core.pyengine.coverage.union); writes
+    coverage_union_llvm.json and the HTML pages in <out>/llvm. Never merged with Simulink Coverage."""
+    from bms_core.pyengine.coverage import CoverageError, union
+    from bms_core.report.render import coverage_rows
+
+    runs = [Path(p) for p in (args.run or [])] or sorted(p for p in (ROOT / "runs").glob("RUN-*"))
+    out = Path(args.out) if args.out else ROOT / "reports" / "coverage"
+    try:
+        d = union(runs, out)
+    except CoverageError as e:
+        print(f"ERROR: {e}", file=sys.stderr)
+        return 2
+    print(f"LLVM coverage union over {d['n_runs']} run(s) of DLL {d['dll_sha256'][:12]} "
+          f"({len(d['skipped_runs'])} run(s) without LLVM coverage left out):")
+    for row in coverage_rows(d):
+        print(f"  {row['file']}: line {row['line']}, region {row['region']}, branch {row['branch']}, MC/DC {row['mcdc']}, "
+              f"function {row['function']}")
+    print(f"-> {out / 'coverage_union_llvm.json'} and {out / 'llvm' / 'index.html'}")
+    return 0
+
+
 def cmd_coverage(args) -> int:
-    """Union of the per-run coverage data (.cvt) through MATLAB; writes coverage_union.json + cvhtml."""
+    """Union of the per-run coverage data (.cvt) through MATLAB; writes coverage_union.json + cvhtml. With --tool llvm
+    the union of the LLVM coverage of Python-engine runs instead (cmd_coverage_llvm)."""
+    if getattr(args, "tool", "simulink") == "llvm":
+        return cmd_coverage_llvm(args)
     from bms_core.adapters.batch import matlab_exe
 
     runs = [Path(p) for p in (args.run or [])] or sorted(p for p in (ROOT / "runs").glob("RUN-*"))
@@ -1264,9 +1298,31 @@ def cmd_adapter_gauge(args) -> int:
     return EXIT_OK
 
 
+def standalone_rows() -> list[tuple[str, bool, str]]:
+    """The two rows of the healthcheck for a closed loop without MATLAB (2026-11-22), never required: the Python engine
+    (--adapter python) and the bundled clang of llvm-mingw (--toolchain clang)."""
+    rows: list[tuple[str, bool, str]] = []
+    try:
+        import numpy
+
+        from bms_core.pyengine import KERNEL_NAME, KERNEL_VERSION
+        rows.append(("Python closed-loop engine", True, f"{KERNEL_NAME} {KERNEL_VERSION} with numpy {numpy.__version__} "
+                                                         "(--adapter python: closed loop without MATLAB)"))
+    except ImportError as e:
+        rows.append(("Python closed-loop engine", False, f"not importable: {e}"))
+    try:
+        from bms_core.dut_build_clang import get_clang_toolchain
+        tc = get_clang_toolchain()
+        rows.append(("clang (llvm-mingw)", True, f"clang {tc.version} of llvm-mingw {tc.release} at {tc.root} "
+                                                  "(--toolchain clang: DUT builds without MSVC)"))
+    except Exception as e:  # noqa: BLE001 - ClangMissing or an unreadable tools/standalone/toolchain.json
+        rows.append(("clang (llvm-mingw)", False, f"not found: {e}"))
+    return rows
+
+
 def cmd_healthcheck(args) -> int:
     """Demo pre-flight: DUT DLLs and their build records, MSVC, requirement sets, MATLAB, shared session, harness cache,
-    latest evidence."""
+    latest evidence; and, never required, the Python engine and the bundled clang (standalone_rows)."""
     from bms_core.adapters import engine_available, shared_sessions
     from bms_core.adapters.batch import DEFAULT_MATLAB
     from bms_core.harness_a.dll_runner import DEFAULT_DLL, DEFAULT_DLL_V1_AS_V2, DEFAULT_DLL_V2
@@ -1284,6 +1340,7 @@ def cmd_healthcheck(args) -> int:
                                                          "Build Tools with the C++ x64 tools, or set BMS_VCVARS64)"))
     except ImportError as e:
         rows.append(("MSVC x64 (DUT builds)", False, f"bms_core.dut_build not importable: {e}"))
+    rows.extend(standalone_rows())
     for f in sorted((ROOT / "requirements").glob("REQSET-*.yaml")):
         try:
             rs = load_requirement_set(f)
@@ -1324,6 +1381,8 @@ def main(argv=None) -> int:
     rpt.add_argument("--coverage-union", help="coverage_union.json of the coverage command (default "
                      "reports/coverage/coverage_union.json); the report shows it only when every run it merged is a run "
                      "of the report")
+    rpt.add_argument("--coverage-union-llvm", help="coverage_union_llvm.json of coverage --tool llvm (default "
+                     "reports/coverage/coverage_union_llvm.json), shown under the same rule")
     rpt.add_argument("--title", default="BMS SILS verification report")
     rpt.add_argument("--out")
     rpt.set_defaults(fn=cmd_report)
@@ -1360,7 +1419,9 @@ def main(argv=None) -> int:
     sb.add_argument("--out")
     sb.add_argument("--timeout", type=int, default=1200)
     sb.add_argument("--no-coverage", action="store_true")
-    sb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
+    sb.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="compiler of the firmware for --adapter python: msvc (default) or the bundled clang of llvm-mingw")
+    sb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
                     help="as for run-b; engine = one private MATLAB engine for the whole suite (shut down at the end)")
     _start_condition(sb, "default: what the pack section of each scenario says, else on")
     sb.set_defaults(fn=cmd_suite_b)
@@ -1373,14 +1434,20 @@ def main(argv=None) -> int:
     rb.add_argument("--out")
     rb.add_argument("--timeout", type=int, default=1200, help="MATLAB batch timeout in seconds")
     rb.add_argument("--no-coverage", action="store_true", help="skip Simulink Coverage instrumentation of the DUT source")
-    rb.add_argument("--adapter", choices=["auto", "batch", "engine"], default="auto",
-                    help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch")
+    rb.add_argument("--toolchain", choices=["msvc", "clang"], default="msvc",
+                    help="compiler of the firmware for --adapter python: msvc (default) or the bundled clang of llvm-mingw")
+    rb.add_argument("--adapter", choices=["auto", "batch", "engine", "python"], default="auto",
+                    help="auto = shared MATLAB session if one is running (matlab.engine.shareEngine('BMS_SILS')), else matlab -batch; "
+                         "python = the Python closed-loop engine (no MATLAB; bms_core/pyengine), only when named")
     _start_condition(rb, "default: what the pack section of the scenario says, else on")
     rb.set_defaults(fn=cmd_run_b)
 
     cv = sub.add_parser("coverage", help="merge the Simulink Coverage of Tier B runs (union) into reports/coverage")
     cv.add_argument("--run", nargs="*", help="RUN-* folders with coverage/coverage.cvt (default: all)")
     cv.add_argument("--out", help="output folder (default reports/coverage)")
+    cv.add_argument("--tool", choices=["simulink", "llvm"], default="simulink",
+                    help="simulink (default): the Simulink Coverage of MATLAB runs; llvm: the LLVM coverage of Python-engine "
+                         "runs of one clang build (coverage_union_llvm.json); the two are never merged")
     cv.set_defaults(fn=cmd_coverage)
 
     dc = sub.add_parser("dut-config", help="derive dut_params JSON from a requirement set at given run conditions")
