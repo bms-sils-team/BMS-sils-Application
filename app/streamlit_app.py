@@ -549,6 +549,9 @@ def _pack_section(pack: dict) -> dict:
     # the response rules of the pack (page ③): in the section only when there are some, for the same reason
     if _response_rules(pack):
         sec["responses"] = _response_rules(pack)
+    # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
+    if _body_diode(pack):
+        sec["body_diode"] = _body_diode(pack)
     return sec
 
 
@@ -603,6 +606,58 @@ def _start_state_input(p: dict) -> None:
     else:
         st.caption("Both FETs conduct from the first tick, and every tick of a run is judged against that. Choose Off for "
                    "firmware that keeps its FETs off after a reset until it has decided to connect.")
+
+
+# what the three inputs of the body diode limit hold before a person has typed the values of the FET: placeholders, no
+# data of any FET
+BODY_DIODE_DEFAULTS = {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
+
+
+def _body_diode(pack: dict) -> dict:
+    """The body diode limit as page ① holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
+    pack that does not declare that its FETs are back to back."""
+    if not pack.get("back_to_back"):
+        return {}
+    return {key: float(pack.get(f"body_diode_{key}", default)) for key, default in BODY_DIODE_DEFAULTS.items()}
+
+
+def _body_diode_input(p: dict) -> None:
+    """Page ①: whether the charge FET and the discharge FET of the pack are back to back, and if so what a body diode
+    takes, typed by the person from the data sheet of the FET. It goes to every closed-loop run of the app through the
+    pack section (_body_diode); the judge then adds CHK-BODY-DIODE."""
+    st.subheader("Body diodes of the FETs")
+    p["back_to_back"] = st.checkbox("Back to back: the charge FET and the discharge FET are in series, check their body diodes",
+                                    value=bool(p.get("back_to_back", False)), key="pack_back_to_back",
+                                    help="With one FET off and the other one on, the current in the direction the open FET "
+                                         "does not block passes that FET through its body diode: a discharge after an "
+                                         "over-voltage trip, a charge after an under-voltage trip. Leave the box empty for a "
+                                         "pack that is not built this way: then nothing is checked.")
+    on = p["back_to_back"]
+    c1, c2, c3 = st.columns(3)
+    p["body_diode_forward_voltage_v"] = c1.number_input(
+        "Forward voltage of the body diode [V]", 0.05, 5.0, float(p.get("body_diode_forward_voltage_v", BODY_DIODE_DEFAULTS["forward_voltage_v"])),
+        step=0.05, key="pack_body_diode_forward_voltage_v", disabled=not on,
+        help="From the data sheet of the FET: the forward voltage of its source-drain diode (often written V_SD).")
+    p["body_diode_max_power_w"] = c2.number_input(
+        "Largest power in a body diode [W]", 0.01, 2000.0, float(p.get("body_diode_max_power_w", BODY_DIODE_DEFAULTS["max_power_w"])),
+        step=0.5, key="pack_body_diode_max_power_w", disabled=not on,
+        help="Your limit from the data sheet of the FET: the power its package takes with the cooling it has on your board.")
+    p["body_diode_for_s"] = c3.number_input(
+        "May be above it for [s]", 0.0, 3600.0, float(p.get("body_diode_for_s", BODY_DIODE_DEFAULTS["for_s"])), step=0.5,
+        key="pack_body_diode_for_s", disabled=not on, help="0: no tick may be above the limit.")
+    if on:
+        limit = _body_diode(p)
+        st.caption(f"The power in a body diode is taken as forward voltage times current: at {limit['forward_voltage_v']:g} V the "
+                   f"limit of {limit['max_power_w']:g} W is {limit['max_power_w'] / limit['forward_voltage_v']:.2f} A. A "
+                   "closed-loop run then gets CHK-BODY-DIODE: FAIL when a FET that is off carried more than that through its "
+                   "body diode" + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
+                   + ", and its reason names the current and for how long it flowed. The three numbers are yours: the fields "
+                   "start with placeholders, not with data of a FET. The pack model has no diode, so the forward voltage is the "
+                   "number typed here and no heat of a FET is simulated. Tier A runs have no pack current of their own and are "
+                   "not checked.")
+    else:
+        st.caption("Not checked. Tick the box for a pack whose charge FET and discharge FET are in series back to back, and "
+                   "type what its FET takes.")
 
 
 def _thermal_options(pack: dict) -> dict:
@@ -1751,6 +1806,7 @@ def page_pack() -> None:
     _hysteresis_input(p, stage_plant)
     _soc_table(p)
     _start_state_input(p)
+    _body_diode_input(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -3336,8 +3392,11 @@ def _pack_text(pack: dict, sec: dict) -> str:
              if sec.get("initial_fets") == "off" else "")
     n_rules = len(sec.get("responses") or [])
     rules = f", {n_rules} response rule{'' if n_rules == 1 else 's'} of page ③" if n_rules else ""
+    diode = sec.get("body_diode")
+    diode = (f", body diode limit {diode['max_power_w']:g} W at {diode['forward_voltage_v']:g} V"
+             + (f" for longer than {diode['for_s']:g} s" if diode["for_s"] > 0 else "")) if diode else ""
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}{diode}")
 
 
 def _as_matrix(x, ns: int, np_: int):

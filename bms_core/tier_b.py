@@ -53,9 +53,10 @@ from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSIN
                                      run_record_blocks, trace_checks)
 from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, given_commands
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
-from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
-                                           not_applicable_check, responses_of, startup_condition, startup_of,
-                                           tier_b_conditions)
+from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, body_diode_of,
+                                           judged_until_tick, not_applicable_check, responses_of, startup_condition,
+                                           startup_of, tier_b_conditions)
+from bms_core.oracle.body_diode import body_diode_check, body_diode_limit
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
@@ -124,6 +125,14 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: pack.{e}") from None
     if rules:
         pack["responses"] = rules
+    # the body diode limit of a pack whose FETs are back to back: for the judge (the engine does not read it); the job
+    # carries it, checked and in one form, only when the scenario declares it
+    try:
+        diode = body_diode_limit(pack.pop("body_diode", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if diode:
+        pack["body_diode"] = diode
     # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
     # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
     thermal_options = pack.pop("thermal", None)
@@ -330,6 +339,10 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     its deadline is reached, and CHK-STARTUP-CONNECT says whether it connected in time
     (bms_core/oracle/reference_model.py, "Start condition of the FETs").
 
+    A run whose pack declares a body diode limit (``pack.body_diode`` in the job; bms_core/oracle/body_diode.py) gets
+    one CHK-BODY-DIODE after every other check: whether a current passed the body diode of a FET that was off, and
+    whether its power stayed within the declared limit. It is judged on the same part of the logs as the trace.
+
     A run whose pack declares response rules (``pack.responses`` in the job; bms_core/oracle/responses.py) is judged
     with them: a command whose value a rule names does not end the judged part, each trigger gets a
     CHK-PACK-RESPONSE, and from the answer of a rule that shuts the pack down the checks of the single requirements
@@ -413,6 +426,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
+    diode = body_diode_of(cond)                   # None unless the run declares the limit of a back-to-back FET pair
+    if diode is not None and len(slog.t):         # after every other check, so the checks of a run that declares none
+        checks.append(body_diode_check(slog, plant, diode, ",".join(spec.verifies)))      # keep their order
     return aggregate(checks), checks, env
 
 

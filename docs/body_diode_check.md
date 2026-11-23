@@ -1,0 +1,76 @@
+# The body diode limit of a back-to-back FET pair (CHK-BODY-DIODE)
+
+## 한국어 요약
+
+- **무엇**: 충전 FET과 방전 FET이 back-to-back으로 직렬인 팩에서, 한쪽 FET만 꺼진 채 반대 방향 전류가 흐르면 그 전류는
+  꺼진 FET의 바디 다이오드를 지납니다. 과전압(COV) 트립 뒤 충전 FET이 꺼진 채 방전하는 경우가 대표적입니다. 이때 다이오드의
+  전력(순방향 전압 × 전류)이 사용자가 정한 한계를 넘으면 FAIL로 판정하는 검사 `CHK-BODY-DIODE`를 더했습니다(2026-11-24).
+- **누가 값을 넣나**: 사용자입니다. FET 데이터시트의 소스-드레인 다이오드 순방향 전압과, 그 FET이 견디는 전력을 앱 ① 화면
+  "Body diodes of the FETs"에 적습니다. 칸의 처음 값(1 V, 2.5 W, 0 s)은 자리 표시이고 어떤 FET의 데이터도 아닙니다.
+- **언제 검사하나**: "Back to back" 체크박스를 켠 팩의 폐루프 실행만 검사합니다. 끄면 아무것도 검사하지 않고, 실행과 기록은
+  전과 같습니다. Tier A 실행은 검사하지 않습니다(팩 전류가 FET 상태에 따라 바뀌지 않으므로).
+- **무엇을 하지 않나**: 팩 모델에는 다이오드가 없습니다. 순방향 전압은 적은 숫자 그대로이고(전류·온도에 따라 바뀌지 않음),
+  FET의 발열과 온도는 계산하지 않으며, 부하 쪽 전압이 다이오드만큼 낮아지지도 않습니다. 검사는 "얼마의 전류가 얼마 동안
+  바디 다이오드로 흘렀는가"를 말합니다. 복귀 임계값이나 FET을 고를 때 쓰는 숫자입니다.
+
+## What is judged
+
+A pack declares the limit in its pack section (`contracts/job/1/README.md`, `pack.body_diode`):
+
+| key | meaning |
+|---|---|
+| `forward_voltage_v` | the forward voltage of the body diode, V (the source-drain diode of the FET data sheet) |
+| `max_power_w` | the largest power a body diode may dissipate, W |
+| `for_s` | for how long the power may be above the limit, s (default 0: for no tick) |
+
+`bms_core/oracle/body_diode.py:body_diode_check` then gives one CHK-BODY-DIODE per closed-loop run, after every other
+check of the run:
+
+1. The current of tick k flowed with the enables the firmware gave in tick k - 1 (the plant applies an enable from the
+   tick after the one that gave it). The first tick is not judged.
+2. A tick counts as "through a body diode" when exactly one enable of the tick before was on and the pack current
+   flows in the direction the open FET does not block: a discharge current with the charge FET off (the diode of the
+   charge FET), a charge current with the discharge FET off (the diode of the discharge FET). A current below 5 mA is
+   no current.
+3. The current is that of the plant log at the tick. Without a plant log it is the pack current the firmware got, and
+   the reason says so.
+4. The power of such a tick is `forward_voltage_v` times the size of the current.
+
+| what the run shows | verdict, reason code |
+|---|---|
+| no tick passed a body diode, or the power stayed at or below the limit | PASS, `OK` |
+| the power was above the limit on consecutive ticks that span more than `for_s` | FAIL, `BODY_DIODE_OVER_LIMIT` |
+| the logs hold no pack current, or the run has one tick | INCONCLUSIVE, `MISSING_SIGNAL` |
+
+The check names, for each FET, how long a current passed its body diode in all and without a break, the largest and
+the mean current, the largest power, and the first tick of the stretch that broke the limit.
+
+## How to declare it
+
+- App: page ① "Body diodes of the FETs": tick "Back to back", then type the forward voltage, the largest power and,
+  if a short peak is acceptable, the time. Page ⑤ names the limit of the pack it uses.
+- A scenario file: `pack.body_diode` with the three keys. `scenario_to_job` checks them and refuses a limit it cannot
+  use (CHK-SCENARIO SCENARIO_INVALID before the engine starts).
+
+A run that declares nothing gets no CHK-BODY-DIODE, its job has no key of it and its record is the one it was.
+
+## An example (2026-11-24)
+
+A full pack (4S4P, every group at 99 %) is charged and discharged in turn by a sine of 10 A around 0 A, the firmware
+is the single-pack firmware with its gauge. The charge raises the highest group above the overvoltage level, the
+protection trips after its delay and the charge FET goes off. The discharge that follows does not bring the cells
+down to the recovery level, so the charge FET stays off and the discharge current passes its body diode: 49.5 s of
+the 100 s, 24.8 s without a break, up to 10 A. With a declared forward voltage of 1 V that is up to 10 W. Whether that
+is too much is the FET's data sheet to say; the run gives the current and the time a person needs to choose the
+recovery level or the FET.
+
+## Limits
+
+- The forward voltage is one declared number. A real diode drops more at a higher current and less when it is warm.
+- No temperature of a FET is simulated, so the limit is a power. A limit that depends on how long the power lasts is
+  declared as `for_s` and one power, not as a thermal model.
+- The voltage at the load is the pack voltage; it is not lowered by the diode.
+- Only the two series FETs of the contract are known. A pack with a precharge path, or with more FETs in parallel,
+  shares the current in a way this check does not know.
+- A firmware or a gauge IC that turns the open FET on again while a current flows through its diode (body diode
+  protection) shows that in its enables, and the check then sees no current through a diode from the next tick on.

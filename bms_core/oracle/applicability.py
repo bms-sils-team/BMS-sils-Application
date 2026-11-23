@@ -78,6 +78,7 @@ from bms_core.requirements import in_range
 
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
+from .body_diode import body_diode_limit
 from .responses import response_rules
 
 CHECK_ID = "CHK-APPLICABILITY"
@@ -99,7 +100,7 @@ RULE = ("a verified requirement is judged only when every applicability dimensio
 INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
-DECLARED_KEYS = STARTUP_KEYS + ("responses",)        # the keys a run record holds only when the run declares them
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode")   # the keys a run record holds only when the run declares them
 
 
 @dataclass
@@ -126,6 +127,9 @@ class RunConditions:
     # the response rules the run declares: what the enables do after a command from outside or a pack condition
     # (bms_core/oracle/responses.py); in Tier B pack.responses of the job, in Tier A conditions declared for the run
     responses: Optional[list] = None
+    # the body diode limit a closed-loop run declares for a pack whose FETs are back to back
+    # (bms_core/oracle/body_diode.py): pack.body_diode of the job
+    body_diode: Optional[dict] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
@@ -224,6 +228,26 @@ def _declare_responses(c: RunConditions, holder: dict, where: str) -> None:
 def responses_of(cond: Optional[RunConditions]) -> list:
     """The response rules a run declares (bms_core/oracle/responses.py); an empty list for a run that declares none."""
     return list(cond.responses) if cond is not None and cond.responses else []
+
+
+def _declare_body_diode(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the body diode limit of ``c`` from ``holder`` (the pack of a job). A run that gives none is left as it
+    is. A limit that cannot be read is recorded as not declared with the reason, never raised: the writer of a job
+    refuses it before a run."""
+    raw = holder.get("body_diode")
+    if raw is None:
+        return
+    try:
+        c.body_diode = body_diode_limit(raw)
+    except ValueError as e:
+        c.not_declared["body_diode"] = f"not read: {e}"
+        return
+    c.source["body_diode"] = where
+
+
+def body_diode_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """The body diode limit a run declares (bms_core/oracle/body_diode.py); None for a run that declares none."""
+    return dict(cond.body_diode) if cond is not None and cond.body_diode else None
 
 
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
@@ -352,6 +376,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
         c.not_declared["soc"] = f"{source} has no pack.initial_soc"
     _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
     _declare_responses(c, pack, f"{source} pack.responses")
+    _declare_body_diode(c, pack, f"{source} pack.body_diode")
     return c
 
 

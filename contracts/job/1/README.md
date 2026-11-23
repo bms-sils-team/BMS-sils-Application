@@ -33,6 +33,11 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 (임계값과 지속 시간) 뒤에 두 FET이 어떤 상태가 되는지와 그 기한을 사용자가 선언한 것입니다. 엔진은 읽지 않고 판정기만
 읽습니다. 시나리오에 규칙이 있을 때만 쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
 
+2026-11-24 추가: `pack`에 선택 키 `body_diode`(바디 다이오드 한계)가 생겼습니다. 충전 FET과 방전 FET이 back-to-back으로
+직렬인 팩에서, 한쪽만 꺼진 채 반대 방향 전류가 꺼진 FET의 바디 다이오드로 흐를 때 그 전력(순방향 전압 × 전류)이 넘으면
+안 되는 값을 사용자가 FET 데이터시트를 보고 선언한 것입니다. 엔진은 읽지 않고 판정기만 읽습니다. 시나리오가 선언할 때만
+쓰므로, 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -84,6 +89,7 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `initial_fets` | C07, INIT; addition of 2026-11-17 | `on` or `off` | not written unless the scenario says `off` | optional: absent or `on` means the pack is connected in the first tick; `off` means both FETs are open in the first tick (below) |
 | `startup_s` | C07, INIT; addition of 2026-11-17 | number >= 0, s | with `initial_fets` `off`: the scenario's value, else 5.0; otherwise not written | not read by `run_job.m`; the judge reads it (below) |
 | `responses` | addition of 2026-11-18 | list of response rules (below) | the scenario's rules, checked; not written when it has none | not read by `run_job.m`; the judge reads it (below) |
+| `body_diode` | addition of 2026-11-24 | object (below) | the scenario's limit, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
@@ -132,6 +138,29 @@ false) becomes the string. Rules it cannot use end the run as CHK-SCENARIO SCENA
 `bms_core/oracle/applicability.py:tier_b_conditions` reads the rules from the job; a command whose value a rule
 names does not end the judged part of the run, CHK-PACK-RESPONSE judges each answer, and the reference trace expects
 what the rules say of the enables (`docs/pack_responses.md`).
+
+### `pack.body_diode`: the body diode limit of a back-to-back FET pair (addition of 2026-11-24)
+
+A pack whose charge FET and discharge FET are in series, back to back, has a state no row of the requirement set
+describes: one FET is off, the other one on, and the current in the direction the open FET does not block passes it
+through its body diode (a discharge after an overvoltage trip, a charge after an undervoltage trip). Whether the FET
+takes that is in its data sheet. The person who runs the pack declares the limit; the job carries it for the judge,
+as it carries `startup_s` and `responses`. `run_job.m` does not read it. A pack whose FETs are not back to back
+declares nothing and gets no check.
+
+| key | type | meaning |
+|---|---|---|
+| `forward_voltage_v` | number above 0, at most 5, V | the forward voltage of the body diode (source-drain diode of the FET data sheet) |
+| `max_power_w` | number above 0, W | the largest power a body diode may dissipate |
+| `for_s` | seconds >= 0 | for how long the power may be above the limit; 0: for no tick |
+
+The writer (`scenario_to_job`, with `bms_core/oracle/body_diode.py:body_diode_limit`) checks the three values and
+writes them in this one form (`for_s` is always there, default 0). A limit it cannot use ends the run as CHK-SCENARIO
+SCENARIO_INVALID before MATLAB. Judging: `bms_core/oracle/applicability.py:tier_b_conditions` reads the limit from
+the job, and CHK-BODY-DIODE says whether the power in a body diode (the forward voltage times the pack current of the
+ticks in which one FET was off, the other on and the current flowed in the direction the open FET does not block)
+stayed within it (`docs/body_diode_check.md`). The pack model has no diode: the forward voltage is the declared
+number, and neither the heat of a FET nor the voltage drop at the load is simulated.
 
 ### `pack.thermal`: the heat model (addition of 2026-11-16)
 

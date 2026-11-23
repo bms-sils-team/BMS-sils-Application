@@ -12,7 +12,18 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 2026-11-20에 `pack.thermal`의 모델 `network`(팩 저장소 배치 편집기의 열 회로망 파일 숫자로 만드는 열 모델)와 그 키
 여섯 개를 더했습니다. 모델 `lumped`의 job과 열 모델이 없는 job은 전과 같습니다. 같은 날 `temperature_source`의 값
 `sensor`와 키 두 개(`temperature_sensor`, `temperature_cell`)를 더했습니다: 펌웨어가 배치 파일의 온도 센서가 붙은 셀의
-온도를 받습니다.
+온도를 받습니다. 2026-11-24에 `pack`의 선택 키 `body_diode`(충전·방전 FET이 back-to-back인 팩의 바디 다이오드 한계:
+순방향 전압, 허용 전력, 허용 시간)를 더했습니다. 이 키가 없는 job은 전과 같습니다.
+
+## 1, addition of 2026-11-24 (additive)
+
+- `pack` takes the optional key `body_diode` (`forward_voltage_v`, `max_power_w`, `for_s`): the limit of the body
+  diodes of a pack whose charge and discharge FET are back to back, declared from the data sheet of the FET.
+  `run_job.m` does not read it; the judge does (`bms_core/oracle/body_diode.py`, CHK-BODY-DIODE with the reason code
+  BODY_DIODE_OVER_LIMIT, registered in `contracts/check_registry.yaml`).
+- The writer (`bms_core/tier_b.py:scenario_to_job`) checks the values and writes the key only when the scenario
+  declares it.
+- A job without the key keeps its bytes, and a run without it gets no new check.
 
 ## 1, third addition of 2026-11-20 (additive)
 
