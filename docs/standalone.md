@@ -8,6 +8,19 @@ Python 엔진(`bms_core/pyengine`)이 돌리고, 펌웨어는 함께 넣은 clan
 MATLAB 실행과 비교했습니다(아래 "Compared with MATLAB"). 묶음은 `tools\standalone\build_standalone.ps1`로 만들고
 `tools\standalone\smoke_standalone.py`로 점검합니다.
 
+2026-11-23에 더한 것:
+
+- **어댑터 초안도 MSVC 없이**: ② 화면의 "Host MCU adapter" 탭이 함께 넣은 clang으로 빌드합니다. 모델은 그 PC에
+  로그인된 `claude` 명령줄 도구(월정액 계정)나 Claude API(API 키, 토큰만큼 과금)로 부릅니다. 게이지 IC 문서의 PDF는
+  고른 쪽을 그대로 보내 모델이 직접 읽습니다([`ai_adapter.md`](ai_adapter.md)).
+  - 명령줄 경로는 묶음 안에서 실제 초안으로 확인했습니다(PDF 2쪽을 읽고 초안을 만들어 clang으로 빌드).
+  - API 키 경로는 실제 Claude API로 보낸 확인이 없습니다(이 PC에 API 키가 없음). 이 PC 안의 대역 서버로만
+    점검했습니다.
+- **clang과 MSVC의 차이를 쟀습니다**: 작은 C 구문 217개를 두 컴파일러로 빌드해 비교했습니다. 처음 설정에서는 88개에서
+  결과가 갈렸고, 그중 43개는 MSVC가 받는 코드를 clang이 거부한 것이었습니다. 지금은 clang이 MSVC도 거부하는 것만
+  오류로 처리합니다. 남은 차이는 clang만 거부하는 2개(MSVC 전용 문법)와 MSVC만 거부하는 36개이고, 아래 "What the clang
+  build refuses and what the MSVC build refuses"에 목록이 있습니다.
+
 ## What it is
 
 One folder, `dist\bms_sils`, with `bms_sils.exe`:
@@ -19,6 +32,11 @@ One folder, `dist\bms_sils`, with `bms_sils.exe`:
   engine; they are judged by the same oracle;
 - the clang of llvm-mingw (`toolchain\llvm-mingw-<release>`, the x86_64 parts), which builds the firmware DLLs
   (`bms_core/dut_build_clang.py`) under the build contract of the MSVC build, and measures code coverage with LLVM;
+- since 2026-11-23 what the draft of a host MCU adapter needs without MSVC ([`ai_adapter.md`](ai_adapter.md)): its
+  builds are made with that clang, the bundle holds the `anthropic` package for the Claude API backend (the user
+  gives the API key in `ANTHROPIC_API_KEY` before starting `bms_sils.exe`, and the key is billed by the token; the
+  command line backend needs the `claude` tool on the PC, logged in, and uses that account), and pypdf, which cuts
+  the chosen pages out of a PDF that the model then reads itself, through either backend;
 - the files the platform reads at run time (requirement sets, scenarios, DUT examples, cell parameters, contracts).
 
 The launcher (`bms_core/standalone.py`) sets `BMS_SILS_ENGINE=python` and `BMS_SILS_TOOLCHAIN=clang` (a value set in
@@ -34,11 +52,13 @@ Needs python.org Python 3.12 (`py -3.12`), the internet for the packages, and th
     py -3.12 -P tools\standalone\smoke_standalone.py
 
 The build makes its own virtual environment (`<parent of the repository>\_venvs\standalone`); the user's Python is not
-changed. The bundle of 2026-11-23 is 683 MB (the toolchain about 360 MB of it).
+changed. The bundle of 2026-11-23 is 697 MB (the toolchain about 360 MB of it; 683 MB before the packages of the
+adapter draft).
 
 The smoke check copies the bundle to another folder, as onto another PC, and runs the copy as on a PC without MATLAB,
 MSVC or Python (PATH reduced to System32, MATLAB and MSVC pointed to files that do not exist, the user's profile replaced
-by an empty folder that must stay empty). Its steps and the result of 2026-11-23 (10 of 10):
+by an empty folder that must stay empty, no API key in the environment). Its steps and the result of 2026-11-23
+(15 of 15):
 
 | step | result |
 |---|---|
@@ -49,7 +69,24 @@ by an empty folder that must stay empty). Its steps and the result of 2026-11-23
 | closed loop of SCN-COV-CL-301 with the Python engine | engine ok, LLVM coverage ok; its verdict and signals.csv equal those of the same run made from the working tree |
 | report of that run | names the engine |
 | the app | answers on 127.0.0.1 only; headless Edge shows its seven pages |
+| `adapter-draft --backend api` without an API key | ends with 2 and says that no credentials were found: the `anthropic` package is in the bundle, and nothing is written |
+| `adapter-draft --backend api --toolchain clang` with pages 2-3 of a PDF, for firmware that includes a vendor header | a draft built: the firmware alone fails to build and the draft builds, both with the bundled clang; the request holds the two pages as a PDF in front of the text, byte for byte the file kept in the work folder |
+| `adapter-draft --backend cli --toolchain clang` with the same pages, with a stand-in for the `claude` tool on the PATH | a draft built: the bundle starts the tool with its stream-json input, the tool gets the two pages as a document block of one user message, byte for byte the file kept in the work folder |
+| the same with an answer for which the tool counted 902 input tokens for the two pages | no draft: the answer is not taken, because the pages did not reach the model |
+| Tier A with the DLL of the draft of the API step | runs, and the run says that nobody approved the adapter |
 | the user's profile | still empty |
+
+The adapter drafts of the smoke check ask no model. For the API backend the script runs a stand-in for the Claude API
+on 127.0.0.1 and points the bundle to it with `ANTHROPIC_BASE_URL`; for the command line backend it builds a stand-in
+for the `claude` tool with the clang of the bundle and puts it on the PATH. Each stand-in answers with a prepared
+draft and keeps what it got. This checks that the bundle makes both requests and reads both answers, that pypdf cuts
+the pages, and that clang builds the draft. It does not check what the Claude API or the tool says to such a
+request. The smoke check approves nothing: the approval of an adapter is a person's step.
+
+With the real tool, by hand (2026-11-23, a copy of the bundle, the `claude` tool 2.1.330 logged in on this PC):
+`bms_sils.exe -m bms_core adapter-draft <firmware> --send-sources --backend cli --toolchain clang --doc <PDF>#2-3`
+for the firmware of the smoke check and a made-up register map of three pages. The draft built with the bundled clang
+after 55 s, and its answer quotes what is printed on pages 2 and 3. No request has gone to the Claude API with a key.
 
 ## Use it (on any Windows PC, x64)
 
@@ -81,15 +118,73 @@ run were 1.7 K off.
 - Noise faults draw their numbers with numpy, not with MATLAB's `randn`: the same seed gives other numbers, and the
   result names the source (`kernel.noise`).
 - clang instead of MSVC: the Tier A logs of the generated M50T scenarios and of 10^5 ticks of boundary inputs equal
-  those of the MSVC DLLs bit for bit for the four v2 examples; every team-firmware fixture gets the status and reason
-  code of the MSVC build.
+  those of the MSVC DLLs bit for bit for the four v2 examples and for the fourteen recorded adapter drafts; every
+  team-firmware fixture gets the status and reason code of the MSVC build. What each compiler refuses is not the
+  same: the next section.
 - Code coverage is LLVM source-based coverage (line, region, branch, MC/DC, function), counted otherwise than Simulink
   Coverage (statement, decision, condition, MC/DC); the two are never merged (`coverage.tool`, report section 5c).
-- Not in the bundle: the MATLAB engine (page ⑤ still offers MATLAB, which needs MATLAB R2026a on the PC), the Python
-  package of the API backend of the adapter draft (the command-line backend needs none), scipy.
+- Not in the bundle: the MATLAB engine (page ⑤ still offers MATLAB, which needs MATLAB R2026a on the PC), scipy, and
+  PyMuPDF, the package that reads a PDF into text on the PC. A PDF for an adapter draft goes as its pages instead,
+  through either backend, and the model reads them itself.
+
+## What the clang build refuses and what the MSVC build refuses
+
+Both builds refuse a source that the compiler warns about: MSVC with `/W4 /WX`, every warning of level 4 an error;
+clang with a list of warnings that are errors (`WARNING_ERRORS` of `bms_core/dut_build_clang.py`). The rule of the
+list, since builder 1.2.0 of 2026-11-23: **what the MSVC build accepts, the clang build accepts too.** Firmware that
+runs in the full installation then also builds in the bundle, and an adapter, which may not change a firmware file,
+is not stopped by a warning in one.
+
+It was measured, not assumed: 217 small C constructs, each compiled by MSVC 19.44 and by clang 23.1.5
+(`tests/fixtures/compiler_parity/cases.json`, written by `tools/regression/compiler_parity.py`;
+`tests/python/test_dut_build_clang.py` compiles every one again with both compilers). The constructs are a sample,
+chosen from common firmware habits and the warnings of level 4: a construct that is not among them is not covered.
+
+| | builder 1.1.0 (`-Wall -Wextra -Werror`) | builder 1.2.0 (the list) |
+|---|---|---|
+| both accept | 85 | 126 |
+| both refuse | 44 | 53 |
+| only clang refuses | 43 | 2 |
+| only MSVC refuses | 45 | 36 |
+
+Only clang refuses (2), both of them text that only MSVC knows, no warning of clang:
+
+- a warning that a `#pragma warning(disable: ...)` of MSVC hides from MSVC (clang does not know the pragma and
+  reports the warning);
+- `__forceinline` after `static` (a macro of the mingw-w64 headers that does not combine with `static`).
+
+Only MSVC refuses (36). clang has no warning for these that would not also refuse code MSVC takes, so they build in
+the bundle and are refused by the MSVC build of the full installation:
+
+| what MSVC reports | constructs |
+|---|---|
+| C4244, a conversion that may lose data without a cast | 14: a wider integer into a narrower one (`uint8_t b = a_uint32;`, on a return, in a call), a float into an integer, an integer into a float |
+| C4245, C4146 | 2: a negative constant into an unsigned type; a minus in front of an unsigned value |
+| C4101, C4189 | 2: a local variable that is never used; one that is initialised and never read |
+| C4702, unreachable code | 5: a statement after a `return`, after a loop that never ends, after a `switch` or an `if` whose branches all return |
+| C4201, C4200 | 2: a struct without a name inside a union; a flexible array member |
+| C4131 | 1: an old-style (K&R) definition of a function other than the entry (the entry is checked in both builds) |
+| C4068 | 2: a pragma MSVC does not know, a diagnostic pragma of GCC among them |
+| syntax MSVC does not take in C | 8: `__attribute__`, a case range, `__asm__`, a parameter without a name, an empty struct, a label at the end of a block, `_Static_assert` |
+
+Tried for the list and left out, because each also refuses code that MSVC accepts: `-Wimplicit-int-conversion` (a
+word put together from two bytes with a shift, the complement of a `uint8_t`), `-Wfloat-conversion` (a float as a
+condition), `-Wimplicit-int-float-conversion` (`raw * 0.001f` with an unsigned `raw`), `-Wunreachable-code` (a block
+under `if (0)`), `-Wunused-variable` (a static variable of a file that is never used).
+
+A warning that is no error of the build is printed in `build.log` and ends no build: one that clang gives by default
+(a `switch` that leaves out a value of an enum, for example), and the members of a group on the list that MSVC does
+not report (`WARNING_ONLY` of the builder; `&&` inside `||` without parentheses, for example). The other warnings of
+`-Wall` and `-Wextra` are not asked for any more. What a build refuses decides which firmware gets a DLL; what the
+DLLs then do was compared apart from it (the Tier A logs and boundary inputs above), and the firmware that has been
+built with both compilers so far behaves alike with both.
 
 ## Licences
 
 `licenses\` of the bundle holds the licence files of Python, of every bundled package and of llvm-mingw (LLVM:
 Apache-2.0 WITH LLVM-exception; the mingw-w64 runtime and headers: ZPL 2.1 and public-domain parts). PyInstaller's
-bootloader is GPL-2.0 with an exception that allows bundles under any licence.
+bootloader is GPL-2.0 with an exception that allows bundles under any licence. The packages added on 2026-11-23 are
+`anthropic` (Apache-2.0) and pypdf (BSD-3-Clause), with the packages they need (MIT, BSD-3-Clause, Apache-2.0 and
+PSF-2.0, as their own metadata says). PyMuPDF (AGPL-3.0 or a commercial licence), which the full installation can
+use to read a PDF into text, is left out of the bundle on purpose. This is a reading of the licence files and of
+the package metadata, not a legal review.

@@ -317,3 +317,43 @@ def test_an_answer_that_does_not_build_is_a_dut_problem_not_a_fail(tmp_path, ui,
     assert "No adapter" in shown and "not a FAIL of the firmware" in shown
     assert not [b for b in at.button if b.label.startswith("Approve and build")]
     assert at.session_state["team_fw"]["build"] is None
+
+
+def test_the_standalone_page_drafts_and_approves_with_clang(tmp_path, ui, monkeypatch):
+    """With BMS_SILS_TOOLCHAIN=clang (what the standalone build sets) every build of an adapter is made with the
+    bundled clang: the firmware alone, the draft and the approval. The MSVC builder is not called, the request names
+    clang in rule 7, and a draft that was built with the other compiler is named as such."""
+    from bms_core import dut_build_clang as dbc
+
+    if dbc.find_clang() is None:
+        pytest.skip("the clang compiler of llvm-mingw is absent (set BMS_CLANG_ROOT)")
+
+    def no_msvc(*_args, **_kwargs):
+        raise AssertionError("a build of an adapter of the standalone page called the MSVC builder")
+
+    monkeypatch.setenv("BMS_SILS_TOOLCHAIN", "clang")
+    monkeypatch.setattr(aa, "build_dut", no_msvc)
+    backend = Canned([_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path)
+    at.checkbox(key=f"adapter_consent_{_sha12(at)}").check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built" and record.get("toolchain") == "clang", record.get("reason")
+    assert aa._RULE_7["clang"] in backend.prompts[0] and aa._RULE_7["msvc"] not in backend.prompts[0]
+    assert "The builds of this adapter are made with" not in _texts(at.warning)
+    at.text_input(key=f"adapter_by_{_sha12(at)}").set_value("Kim Lead").run()
+    _button(at, "Approve and build with the adapter").click().run()
+    assert not at.exception, at.exception
+    fw = at.session_state["team_fw"]
+    assert fw["adapter"]["record"]["status"] == "approved" and fw["build"]["adapter"]["approved_by"] == "Kim Lead"
+    assert fw["build"]["status"] == "ok" and fw["build"]["record"]["builder"]["module"] == "bms_core.dut_build_clang"
+    # a draft of the other compiler: its approval and later builds follow its draft, and the page says so
+    record = aa.read_record(Path(fw["folder"]) / "adapter_ai")
+    record.pop("toolchain")
+    fw["adapter"]["record"] = record
+    at.run()
+    assert not at.exception, at.exception
+    assert ("The builds of this adapter are made with msvc, the compiler it was drafted with, and this app builds with "
+            "clang. Draft the adapter again to build it with the compiler of this app.") in _texts(at.warning)

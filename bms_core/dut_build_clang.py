@@ -6,11 +6,14 @@ modified copy of the interface header, the compile with the interface header for
 objects, the internal state, the optional entries and their export file, the signature probe, the link, the exports).
 The builder class is the platform's own; only the steps that call the compiler differ:
 
-* compile: ``clang --target=x86_64-w64-mingw32`` with ``-Wall -Wextra -Werror`` (every warning an error, as
-  ``/W4 /WX``), the optimisation and floating-point rules of ``/O2 /fp:precise`` (``-O2 -ffp-contract=off
+* compile: ``clang --target=x86_64-w64-mingw32`` with the warnings as errors that MSVC reports under ``/W4 /WX``
+  too (WARNING_ERRORS, each with the MSVC warning it stands for; since builder 1.2.0, in place of ``-Wall -Wextra
+  -Werror``): firmware that the MSVC build accepts builds here, and what only clang would report stays a warning in
+  the log. The optimisation and floating-point rules are those of ``/O2 /fp:precise`` (``-O2 -ffp-contract=off
   -fno-fast-math``; no strict aliasing and wrapping signed overflow, which MSVC code relies on in practice), the
-  interface header with ``-include`` (``/FI``) and the included headers read from the dependency file (``-MD``, as
-  ``/showIncludes``). MSVC warning pragmas in team sources are tolerated (``-Wno-unknown-pragmas``);
+  interface header comes with ``-include`` (``/FI``) and the included headers are read from the dependency file
+  (``-MD``, as ``/showIncludes``). MSVC warning pragmas in team sources are tolerated (clang does not know them and
+  says nothing); a warning such a pragma hides from MSVC is still reported here;
 * signature probe: every source preprocessed (``-E``) with the interface header included and its diagnostic pragmas
   removed (``#pragma clang|GCC diagnostic``, ``#pragma warning``, ``_Pragma``, ``__pragma``); an old-style (K&R)
   definition of the entry in that text fails, and the text must compile. A definition of the entry that conflicts with
@@ -54,9 +57,42 @@ from . import dut_build as db
 ROOT = db.ROOT
 TOOLCHAIN_FILE = ROOT / "tools" / "standalone" / "toolchain.json"
 ENV_CLANG_ROOT = "BMS_CLANG_ROOT"
-BUILDER_VERSION = "1.1.0"            # 1.1.0 (2026-11-22): builds with coverage; a build without it is unchanged
+#: 1.2.0 (2026-11-23): the warnings that are errors are those MSVC reports too (WARNING_ERRORS), in place of
+#: -Wall -Wextra -Werror; the code a build makes is unchanged. 1.1.0 (2026-11-22): builds with coverage
+BUILDER_VERSION = "1.2.0"
 TARGET = "x86_64-w64-mingw32"
-WARNING_FLAGS = ("-Wall", "-Wextra", "-Werror", "-Wno-missing-field-initializers", "-Wno-unknown-pragmas")
+#: The warnings of clang that are errors of a build, each with the warning or error of MSVC under /W4 /WX /TC it
+#: stands for. The rule (2026-11-23): what the MSVC build accepts, this build accepts too. Until then the build made
+#: every warning of -Wall -Wextra an error. Measured on 217 small C constructs with MSVC 19.44 and clang 23.1.5, the
+#: two builds then disagreed on 88: clang alone refused 43 (a static variable that is set and never read, an unused
+#: static function, a switch that does not name every value of an enum, a byte built from two shifts, ...), so
+#: firmware that builds with MSVC did not build here. Now a warning is an error only when MSVC refuses the same
+#: construct: clang alone refuses 2 of the 217, both of them text that only MSVC knows (a warning pragma of MSVC
+#: that hides a warning, __forceinline after static), and MSVC alone refuses 36, for which clang has no warning that
+#: would not also refuse code MSVC takes (a narrowing conversion without a cast, an unused local, unreachable code,
+#: a nameless struct, syntax of GCC). tests/fixtures/compiler_parity/cases.json holds the constructs with what each
+#: compiler says, and tests/python/test_dut_build_clang.py compiles every one with both. What only clang would
+#: report stays a warning in build.log. docs/standalone.md lists the differences that are left.
+WARNING_ERRORS = (
+    ("unused-parameter", "C4100"), ("unused-label", "C4102"), ("unused-value", "C4552"), ("unused-comparison", "C4553"),
+    ("literal-conversion", "C4244"), ("constant-conversion", "C4305"), ("shorten-64-to-32", "C4244, C4267"),
+    ("implicit-float-conversion", "C4244, C4305"),
+    ("sign-compare", "C4018, C4389"), ("string-compare", "C4130"), ("enum-compare", "C5287"),
+    ("pointer-integer-compare", "C4047"), ("parentheses", "C4706, C4554"), ("duplicate-decl-specifier", "C4114"),
+    ("implicit-function-declaration", "C4013"), ("implicit-int", "C4431"), ("return-type", "C4715"),
+    ("return-mismatch", "C4033, C4098"), ("sometimes-uninitialized", "C4701"), ("uninitialized", "C4700"),
+    ("return-stack-address", "C4172"), ("pointer-sign", "C4057"), ("incompatible-pointer-types", "C4133"),
+    ("incompatible-function-pointer-types", "C4113"), ("pointer-to-int-cast", "C4311"), ("int-to-pointer-cast", "C4312"),
+    ("int-conversion", "C4047"), ("incompatible-pointer-types-discards-qualifiers", "C4090"),
+    ("shift-count-overflow", "C4293"), ("shift-count-negative", "C4293"), ("integer-overflow", "C4307"),
+    ("division-by-zero", "C2124"), ("macro-redefined", "C4005"), ("#warnings", "C1021"), ("format", "C4473, C4477"),
+    ("zero-length-array", "C4200"), ("vla", "C2057"), ("pointer-arith", "C2036"), ("gnu-statement-expression", "C2059"),
+)
+#: Warnings inside those groups that MSVC does not report for the same construct: they stay warnings
+WARNING_ONLY = ("logical-op-parentheses", "bitwise-op-parentheses", "logical-not-parentheses", "parentheses-equality",
+                "dangling-else", "bitwise-conditional-parentheses", "bitfield-constant-conversion",
+                "implicit-int-float-conversion", "format-security", "format-zero-length", "nonnull")
+WARNING_FLAGS = tuple(f"-Werror={w}" for w, _msvc in WARNING_ERRORS) + tuple(f"-Wno-error={w}" for w in WARNING_ONLY)
 FP_RULES = ("-ffp-contract=off", "-fno-fast-math", "-fno-strict-aliasing", "-fwrapv")
 DEFAULT_OPT_FLAGS = ("-O2",) + FP_RULES
 LINK_FLAGS = ("-shared", "-static", "-Wl,--no-insert-timestamp")

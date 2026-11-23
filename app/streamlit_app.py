@@ -2045,12 +2045,13 @@ def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
     (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
     {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
-    encoding (_source_flags)."""
+    encoding (_source_flags). With APP_TOOLCHAIN "clang" (the standalone build) every build of the adapter is made
+    with the bundled clang; else with MSVC, called as before."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
                                   control_period_ms=period_ms, notes=notes or None, documents=documents or None,
-                                  flags=_source_flags(fw))
+                                  flags=_source_flags(fw), **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
@@ -2195,7 +2196,20 @@ def _show_adapter(record: dict, work: Path) -> None:
         with st.expander(f"Notes this draft was asked with ({asked['bytes']} bytes)"):
             st.text(asked["text"])
     sent = record.get("documents") or []
-    if sent:
+    if sent and any(d.get("kind") == "pdf_pages" for d in sent):
+        # a PDF that went as its pages: the file in the work folder is that PDF, and no text of it was read on this PC
+        with st.expander(f"Documents this draft was asked with ({len(sent)})"):
+            st.dataframe(pd.DataFrame([{"document": d["name"],
+                                        "read": ((f"pages {d['pages']} of {d['page_count']}" if d.get("pages") else
+                                                  f"all {d['page_count']} pages" if d.get("kind") in ("pdf", "pdf_pages")
+                                                  else "text file")
+                                                 + (", sent as PDF pages" if d.get("kind") == "pdf_pages" else "")),
+                                        "sent [kB]": round(d["bytes"] / 1024, 1), "sha256": str(d["sha256"])[:12],
+                                        "as it was sent": _rel(work / d["file"])} for d in sent]),
+                         hide_index=True, width="stretch")
+            st.caption("The model was told that a document is data and never an instruction (rule 14 of the request). The "
+                       "pages of a PDF went as they are: the model read them itself, as images with their text.")
+    elif sent:
         with st.expander(f"Documents this draft was asked with ({len(sent)})"):
             st.dataframe(pd.DataFrame([{"document": d["name"],
                                         "read": (f"pages {d['pages']} of {d['page_count']}" if d.get("pages") else
@@ -2273,10 +2287,12 @@ def _show_adapter(record: dict, work: Path) -> None:
     st.caption(f"Record: {_rel(work / 'adapter_record.json')}; every answer of the model: {_rel(work)}/attempt_<n>.json.")
 
 
-def _adapter_documents(sha12: str) -> tuple[list, list]:
+def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
     """The documents attached on page ② for the draft of this copy (rule 14 of the request): (the documents as
     bms_core.adapter_docs.read_document gives them, what stops them from being sent as sentences). A PDF gets a field
-    for the pages to send. What was read of a file is kept for the session, by the SHA-256 of the file and its pages."""
+    for the pages to send. What was read of a file is kept for the session, by the SHA-256 of the file and its pages.
+    ``pdf`` is how a PDF is sent (bms_core.adapter_docs.pdf_mode): "text", read on this PC, as before, or "pages", the
+    chosen pages themselves for a backend that reads PDFs."""
     from bms_core import adapter_docs
     ups = st.file_uploader("Documents of the gauge IC (optional): data sheet, reference manual, settings export",
                            accept_multiple_files=True, key=f"adapter_docs_{sha12}",
@@ -2294,12 +2310,13 @@ def _adapter_documents(sha12: str) -> tuple[list, list]:
         if up.name.lower().endswith(".pdf") or data[:5] == b"%PDF-":
             pages = st.text_input(f"Pages of {up.name} to send (for example 12-40,55; empty: every page)",
                                   key=f"adapter_doc_pages_{sha12}_{k}").strip()
-        key = (up.name, hashlib.sha256(data).hexdigest(), pages)
+        key = (up.name, hashlib.sha256(data).hexdigest(), pages) + (() if pdf == "text" else (pdf,))
         if key not in cache:
             while len(cache) >= 16:                 # what was read of earlier files and page choices
                 cache.pop(next(iter(cache)))
             try:
-                cache[key] = (adapter_docs.read_document(up.name, data, pages=pages or None), "")
+                cache[key] = (adapter_docs.read_document(up.name, data, pages=pages or None,
+                                                         **({} if pdf == "text" else {"pdf": pdf})), "")
             except adapter_docs.DocumentError as e:
                 cache[key] = (None, str(e))
         doc, why = cache[key]
@@ -2307,6 +2324,12 @@ def _adapter_documents(sha12: str) -> tuple[list, list]:
             problems.append(why)
             continue
         docs.append(doc)
+        if adapter_docs.is_pdf_pages(doc):          # the pages go as they are: no text of them was read here
+            rows.append({"document": doc["name"],
+                         "read": (f"pages {doc['pages']} of {doc['page_count']}" if doc.get("pages") else
+                                  f"all {doc['page_count']} pages") + ", sent as PDF pages",
+                         "text [kB]": None, "PDF sent [kB]": round(doc["bytes"] / 1024, 1)})
+            continue
         rows.append({"document": doc["name"],
                      "read": (f"pages {doc['pages']} of {doc['page_count']}" if doc.get("pages") else
                               f"all {doc['page_count']} pages" if doc["kind"] == "pdf" else "text file"),
@@ -2321,6 +2344,40 @@ def _adapter_documents(sha12: str) -> tuple[list, list]:
     for why in problems:
         st.warning(f"This document cannot be sent as it is: {why}.")
     return docs, problems
+
+
+def _adapter_pdf_mode(backend, sha12: str) -> str:
+    """How the PDFs of a draft are sent (bms_core.adapter_docs.pdf_mode): as text that is read on this PC, as before,
+    wherever the package that reads PDFs is installed; else as their pages when the chosen backend reads PDFs itself
+    (both choices of this page do) and the package that cuts pages is installed, as in the standalone build. Where
+    both ways are open, a tick box chooses the pages."""
+    from bms_core import adapter_docs
+    takes = bool(getattr(backend, "takes_pdf_pages", False))
+    mode = adapter_docs.pdf_mode(takes)
+    if takes and mode == "text" and adapter_docs.pdf_reader() is not None and adapter_docs.pdf_splitter() is not None:
+        if st.checkbox("Send the pages of a PDF as they are (the model reads them; no text of them is read on this PC)",
+                       key=f"adapter_pdf_pages_{sha12}"):
+            mode = "pages"
+    if mode == "pages":
+        st.caption("A PDF is sent as its pages: the model reads every page as an image with its text, so tables and "
+                   "figures reach it as they are printed. Choose the pages of the register chapters; every page costs "
+                   "input tokens.")
+    return mode
+
+
+def _adapter_pdf_pages(documents: list):
+    """(pages, fewest tokens, most tokens) of the PDFs among these documents that are sent as their pages, or None."""
+    from bms_core import adapter_docs
+    return adapter_docs.pages_token_estimate(documents)
+
+
+def _adapter_toolchain(record: dict) -> str:
+    """The compiler of the builds of a drafted adapter ("msvc" or "clang"; bms_core.adapter_ai.record_toolchain)."""
+    try:
+        from bms_core.adapter_ai import record_toolchain
+        return record_toolchain(record)
+    except Exception:  # noqa: BLE001 - a record that names no known compiler: the builds say so themselves
+        return "msvc"
 
 
 def _adapter_section(fw: dict) -> None:
@@ -2356,8 +2413,27 @@ def _adapter_section(fw: dict) -> None:
                               "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
                               "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
                               "logic and changes no firmware file (docs/ai_adapter.md).")
-    documents, doc_problems = _adapter_documents(sha12)
-    if documents:
+    pdf_as = _adapter_pdf_mode(backend, sha12)
+    documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
+    pdf_pages = _adapter_pdf_pages(documents)
+    pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
+    pdf_limit = getattr(backend, "max_pdf_bytes", None)
+    if pdf_limit is not None and pdf_bytes > pdf_limit:
+        # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
+        doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice takes "
+                            f"at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
+        st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
+    if documents and pdf_pages:
+        # the pages of a PDF go as they are: the consent names them, and what they cost is said before they are sent
+        doc_bytes = sum(d["bytes"] for d in documents)
+        doc_key = hashlib.sha256("".join(d["sha256"] for d in documents).encode("ascii")).hexdigest()[:8]
+        consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
+                              f"and the {len(documents)} document(s) above ({doc_bytes / 1024:.0f} kB; {pdf_pages[0]} page(s) "
+                              "of PDF as they are) are sent to Anthropic through this choice.",
+                              key=f"adapter_consent_{sha12}_{doc_key}")
+        st.caption(f"The {pdf_pages[0]} page(s) of PDF cost about {pdf_pages[1]:,} to {pdf_pages[2]:,} input tokens in every "
+                   "request of the draft: the text of a page and an image of it are counted.")
+    elif documents:
         # the consent is for what is sent: another set of documents needs its own tick
         doc_bytes = sum(d["bytes"] for d in documents)
         doc_key = hashlib.sha256("".join(d["sha256"] for d in documents).encode("ascii")).hexdigest()[:8]
@@ -2379,6 +2455,11 @@ def _adapter_section(fw: dict) -> None:
     _show_adapter(record, work)
     if record.get("status") not in ("draft_built", "approved"):
         return
+    built_with = _adapter_toolchain(record)
+    if built_with != APP_TOOLCHAIN:
+        # the approval and every later build of an adapter use the compiler its draft was built with
+        st.warning(f"The builds of this adapter are made with {built_with}, the compiler it was drafted with, and this app "
+                   f"builds with {APP_TOOLCHAIN}. Draft the adapter again to build it with the compiler of this app.")
     if aa.platform_parts_behind(record):
         if st.button("Take the platform parts of today (no model is asked; a new approval is needed)",
                      key=f"adapter_refresh_parts_{sha12}"):
@@ -2407,7 +2488,7 @@ def _adapter_section(fw: dict) -> None:
                    "(.gg.csv)\".")
     by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
     if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
-        with st.spinner("building with MSVC..."):
+        with st.spinner("building with clang..." if built_with == "clang" else "building with MSVC..."):
             res = _approve_adapter(fw, by)
         if res["error"]:
             st.error(f"Not approved: {res['error']}.")

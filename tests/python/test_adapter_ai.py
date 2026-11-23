@@ -36,6 +36,7 @@ Builds need MSVC x64 (found with vswhere or BMS_VCVARS64); without it those test
 
 from __future__ import annotations
 
+import base64
 import copy
 import hashlib
 import json
@@ -48,6 +49,7 @@ import pytest
 
 from bms_core import adapter_ai as aa
 from bms_core import dut_build as db
+from bms_core import dut_build_clang as dbc
 from bms_core.cli import main
 from bms_core.dut_build import verify_build_record
 
@@ -683,6 +685,91 @@ def test_the_command_line_backend_says_when_the_tool_is_missing(monkeypatch):
     assert backend.describe()["backend"] == "claude_cli" and "logged in" in backend.describe()["account"]
 
 
+# ----------------------------------------------------------------- a PDF as its pages for the command line backend
+def _cli_stream(**over) -> bytes:
+    """What the tool writes for a stream-json request: lines of its own, then the result."""
+    lines = [{"type": "system", "subtype": "init", "model": "claude-opus-5-5"},
+             {"type": "assistant", "message": {"content": [{"type": "text", "text": "..."}]}},
+             json.loads(_cli_answer(**over))]
+    return ("\n".join(json.dumps(line) for line in lines) + "\n").encode("utf-8")
+
+
+def _pdf_attachments() -> list:
+    return [{"name": "documents/manual.pdf", "media_type": "application/pdf", "data": b"%PDF-1.7 the pages of a manual",
+             "pages": 2, "sha256": "x"},
+            {"name": "documents/errata.pdf", "media_type": "application/pdf", "data": b"%PDF-1.4 one more page",
+             "pages": 1, "sha256": "y"}]
+
+
+def test_the_command_line_backend_hands_a_pdf_over_as_a_document_of_the_user_message(monkeypatch):
+    """Since 2026-11-23 the command line backend takes a PDF as its pages too, on the logged-in account: the request
+    is one user message in the tool's stream-json form, a document block for every PDF in front of the text, and the
+    answer is the result line of the tool's stream. The tool still gets no tools, no session and no API key."""
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-a-key")
+    usage = {"input_tokens": 3, "output_tokens": 400, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 9000}
+    seen = _fake_run(monkeypatch, _cli_stream(usage=usage))
+    backend = aa.ClaudeCliBackend(executable="claude-test", model="opus")
+    assert backend.takes_pdf_pages is True and backend.max_pdf_bytes == aa.CLI_MAX_PDF_BYTES
+    attachments = _pdf_attachments()
+    draft, info = backend.draft("the system text", "the prompt é", {"type": "object"}, attachments=attachments)
+    assert draft == hal_draft() and info["pdf_pages"] == 3 and info["usage"]["cache_creation_input_tokens"] == 9000
+    cmd = seen["cmd"]
+    for flag, value in (("--input-format", "stream-json"), ("--output-format", "stream-json"), ("--model", "opus"),
+                        ("--tools", ""), ("--permission-mode", "dontAsk"), ("--system-prompt", "the system text"),
+                        ("--json-schema", '{"type":"object"}')):
+        assert cmd[cmd.index(flag) + 1] == value
+    assert "--verbose" in cmd and "--no-session-persistence" in cmd and "--safe-mode" in cmd and "--strict-mcp-config" in cmd
+    assert cmd.count("--output-format") == 1 and "ANTHROPIC_API_KEY" not in seen["env"]
+    assert seen["cwd_listing"] == [] and not Path(seen["cwd"]).exists()
+    sent = seen["input"].decode("utf-8")
+    assert sent.endswith("\n") and sent.count("\n") == 1                                  # one line, one message
+    message = json.loads(sent)
+    assert message["type"] == "user" and message["parent_tool_use_id"] is None and message["message"]["role"] == "user"
+    first, second, text = message["message"]["content"]
+    assert text == {"type": "text", "text": "the prompt é"}
+    for block, attachment in zip((first, second), attachments):
+        assert block == {"type": "document", "title": attachment["name"],
+                         "source": {"type": "base64", "media_type": "application/pdf",
+                                    "data": base64.standard_b64encode(attachment["data"]).decode("ascii")}}
+    # a request without such a PDF goes as before: the prompt as text, one JSON object back
+    seen = _fake_run(monkeypatch, _cli_answer())
+    assert backend.draft("the system text", "the prompt", {"type": "object"})[0] == hal_draft()
+    assert seen["input"] == b"the prompt" and "--input-format" not in seen["cmd"] and "--verbose" not in seen["cmd"]
+    assert seen["cmd"][seen["cmd"].index("--output-format") + 1] == "json"
+
+
+def test_the_command_line_backend_takes_no_answer_that_was_made_without_the_pages(monkeypatch):
+    """The documentation of the tool does not describe documents in this input, so the backend checks what came back:
+    a tool that counted fewer input tokens than the pages alone need did not hand them to the model, and a draft made
+    without them would name registers from memory. Such an answer is refused, like a stream without a result."""
+    backend = aa.ClaudeCliBackend(executable="claude-test")
+    few = {"input_tokens": 3, "output_tokens": 400, "cache_read_input_tokens": 500, "cache_creation_input_tokens": 700}
+    _fake_run(monkeypatch, _cli_stream(usage=few))
+    with pytest.raises(aa.BackendError, match=r"counted 1203 input tokens for a request with 3 page\(s\) of PDF, fewer than "
+                                              r"the pages alone need \(1000 a page\): the pages did not reach the model"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    enough = dict(few, cache_creation_input_tokens=aa.CLI_MIN_TOKENS_PER_PAGE * 3)
+    _fake_run(monkeypatch, _cli_stream(usage=enough))
+    assert backend.draft("s", "p", {}, attachments=_pdf_attachments())[0] == hal_draft()
+    _fake_run(monkeypatch, b'{"type":"system","subtype":"init"}\nnot json\n', returncode=1, stderr=b"unknown content block")
+    with pytest.raises(aa.BackendError, match="exit code 1 and no result for a request with PDF pages .*unknown content block"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    _fake_run(monkeypatch, _cli_stream(is_error=True, result="Prompt is too long"))
+    with pytest.raises(aa.BackendError, match="reported an error: Prompt is too long"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+
+
+def test_the_command_line_backend_takes_only_as_many_bytes_of_pdfs_as_go_through_its_input(monkeypatch):
+    seen = _fake_run(monkeypatch, _cli_stream())
+    backend = aa.ClaudeCliBackend(executable="claude-test")
+    backend.max_pdf_bytes = 40
+    with pytest.raises(aa.BackendError, match="the PDFs of the request hold 52 bytes, and the claude command line tool takes "
+                                              "at most 40 as pages with one request"):
+        backend.draft("s", "p", {}, attachments=_pdf_attachments())
+    assert seen == {}                                                   # the tool was not started
+    assert 7_000_000 <= aa.CLI_MAX_PDF_BYTES <= 7_500_000               # under the 10 MB of piped input, in base64
+
+
 # ------------------------------------------------------------------------------------------- the API backend
 class _Stream:
     def __init__(self, message):
@@ -893,3 +980,162 @@ def test_a_report_finds_the_record_of_drafted_files_kept_in_a_folder_named_like_
     (work / aa.RECORD_NAME).unlink()
     (tmp_path / aa.RECORD_NAME).unlink()
     assert aa.report_note({"dll": None, "dll_sha256": None, "sources": sources}) is None
+
+
+# ------------------------------------------------------------------------------------------- the compiler of the builds
+# Since 2026-11-23 the builds of an adapter are made with MSVC, as before, or with the clang of llvm-mingw
+# (toolchain "clang"), for a PC without MSVC. Without the clang of llvm-mingw the tests that build with it skip.
+HAVE_CLANG = dbc.find_clang() is not None
+needs_clang = pytest.mark.skipif(not HAVE_CLANG, reason="the clang compiler of llvm-mingw is absent (set BMS_CLANG_ROOT)")
+
+
+def _no_msvc(*_args, **_kwargs):
+    raise AssertionError("a build of an adapter that is built with clang called the MSVC builder")
+
+
+def _compiler(dll: Path) -> str:
+    """The compiler the build record next to a DLL names."""
+    return json.loads((Path(dll).parent / "build_record.json").read_text(encoding="utf-8"))["compiler"]["name"]
+
+
+def test_rule_7_names_the_compiler_that_builds_the_draft(tmp_path):
+    """The request of a draft that is built with clang differs from the request for MSVC in rule 7 and nowhere else;
+    a compiler the platform does not have is refused before anything is sent or written."""
+    assert aa.rules_for("msvc") is aa.RULES and aa.RULES.count(aa._RULE_7["msvc"]) == 1
+    clang = aa.rules_for("clang")
+    assert "7. C only, as clang compiles it for Windows" in clang and "as MSVC compiles it" not in clang
+    assert "Write for MSVC as well: it compiles the same files with /W4 /WX /TC on another PC" in " ".join(clang.split())
+    assert clang.replace(aa._RULE_7["clang"], aa._RULE_7["msvc"]) == aa.RULES
+    plain = aa.build_prompt(FIX / "broken_hal", None)
+    assert plain == aa.build_prompt(FIX / "broken_hal", None, toolchain="msvc") and aa.RULES in plain
+    with_clang = aa.build_prompt(FIX / "broken_hal", None, toolchain="clang")
+    assert clang in with_clang and with_clang.replace(aa._RULE_7["clang"], aa._RULE_7["msvc"]) == plain
+    backend = Canned([hal_draft()])
+    for call in (lambda: aa.rules_for("gcc"), lambda: aa.record_toolchain({"toolchain": "gcc"}),
+                 lambda: aa.draft_adapter(FIX / "broken_hal", tmp_path / "never", backend, consent=True, toolchain="gcc")):
+        with pytest.raises(aa.AdapterError, match="unknown toolchain 'gcc'"):
+            call()
+    assert backend.prompts == [] and not (tmp_path / "never").exists()
+    assert aa.record_toolchain(None) == aa.record_toolchain({}) == aa.record_toolchain({"toolchain": None}) == "msvc"
+    assert aa.record_toolchain({"toolchain": "clang"}) == "clang"
+
+
+@needs_msvc
+def test_the_record_of_a_draft_that_is_built_with_msvc_names_no_compiler(tmp_path):
+    """A draft that is built with MSVC has the record it had: no new key, the keys in their order."""
+    record = aa.draft_adapter(FIX / "broken_hal", tmp_path / "work", Canned([hal_draft()]), consent=True)
+    assert record["status"] == "draft_built" and "toolchain" not in record and aa.record_toolchain(record) == "msvc"
+    assert list(record)[-1] == "approval" and _compiler(record["build"]["dll_path"]).startswith("MSVC cl ")
+
+
+@needs_clang
+def test_a_draft_that_is_built_with_clang_is_approved_and_built_with_clang(tmp_path, monkeypatch):
+    """Every build of an adapter whose draft is built with clang is made with clang: the firmware alone, the draft
+    and the approval. The MSVC builder is not called, rule 7 of the request names clang, and the record keeps it."""
+    monkeypatch.setattr(aa, "build_dut", _no_msvc)
+    shutil.copytree(FIX / "broken_hal", tmp_path / "fw")
+    before = _hashes(tmp_path / "fw")
+    backend = Canned([hal_draft()])
+    record = aa.draft_adapter(tmp_path / "fw", tmp_path / "work", backend, consent=True, toolchain="clang")
+    assert record["status"] == "draft_built", record["reason"]
+    assert record["toolchain"] == "clang" and list(record)[-1] == "toolchain" and aa.record_toolchain(record) == "clang"
+    assert record["firmware"]["plain_build"]["status"] == "build_failed"      # the vendor header is missing for clang too
+    assert aa._RULE_7["clang"] in backend.prompts[0] and aa._RULE_7["msvc"] not in backend.prompts[0]
+    for folder in ("plain_build", "draft_build"):
+        built = json.loads((tmp_path / "work" / folder / "build_record.json").read_text(encoding="utf-8"))
+        assert built["builder"]["module"] == "bms_core.dut_build_clang" and built["compiler"]["name"].startswith("clang ")
+    assert json.loads((tmp_path / "work" / aa.RECORD_NAME).read_text(encoding="utf-8")) == record
+    record, built = aa.approve_build(tmp_path / "work", "a tester")
+    assert built.ok and record["status"] == "approved" and record["toolchain"] == "clang"
+    dll = Path(record["build"]["dll_path"])
+    assert verify_build_record(dll)[0] and _compiler(dll).startswith("clang ")
+    assert aa.adapter_of(dll)["matches_dll"] is True and "approved by a tester" in aa.adapter_note(dll)
+    assert aa.closed_loop_descriptor(record)["sources"] == record["build"]["sources"]
+    assert _hashes(tmp_path / "fw") == before
+
+
+@needs_clang
+@needs_msvc
+def test_the_clang_build_of_a_drafted_adapter_logs_what_its_msvc_build_logs(tmp_path):
+    """The same drafted files built with MSVC and with clang: the Tier A logs of generated scenarios of every channel
+    are equal bit for bit (NaN equals NaN), as they were for the fourteen recorded drafts on 2026-11-23."""
+    import numpy as np
+
+    from bms_core.dut_config import derive_dut_config
+    from bms_core.generator import generate
+    from bms_core.harness_a import DutConfig, DutDll, run_sequence
+    from bms_core.requirements import load_requirement_set, oracle_view
+    from bms_core.scenarios import realise_tier_a
+    dlls = {}
+    for toolchain in ("msvc", "clang"):
+        record = aa.draft_adapter(FIX / "broken_hal", tmp_path / toolchain, Canned([hal_draft()]), consent=True,
+                                  **({} if toolchain == "msvc" else {"toolchain": toolchain}))
+        assert record["status"] == "draft_built", record["reason"]
+        dlls[toolchain] = DutDll(record["build"]["dll_path"], interface="v2")
+    assert dlls["msvc"].sha256 != dlls["clang"].sha256
+    rs = load_requirement_set(REQSET)
+    cfg_dict = derive_dut_config(rs, temperature_c=25.0, np_cells=4)
+    cfg = DutConfig.from_flat(cfg_dict["thresholds"], cfg_dict["delays"])
+    reqs = [oracle_view(r) for r in rs.applicable_trips(temperature_c=25.0, np_cells=4, tier="A")]
+    reqs += [oracle_view(rs.by_id("REQ-FS-INPUT-01"))]
+    by_id = {r["id"]: r for r in reqs}
+    specs = generate(reqs)[::5]                      # every fifth generated scenario: each channel is among them
+    assert len(specs) >= 30
+    for spec in specs:
+        stim = realise_tier_a(spec, by_id)
+        a = run_sequence(dlls["msvc"], cfg, stim, ts_s=rs.ts_s)
+        b = run_sequence(dlls["clang"], cfg, stim, ts_s=rs.ts_s)
+        assert set(a) == set(b)
+        for col in a:
+            if a[col] is None or b[col] is None:
+                assert a[col] is None and b[col] is None, (spec.id, col)
+                continue
+            x, y = np.asarray(a[col]), np.asarray(b[col])
+            assert x.shape == y.shape, (spec.id, col)
+            if x.dtype.kind == "f" or y.dtype.kind == "f":
+                xf, yf = x.astype(np.float64), y.astype(np.float64)
+                same = (np.isnan(xf) & np.isnan(yf)) | ((xf == yf) & (np.signbit(xf) == np.signbit(yf)))
+                assert bool(np.all(same)), (spec.id, col)
+            else:
+                assert np.array_equal(x, y), (spec.id, col)
+
+
+@needs_clang
+def test_the_draft_and_approve_commands_build_with_clang_when_asked(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([hal_draft()]))
+    monkeypatch.setattr(aa, "build_dut", _no_msvc)
+    work = tmp_path / "work"
+    code = main(["adapter-draft", str(FIX / "broken_hal"), "--send-sources", "--work", str(work), "--toolchain", "clang"])
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert "every build of this adapter is made with clang" in out and "builds of this adapter: clang" in out
+    assert "a draft built" in out and aa.read_record(work)["toolchain"] == "clang"
+    code = main(["adapter-approve", str(work), "--by", "a person"])
+    out = capsys.readouterr().out
+    assert code == 0 and "adapter approved by a person" in out, out
+    assert _compiler(work / "build" / "bms_dut_v2.dll").startswith("clang ")
+
+
+# ------------------------------------------------------------------------------------------- a PDF for the API backend
+def test_the_api_backend_sends_a_pdf_as_a_document_in_front_of_the_text():
+    """The Claude API reads a PDF itself: a PDF that is sent as its pages is a document block in front of the text,
+    in base64 and under the name the text gives it. Everything else of the request is what it is without one. (Until
+    the evening of 2026-11-23 this test also said that the command line backend takes text only; it takes such a PDF
+    too since then, and the tests of that backend say how.)"""
+    client = _Client(_message(json.dumps(hal_draft())))
+    backend = aa.AnthropicApiBackend(client=client)
+    assert backend.takes_pdf_pages is True and getattr(backend, "max_pdf_bytes", None) is None
+    pdf = b"%PDF-1.7 the pages of a manual"
+    attachments = [{"name": "documents/manual.pdf", "media_type": "application/pdf", "data": pdf, "pages": 2, "sha256": "x"}]
+    draft, _info = backend.draft("the system text", "the prompt", aa.DRAFT_SCHEMA, attachments=attachments)
+    assert draft == hal_draft()
+    (request,) = client.requests
+    (message,) = request["messages"]
+    document, text = message["content"]
+    assert message["role"] == "user" and text == {"type": "text", "text": "the prompt"}
+    assert document == {"type": "document", "title": "documents/manual.pdf",
+                        "source": {"type": "base64", "media_type": "application/pdf",
+                                   "data": base64.standard_b64encode(pdf).decode("ascii")}}
+    plain = backend.request("the system text", "the prompt", aa.DRAFT_SCHEMA)
+    assert plain["messages"] == [{"role": "user", "content": "the prompt"}]
+    assert {k: v for k, v in request.items() if k != "messages"} == {k: v for k, v in plain.items() if k != "messages"}

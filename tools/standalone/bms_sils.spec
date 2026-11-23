@@ -32,18 +32,21 @@ datas += [(str(REPO / rel), str(Path(rel).parent)) for rel in DATA_FILES]
 # the sources of the Python engine: its result names them by one SHA-256 (bms_core.pyengine.kernel_sources_sha256)
 datas += [(str(p), "bms_core/pyengine") for p in sorted((REPO / "bms_core" / "pyengine").glob("*.py"))]
 datas += collect_data_files("streamlit") + copy_metadata("streamlit")
-for dist in ("altair", "pandas", "numpy", "pyarrow", "jsonschema", "jinja2", "pyyaml", "matplotlib"):
+for dist in ("altair", "pandas", "numpy", "pyarrow", "jsonschema", "jinja2", "pyyaml", "matplotlib", "anthropic", "pypdf"):
     try:
         datas += copy_metadata(dist)
     except Exception:  # noqa: BLE001 - a package without metadata of its own name
         pass
 
-hiddenimports = (collect_submodules("bms_core") + collect_submodules("streamlit")
+# anthropic (the Claude API backend of the adapter draft) and pypdf (the pages of a PDF for a draft) are imported inside
+# functions of bms_core.adapter_ai and bms_core.adapter_docs; their own modules are listed so that none is missed
+hiddenimports = (collect_submodules("bms_core") + collect_submodules("streamlit") + collect_submodules("anthropic")
+                 + collect_submodules("pypdf")
                  + ["altair", "pandas", "matplotlib.backends.backend_agg", "yaml", "jsonschema", "jinja2"])
 
 a = Analysis([str(REPO / "tools" / "standalone" / "bms_sils_entry.py")], pathex=[str(REPO)], datas=datas,
              hiddenimports=hiddenimports,
-             excludes=["matlab", "matlab.engine", "tkinter", "pytest", "IPython", "scipy", "anthropic", "galvani"],
+             excludes=["matlab", "matlab.engine", "tkinter", "pytest", "IPython", "scipy", "galvani", "pymupdf", "fitz"],
              noarchive=False)
 pyz = PYZ(a.pure)
 exe = EXE(pyz, a.scripts, [], exclude_binaries=True, name="bms_sils", console=True, contents_directory=".")

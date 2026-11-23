@@ -12,6 +12,7 @@ import json
 import math
 import os
 import struct
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -23,6 +24,8 @@ from bms_core.harness_a import DutConfig, DutDll, run_sequence
 from bms_core.harness_a.dll_runner import TickStepper
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "regression"))
+import compiler_parity as parity  # noqa: E402
 FIX = ROOT / "tests" / "fixtures" / "team_fw"
 EXPECTED = {"ok": "ok", "bad": "ok", "broken_hal": "build_failed", "broken_noentry": "interface_failed",
             "sigmismatch": "interface_failed", "sigmismatch_pragma": "interface_failed",
@@ -283,3 +286,160 @@ def test_a_build_with_coverage_writes_its_profile_only_when_asked(coverage_build
     lib.__llvm_profile_set_filename(name)
     assert lib.__llvm_profile_write_file() == 0 and (tmp_path / "run.profraw").stat().st_size > 0
     assert not list(work.iterdir())
+
+
+# ------------------------------------------------------------------------------- what each compiler accepts (1.2.0)
+# The rule of builder 1.2.0 (2026-11-23): what the MSVC build accepts, the clang build accepts too. The fixture holds
+# small C constructs with what each compiler said about them when it was measured; tools/regression/compiler_parity.py
+# measures and writes it, and the tests compile every construct again with that tool.
+PARITY = parity.load()
+#: the constructs clang alone refuses: text that only MSVC knows, no warning of clang (docs/standalone.md)
+ONLY_CLANG_REFUSES = {"msvc warning pragma that hides an unused parameter", "msvc forceinline"}
+
+
+@pytest.fixture(scope="module")
+def parity_clang(tmp_path_factory):
+    return parity.compile_cases(PARITY["cases"], "clang", tmp_path_factory.mktemp("parity_clang"))
+
+
+@pytest.fixture(scope="module")
+def parity_msvc(tmp_path_factory):
+    return parity.compile_cases(PARITY["cases"], "msvc", tmp_path_factory.mktemp("parity_msvc"))
+
+
+def test_the_parity_fixture_says_what_it_is_for():
+    """The fixture is the measurement behind the list of warnings that are errors: every construct once, a verdict of
+    each compiler, and clang alone refusing only what the list of this file names."""
+    cases = PARITY["cases"]
+    assert PARITY["schema"] == "bms-sils/compiler-parity/1" and len(cases) >= 200
+    assert len({c["name"] for c in cases}) == len(cases)
+    assert all(c["msvc"] in ("accept", "refuse") and c["clang"] in ("accept", "refuse") for c in cases)
+    assert {c["name"] for c in cases if c["msvc"] == "accept" and c["clang"] == "refuse"} == ONLY_CLANG_REFUSES
+    # every warning that is an error has a construct that both compilers refuse (shift-count-negative is the
+    # counterpart of shift-count-overflow under the same MSVC warning and has no construct of its own)
+    named = {flag for c in cases if c["clang"] == "refuse" and c["msvc"] == "refuse" for flag in c["clang_says"]}
+    reported_as = {"parentheses": "-Wparentheses", "pointer-to-int-cast": "-Wvoid-pointer-to-int-cast",
+                   "int-to-pointer-cast": "-Wint-to-void-pointer-cast", "pointer-arith": "-Wgnu-pointer-arith"}
+    for flag, msvc in dbc.WARNING_ERRORS:
+        if flag != "shift-count-negative":
+            assert reported_as.get(flag, f"-W{flag}") in named, (flag, msvc)
+    assert dbc.WARNING_FLAGS[:len(dbc.WARNING_ERRORS)] == tuple(f"-Werror={w}" for w, _ in dbc.WARNING_ERRORS)
+    assert "-Wall" not in dbc.WARNING_FLAGS and "-Werror" not in dbc.WARNING_FLAGS
+
+
+def test_clang_accepts_and_refuses_the_constructs_as_measured(parity_clang):
+    """With the warning flags of the builder, clang gives every construct the verdict of the fixture: it refuses the
+    53 constructs MSVC refuses too and the two that are text only MSVC knows, and accepts every other one, also the
+    36 that only MSVC refuses. It names the warnings the fixture names (the toolchain is one release, named in
+    tools/standalone/toolchain.json), and knows every warning flag of the builder."""
+    wrong = {name: parity_clang[name]["text"] for name, _was, _now in parity.moved(PARITY["cases"], "clang", parity_clang)}
+    assert not wrong, wrong
+    assert not parity.named_otherwise(PARITY["cases"], "clang", parity_clang)
+    unknown = [name for name, got in parity_clang.items() if "-Wunknown-warning-option" in got["says"]]
+    assert not unknown, "a warning flag of the builder is not one of this clang"
+
+
+@needs_msvc
+def test_what_msvc_accepts_clang_accepts_too(parity_msvc, parity_clang):
+    """The rule itself, compiled now with both compilers: clang refuses no construct that MSVC accepts, except text
+    that only MSVC knows. MSVC gives every construct the verdict of the fixture, so the fixture describes the MSVC
+    of this PC."""
+    moved = {name: parity_msvc[name]["text"] for name, _was, _now in parity.moved(PARITY["cases"], "msvc", parity_msvc)}
+    assert not moved, moved
+    groups = parity.groups(PARITY["cases"], parity_msvc, parity_clang)
+    assert set(groups["only clang refuses"]) == ONLY_CLANG_REFUSES, groups["only clang refuses"]
+    assert set(groups["only MSVC refuses"]) == {c["name"] for c in PARITY["cases"]
+                                                if c["msvc"] == "refuse" and c["clang"] == "accept"}
+    assert {name: len(members) for name, members in groups.items()} == {
+        "both accept": 126, "both refuse": 53, "only clang refuses": 2, "only MSVC refuses": 36}   # docs/standalone.md
+
+
+def _small_parity_fixture(path: Path, names) -> None:
+    doc = dict(PARITY, cases=[c for c in PARITY["cases"] if c["name"] in names])
+    assert len(doc["cases"]) == len(names)
+    path.write_text(json.dumps(doc, indent=1, ensure_ascii=True) + "\n", encoding="ascii", newline="\n")
+
+
+@needs_msvc
+def test_the_parity_tool_compares_with_the_fixture_and_writes_it(tmp_path, capsys):
+    """tools/regression/compiler_parity.py on a fixture of three constructs: 0 when the verdicts are those of the
+    fixture, 1 and a line for a verdict that is not, and --write puts the measurement back, byte for byte what the
+    fixture of the repository holds for these constructs. Other warning flags are tried and never written."""
+    names = ("unused parameter", "unused local", "msvc forceinline")
+    fixture = tmp_path / "cases.json"
+    _small_parity_fixture(fixture, names)
+    as_measured = fixture.read_bytes()
+    assert parity.main(["--fixture", str(fixture)]) == 0
+    out = capsys.readouterr().out
+    assert "both refuse: 1" in out and "only clang refuses: 1" in out and "only MSVC refuses: 1" in out
+    assert "moved:" not in out and "named otherwise:" not in out
+
+    # other warning flags of clang: tried, compared with the fixture, never written
+    assert parity.main(["--fixture", str(fixture), "--flags=-Wno-everything"]) == 1
+    out = capsys.readouterr().out
+    assert "both refuse: 0" in out and "moved: clang now says accept to 'unused parameter' (the fixture: refuse)" in out
+    assert fixture.read_bytes() == as_measured
+    assert parity.main(["--fixture", str(fixture), "--write", "--flags=-Wall"]) == 2
+    assert "does not go with --flags" in capsys.readouterr().err and fixture.read_bytes() == as_measured
+
+    # a fixture that says something else: the difference is a line and exit code 1, and --write measures it again
+    doc = json.loads(as_measured)
+    case = next(c for c in doc["cases"] if c["name"] == "unused parameter")
+    case["clang"], case["clang_says"] = "accept", []
+    fixture.write_text(json.dumps(doc, indent=1, ensure_ascii=True) + "\n", encoding="ascii", newline="\n")
+    assert parity.main(["--fixture", str(fixture)]) == 1
+    out = capsys.readouterr().out
+    assert "moved: clang now says refuse to 'unused parameter' (the fixture: accept)" in out
+    assert "named otherwise: clang names -Wunused-parameter for 'unused parameter' (the fixture: -)" in out
+    assert parity.main(["--fixture", str(fixture), "--write"]) == 0
+    written = json.loads(fixture.read_text(encoding="ascii"))
+    assert written["cases"] == json.loads(as_measured)["cases"] and written["measured"]["clang_builder"] == dbc.BUILDER_VERSION
+    assert written["measured"]["msvc"].startswith("MSVC cl ") and written["measured"]["clang"].startswith("clang ")
+
+
+def test_the_parity_tool_refuses_what_is_no_fixture(tmp_path, capsys):
+    other = tmp_path / "other.json"
+    other.write_text('{"schema": "something/else", "cases": []}\n', encoding="ascii")
+    assert parity.main(["--fixture", str(other)]) == 2
+    assert "is no fixture of bms-sils/compiler-parity/1" in capsys.readouterr().err
+    assert parity.main(["--fixture", str(tmp_path / "absent.json")]) == 2
+    twice = tmp_path / "twice.json"
+    twice.write_text(json.dumps(dict(PARITY, cases=PARITY["cases"][:1] * 2)), encoding="ascii")
+    assert parity.main(["--fixture", str(twice)]) == 2
+    assert "a name of its own" in capsys.readouterr().err
+
+
+def test_a_warning_that_only_clang_has_is_no_error_of_a_build(tmp_path):
+    """Firmware with what clang alone warns about builds: a static variable that is set and never read (the case that
+    showed the difference: tests/fixtures/team_fw/broken_hal with its stand-in header), an unused static function, a
+    switch that does not name every value of an enum, a byte pair put together with a shift. The warnings are in the
+    log of the build."""
+    source = (
+        '#include "bms_dut_v2.h"\n#include "bms_dut_v2_reset.h"\n\n'
+        "static uint32_t g_last_step_ms;\n"
+        "static int unused_helper(void) { return 1; }\n"
+        "typedef enum { IDLE, RUN, STOP } mode_kind;\n"
+        "static int weight(mode_kind m) { switch (m) { case IDLE: return 0; case RUN: return 1; } return 2; }\n"
+        "static uint16_t word(const uint8_t *b) { uint16_t v = b[0] | (b[1] << 8); return v; }\n\n"
+        "void bms_dut_reset_v2(void) { g_last_step_ms = 0U; }\n\n"
+        "int bms_dut_step_v2(float max_group_voltage_v, float min_group_voltage_v, float pack_current_a, float temperature_c,\n"
+        "                    const float thresholds[BMS_DUT_V2_THRESHOLDS], const uint32_t delays[BMS_DUT_V2_THRESHOLDS],\n"
+        "                    const uint32_t count_in[BMS_DUT_V2_CHANNELS], const int32_t tripped_in[BMS_DUT_V2_CHANNELS],\n"
+        "                    uint32_t count_out[BMS_DUT_V2_CHANNELS], int32_t tripped_out[BMS_DUT_V2_CHANNELS],\n"
+        "                    int32_t *charge_enable_out, int32_t *discharge_enable_out, uint32_t *fault_mask_out)\n{\n"
+        "    uint32_t k;\n"
+        "    (void)max_group_voltage_v; (void)min_group_voltage_v; (void)pack_current_a; (void)temperature_c;\n"
+        "    (void)thresholds; (void)delays;\n"
+        "    g_last_step_ms = count_in[0];\n"
+        "    for (k = 0U; k < (uint32_t)BMS_DUT_V2_CHANNELS; k++) { count_out[k] = count_in[k]; tripped_out[k] = tripped_in[k]; }\n"
+        "    *charge_enable_out = weight(RUN);\n    *discharge_enable_out = 1;\n"
+        "    *fault_mask_out = word((const uint8_t *)count_in);\n    return 0;\n}\n")
+    src = tmp_path / "fw" / "dut.c"
+    src.parent.mkdir()
+    src.write_text(source, encoding="ascii", newline="\n")
+    built = dbc.build_dut_clang([src], [], tmp_path / "out")
+    assert built.ok, built.reason
+    log = (tmp_path / "out" / "build.log").read_text(encoding="utf-8", errors="replace")
+    assert "[-Wswitch]" in log and "error:" not in log        # what clang alone says is in the log, and is no error
+    if HAVE_MSVC:                                              # and MSVC builds the same file
+        assert db.build_dut([src], [], tmp_path / "out_msvc").ok

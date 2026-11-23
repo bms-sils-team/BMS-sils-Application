@@ -14,8 +14,21 @@ PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22�
 `tools/regression/compare_engines.py`, 기준 자료 추출 도구 `tools/standalone/**`를 RUN 모듈의 파일로 등록했습니다.
 같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
 MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
-CLI 모듈의 파일로 등록했습니다. 허용 목록,
+CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
+`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-23 (additive)
+
+- New file `tools/regression/compiler_parity.py` with the owner DUT (`files`, and the `today` list of DUT): it
+  compiles the small C constructs of `tests/fixtures/compiler_parity/cases.json` with MSVC and with clang, compares
+  the verdicts with the fixture and, with `--write`, writes the measurement into it. It imports only
+  `bms_core.dut_build` and `bms_core.dut_build_clang`, both DUT, by their public names.
+- `bms_core/adapter_docs.py` (DUT, unchanged owner) also cuts the chosen pages out of a PDF that is sent as its pages;
+  the `today` line of DUT says so. It still imports nothing from bms_core.
+- `bms_core/adapter_ai.py` (DUT) calls `bms_core.dut_build_clang` for an adapter that is built with clang: an import
+  inside the module DUT.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, third addition of 2026-11-22 (additive)
 
