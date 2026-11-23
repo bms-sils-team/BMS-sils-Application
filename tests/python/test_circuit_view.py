@@ -272,3 +272,19 @@ def test_the_picture_is_one_svg_of_its_size_for_a_few_and_for_many_groups():
         root = ET.fromstring(circuit_svg(s))
         assert (root.get("width"), root.get("height")) == (str(WIDTH), str(HEIGHT))
         assert sum(1 for el in root.iter(f"{SVG}text") if (el.text or "").startswith("G")) == ns
+
+
+def test_a_charge_request_that_the_open_charge_fet_refuses_is_named_with_what_the_pack_model_leaves_out():
+    """After an over-voltage trip the charge FET is off. A source that still asks to charge (a regenerating load)
+    gets no current in the pack model, which has no bus: the picture must say that the request is refused and that a
+    real bus voltage would rise, instead of showing a quiet pack."""
+    s = {"t_s": 60.0, "ns": 4, "np": 4, "v_group": [4.18] * 4, "soc_group": [0.99] * 4, "i_pack_a": 0.0, "i_cmd_a": 0.0,
+         "request_a": 7.29, "charge_enable": False, "discharge_enable": True, "trips": {"COV": True}, "seen": {}}
+    texts = _texts(circuit_svg(s))
+    assert "Charger" in texts and "request 7.29 A" in texts and "refused by the CHG FET" in texts
+    assert "0.00 A (no current)" in texts and not any(t.startswith("body diode") for t in texts)
+    assert any(t.startswith("The open CHG FET refuses the charge current. The pack model has no bus") for t in texts)
+    # with the charge FET on the same request is a charger at its set voltage, and nothing is said about a bus
+    texts = _texts(circuit_svg({**s, "charge_enable": True, "i_pack_a": 7.29, "i_cmd_a": 7.29, "trips": {}}))
+    assert "16.8 V set (4.2 V × Ns)" in texts and "refused by the CHG FET" not in texts
+    assert not any(t.startswith("The open CHG FET refuses") for t in texts)

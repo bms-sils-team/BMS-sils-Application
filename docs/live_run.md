@@ -203,6 +203,9 @@ time since which it is set (2026-11-24):
   4.2 V per series group, a set value that is not simulated.
 - A FET that is off while the other one is on carries the current through its body diode, and the picture names that
   current. Nothing judges it: the pack model has no diode voltage and no heat of a FET.
+- A charge request that the open charge FET refuses (after an overvoltage trip) gets no current in the pack model,
+  which has no bus. The picture says "refused by the CHG FET" and, under the board, that a source that cannot stop (a
+  regenerating load) would raise the bus voltage in a real system. That voltage is not simulated and nothing judges it.
 
 The picture shows logged values. No check reads it.
 

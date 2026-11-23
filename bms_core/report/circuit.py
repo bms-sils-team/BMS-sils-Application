@@ -27,7 +27,10 @@ reason to read the checks of the run, not a verdict. Three things in it are not 
 * the voltage at the terminals of a load is the pack voltage (the pack model has no wire and no FET resistance), and
   that of a charger is the nominal CELL_FULL_V per series group, a set value that is not simulated;
 * the precharge and predischarge paths are drawn in grey: the pack model and the DUT contract do not have them. A
-  FET that is off while the other one is on carries the current through its body diode, and the picture says so.
+  FET that is off while the other one is on carries the current through its body diode, and the picture says so;
+* a charge current that the open charge FET refuses simply does not flow in the pack model, which has no bus. The
+  picture says that the request is refused and that a source that cannot stop (a regenerating load) would raise the
+  bus voltage in a real system. Nothing of that voltage is simulated.
 """
 
 from __future__ import annotations
@@ -496,7 +499,7 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
     if kind == "Load":
         terminals = f"{_num(v_pack, 3)} V at the terminals" if discharge_on else "cut off by the DSG FET"
     elif kind == "Charger":
-        terminals = f"{_num(CELL_FULL_V * ns, 1)} V set ({CELL_FULL_V:g} V × Ns)"
+        terminals = f"{_num(CELL_FULL_V * ns, 1)} V set ({CELL_FULL_V:g} V × Ns)" if charge_on else "refused by the CHG FET"
     else:
         terminals = f"{_num(v_pack, 3)} V at the terminals" if discharge_on else ""
     p += [f'<rect x="{LOAD_X - 76}" y="240" width="152" height="100" fill="#ffffff" stroke="{INK}" stroke-width="2"/>',
@@ -540,6 +543,10 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
             p.append(_line(28, y - 28, WIDTH - 28, y - 28, stroke=HAIR, width=1))
         p += [_lamp(190 + k * 164, y, name, on, since, missing) for k, (name, on, since) in enumerate(lamps)]
     foot = "A filled lamp is set. PCHG / PDSG (grey): not in the pack model."
+    if kind == "Charger" and not charge_on:
+        # the pack model lets a refused current vanish: say what that leaves out, so the picture is not read as "all is well"
+        foot = ("The open CHG FET refuses the charge current. The pack model has no bus: a source that cannot stop "
+                "(regeneration) would raise the bus voltage here.   ") + foot
     if no_data:
         held = (f" the protection lamps hold their state of t = {_num(board['last_valid_t'], 1)} s."
                 if board.get("last_valid_t") is not None else "")
