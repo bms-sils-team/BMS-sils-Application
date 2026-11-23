@@ -56,6 +56,14 @@ without touching the firmware. This page describes the adapter that a language m
 - **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 "Host MCU adapter" 탭에서(그대로는 빌드되지 않을 펌웨어면 이 탭이
   맨 앞에 옵니다) 동의 → 초안 → 매핑과 파일
   검토 → 이름을 적고 승인. 명령줄은 `adapter-draft <폴더> --send-sources` 다음 `adapter-approve <작업 폴더> --by <이름>`.
+- **② 화면의 네 부분(2026-11-24)**: 팀 펌웨어 화면을 번호가 붙은 네 부분으로 나눴습니다. ① 구성(Gauge IC + Host MCU 또는
+  AFE + Host MCU 중 하나), ② Host MCU(펌웨어 첨부, 찾은 제조사 라이브러리, 실행 시점, 펌웨어가 부르는 라이브러리 함수를
+  이름으로 분류한 표), ③ IC(버스 주소, CHG·DSG FET 상태를 읽는 곳, 모든 FET을 끄는 명령, 여섯 보호를 IC가 하는지 펌웨어가
+  하는지를 적는 짧은 양식과 기존 메모·문서 첨부), ④ 확인·빌드(초안, 승인, 빌드: 전과 같음). ②의 표는 모델 없이 소스의
+  이름만 본 스캔이라 틀릴 수 있고, 분류하지 못한 이름은 짐작하지 않고 "Not sorted"로 둡니다. CAN·UART·USB 함수는
+  "No effect"에 넣습니다(CAN은 모델하지 않음). ③의 답은 채운 칸마다 "이름: 값" 한 줄로 요청자 메모 앞에 붙어 초안
+  요청에 들어가고, 보내기 전에 화면에 그대로 보입니다. 빈칸은 아무것도 묻지 않습니다. 초안은 여전히 모델이 쓰고 사람이
+  승인합니다: 이 답만으로 모델 없이 어댑터를 만드는 기능은 아직 없습니다.
 - **2026-11-16에 확인한 것**(실제 모델 호출, `cli` 경로): 저장소의 두 시험용 펌웨어에서 첫 시도에 빌드되는 초안이
   나왔습니다. 계약 함수가 없는 펌웨어는 어댑터를 붙여 Tier A 스위트 174건에서 167 PASS / 7 INCONCLUSIVE / 0 FAIL(기준
   펌웨어와 같은 수), 제조사 헤더를 포함한 펌웨어는 어댑터를 붙여 폐루프 1건(`SCN-CL-OCC-STEP-01`) PASS였습니다.
@@ -514,11 +522,52 @@ keeps its name, pages, size and SHA-256 with the kind `pdf_pages`, and `<work>/d
 
 ## Use
 
-On page ② of the app: attach the team firmware, then in the tab "Host MCU adapter" (it comes first for a copy that
-will not build as it is: a vendor header, or no entry of the contract) choose where the draft is
-made, write notes if the firmware needs a choice the rules leave open, tick the consent, press "Draft an adapter",
-read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press "Approve
-and build with the adapter". The run page then names the adapter.
+On page ② of the app, with "team firmware" chosen, the page has four numbered parts (since 2026-11-24):
+
+1. **Structure**: one of "Gauge IC + Host MCU" (the IC measures, protects and switches the FETs; the MCU reads it and
+   sends commands) and "AFE + Host MCU" (the IC measures; the MCU protects and switches the FETs). Nothing is chosen
+   at first, and a draft can be asked for without a choice.
+2. **Host MCU**: attach the firmware (a folder or a zip). The page then names the vendor library from the headers the
+   copy does not hold, says when the firmware runs (one call of the contract entry per tick of the requirement set;
+   what `main()` calls before and inside its loop) and lists the library functions the firmware calls, sorted by
+   their names into bus read, bus write, pin write, pin read, time, delay, SPI transfer, analog read, event, no
+   effect and not sorted. A function no rule placed can be sorted by hand.
+3. **IC**: with a structure chosen, a short form: the bus address of the IC, where the firmware reads the state of
+   the CHG and of the DSG FET, which command turns every FET off and what the IC does after it, and which of the six
+   protections the IC runs by itself (all six for a gauge IC, none for an AFE, until the person says otherwise). An
+   AFE also gets the two fields of how the firmware switches the FETs. The cells in series are those of page ① and
+   are not asked again. Below the form: the free notes as before, the documents of the IC, and, once a draft is
+   there, the registers and settings it read.
+4. **Check and build**: the tab "Host MCU adapter" (it comes first for a copy that will not build as it is: a vendor
+   header, or no entry of the contract): choose where the draft is made, tick the consent, press "Draft an adapter",
+   read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press
+   "Approve and build with the adapter". The run page then names the adapter. The tabs "Build as it is" and "Copied
+   files" are there as before.
+
+What parts 2 and 3 are, and what they are not (`bms_core/adapter_intake.py`):
+
+- The table of part 2 is a scan by name of the copied sources, made without a language model: the names that are
+  called inside a function body and that the copy does not define, a prototype not counted, a name in a comment or a
+  string not counted. It reads no vendor header and compiles nothing. A row can be wrong, and a name it cannot place
+  is listed as not sorted, never guessed. "No effect" holds set-up, clocks, power modes, watchdogs and CAN, UART and
+  USB functions: CAN is not modelled. The draft does not use the table: the model reads the sources itself.
+- The answers of part 3 reach the draft only as notes of the requester (rule 13): one line "name: value" per filled
+  field, in front of what the person typed below the form. The page shows these lines before anything is sent, and
+  the adapter record keeps them. An empty field asks nothing. For example:
+
+  ```
+  structure: Gauge IC + Host MCU (the IC measures, protects and switches the FETs; the MCU reads it and sends commands)
+  cells in series: 4
+  bus address of the IC: 0x0B
+  CHG FET state is read from: command 0x54, bit 2
+  command that turns every FET off: 0x0010 written to command 0x00
+  protections done by the IC: COV, CUV, OCC, OCD, OT, UT
+  protections done by the firmware: none
+  library function BSP_Board_Rev: no effect
+  ```
+
+- A note lifts no rule, and neither does a line of the form. No adapter is made from these answers without a model
+  yet: the draft is still written by the model and approved by a person, exactly as before.
 
 From the command line:
 
