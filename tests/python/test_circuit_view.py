@@ -92,8 +92,9 @@ def test_the_picture_says_what_the_state_holds(view):
     joined = " | ".join(texts)
     assert "SCN-COV-CL-301 · RUN-20261110-0001" in texts and f"running   t = {s['t_s']:.1f} s" in texts
     assert f"Pack {s['ns']}S{s['np']}P" in texts and "BMS firmware (DUT)" in texts
-    for g, v in enumerate(s["v_group"], start=1):
-        assert f"G{g}" in texts and f"{v:.3f} V" in texts
+    hi, lo = int(np.argmax(s["v_group"])), int(np.argmin(s["v_group"]))             # the highest and the lowest group, by name
+    assert f"V max · G{hi + 1}" in texts and f"{s['v_group'][hi]:.3f}" in texts
+    assert f"V min · G{lo + 1}" in texts and f"{s['v_group'][lo]:.3f}" in texts
     assert f"{sum(s['v_group']):.3f}" in texts                                  # the pack voltage is the sum of the groups
     tripped = [c for c in CHANNELS if s["trips"][c]]
     assert tripped == ["COV"] and "tripped: COV" in texts
@@ -123,7 +124,7 @@ def test_a_picture_without_state_of_charge_and_with_many_groups_is_still_a_pictu
     s = {"t_s": 0.0, "ns": 16, "np": 1, "v_group": [3.7 + 0.001 * k for k in range(16)], "soc_group": None, "i_pack_a": 2.0,
          "i_cmd_a": 2.0, "charge_enable": True, "discharge_enable": False, "trips": {"OCC": True}, "seen": {}}
     texts = _texts(circuit_svg(s))
-    assert all(f"G{g}" in texts for g in range(1, 17)) and "not counted" in texts and "tripped: OCC" in texts
+    assert "V max · G16" in texts and "V min · G1" in texts and "not counted" in texts and "tripped: OCC" in texts
     assert "2.00 A (charge)" in texts and "Charger" in texts and "- V" in texts          # a value the firmware log lacks
     assert "T [°C]" in texts
 
@@ -265,13 +266,18 @@ def test_a_fet_that_is_off_carries_the_current_through_its_body_diode_and_the_lo
 
 
 def test_the_picture_is_one_svg_of_its_size_for_a_few_and_for_many_groups():
+    """The pack is drawn as one cell, so a pack of 96 groups is the same picture as one of four: the same size and
+    the same number of elements."""
     from bms_core.report.circuit import HEIGHT, WIDTH
-    for ns in (1, 4, 16):
-        s = {"t_s": 1.0, "ns": ns, "np": 2, "v_group": [3.7] * ns, "soc_group": [0.5] * ns, "i_pack_a": 0.0, "i_cmd_a": 0.0,
+    counts = set()
+    for ns in (1, 4, 16, 96):
+        s = {"t_s": 1.0, "ns": ns, "np": 2, "v_group": [3.7] * ns, "soc_group": [0.5] * ns, "i_pack_a": -3.0, "i_cmd_a": -3.0,
              "charge_enable": True, "discharge_enable": True, "trips": {}, "seen": {}}
         root = ET.fromstring(circuit_svg(s))
         assert (root.get("width"), root.get("height")) == (str(WIDTH), str(HEIGHT))
-        assert sum(1 for el in root.iter(f"{SVG}text") if (el.text or "").startswith("G")) == ns
+        assert f"Pack {ns}S2P" in [el.text for el in root.iter(f"{SVG}text")]
+        counts.add(sum(1 for _ in root.iter()))
+    assert len(counts) == 1
 
 
 def test_a_charge_request_that_the_open_charge_fet_refuses_is_named_with_what_the_pack_model_leaves_out():
@@ -290,7 +296,7 @@ def test_a_charge_request_that_the_open_charge_fet_refuses_is_named_with_what_th
     assert not any(t.startswith("The open CHG FET refuses") for t in texts)
 
 
-# ------------------------------------------------------------------------------------- colour and a current that moves
+# --------------------------------------------------------------------------- the pack, the current that moves, typed values
 def _state(**over) -> dict:
     s = {"t_s": 10.0, "ns": 4, "np": 4, "v_group": [4.0] * 4, "soc_group": [0.5] * 4, "i_pack_a": 0.0, "i_cmd_a": 0.0,
          "charge_enable": True, "discharge_enable": True, "trips": {}, "seen": {}}
@@ -298,59 +304,113 @@ def _state(**over) -> dict:
     return s
 
 
-def test_a_cell_bar_is_lit_to_the_state_of_charge_green_then_amber_then_red():
-    """The bar of a series group has twenty lamps. A lamp is lit when the state of charge reaches the middle of its
-    part of the scale; the lamps are green, the two from 85 % amber and the last one, from 95 %, red."""
-    from bms_core.report.circuit import AMBER_FROM, CRIT, DARK, GOOD, RED_FROM, SEGMENTS, WARN, lamp_colour, lit_lamps
+def test_the_pack_is_one_cell_filled_to_the_mean_state_of_charge():
+    """The pack is drawn as one can whatever the number of its groups, filled to the mean state of charge in colours
+    that run from green at the foot to red at the top."""
+    from bms_core.report.circuit import LEVEL_STOPS, level_of
 
-    assert (SEGMENTS, AMBER_FROM, RED_FROM) == (20, 17, 19)
-    assert [lit_lamps(x) for x in (0.0, 0.02, 0.03, 0.5, 0.874, 0.875, 0.96, 0.98, 1.0, 1.2, -0.1)] == [0, 0, 1, 10, 17, 18, 19, 20, 20, 20, 0]
-    assert lit_lamps(None) == 0 and lit_lamps(float("nan")) == 0
-    assert [lamp_colour(k) for k in (0, 16, 17, 18, 19)] == [GOOD, GOOD, WARN, WARN, CRIT]
-    root = ET.fromstring(circuit_svg(_state(soc_group=[0.5, 0.875, 0.99, 0.02])))
-    lamps = [el for el in root.iter(f"{SVG}rect") if "cell-lamp" in (el.get("class") or "").split()]
-    assert len(lamps) == 4 * SEGMENTS
-    by_group = {g: [el for el in lamps if el.get("data-group") == str(g)] for g in (1, 2, 3, 4)}
-    lit = {g: [el for el in els if "lit" in el.get("class").split()] for g, els in by_group.items()}
-    assert {g: len(v) for g, v in lit.items()} == {1: 10, 2: 18, 3: 20, 4: 0}
-    assert {el.get("fill") for el in lit[1]} == {GOOD}
-    assert sorted(el.get("fill") for el in lit[2]) == sorted([GOOD] * 17 + [WARN])
-    assert sorted(el.get("fill") for el in lit[3]) == sorted([GOOD] * 17 + [WARN] * 2 + [CRIT])
-    assert {el.get("fill") for el in by_group[4]} == {DARK}                       # an empty cell: every lamp dark
-    # without a counted state of charge the bars stay dark and the panel says why
+    assert level_of([0.5, 0.7]) == pytest.approx(0.6) and level_of([1.2, 1.2]) == 1.0 and level_of([-0.1]) == 0.0
+    assert level_of(None) is None and level_of([]) is None
+    assert LEVEL_STOPS[0] == (0.0, "#0ca30c") and LEVEL_STOPS[-1] == (1.0, "#d03b3b") and len(LEVEL_STOPS) >= 6
+    assert [o for o, _ in LEVEL_STOPS] == sorted(o for o, _ in LEVEL_STOPS)
+    root = ET.fromstring(circuit_svg(_state(soc_group=[0.5, 0.7, 0.6, 0.6])))
+    level = [el for el in root.iter(f"{SVG}rect") if el.get("class") == "pack-level"]
+    assert len(level) == 1 and level[0].get("data-level") == "0.6000" and level[0].get("fill") == "url(#level)"
+    stops = [el for el in root.iter(f"{SVG}stop") if el.get("stop-color") in {c for _, c in LEVEL_STOPS}]
+    assert len(stops) == len(LEVEL_STOPS)
+    half, full = (float([el for el in ET.fromstring(circuit_svg(_state(soc_group=[x] * 4))).iter(f"{SVG}rect")
+                         if el.get("class") == "pack-level"][0].get("height")) for x in (0.5, 1.0))
+    assert half < full                                                             # a fuller pack is filled higher
+    # without a counted state of charge the can is empty and the field says why
     svg = circuit_svg(_state(soc_group=None))
-    assert not [el for el in ET.fromstring(svg).iter(f"{SVG}rect") if "lit" in (el.get("class") or "").split()]
-    assert "the state of charge is not counted: the bars stay dark" in _texts(svg)
+    assert not [el for el in ET.fromstring(svg).iter(f"{SVG}rect") if el.get("class") == "pack-level"]
+    assert "not counted" in _texts(svg)
 
 
-def test_the_pack_current_moves_as_dots_in_its_direction_and_stands_still_without_one():
-    """Blue into the pack, orange out of it, no dots without a current; around a FET that is off the way is its body
-    diode; more current is faster; and the dots stand where the time of the tick puts them."""
-    from bms_core.report.circuit import BLUE, DOT_PITCH, ORANGE, flow_of
+def _streams(svg: str, kind: str) -> list:
+    return [el for el in ET.fromstring(svg).iter(f"{SVG}g") if el.get("data-stream") == kind]
 
-    def flows(svg: str) -> list:
-        return [el for el in ET.fromstring(svg).iter(f"{SVG}path") if "flow" in (el.get("class") or "").split()]
 
-    out = flows(circuit_svg(_state(i_pack_a=-20.0, i_cmd_a=-20.0)))
-    assert len(out) == 1 and out[0].get("class") == "flow" and out[0].get("stroke") == ORANGE
-    assert out[0].get("data-through") == "fets"
-    into = flows(circuit_svg(_state(i_pack_a=5.0, i_cmd_a=5.0)))
-    assert len(into) == 1 and into[0].get("class") == "flow flow-back" and into[0].get("stroke") == BLUE
-    assert flows(circuit_svg(_state())) == [] and flows(circuit_svg(_state(i_pack_a=0.004))) == []
-    over_chg = flows(circuit_svg(_state(i_pack_a=-10.0, charge_enable=False)))[0]
-    over_dsg = flows(circuit_svg(_state(i_pack_a=3.0, discharge_enable=False)))[0]
-    assert over_chg.get("data-through") == "charge-diode" and over_dsg.get("data-through") == "discharge-diode"
-    assert len({out[0].get("d"), over_chg.get("d"), over_dsg.get("d")}) == 3      # three different ways
+def test_the_pack_current_runs_as_arrowheads_red_into_the_pack_and_blue_out_of_it():
+    """Arrowheads run along the way of the current: blue out of the pack, red into it, none without a current; inside
+    the pack one smaller stream per parallel cell; around a FET that is off the way is its body diode; more current
+    is faster; and the arrowheads stand where the time of the tick puts them."""
+    from bms_core.report.circuit import ARROW_PITCH, CHARGE, DISCHARGE, MAX_STREAMS, flow_of, stream_size
+
+    assert (CHARGE, DISCHARGE) == ("#d42a2a", "#1763c7") and ARROW_PITCH == 18.0     # the style rules of the picture move by 18px
+    out = circuit_svg(_state(i_pack_a=-20.0, i_cmd_a=-20.0))
+    wires, cells = _streams(out, "wire"), _streams(out, "cell")
+    assert len(cells) == 4 and len(wires) >= 8                                       # 4S4P: four streams inside the pack
+    assert {el.get("data-move") for el in cells} == {"syn"}                          # a discharge runs up through the pack
+    assert {"sxp", "syp", "sxn", "syn"} == {el.get("data-move") for el in wires}     # and once around the loop
+    assert {el.findall(f"{SVG}g")[-1].find(f"{SVG}path").get("stroke") for el in wires + cells} == {DISCHARGE}
+    into = circuit_svg(_state(i_pack_a=5.0, i_cmd_a=5.0))
+    assert {el.get("data-move") for el in _streams(into, "cell")} == {"syp"}         # a charge runs down into it
+    assert {el.findall(f"{SVG}g")[-1].find(f"{SVG}path").get("stroke") for el in _streams(into, "wire")} == {CHARGE}
+    for still in (_state(), _state(i_pack_a=0.004)):
+        assert _streams(circuit_svg(still), "wire") == [] and _streams(circuit_svg(still), "cell") == []
+    # one stream per parallel cell, at most MAX_STREAMS, with smaller arrowheads the more cells share the current
+    assert [len(_streams(circuit_svg(_state(i_pack_a=-20.0, np=n)), "cell")) for n in (1, 2, 8, 40)] == [1, 2, 8, MAX_STREAMS]
+    sizes = [stream_size(n) for n in (1, 2, 4, 8, 40)]
+    assert sizes[0][:2] == (1, 5.0) and [n for n, _, _ in sizes] == [1, 2, 4, 8, MAX_STREAMS]
+    assert all(a[1] > b[1] and a[2] >= b[2] for a, b in zip(sizes, sizes[1:]))
+
+    def through(svg: str) -> str:
+        return next(el.get("data-through") for el in ET.fromstring(svg).iter(f"{SVG}path") if el.get("class") == "flow-light")
+
+    assert through(out) == "fets"
+    assert through(circuit_svg(_state(i_pack_a=-10.0, charge_enable=False))) == "charge-diode"
+    assert through(circuit_svg(_state(i_pack_a=3.0, discharge_enable=False))) == "discharge-diode"
     assert flow_of(0.0, 1.0) is None and flow_of(-0.004, 1.0) is None
     slow, fast, most = flow_of(-5.0, 0.0), flow_of(-20.0, 0.0), flow_of(-500.0, 0.0)
     assert (slow["period_s"], fast["period_s"], most["period_s"]) == (pytest.approx(1.2), pytest.approx(0.3), pytest.approx(0.3))
     assert flow_of(-1.0, 0.0)["period_s"] == pytest.approx(2.4)
-    assert slow["direction"] == "discharge" and flow_of(5.0, 0.0)["direction"] == "charge"
-    a, b = flow_of(-5.0, 10.0), flow_of(-5.0, 10.1)                               # one tick later: a twelfth of the pitch on
-    assert (a["offset"] - b["offset"]) % DOT_PITCH == pytest.approx(DOT_PITCH * 0.1 / 1.2, abs=0.02)
-    assert flow_of(5.0, 10.1)["offset"] == pytest.approx(-b["offset"], abs=0.011)  # the other direction, the other way
-    one = flows(circuit_svg(_state(t_s=10.1, i_pack_a=-5.0)))[0]
-    assert float(one.get("stroke-dashoffset")) == b["offset"] and "animation-duration:1.200s" in one.get("style")
+    assert (slow["direction"], slow["colour"]) == ("discharge", DISCHARGE) and (flow_of(5.0, 0.0)["direction"], flow_of(5.0, 0.0)["colour"]) == ("charge", CHARGE)
+    a, b = flow_of(-5.0, 10.0), flow_of(-5.0, 10.1)                                  # one tick later: a twelfth of the pitch on
+    assert (b["phase"] - a["phase"]) % 1.0 == pytest.approx(0.1 / 1.2, abs=2e-4)
+    later = _streams(circuit_svg(_state(t_s=10.1, i_pack_a=-5.0)), "wire")
+    right = next(el for el in later if el.get("data-move") == "sxp")                 # a piece of the + rail: to the right
+    moved = right.findall(f"{SVG}g")[-1]
+    assert moved.get("transform") == f"translate({b['phase'] * ARROW_PITCH:.2f} 0)"
+    assert "animation-duration:1.200s" in moved.find(f"{SVG}path").get("style") and moved.find(f"{SVG}path").get("class") == "sxp"
+
+
+def test_the_typed_values_of_the_picture_are_written_where_they_sit_and_the_wire_lowers_the_terminals():
+    """The resistance of the wire and the resistors of the precharge and the predischarge path are typed by a person.
+    The plant has none of them: the picture writes them, and with a wire it works out the voltage at the terminals."""
+    s = _state(i_pack_a=-20.0, i_cmd_a=-20.0, request_a=-20.0)                       # 4 groups of 4.0 V: a pack of 16 V
+    plain = _texts(circuit_svg(s))
+    assert "16.000 V at the terminals" in plain and "R wire" not in plain and "PCHG" in plain and "PDSG" in plain
+    assert not any(t.startswith("pack ") for t in plain)
+    typed = _texts(circuit_svg(s, wire_mohm=5.0, pchg_ohm=100.0, pdsg_ohm=10.0))
+    assert "R wire" in typed and "5 mΩ" in typed and "−0.100 V" in typed             # 20 A through 5 mOhm
+    assert "15.900 V at the terminals" in typed and "pack 16.000 V − 0.100 V in the wire" in typed
+    assert "PCHG  100 Ω" in typed and "PDSG  10 Ω" in typed and "PCHG" not in typed and "PDSG" not in typed
+    charge = _texts(circuit_svg({**s, "i_pack_a": 4.0, "i_cmd_a": 4.0, "request_a": 4.0}, wire_mohm=5.0))
+    assert "16.020 V at the terminals" in charge and "pack 16.000 V + 0.020 V in the wire" in charge   # a charge raises them
+    off = _texts(circuit_svg({**s, "i_pack_a": 0.0, "i_cmd_a": 0.0, "discharge_enable": False}, wire_mohm=5.0))
+    assert "cut off by the DSG FET" in off and not any(t.startswith("pack ") for t in off)
+    assert "R wire" not in _texts(circuit_svg(s, wire_mohm=0.0)) and "R wire" not in _texts(circuit_svg(s, wire_mohm=-1.0))
+    # the capacitance at the terminals is drawn when the state holds one, with the time constant of a typed PDSG resistor
+    bus = _texts(circuit_svg({**s, "bus_capacitance_f": 0.001}, pdsg_ohm=10.0))
+    assert "C bus" in bus and "1000 µF" in bus and "declared" in bus and "τ 10 ms" in bus
+    assert "C bus" not in plain and "τ 10 ms" not in _texts(circuit_svg({**s, "bus_capacitance_f": 0.001}))
+
+
+def test_a_run_that_declares_a_load_that_regenerates_gives_the_picture_its_capacitance(tmp_path):
+    for name in ("signals.csv", "plant.csv", "job.json", "result.json"):
+        shutil.copyfile(RECORDED / name, tmp_path / name)
+    assert state_at(load_run_view(tmp_path), 0)["bus_capacitance_f"] is None      # the recorded run declares none
+    job = json.loads((tmp_path / "job.json").read_text(encoding="utf-8"))
+    job["pack"]["regeneration"] = {"bus_capacitance_f": 0.001, "max_fet_voltage_v": 40.0}
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    assert state_at(load_run_view(tmp_path), -1)["bus_capacitance_f"] == 0.001
+    job["pack"]["regeneration"] = {"bus_capacitance_f": "many"}                   # not a number: no capacitance, no error
+    (tmp_path / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    assert state_at(load_run_view(tmp_path), -1)["bus_capacitance_f"] is None
+    rows = _live_rows([0] * 4)
+    assert state_at(live_view(rows, {"ns": 2, "np": 4, "regeneration": {"bus_capacitance_f": 0.00047}}), -1)["bus_capacitance_f"] == 0.00047
+    assert state_at(live_view(rows, {"ns": 2, "np": 4}), -1)["bus_capacitance_f"] is None
 
 
 def test_a_set_lamp_has_the_colour_of_its_row_and_a_fet_that_is_on_a_green_lamp():

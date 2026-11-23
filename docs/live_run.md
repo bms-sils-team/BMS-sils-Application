@@ -171,31 +171,42 @@ the simulation was ahead of the page.
 
 ## The picture of the closed loop (pages ⑤ and ⑥)
 
-`bms_core.report.circuit.circuit_svg` draws one tick in four panels (2026-11-24, after a sample the lead approved):
+`bms_core.report.circuit.circuit_svg` draws one tick as one schematic, in the arrangement of the dSPACE layout the
+lead showed (2026-11-24, after samples the lead approved):
 
-- **Pack**: the pack voltage, the pack current with its direction, the counted state of charge and the temperature
-  (with the heat model the hottest and the coldest cell), each in a display field.
-- **Cells**: one bar per series group with its voltage over it and its state of charge under it. A bar has twenty
-  lamps and is lit up to the state of charge of the group: green at the foot, amber from 85 % and red from 95 % of
-  the scale. The colour is the place on the scale, not a verdict: a full cell lights the red lamp. With more than
-  five groups the bars get narrower and the voltages are written upwards; with more than ten the state of charge is
-  only the bar.
-- **Circuit**: the pack as a battery symbol, the charge and the discharge FET with their body diodes and the
-  permissions the firmware gave (a green lamp and ON, a dark lamp and OFF), the load or the charger with its request,
-  and what the firmware saw. The pack current is drawn as dots that move along the way it takes: blue into the pack
-  (charge), orange out of it (discharge), faster for more current, under a FET that is on through its channel and
-  over a FET that is off through its body diode. Without a current there are no dots.
-- **Status**: the board below.
+- **The pack** stands on the left as one cylindrical cell, whatever the number of its series groups, so a pack of 96
+  groups is the same picture as one of four. It is filled up to the mean state of charge, in colours that run from
+  green at the foot through yellow and orange to red at the top. The colour is the place on the scale, not a verdict.
+  Next to it are the pack voltage, the pack current, the counted state of charge and the temperature (with the heat
+  model the hottest and the coldest cell) in display fields, and the highest and the lowest group voltage with the
+  name of the group.
+- **The circuit** lies between the + rail at the top and the - rail at the bottom: a meter with the pack current, the
+  charge and the discharge FET with their body diodes and the permissions the firmware gave (a green lamp and ON, a
+  dark lamp and OFF), the terminals PACK+ and PACK-, the load or the charger with its request, the voltage at the
+  terminals, and what the firmware saw.
+- **The pack current** is drawn as arrowheads that run along the way it takes: red into the pack (charge), blue out
+  of it (discharge), faster for more current, under a FET that is on through its channel and over a FET that is off
+  through its body diode. Inside the pack the current is drawn as one stream per parallel cell (at most twelve), with
+  smaller arrowheads the more cells share it. Without a current nothing moves.
+- **Typed values.** Three numbers can be typed over the picture on pages ⑤ and ⑥: the resistance of the wire between
+  the pack and its terminals, and the resistors of the precharge and the predischarge path. The plant has none of
+  them. The picture writes them where they sit, and with a wire resistance it works out the voltage at the terminals
+  as the pack voltage plus current times resistance. The run does not change, so a number typed while a run goes on
+  shows at once.
+- **The capacitance at the terminals** is drawn when the run declares one with a load that regenerates
+  (`pack.regeneration` of its job), with its value and, with a typed PDSG resistor, their time constant.
+- **Status**: the board on the right, below.
 
-The dots stand where the time of the tick puts them and a style rule inside the SVG lets them run while a page shows
-the picture, so page ⑤ (a new picture for every piece of the run) and a recording of consecutive ticks both show a
-current that moves. A browser that asks for reduced motion shows them standing. `flow_of` gives the direction, the
-colour, the speed and the place of the dots; `lit_lamps` the number of lit lamps of a bar.
+The arrowheads stand where the time of the tick puts them and a style rule inside the SVG lets them run while a page
+shows the picture, so page ⑤ (a new picture for every piece of the run) and a recording of consecutive ticks both
+show a current that moves. A browser that asks for reduced motion shows them standing. `flow_of` gives the direction,
+the colour, the speed and the place of the arrowheads, `stream_size` the streams inside the pack and `level_of` the
+level of the pack.
 
 Page ⑤ draws the last row of `live.csv` while a run in pieces goes on; page ⑥ draws a finished closed-loop run at the
 moment of a slider, which starts at the first tick at which a FET permission or a protection channel changes.
 
-Under the panels a status board names every state the logs can show and lights the ones that are set, each with the
+On the right a status board names every state the logs can show and lights the ones that are set, each with the
 time since which it is set (2026-11-24). A lit lamp is red for a protection, amber for a state of the pack and blue
 for a command from outside; the name beside it is written heavier, so the colour is never the only sign:
 
@@ -220,7 +231,7 @@ for a command from outside; the name beside it is written heavier, so the colour
   the pack voltage for a load (the pack model has no wire and no FET resistance), and for a charger the nominal
   4.2 V per series group, a set value that is not simulated.
 - A FET that is off while the other one is on carries the current through its body diode, and the picture names that
-  current. Nothing judges it: the pack model has no diode voltage and no heat of a FET.
+  current. The picture judges nothing: the pack model has no diode voltage and no heat of a FET.
 - A charge request that the open charge FET refuses (after an overvoltage trip) gets no current in the pack model,
   which has no bus. The picture says "refused by the CHG FET" and, under the board, that a source that cannot stop (a
   regenerating load) would raise the bus voltage in a real system. That voltage is not simulated and nothing judges it.
@@ -234,7 +245,9 @@ The picture shows logged values. No check reads it.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
 - The pack model has no wire resistance, no precharge path and no DC link. The picture draws the precharge and the
-  predischarge path in grey, for orientation only, and says so under the board.
+  predischarge path in grey, for orientation only, and says so under the picture. A typed wire resistance changes
+  the voltage the picture names at the terminals and nothing in the run; the precharge and the predischarge path
+  never switch, because the firmware interface has no signal for them.
 - A run in pieces through a shared MATLAB session (the engine adapter) was run on this PC once through
   `run_tier_b` and once from the pages (2026-11-18, above). At the speed "as fast as this PC simulates" the
   simulation is several pieces ahead of what page ⑤ shows, so a run ends later than the time on the page at the

@@ -1,17 +1,20 @@
-"""The closed loop at one moment as a picture: the pack, its cells, the two FETs, the load, the firmware and a
-status board.
+"""The closed loop at one moment as a picture: the pack, the two FETs, the load, the firmware and a status board.
 
-``circuit_svg`` draws one state in four panels. "Pack" has the four values of the pack in display fields. "Cells" has
-one bar per series group with its voltage over it: twenty lamps that are lit up to the state of charge of the group,
-green at the foot, amber from 85 % and red from 95 % of the scale (the colour is the place on the scale, not a
-verdict: a full cell lights the red lamp). "Circuit" has the pack as a battery symbol, the + rail with the charge and
-the discharge FET (each with its body diode) and their state, the load or the charger with its request and the voltage
-at the terminals, what the firmware saw, and the pack current as dots that move along the way the current takes: blue
-into the pack (charge), orange out of it (discharge), faster for more current, and around a FET that is off through
-its body diode. The dots stand where the time of the state puts them, so pictures of consecutive ticks show them
-moving, and a page that shows one picture for a while lets them run (a style rule inside the SVG; a reader that asks
-for reduced motion gets them standing). Under the panels a status board names every state the logs can show and
-lights the ones that are SET, red for a protection, amber for a state of the pack, blue for a command from outside:
+``circuit_svg`` draws one state as one schematic, in the arrangement of the dSPACE layout the lead showed
+(2026-11-24). On the left the pack stands as one cylindrical cell, whatever the number of its series groups: a metal
+can with its positive cap, filled up to the mean state of charge in colours that run from green at the foot through
+yellow and orange to red at the top (the colour is the place on the scale, not a verdict: a full pack reaches the
+red). Next to it are the values of the pack in display fields, and the highest and the lowest group voltage with the
+name of the group. Between the + rail at the top and the - rail at the bottom lie a meter with the pack current, the
+charge and the discharge FET (each with its body diode, a lamp and ON / OFF), the wire to the terminals, the terminals
+PACK+ and PACK-, the capacitance at the terminals when the run declares one, the load or the charger with its request,
+and what the firmware saw. The pack current is drawn as arrowheads that run along the way it takes: red into the pack
+(charge), blue out of it (discharge), faster for more current, under a FET that is on through its channel and over a
+FET that is off through its body diode, and inside the pack as one smaller stream per parallel cell. The arrowheads
+stand where the time of the state puts them, so pictures of consecutive ticks show them moving, and a page that shows
+one picture for a while lets them run (a style rule inside the SVG; a reader that asks for reduced motion gets them
+standing). On the right a status board names every state the logs can show and lights the ones that are SET, red for
+a protection, amber for a state of the pack, blue for a command from outside:
 
 * protection: the six trip flags of the firmware. While the firmware gives no valid data (the fail-safe output of the
   contract: a status below 0 or the INVALID bit of the fault mask, with which every trip flag is set) the lamps hold
@@ -38,7 +41,12 @@ reason to read the checks of the run, not a verdict. Three things in it are not 
   FET that is off while the other one is on carries the current through its body diode, and the picture says so;
 * a charge current that the open charge FET refuses simply does not flow in the pack model, which has no bus. The
   picture says that the request is refused and that a source that cannot stop (a regenerating load) would raise the
-  bus voltage in a real system. Nothing of that voltage is simulated.
+  bus voltage in a real system. Nothing of that voltage is simulated;
+* the resistance of the wire and the resistors of the precharge and the predischarge path are numbers a person types
+  for the picture (``circuit_svg``): the plant has none of them. With a wire resistance the voltage at the terminals
+  is the pack voltage plus current times resistance, worked out by the picture;
+* the capacitance at the terminals is the one a run declares with a load that regenerates
+  (``pack.regeneration.bus_capacitance_f`` of its job). It is drawn with its value and nothing of it is simulated.
 """
 
 from __future__ import annotations
@@ -77,8 +85,8 @@ HAIR = "#c8ccd2"
 PANEL, STRIP, DARK = "#f6f7f9", "#e6e9ee", "#dfe3e8"         # the ground of a panel, its title strip, a lamp that is dark
 GOOD, WARN, CRIT = "#0ca30c", "#fab219", "#d03b3b"            # lamps: green, amber, red
 GOOD_TEXT = "#006300"                                         # the green of a word (the lamp green is too light for text)
-BLUE, ORANGE = "#0b4ea2", "#c2570a"
-CHARGE, DISCHARGE = BLUE, ORANGE                              # the current into the pack and out of it
+BLUE = "#0b4ea2"                                              # the lamp of a command from outside
+CHARGE, DISCHARGE = "#d42a2a", "#1763c7"                      # the current into the pack (red) and out of it (blue)
 WIDTH, HEIGHT = 1180, 680
 
 
@@ -137,15 +145,26 @@ def _held_request(request, t: np.ndarray) -> Optional[np.ndarray]:
     return ri[_last_at(rt, t)]
 
 
+def _bus_capacitance(pack) -> Optional[float]:
+    """The capacitance at the pack terminals that a run declares with a load that regenerates
+    (``pack.regeneration.bus_capacitance_f`` of its job), in farads; None when it declares none. Read as a number for
+    the picture only: the judge reads and checks the declaration."""
+    try:
+        value = float(((pack or {}).get("regeneration") or {}).get("bus_capacitance_f"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return value if np.isfinite(value) and value > 0 else None
+
+
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
-          invalid=None, extra=None, request=None, live=False) -> dict:
+          invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
             "discharge_enable": np.asarray(discharge, float), "trips": np.asarray(trips, float), "seen": seen,
             "temp_max_c": temp_max, "temp_min_c": temp_min, "soc": soc, "ns": int(ns), "np": int(np_cells),
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
-            "extra": dict(extra or {}), "request_a": request, "live": bool(live)}
+            "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -202,7 +221,7 @@ def load_run_view(run_dir) -> Optional[dict]:
                  plant["i_cmd_a"][at] if "i_cmd_a" in plant else zeros, sig.get("charge_enable", zeros),
                  sig.get("discharge_enable", zeros), trips, seen, temp_max, temp_min, soc, ns, np_cells,
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
-                 request=_held_request(stimulus.get("request"), sig["t"]))
+                 request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack))
 
 
 def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Optional[float] = None, *,
@@ -247,7 +266,7 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
     return _view(t, np.column_stack([rows[n] for n in groups]), i, rows.get("i_cmd_a", zeros), rows.get("charge_enable", zeros),
                  rows.get("discharge_enable", zeros), trips, seen, rows.get("temp_cell_max_c"), rows.get("temp_cell_min_c"),
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
-                 request=_held_request(request, np.asarray(t, float)), live=True)
+                 request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack))
 
 
 # ------------------------------------------------------------------------------------------------- the status board
@@ -322,6 +341,7 @@ def state_at(view: dict, k: int) -> dict:
         "temp_max_c": None if view.get("temp_max_c") is None else float(view["temp_max_c"][k]),
         "temp_min_c": None if view.get("temp_min_c") is None else float(view["temp_min_c"][k]),
         "board": _board(view, k),
+        "bus_capacitance_f": view.get("bus_capacitance_f"),
     }
 
 
@@ -334,23 +354,28 @@ def first_change(view: dict) -> Optional[int]:
 
 
 # ----------------------------------------------------------------------------------------------------- the picture
-TOP, PANEL_H = 58, 368                               # the row of the three panels: pack, cells, circuit
-STATUS_Y, STATUS_H = 438, 232                        # the status board under them
-RAIL, BOTTOM = 172, 404                              # the + rail and the - rail of the circuit
-BYPASS = RAIL - 46                                   # the precharge branch over a FET
-PACK_X, LOAD_X, CHG_X, DSG_X = 610, 1074, 768, 908
-CELLS_X, CELLS_W = 244, 300
-SEGMENTS = 20                                        # the lamps of one cell bar, from empty to full
-AMBER_FROM, RED_FROM = 17, 19                        # the first amber lamp (85 % of the scale) and the red one (95 %)
-DOT_PITCH = 17.1                                     # the distance of two dots of the moving current, px
-RESIDUAL_A = 0.005                                   # a current below this is drawn as no current
+CANVAS_X, CANVAS_Y, CANVAS_W, CANVAS_H = 20, 58, 860, 560    # the schematic
+STATUS_X, STATUS_W = 894, 266                                # the status board, a column on the right
+RAIL, FOOT = 150, 570                                        # the + rail and the - rail
+PACK_X, METER_X, CHG_X, DSG_X, WIRE_X, TERM_X, CAP_X, LOAD_X = 215, 326, 449, 584, 668, 710, 746, 820
+BYPASS = RAIL - 46                                           # the precharge branch over a FET
+CAN_RX, CAN_RY, CAN_TOP, CAN_FOOT = 62, 11, 212, 532         # the pack, drawn as one cylindrical cell
+LOAD_TOP, LOAD_FOOT = 250, 400
+ARROW_PITCH = 18.0                                           # the distance of two arrowheads of the moving current, px
+MAX_STREAMS = 12                                             # more parallel cells than this are drawn as this many streams
+RESIDUAL_A = 0.005                                           # a current below this is drawn as no current
 
+# the arrowheads run by one ARROW_PITCH per period: four rules, one per direction (the 18px is ARROW_PITCH)
 _STYLE = ("<style>"
-          ".flow{fill:none;stroke-width:5;stroke-linecap:round;stroke-dasharray:0.1 17;animation:flow-move linear infinite}"
-          ".flow-back{animation-direction:reverse}"
-          "@keyframes flow-move{from{stroke-dashoffset:var(--at)}to{stroke-dashoffset:calc(var(--at) - 17.1px)}}"
-          "@media (prefers-reduced-motion:reduce){.flow{animation:none}}"
+          ".sxp{animation:sxp linear infinite}.sxn{animation:sxn linear infinite}"
+          ".syp{animation:syp linear infinite}.syn{animation:syn linear infinite}"
+          "@keyframes sxp{to{transform:translateX(18px)}}@keyframes sxn{to{transform:translateX(-18px)}}"
+          "@keyframes syp{to{transform:translateY(18px)}}@keyframes syn{to{transform:translateY(-18px)}}"
+          "@media (prefers-reduced-motion:reduce){.sxp,.sxn,.syp,.syn{animation:none}}"
           "</style>")
+# the colours of the level of the pack from empty (the foot) to full (the top)
+LEVEL_STOPS = ((0.0, "#0ca30c"), (0.40, "#4fb31a"), (0.62, "#b9cf22"), (0.76, "#f1d024"), (0.87, "#f59a23"), (0.95, "#e7632f"),
+               (1.0, "#d03b3b"))
 
 
 def _num(x, digits: int) -> str:
@@ -362,13 +387,12 @@ def _num(x, digits: int) -> str:
     return text.replace("-", "−")                    # a real minus sign
 
 
-def _text(x, y, s, *, size=13, fill=INK, anchor="start", weight="normal", mono=False, rotate=None, tail="") -> str:
-    """One text of the picture. ``mono`` sets it in the digits font of the readouts; ``rotate`` turns it around its
-    own place (degrees); ``tail`` is a part in the smaller, grey style after it (a unit, words of explanation)."""
+def _text(x, y, s, *, size=13, fill=INK, anchor="start", weight="normal", mono=False, tail="") -> str:
+    """One text of the picture. ``mono`` sets it in the digits font of the readouts; ``tail`` is a part in the
+    smaller, grey style after it (a unit, words of explanation)."""
     family = ' font-family="Consolas, Menlo, monospace"' if mono else ""
-    turn = f' transform="rotate({rotate} {x} {y})"' if rotate is not None else ""
-    rest = f'<tspan dx="6" font-size="{max(10, round(size * 0.46))}" fill="{MID}" font-weight="normal">{escape(tail)}</tspan>' if tail else ""
-    return (f'<text x="{x}" y="{y}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" font-weight="{weight}"{family}{turn}>'
+    rest = f'<tspan dx="4" font-size="{max(10, round(size * 0.9))}" fill="{MID}" font-weight="normal">{escape(tail)}</tspan>' if tail else ""
+    return (f'<text x="{x}" y="{y}" font-size="{size}" fill="{fill}" text-anchor="{anchor}" font-weight="{weight}"{family}>'
             f"{escape(str(s))}{rest}</text>")
 
 
@@ -377,24 +401,12 @@ def _line(x1, y1, x2, y2, *, stroke=INK, width=2.0, dash=None) -> str:
     return f'<line x1="{x1}" y1="{y1}" x2="{x2}" y2="{y2}" stroke="{stroke}" stroke-width="{width}" stroke-linecap="square"{d}/>'
 
 
-def _panel(x, y, w, h, title, right="", right_fill=MID, right_weight="normal") -> str:
-    """A panel of the picture: a frame with a title strip; ``right`` is said at the right end of the strip."""
-    p = [f'<rect x="{x}" y="{y}" width="{w}" height="{h}" fill="{PANEL}" stroke="{HAIR}"/>',
-         f'<rect x="{x}" y="{y}" width="{w}" height="26" fill="{STRIP}" stroke="{HAIR}"/>',
-         _text(x + 10, y + 18, title, size=12.5, weight="600")]
-    if right:
-        p.append(_text(x + w - 10, y + 18, right, size=12.5, fill=right_fill, anchor="end", weight=right_weight))
-    return "".join(p)
-
-
-def _readout(y, label, value, note="", note_tail="", note_fill=MID) -> str:
-    """One value of the pack panel: its name, the value in a display field, a line of explanation."""
-    out = [_text(32, y, label, size=12, fill=MID),
-           f'<rect x="32" y="{y + 7}" width="186" height="38" fill="#ffffff" stroke="{SOFT}"/>',
-           _text(208, y + 34, value, size=23, anchor="end", weight="600", mono=True)]
-    if note:
-        out.append(_text(32, y + 60, note, size=11.5, fill=note_fill, tail=note_tail))
-    return "".join(out)
+def _field(x, y, w, label, value, *, fill=INK, size=15) -> str:
+    """A display field: a strip with the name of the value and the value under it."""
+    return "".join([f'<rect x="{x}" y="{y}" width="{w}" height="46" fill="#ffffff" stroke="{SOFT}"/>',
+                    f'<rect x="{x}" y="{y}" width="{w}" height="18" fill="{STRIP}" stroke="{SOFT}"/>',
+                    _text(x + w / 2, y + 13, label, size=11, fill=MID, anchor="middle"),
+                    _text(x + w / 2, y + 37, value, size=size, fill=fill, anchor="middle", weight="600", mono=True)])
 
 
 def _led(x, y, on: bool, colour: str, name: str = "") -> str:
@@ -406,16 +418,17 @@ def _led(x, y, on: bool, colour: str, name: str = "") -> str:
             f'<circle cx="{x - 2}" cy="{y - 2}" r="2" fill="#ffffff" opacity="0.55"/>')
 
 
-def _fet(cx, name, on: bool, diode_to_right: bool, diode_current=None, flow_colour=INK) -> str:
+def _fet(cx, name, on: bool, diode_to_right: bool, diode_current=None, flow_colour=None) -> str:
     """A series FET of the + rail with its body diode. Its state is the lamp and the word under it and the weight of
-    its channel; ``diode_current`` is the pack current when this FET is off and the current passes through its body
-    diode, which is then drawn in the colour of that current."""
+    its channel. With a current (``flow_colour``) the part that carries it has its colour: the channel of a FET that
+    is on, or the body diode of a FET that is off (``diode_current`` is then the pack current)."""
     y = RAIL
     via = diode_current is not None
-    dc, dw = (flow_colour, 2.2) if via else (INK, 1.5)
+    dc, dw = (flow_colour, 2.6) if via and flow_colour else (INK, 1.5)
+    channel = flow_colour if on and flow_colour and not via else INK
     p = [_line(cx - 40, y, cx - 16, y), _line(cx + 16, y, cx + 40, y),
          _line(cx - 16, y, cx - 16, y + 13), _line(cx + 16, y, cx + 16, y + 13),
-         _line(cx - 16, y + 13, cx + 16, y + 13, stroke=INK if on else SOFT, width=3.5 if on else 2, dash=None if on else "5 5"),
+         _line(cx - 16, y + 13, cx + 16, y + 13, stroke=channel if on else SOFT, width=3.5 if on else 2, dash=None if on else "5 5"),
          _line(cx - 13, y + 21, cx + 13, y + 21), _line(cx, y + 21, cx, y + 34),
          _line(cx - 16, y, cx - 16, y - 16, stroke=dc, width=dw), _line(cx + 16, y, cx + 16, y - 16, stroke=dc, width=dw),
          _line(cx - 16, y - 16, cx - 6, y - 16, stroke=dc, width=dw), _line(cx + 6, y - 16, cx + 16, y - 16, stroke=dc, width=dw)]
@@ -423,18 +436,20 @@ def _fet(cx, name, on: bool, diode_to_right: bool, diode_current=None, flow_colo
         p += [f'<path d="M{cx - 6} {y - 22} L{cx + 5} {y - 16} L{cx - 6} {y - 10} Z" fill="{dc}"/>', _line(cx + 6, y - 22, cx + 6, y - 10, stroke=dc, width=dw)]
     else:
         p += [f'<path d="M{cx + 6} {y - 22} L{cx - 5} {y - 16} L{cx + 6} {y - 10} Z" fill="{dc}"/>', _line(cx - 6, y - 22, cx - 6, y - 10, stroke=dc, width=dw)]
-    p += [_led(cx - 34, y + 46, on, GOOD, name), _text(cx - 22, y + 51, name, size=12.5, weight="600"),
-          _text(cx + 34, y + 51, "ON" if on else "OFF", size=12.5, fill=GOOD_TEXT if on else CRIT, weight="700")]
+    p += [_led(cx - 34, y + 48, on, GOOD, name), _text(cx - 22, y + 53, name, size=12.5, weight="600"),
+          _text(cx + 34, y + 53, "ON" if on else "OFF", size=12.5, fill=GOOD_TEXT if on else CRIT, weight="700")]
     if via:
-        p.append(_text(cx - 8, y + 70, f"body diode: {_num(diode_current, 2)} A", size=11, fill=flow_colour, anchor="end", weight="600"))
+        p.append(_text(cx - 8, y + 72, f"body diode: {_num(diode_current, 2)} A", size=11, fill=flow_colour or INK, anchor="end", weight="600"))
     return "".join(p)
 
 
-def _bypass(cx, name) -> str:
-    """The precharge / predischarge path around a main FET, in grey: the pack model does not have it."""
+def _bypass(cx, name, ohm=None) -> str:
+    """The precharge / predischarge path around a main FET, in grey: the pack model does not have it. ``ohm`` is the
+    resistance a person typed for it, written next to its name."""
     y, by = RAIL, BYPASS
     zig = f"M{cx - 34} {by} " + " ".join(f"L{cx - 34 + 4 + 8 * k} {by + (-6 if k % 2 == 0 else 6)}" for k in range(4)) + f" L{cx + 2} {by}"
     grey = f'stroke="{SOFT}" stroke-width="1.5" fill="none"'
+    said = name + (f"  {ohm:g} Ω" if ohm else "")
     return "".join([
         f'<circle cx="{cx - 58}" cy="{y}" r="3" fill="{SOFT}"/>', f'<circle cx="{cx + 58}" cy="{y}" r="3" fill="{SOFT}"/>',
         f'<path d="M{cx - 58} {y} V{by} H{cx - 34}" {grey}/>', f'<path d="{zig}" {grey}/>',
@@ -442,97 +457,165 @@ def _bypass(cx, name) -> str:
         f'<circle cx="{cx + 14}" cy="{by}" r="2.5" fill="#ffffff" stroke="{SOFT}" stroke-width="1.5"/>',
         f'<circle cx="{cx + 36}" cy="{by}" r="2.5" fill="#ffffff" stroke="{SOFT}" stroke-width="1.5"/>',
         f'<path d="M{cx + 38} {by} H{cx + 58} V{y}" {grey}/>',
-        _text(cx - 12, by - 14, name, size=11, fill=SOFT, anchor="middle", weight="600"),
+        _text(cx - 12, by - 14, said, size=11, fill=SOFT, anchor="middle", weight="600"),
     ])
 
 
 def _lamp(x, y, name, state, since, missing: str, colour: str) -> str:
-    """One lamp of the status board: lit in the colour of its row when set (with the time since when), dark when
+    """One lamp of the status board: lit in the colour of its group when set (with the time since when), dark when
     clear, a dashed ring when the logs do not hold its value (``missing`` says why)."""
     if state is None:
         return "".join([f'<circle cx="{x}" cy="{y - 4}" r="7" fill="none" stroke="{SOFT}" stroke-width="1.2" stroke-dasharray="2 2" data-lamp="{escape(name)}"/>',
-                        _text(x + 14, y, name, size=12.5, fill=SOFT), _text(x + 14, y + 15, missing, size=10.5, fill=SOFT)])
+                        _text(x + 14, y, name, size=12, fill=SOFT), _text(x + 14, y + 15, missing, size=10.5, fill=SOFT)])
     if not state:
-        return _led(x, y - 4, False, colour, name) + _text(x + 14, y, name, size=12.5, fill=MID)
-    return "".join([_led(x, y - 4, True, colour, name), _text(x + 14, y, name, size=12.5, weight="700"),
+        return _led(x, y - 4, False, colour, name) + _text(x + 14, y, name, size=12, fill=MID)
+    return "".join([_led(x, y - 4, True, colour, name), _text(x + 14, y, name, size=12, weight="700"),
                     _text(x + 14, y + 15, "SET" + (f" since {_num(since, 1)} s" if since is not None else ""), size=10.5, weight="600")])
 
 
-def lit_lamps(soc) -> int:
-    """How many of the SEGMENTS lamps of a cell bar are lit at the state of charge ``soc`` (0..1): a lamp is lit when
-    the state of charge reaches the middle of its part of the scale, so the bar is the nearest twentieth."""
-    if soc is None or soc != soc:
-        return 0
-    return int(np.clip(np.floor(float(soc) * SEGMENTS + 0.5), 0, SEGMENTS))
+def level_of(soc) -> Optional[float]:
+    """The level of the pack in the picture: the mean state of charge of its series groups, held between 0 and 1;
+    None when the state of charge is not counted."""
+    if not soc:
+        return None
+    mean = float(np.mean(soc))
+    return None if mean != mean else float(np.clip(mean, 0.0, 1.0))
 
 
-def lamp_colour(k: int) -> str:
-    """The colour of lamp ``k`` of a cell bar (0 at the foot): green, amber from AMBER_FROM, red from RED_FROM. It is
-    the place on the scale, not a verdict: a full cell lights the red lamp."""
-    return CRIT if k >= RED_FROM else WARN if k >= AMBER_FROM else GOOD
-
-
-def _cells(ns: int, np_cells: int, v_group: list, soc) -> str:
-    """The cells panel: one bar per series group, lit to its state of charge, with its voltage over it."""
-    many = ns > 5
-    top = TOP + (96 if many else 70)
-    foot = TOP + 290
-    h = foot - top
-    left = CELLS_X + 46
-    slot = (CELLS_X + CELLS_W - 12 - left) / ns
-    bw = max(5.0, min(34.0, slot * 0.72))
-    lamp_h = h / SEGMENTS
-    groups = f"{ns} group{'' if ns == 1 else 's'} in series, {np_cells} in parallel"
-    p = [_panel(CELLS_X, TOP, CELLS_W, PANEL_H, f"Cells · {groups}")]
-    for frac, name in ((0.0, "0"), (0.5, "50"), (1.0, "100 %")):
-        yy = foot - frac * h
-        p += [_line(left - 6, f"{yy:.1f}", CELLS_X + CELLS_W - 12, f"{yy:.1f}", stroke=HAIR, width=1, dash="2 3"),
-              _text(left - 10, f"{yy + 4:.1f}", name, size=11, fill=MID, anchor="end")]
-    for g in range(ns):
-        x = left + slot * g + (slot - bw) / 2
-        mid = x + bw / 2
-        v = v_group[g] if g < len(v_group) else None
-        s = soc[g] if soc and g < len(soc) else None
-        lit = lit_lamps(s)
-        p += [f'<rect x="{mid - min(7.0, bw / 3):.1f}" y="{top - 11}" width="{2 * min(7.0, bw / 3):.1f}" height="6" fill="{SOFT}"/>',
-              f'<rect x="{x - 2.5:.1f}" y="{top - 5}" width="{bw + 5:.1f}" height="{h + 8}" rx="3" fill="#ffffff" stroke="{MID}" stroke-width="1.3"/>']
-        for k in range(SEGMENTS):
-            on = k < lit
-            p.append(f'<rect class="cell-lamp{" lit" if on else ""}" data-group="{g + 1}" x="{x:.1f}" y="{foot - (k + 1) * lamp_h + 1:.1f}" '
-                     f'width="{bw:.1f}" height="{max(1.0, lamp_h - 2):.1f}" fill="{lamp_colour(k) if on else DARK}"/>')
-        if many:
-            p.append(_text(f"{mid + 3.5:.1f}", top - 15, f"{_num(v, 3)} V", size=10 if ns <= 10 else 9, weight="600", mono=True, rotate=-90))
-        else:
-            p.append(_text(f"{mid:.1f}", top - 17, f"{_num(v, 3)} V", size=11.5, anchor="middle", weight="600", mono=True))
-        low = 11 if ns > 10 and g % 2 else 0           # many groups: every second name one line lower, so they do not touch
-        p.append(_text(f"{mid:.1f}", foot + 22 + low, f"G{g + 1}", size=12 if not many else (10 if ns <= 10 else 9), anchor="middle",
-                       weight="600"))
-        if s is not None and ns <= 10:
-            p.append(_text(f"{mid:.1f}", foot + 38, f"{_num(100 * s, 1)} %" if not many else f"{_num(100 * s, 0)}%",
-                           size=11.5 if not many else 9.5, fill=MID, anchor="middle", mono=True))
-    p.append(_text(CELLS_X + 12, TOP + PANEL_H - 10,
-                   "lit to the state of charge · amber from 85 %, red from 95 %" if soc else "the state of charge is not counted: the bars stay dark",
-                   size=10.5, fill=MID))
+def _pack(ns: int, np_cells: int, level: Optional[float]) -> str:
+    """The pack as one cylindrical cell, whatever the number of its groups: a metal can with its positive cap, filled
+    up to the state of charge in the colours of LEVEL_STOPS, with two faint rings for a stack of cells in series."""
+    cx, rx, ry, top, foot = PACK_X, CAN_RX, CAN_RY, CAN_TOP, CAN_FOOT
+    in_top, in_foot = top + 8, foot - 4
+    can = f"M{cx - rx} {top} V{foot} A{rx} {ry} 0 0 0 {cx + rx} {foot} V{top} A{rx} {ry} 0 0 0 {cx - rx} {top} Z"
+    stops = "".join(f'<stop offset="{o:g}" stop-color="{c}"/>' for o, c in LEVEL_STOPS)
+    p = ['<defs>',
+         f'<linearGradient id="level" gradientUnits="userSpaceOnUse" x1="0" y1="{in_foot}" x2="0" y2="{in_top}">{stops}</linearGradient>',
+         '<linearGradient id="round" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#000000" stop-opacity="0.34"/>'
+         '<stop offset="0.16" stop-color="#ffffff" stop-opacity="0.46"/><stop offset="0.34" stop-color="#ffffff" stop-opacity="0.05"/>'
+         '<stop offset="0.70" stop-color="#000000" stop-opacity="0.04"/><stop offset="1" stop-color="#000000" stop-opacity="0.36"/></linearGradient>',
+         '<linearGradient id="metal" x1="0" y1="0" x2="1" y2="0"><stop offset="0" stop-color="#737a84"/><stop offset="0.22" stop-color="#f4f5f7"/>'
+         '<stop offset="0.5" stop-color="#b4bac2"/><stop offset="0.8" stop-color="#8a919b"/><stop offset="1" stop-color="#5d646e"/></linearGradient>',
+         f'<clipPath id="can"><path d="{can}"/></clipPath>',
+         '<filter id="soft" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4"/></filter>', '</defs>',
+         _line(cx, RAIL, cx, top - 28), _line(cx, foot + ry, cx, FOOT),
+         f'<ellipse cx="{cx}" cy="{foot + ry + 6}" rx="{rx * 0.92:.1f}" ry="7" fill="#000000" opacity="0.16" filter="url(#soft)"/>',
+         f'<path d="{can}" fill="#eef1f5"/>', '<g clip-path="url(#can)">']
+    if level is not None:
+        y = in_foot - (in_foot - in_top) * level
+        p += [f'<rect class="pack-level" data-level="{level:.4f}" x="{cx - rx}" y="{y:.1f}" width="{2 * rx}" height="{foot + ry - y:.1f}" fill="url(#level)"/>',
+              f'<ellipse cx="{cx}" cy="{y:.1f}" rx="{rx}" ry="{ry * 0.8:.1f}" fill="#ffffff" opacity="0.38"/>']
+    for frac in (1 / 3, 2 / 3):
+        y = in_foot - frac * (in_foot - in_top)
+        p.append(f'<path d="M{cx - rx} {y:.1f} A{rx} {ry} 0 0 0 {cx + rx} {y:.1f}" fill="none" stroke="{INK}" stroke-opacity="0.22" stroke-width="1.5"/>')
+    p += ['</g>', f'<path d="{can}" fill="url(#round)"/>', f'<path d="{can}" fill="none" stroke="#4b525c" stroke-width="1.5"/>',
+          f'<ellipse cx="{cx}" cy="{top}" rx="{rx}" ry="{ry}" fill="url(#metal)" stroke="#4b525c" stroke-width="1.5"/>',
+          f'<ellipse cx="{cx}" cy="{top - 1}" rx="{rx * 0.74:.1f}" ry="{ry * 0.72:.1f}" fill="#d9dde2" stroke="#8a919b" stroke-width="1"/>',
+          f'<ellipse cx="{cx}" cy="{top - 2}" rx="31" ry="6.5" fill="#f3efe6" stroke="#b9a98a" stroke-width="1"/>',
+          f'<path d="M{cx - 22} {top - 3} V{top - 21} A22 5 0 0 1 {cx + 22} {top - 21} V{top - 3} A22 5 0 0 1 {cx - 22} {top - 3} Z" '
+          f'fill="url(#metal)" stroke="#4b525c" stroke-width="1.2"/>',
+          f'<ellipse cx="{cx}" cy="{top - 21}" rx="22" ry="5" fill="#eceef1" stroke="#4b525c" stroke-width="1.2"/>',
+          f'<ellipse cx="{cx}" cy="{top - 23}" rx="9" ry="2.6" fill="#b4bac2" stroke="#4b525c" stroke-width="1"/>',
+          f'<path d="M{cx - rx} {foot - 9} A{rx} {ry} 0 0 0 {cx + rx} {foot - 9}" fill="none" stroke="#4b525c" stroke-opacity="0.55" stroke-width="1.2"/>',
+          _text(cx + rx + 12, top - 10, "+", size=22, weight="700"), _text(cx + rx + 12, foot + 16, "−", size=22, weight="700")]
+    for frac, name in ((0.0, "0"), (0.25, ""), (0.5, "50"), (0.75, ""), (1.0, "100 %")):
+        y = in_foot - frac * (in_foot - in_top)
+        p.append(_line(cx + rx + 3, f"{y:.1f}", cx + rx + (10 if name else 7), f"{y:.1f}", stroke=MID, width=1))
+        if name:
+            p.append(_text(cx + rx + 13, f"{y + 4:.1f}", name, size=10.5, fill=MID))
+    p.append(_text(30, 182, f"Pack {ns}S{np_cells}P", size=13.5, weight="700"))
     return "".join(p)
 
 
-def flow_of(i_pack: float, t_s: float) -> Optional[dict]:
-    """How the moving dots of a pack current are drawn: None below RESIDUAL_A, else the direction ("charge" into the
-    pack, "discharge" out of it), its colour, the time one dot needs for DOT_PITCH (shorter for more current, within
-    limits a picture of ten frames a second can show) and where the dots stand at the time ``t_s``."""
+def flow_of(i_pack: float, t_s) -> Optional[dict]:
+    """How the moving arrowheads of a pack current are drawn: None below RESIDUAL_A, else the direction ("charge" into
+    the pack, "discharge" out of it), its colour (red for a charge, blue for a discharge), the time an arrowhead needs
+    for ARROW_PITCH (shorter for more current, within what a picture of ten frames a second can show) and ``phase``,
+    the part of a pitch the arrowheads have moved at the time ``t_s``."""
     if abs(i_pack) < RESIDUAL_A:
         return None
     period = float(np.clip(6.0 / abs(i_pack), 0.3, 2.4))
-    phase = (float(t_s or 0.0) / period) % 1.0
     out = i_pack < 0
     return {"direction": "discharge" if out else "charge", "colour": DISCHARGE if out else CHARGE, "period_s": period,
-            "offset": round((-phase if out else phase) * DOT_PITCH, 2)}
+            "phase": round((float(t_s or 0.0) / period) % 1.0, 4)}
 
 
-def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
+def stream_size(np_cells: int) -> tuple:
+    """(number of streams, half height of an arrowhead, stroke width) of the current inside the pack: one stream per
+    parallel cell, at most MAX_STREAMS, with arrowheads that get smaller the more cells share the current."""
+    n = int(np.clip(np_cells, 1, MAX_STREAMS))
+    return n, max(2.6, 5.0 * n ** -0.3), max(1.8, 2.4 * n ** -0.2)
+
+
+def _stream(ident: str, x1, y1, x2, y2, flow: dict, *, size=5.0, width=2.4, halo=False, kind="wire") -> str:
+    """Arrowheads that run from (x1, y1) to (x2, y2) along a straight piece of the way of the current. They stand
+    where the phase of the flow puts them and a style rule moves them on by one pitch per period."""
+    horizontal = y1 == y2
+    span = (x2 - x1) if horizontal else (y2 - y1)
+    length = abs(span)
+    if length < 6:
+        return ""
+    d = 1 if span > 0 else -1
+    a, b = size, size * 0.8
+    lo_x, lo_y = min(x1, x2), min(y1, y2)
+    marks, k = [], -1
+    while k * ARROW_PITCH < length + ARROW_PITCH:
+        c = k * ARROW_PITCH
+        if horizontal:
+            marks.append(f"M{lo_x + c - b * d:.1f} {y1 - a:.1f} L{lo_x + c + b * d:.1f} {y1} L{lo_x + c - b * d:.1f} {y1 + a:.1f}")
+        else:
+            marks.append(f"M{x1 - a:.1f} {lo_y + c - b * d:.1f} L{x1} {lo_y + c + b * d:.1f} L{x1 + a:.1f} {lo_y + c - b * d:.1f}")
+        k += 1
+    shift = flow["phase"] * ARROW_PITCH * d
+    move = f"translate({shift:.2f} 0)" if horizontal else f"translate(0 {shift:.2f})"
+    cls = ("sx" if horizontal else "sy") + ("p" if d > 0 else "n")
+    clip = (f'<rect x="{lo_x}" y="{y1 - a - 4:.1f}" width="{length}" height="{2 * a + 8:.1f}"/>' if horizontal else
+            f'<rect x="{x1 - a - 4:.1f}" y="{lo_y}" width="{2 * a + 8:.1f}" height="{length}"/>')
+
+    def layer(stroke: str, w: float, extra: str = "") -> str:
+        return (f'<g transform="{move}"><path class="{cls}" d="{" ".join(marks)}" fill="none" stroke="{stroke}" stroke-width="{w:.2f}" '
+                f'stroke-linecap="round" stroke-linejoin="round"{extra} style="animation-duration:{flow["period_s"]:.3f}s"/></g>')
+
+    return (f'<clipPath id="{ident}">{clip}</clipPath><g clip-path="url(#{ident})" data-stream="{kind}" data-move="{cls}">'
+            + (layer("#ffffff", width + 1.8, ' opacity="0.9"') if halo else "") + layer(flow["colour"], width) + "</g>")
+
+
+def _status(board: dict) -> str:
+    """The status board: every state the logs can show, and which of them is set."""
+    x0, y0, w = STATUS_X, CANVAS_Y, STATUS_W
+    no_data, since_no_data = board["no_data"]
+    protection = board["protection"]
+    tripped = [c for c in CHANNELS if protection.get(c, (False, None))[0]]
+    missing = "after the run" if board.get("live") else "not reported"
+    p = [f'<rect x="{x0}" y="{y0}" width="{w}" height="{CANVAS_H}" fill="{PANEL}" stroke="{HAIR}"/>',
+         f'<rect x="{x0}" y="{y0}" width="{w}" height="26" fill="{STRIP}" stroke="{HAIR}"/>',
+         _text(x0 + 10, y0 + 18, "Status", size=12.5, weight="600"),
+         _text(x0 + w - 10, y0 + 18, ("tripped: " + ", ".join(tripped)) if tripped else "no protection channel tripped", size=11.5,
+               fill=INK if tripped else MID, anchor="end", weight="700" if tripped else "normal")]
+    groups = (("Protection", CRIT, [(c,) + tuple(protection.get(c, (False, None))) for c in CHANNELS], 52),
+              ("Pack state", WARN, [("NO DATA", no_data, since_no_data)] + [tuple(x) for x in board["pack_state"]], 214),
+              ("From outside", BLUE, [tuple(x) for x in board["outside"]], 376))
+    for name, colour, lamps, dy in groups:
+        p.append(_text(x0 + 14, y0 + dy, name, size=12, fill=MID))
+        for k, (lamp, on, since) in enumerate(lamps):
+            p.append(_lamp(x0 + 24 + (k % 2) * 124, y0 + dy + 26 + (k // 2) * 40, lamp, on, since, missing, colour))
+    for dy in (190, 352, 474):
+        p.append(_line(x0 + 12, y0 + dy, x0 + w - 12, y0 + dy, stroke=HAIR, width=1))
+    for k, (colour, said) in enumerate(((CRIT, "a protection"), (WARN, "a state of the pack"), (BLUE, "a command from outside"))):
+        p += [_led(x0 + 24, y0 + 496 + 22 * k, True, colour), _text(x0 + 38, y0 + 500 + 22 * k, said, size=11, fill=MID)]
+    return "".join(p)
+
+
+def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: float = 0.0, pchg_ohm: Optional[float] = None,
+                pdsg_ohm: Optional[float] = None) -> str:
     """The picture of one state (state_at) as an SVG text of WIDTH x HEIGHT; ``title`` and ``note`` go into the head.
-    A state without ``board`` (made by hand) gets the protection lamps from its ``trips`` and no other lamp."""
+    A state without ``board`` (made by hand) gets the protection lamps from its ``trips`` and no other lamp.
+
+    ``wire_mohm`` (the resistance of the wire between the pack and its terminals, milliohm), ``pchg_ohm`` and
+    ``pdsg_ohm`` (the resistors of the precharge and the predischarge path) are numbers a person types. The plant has
+    none of them: the picture writes them where they sit and works out the voltage at the terminals with the wire."""
     ns = int(state.get("ns") or len(state.get("v_group") or []) or 1)
+    np_cells = int(state.get("np") or 1)
     v_group = list(state.get("v_group") or [])
     soc = state.get("soc_group")
     i_pack, i_cmd = float(state.get("i_pack_a") or 0.0), float(state.get("i_cmd_a") or 0.0)
@@ -542,25 +625,27 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
     trips = state.get("trips") or {}
     charge_on, discharge_on = bool(state.get("charge_enable")), bool(state.get("discharge_enable"))
     v_pack = float(sum(v_group)) if v_group else None
+    wire = float(wire_mohm or 0.0) if wire_mohm and wire_mohm > 0 else 0.0
     board = state.get("board") or {"no_data": (False, None), "last_valid_t": None,
                                     "protection": {c: (bool(trips.get(c)), None) for c in CHANNELS},
                                     "pack_state": [(name, None, None) for name, _, _ in PACK_STATES],
                                     "outside": [(name, None, None) for name, _, _ in OUTSIDE], "status_word": None, "live": False}
     flow = flow_of(i_pack, state.get("t_s"))
-    flow_colour = flow["colour"] if flow else MID
+    colour = flow["colour"] if flow else None
     p = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" '
          f'font-family="Segoe UI, system-ui, sans-serif">', _STYLE,
          f'<rect width="{WIDTH}" height="{HEIGHT}" fill="#ffffff"/>',
          _text(20, 32, title or "Closed loop", size=17, weight="700"),
          _text(WIDTH - 20, 32, (note + "   " if note else "") + f"t = {_num(state.get('t_s'), 1)} s", size=17, anchor="end",
                weight="700"),
-         _line(20, 46, WIDTH - 20, 46, width=1.5)]
+         _line(20, 46, WIDTH - 20, 46, width=1.5),
+         f'<rect x="{CANVAS_X}" y="{CANVAS_Y}" width="{CANVAS_W}" height="{CANVAS_H}" fill="{PANEL}" stroke="{HAIR}"/>']
 
-    # ---- left: the four values of the pack
+    # ---- left: the values of the pack, and its highest and its lowest group
     if soc:
         soc_text = _num(100.0 * float(np.mean(soc)), 1)
         spread = max(soc) - min(soc) >= 0.0005
-        soc_note, soc_tail = (f"{_num(100 * min(soc), 1)} .. {_num(100 * max(soc), 1)}", "% over the groups") if spread else ("", "")
+        soc_note, soc_tail = (f"{_num(100 * min(soc), 1)} .. {_num(100 * max(soc), 1)}", "%") if spread else ("", "")
     else:
         soc_text, soc_note, soc_tail = "-", "not counted", ""
     if state.get("temp_max_c") is not None:
@@ -568,103 +653,126 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
         temp_label = "T hottest cell [°C]"
     else:
         temp_text, temp_note, temp_label = _num(seen.get("temperature_c"), 1), "as the firmware gets it", "T [°C]"
-    way = ("out of the pack" if flow["direction"] == "discharge" else "into the pack") if flow else "no current"
-    p += [_panel(20, TOP, 210, PANEL_H, "Pack"),
-          _readout(TOP + 46, "V pack [V]", _num(v_pack, 3)),
-          _readout(TOP + 128, "I pack [A]  (+ charge)", _num(i_pack, 2), way, note_fill=flow_colour),
-          _readout(TOP + 210, "SOC [%]", soc_text, soc_note, soc_tail),
-          _readout(TOP + 292, temp_label, temp_text, temp_note)]
+    y = 192
+    p += [_field(30, y, 104, "V pack [V]", _num(v_pack, 3)), _field(30, y + 54, 104, "I pack [A]", _num(i_pack, 2), fill=colour or INK),
+          _field(30, y + 108, 104, "SOC [%]", soc_text)]
+    y += 108 + 46
+    if soc_note:
+        p.append(_text(30, y + 13, soc_note, size=10.5, fill=MID, tail=soc_tail))
+        y += 16
+    p.append(_field(30, y + 8, 104, temp_label, temp_text))
+    p.append(_text(30, y + 8 + 46 + 13, temp_note, size=10.5, fill=MID))
+    y += 8 + 46 + 16
+    if v_group:
+        hi, lo = int(np.argmax(v_group)), int(np.argmin(v_group))
+        p += [_field(30, y + 8, 104, f"V max · G{hi + 1}", _num(v_group[hi], 3)), _field(30, y + 62, 104, f"V min · G{lo + 1}", _num(v_group[lo], 3))]
 
-    # ---- the cells: one bar per series group
-    p.append(_cells(ns, int(state.get("np") or 1), v_group, soc))
-
-    # ---- the circuit: the pack, the + rail with the two FETs and the paths around them, the load, the - rail
-    direction = "discharge" if i_pack < 0 else "charge"
-    said = f"{_num(i_pack, 2)} A" + (f" ({direction})" if flow else " (no current)")
-    p.append(_panel(558, TOP, 602, PANEL_H, "Circuit", said, right_fill=flow_colour, right_weight="700" if flow else "normal"))
-    pack_top, pack_foot = RAIL + 48, RAIL + 178
-    p += [_line(PACK_X, RAIL, PACK_X, pack_top), _line(PACK_X, pack_foot, PACK_X, BOTTOM),
-          _text(PACK_X - 28, pack_top + 4, "+", size=17, anchor="middle", weight="700"),
-          _text(PACK_X - 28, pack_foot + 2, "−", size=17, anchor="middle", weight="700"),
-          _text(PACK_X + 30, (pack_top + pack_foot) / 2 + 4, f"Pack {ns}S{int(state.get('np') or 1)}P", size=12.5, weight="600")]
-    for k in range(4):                                # a battery symbol: it stands for the whole pack, the bars show the groups
-        yy = pack_top + k * 38
-        p += [_line(PACK_X - 20, yy, PACK_X + 20, yy), _line(PACK_X - 11, yy + 14, PACK_X + 11, yy + 14, width=5)]
-        if k < 3:
-            p.append(_line(PACK_X, yy + 14, PACK_X, yy + 38))
-    p.append(_line(PACK_X, pack_top + 3 * 38 + 14, PACK_X, pack_foot))
-    via_charge = flow is not None and i_pack < 0 and not charge_on       # a discharge through the diode of the charge FET
+    # ---- the pack, the + rail with the two FETs and the paths around them, the wire, the terminals, the load, the - rail
+    p.append(_pack(ns, np_cells, level_of(soc)))
+    via_charge = flow is not None and i_pack < 0 and not charge_on        # a discharge through the diode of the charge FET
     via_discharge = flow is not None and i_pack > 0 and not discharge_on
-    p += [_line(a, RAIL, b, RAIL) for a, b in ((PACK_X, CHG_X - 40), (CHG_X + 40, DSG_X - 40), (DSG_X + 40, LOAD_X))]
-    p += [_line(LOAD_X, RAIL, LOAD_X, 218), _line(LOAD_X, 318, LOAD_X, BOTTOM), _line(PACK_X, BOTTOM, LOAD_X, BOTTOM),
-          _bypass(CHG_X, "PCHG"), _bypass(DSG_X, "PDSG"),
-          _fet(CHG_X, "CHG FET", charge_on, True, i_pack if via_charge else None, flow_colour),
-          _fet(DSG_X, "DSG FET", discharge_on, False, i_pack if via_discharge else None, flow_colour)]
-    kind = "Load" if request < -0.0005 else ("Charger" if request > 0.0005 else "No request")
-    if kind == "Load":
-        terminals = f"{_num(v_pack, 3)} V at the terminals" if discharge_on else "cut off by the DSG FET"
-    elif kind == "Charger":
-        terminals = f"{_num(CELL_FULL_V * ns, 1)} V set ({CELL_FULL_V:g} V × Ns)" if charge_on else "refused by the CHG FET"
+    rail_end = WIRE_X - 22 if wire else LOAD_X
+    p += [_line(a, RAIL, b, RAIL) for a, b in ((PACK_X, METER_X - 52), (METER_X + 52, CHG_X - 40), (CHG_X + 40, DSG_X - 40), (DSG_X + 40, rail_end))]
+    if wire:
+        drop = i_pack * wire / 1000.0                  # a discharge (a negative current) lowers the terminals, a charge raises them
+        p += [_line(WIRE_X + 22, RAIL, LOAD_X, RAIL),
+              f'<rect x="{WIRE_X - 22}" y="{RAIL - 9}" width="44" height="18" fill="#ffffff" stroke="{INK}" stroke-width="1.8"/>',
+              _text(WIRE_X, RAIL - 18, "R wire", size=11.5, anchor="middle", weight="600"),
+              _text(WIRE_X, RAIL + 28, f"{wire:g} mΩ", size=11.5, anchor="middle", mono=True)]
+        if flow:
+            p.append(_text(WIRE_X, RAIL + 43, f"{_num(drop, 3)} V", size=11, fill=colour, anchor="middle", mono=True))
     else:
-        terminals = f"{_num(v_pack, 3)} V at the terminals" if discharge_on else ""
+        drop = 0.0
+    p += [_line(LOAD_X, RAIL, LOAD_X, LOAD_TOP), _line(LOAD_X, LOAD_FOOT, LOAD_X, FOOT), _line(PACK_X, FOOT, LOAD_X, FOOT),
+          _bypass(CHG_X, "PCHG", pchg_ohm), _bypass(DSG_X, "PDSG", pdsg_ohm),
+          _fet(CHG_X, "CHG FET", charge_on, True, i_pack if via_charge else None, colour),
+          _fet(DSG_X, "DSG FET", discharge_on, False, i_pack if via_discharge else None, colour)]
+    # the current at the + end of the pack: a meter on the rail, and over it the same value with its direction
+    direction = "discharge" if i_pack < 0 else "charge"
+    p += [f'<rect x="{METER_X - 52}" y="{RAIL - 15}" width="104" height="30" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
+          _text(METER_X + 26, RAIL + 5, _num(i_pack, 2), size=15, fill=colour or INK, anchor="end", weight="600", mono=True),
+          _text(METER_X + 44, RAIL + 5, "A", size=13, fill=MID, anchor="end"),
+          _text(METER_X, RAIL - 24, f"{_num(i_pack, 2)} A" + (f" ({direction})" if flow else " (no current)"), size=12,
+                fill=colour or MID, anchor="middle", weight="600")]
+    for yy, name, dy in ((RAIL, "PACK+", -16), (FOOT, "PACK−", 28)):
+        p += [f'<rect x="{TERM_X - 8}" y="{yy - 8}" width="16" height="16" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
+              _text(TERM_X - 6, yy + dy, name, size=11.5, weight="700")]
+    bus = state.get("bus_capacitance_f")
+    if bus:                                           # the capacitance at the terminals that the run declares with a load that regenerates
+        p += [_line(CAP_X, RAIL, CAP_X, 316), _line(CAP_X - 16, 316, CAP_X + 16, 316, width=2.5), _line(CAP_X - 16, 328, CAP_X + 16, 328, width=2.5),
+              _line(CAP_X, 328, CAP_X, FOOT), f'<circle cx="{CAP_X}" cy="{RAIL}" r="3.5" fill="{INK}"/>', f'<circle cx="{CAP_X}" cy="{FOOT}" r="3.5" fill="{INK}"/>',
+              _text(CAP_X - 22, 318, "C bus", size=11.5, anchor="end", weight="600"),
+              _text(CAP_X - 22, 333, f"{bus * 1e6:g} µF", size=11, anchor="end", mono=True),
+              _text(CAP_X - 22, 347, "declared", size=10.5, fill=MID, anchor="end")]
+        if pdsg_ohm:
+            p.append(_text(CAP_X - 22, 361, f"τ {pdsg_ohm * bus * 1000:.3g} ms", size=10.5, fill=MID, anchor="end", mono=True))
+    kind = "Load" if request < -0.0005 else ("Charger" if request > 0.0005 else "No request")
     stopped = (kind == "Load" and not discharge_on) or (kind == "Charger" and not charge_on)
-    p += [f'<rect x="{LOAD_X - 76}" y="218" width="152" height="100" fill="#ffffff" stroke="{INK}" stroke-width="1.8"/>',
-          _text(LOAD_X, 250, kind, size=14, anchor="middle", weight="700"),
-          _text(LOAD_X, 274, f"request {_num(request, 2)} A", size=12, fill=MID, anchor="middle", mono=True)]
+    p += [f'<rect x="{LOAD_X - 54}" y="{LOAD_TOP}" width="108" height="{LOAD_FOOT - LOAD_TOP}" fill="#ffffff" stroke="{INK}" stroke-width="1.8"/>',
+          _text(LOAD_X, LOAD_TOP + 56, kind, size=15, anchor="middle", weight="700"),
+          _text(LOAD_X, LOAD_TOP + 92, f"request {_num(request, 2)} A", size=11, fill=MID, anchor="middle", mono=True)]
+    # the voltage at the terminals: the pack voltage, less what a typed wire resistance drops
+    v_term = None if v_pack is None else v_pack + drop
+    if kind == "Load":
+        terminals = f"{_num(v_term, 3)} V at the terminals" if discharge_on else "cut off by the DSG FET"
+    elif kind == "Charger":
+        terminals = ((f"{_num(v_term, 3)} V at the terminals" if wire else f"{_num(CELL_FULL_V * ns, 1)} V set ({CELL_FULL_V:g} V × Ns)")
+                     if charge_on else "refused by the CHG FET")
+    else:
+        terminals = f"{_num(v_term, 3)} V at the terminals" if discharge_on else ""
+    p += [f'<rect x="520" y="452" width="202" height="46" fill="#ffffff" stroke="{SOFT}"/>',
+          f'<rect x="520" y="452" width="202" height="18" fill="{STRIP}" stroke="{SOFT}"/>',
+          _text(621, 465, "Terminals", size=11, fill=MID, anchor="middle")]
     if terminals:
-        p.append(_text(LOAD_X, 298, terminals, size=10.5, fill=CRIT if stopped else INK, anchor="middle", weight="600"))
+        p.append(_text(621, 489, terminals, size=12.5, fill=CRIT if stopped else INK, anchor="middle", weight="600", mono=True))
+    if wire and flow and not stopped and v_pack is not None:
+        p.append(_text(621, 514, f"pack {_num(v_pack, 3)} V {'−' if drop < 0 else '+'} {abs(drop):.3f} V in the wire", size=11, fill=MID, anchor="middle"))
 
     # ---- the firmware: what it saw
-    fx, fy, fw, fh = 712, RAIL + 96, 272, 110
+    fx, fy, fw, fh = 316, 290, 336, 120
     word = board.get("status_word")
     p += [f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
           f'<rect x="{fx}" y="{fy}" width="{fw}" height="26" fill="{STRIP}" stroke="{INK}" stroke-width="1.5"/>',
           _text(fx + 10, fy + 18, "BMS firmware (DUT)", size=12.5, weight="600"),
           _text(fx + fw - 10, fy + 18, "status word " + (str(word) if word is not None else "-"), size=11.5, fill=MID, anchor="end"),
-          _line(CHG_X, RAIL + 60, CHG_X, fy, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 60, DSG_X, fy, stroke=MID, width=1.2, dash="4 4"),
-          _line(PACK_X + 24, fy + 86, fx, fy + 86, stroke=MID, width=1.2, dash="4 4"),
-          _text((PACK_X + 24 + fx) / 2, fy + 80, "V, I, T", size=11, fill=MID, anchor="middle")]
+          _line(CHG_X, RAIL + 62, CHG_X, fy, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 62, DSG_X, fy, stroke=MID, width=1.2, dash="4 4"),
+          _line(PACK_X + CAN_RX + 2, fy + 60, fx, fy + 60, stroke=MID, width=1.2, dash="4 4"),
+          _text((PACK_X + CAN_RX + 2 + fx) / 2, fy + 52, "V, I, T", size=10.5, fill=MID, anchor="middle")]
     cells = (("V max seen", seen.get("max_group_voltage_v"), 3, "V"), ("I seen", seen.get("pack_current_a"), 2, "A"),
              ("V min seen", seen.get("min_group_voltage_v"), 3, "V"), ("T seen", seen.get("temperature_c"), 1, "°C"))
     for k, (label, value, digits, unit) in enumerate(cells):
-        x0, y = fx + 10 + (k % 2) * 134, fy + 52 + (k // 2) * 30
-        p += [_text(x0, y, label, size=11.5, fill=MID), _text(x0 + 122, y, f"{_num(value, digits)} {unit}", size=12.5, anchor="end", weight="600", mono=True)]
+        x0, yy = fx + 12 + (k % 2) * 168, fy + 56 + (k // 2) * 34
+        p += [_text(x0, yy, label, size=12, fill=MID), _text(x0 + 148, yy, f"{_num(value, digits)} {unit}", size=13, anchor="end", weight="600", mono=True)]
 
-    # ---- the current that moves: dots along the way the current takes, drawn in the direction of a discharge
+    # ---- the current that moves: arrowheads along the way it takes, Np smaller streams inside the pack
     if flow:
-        def around(cx, through_diode):                 # over the FET through its body diode, or under it through its channel
-            return f"H{cx - 16} V{RAIL - 16 if through_diode else RAIL + 13} H{cx + 16} V{RAIL} "
-        way_d = (f"M{PACK_X} {pack_top} V{RAIL} " + around(CHG_X, via_charge) + around(DSG_X, via_discharge)
-                 + f"H{LOAD_X} V218 M{LOAD_X} 318 V{BOTTOM} H{PACK_X} V{pack_foot}")
+        out = flow["direction"] == "discharge"
         through = "charge-diode" if via_charge else "discharge-diode" if via_discharge else "fets"
-        back = "" if flow["direction"] == "discharge" else " flow-back"
-        tip = 9 if flow["direction"] == "discharge" else -9
-        ax = (CHG_X + DSG_X) / 2
-        p += [f'<path class="flow{back}" data-through="{through}" d="{way_d}" stroke="{flow["colour"]}" '
-              f'stroke-dashoffset="{flow["offset"]}" style="--at:{flow["offset"]}px;animation-duration:{flow["period_s"]:.3f}s"/>',
-              f'<path d="M{ax - tip} {RAIL - 8} L{ax + tip} {RAIL} L{ax - tip} {RAIL + 8}" fill="none" stroke="{flow["colour"]}" stroke-width="2.5"/>']
-    p.append(_text(570, TOP + PANEL_H - 10, "blue: into the pack (charge) · orange: out of the pack (discharge) · the dots move with the "
-                   "current, faster for more", size=10.5, fill=MID))
+        pieces = [(PACK_X, CAN_TOP - 28, PACK_X, RAIL), (PACK_X, RAIL, METER_X - 52, RAIL), (METER_X + 52, RAIL, CHG_X - 40, RAIL),
+                  (CHG_X + 40, RAIL, DSG_X - 40, RAIL), (DSG_X + 40, RAIL, rail_end, RAIL)]
+        if wire:
+            pieces.append((WIRE_X + 22, RAIL, LOAD_X, RAIL))
+        pieces += [(LOAD_X, RAIL, LOAD_X, LOAD_TOP), (LOAD_X, LOAD_FOOT, LOAD_X, FOOT), (LOAD_X, FOOT, PACK_X, FOOT),
+                   (PACK_X, FOOT, PACK_X, CAN_FOOT + 14)]
+        lit = " ".join(f"M{x1} {y1} L{x2} {y2}" for x1, y1, x2, y2 in pieces)
+        p.append(f'<path class="flow-light" data-through="{through}" d="{lit}" fill="none" stroke="{colour}" stroke-width="9" '
+                 f'stroke-linecap="round" opacity="0.26" filter="url(#soft)"/>')
+        n, size, width = stream_size(np_cells)
+        pitch = min(26.0, 104.0 / n)
+        for c in range(n):
+            x = round(PACK_X + (c - (n - 1) / 2) * pitch, 1)
+            pieces.append((x, CAN_FOOT - 14, x, CAN_TOP + 20, "cell"))
+        for k, piece in enumerate(pieces):
+            x1, y1, x2, y2 = piece[:4]
+            if not out:                                # a charge runs the other way
+                x1, y1, x2, y2 = x2, y2, x1, y1
+            p.append(_stream(f"s{k}", x1, y1, x2, y2, flow, size=size, width=width, halo=True, kind="cell") if len(piece) == 5
+                     else _stream(f"s{k}", x1, y1, x2, y2, flow))
 
-    # ---- the status board: every state the logs can show, and which of them is set
-    by = STATUS_Y
-    no_data, since_no_data = board["no_data"]
-    protection = board["protection"]
-    tripped = [c for c in CHANNELS if protection.get(c, (False, None))[0]]
-    missing = "after the run" if board.get("live") else "not reported"
-    p.append(_panel(20, by, WIDTH - 40, STATUS_H, "Status", ("tripped: " + ", ".join(tripped)) if tripped else "no protection channel tripped",
-                    right_fill=INK if tripped else MID, right_weight="700" if tripped else "normal"))
-    rows = (("Protection", CRIT, [(c,) + tuple(protection.get(c, (False, None))) for c in CHANNELS]),
-            ("Pack state", WARN, [("NO DATA", no_data, since_no_data)] + [tuple(x) for x in board["pack_state"]]),
-            ("From outside", CHARGE, [tuple(x) for x in board["outside"]]))
-    for r, (group, colour, lamps) in enumerate(rows):
-        y = by + 56 + r * 50
-        p.append(_text(34, y, group, size=12, fill=MID))
-        if r:
-            p.append(_line(32, y - 26, WIDTH - 32, y - 26, stroke=HAIR, width=1))
-        p += [_lamp(210 + k * 158, y, name, on, since, missing, colour) for k, (name, on, since) in enumerate(lamps)]
+    # ---- the status board and the notes under the picture
+    p.append(_status(board))
     notes = []
-    if no_data:
+    if board["no_data"][0]:
         held = (f" the protection lamps hold their state of t = {_num(board['last_valid_t'], 1)} s."
                 if board.get("last_valid_t") is not None else "")
         notes.append("No valid data from the firmware (for example no answer from the gauge):" + held)
@@ -672,9 +780,9 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "") -> str:
         # the pack model lets a refused current vanish: say what that leaves out, so the picture is not read as "all is well"
         notes.append("The open CHG FET refuses the charge current. The pack model has no bus: a source that cannot stop "
                      "(regeneration) would raise the bus voltage here.")
-    notes.append("A lit lamp is set: red a protection, amber a state of the pack, blue a command from outside. "
-                 "PCHG / PDSG (grey): not in the pack model.")
+    notes.append("Red arrowheads: into the pack (charge); blue: out of it (discharge); one stream per parallel cell inside the pack. "
+                 "Typed values (R wire, PCHG, PDSG) and the grey paths are not in the pack model.")
     for k, line in enumerate(notes):
-        p.append(_text(34, by + STATUS_H - 10 - 15 * (len(notes) - 1 - k), line, size=10.5, fill=MID))
+        p.append(_text(20, HEIGHT - 12 - 15 * (len(notes) - 1 - k), line, size=10.5, fill=MID))
     p.append("</svg>")
     return "".join(p)

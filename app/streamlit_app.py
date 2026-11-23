@@ -3666,6 +3666,36 @@ def _live_chart(name: str, frame: pd.DataFrame):
                     color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=3))))
 
 
+# what the three typed values of the picture hold before a person types one: nothing is shown for a zero
+PICTURE_VALUES = {"wire_mohm": 0.0, "pchg_ohm": 0.0, "pdsg_ohm": 0.0}
+
+
+def _picture_values(where: str) -> dict:
+    """Three numbers a person types for the picture of the closed loop: the resistance of the wire between the pack and
+    its terminals, and the resistors of the precharge and the predischarge path. The plant has none of them: the
+    picture writes them where they sit and works out the voltage at the terminals with the wire
+    (bms_core.report.circuit.circuit_svg). They are kept for the session, so pages ⑤ and ⑥ show the same ones;
+    ``where`` keeps the widget keys of the two pages apart."""
+    kept = st.session_state.setdefault("picture_values", dict(PICTURE_VALUES))
+    with st.expander("Circuit values of the picture (typed, not simulated)"):
+        c1, c2, c3 = st.columns(3)
+        kept["wire_mohm"] = c1.number_input(
+            "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"{where}_wire_mohm",
+            help="Between the pack and its terminals. The picture then shows the voltage at the terminals as the pack "
+                 "voltage plus current times this resistance; the run itself does not change.")
+        kept["pchg_ohm"] = c2.number_input(
+            "PCHG resistor [Ω]", 0.0, 100000.0, float(kept["pchg_ohm"]), step=1.0, key=f"{where}_pchg_ohm",
+            help="The resistor of the precharge path, written next to its name in the picture.")
+        kept["pdsg_ohm"] = c3.number_input(
+            "PDSG resistor [Ω]", 0.0, 100000.0, float(kept["pdsg_ohm"]), step=1.0, key=f"{where}_pdsg_ohm",
+            help="The resistor of the predischarge path. With a capacitance at the terminals that the run declares, the "
+                 "picture also names their time constant.")
+        st.caption("0: not shown. These are values of the picture only. The pack model has no wire resistance, and the "
+                   "firmware interface has no signal for a precharge or a predischarge FET, so those two paths never "
+                   "switch in a run.")
+    return {"wire_mohm": float(kept["wire_mohm"]), "pchg_ohm": float(kept["pchg_ohm"]) or None, "pdsg_ohm": float(kept["pdsg_ohm"]) or None}
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
     """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
@@ -3697,7 +3727,8 @@ def _live_panel() -> None:
     state = state_at(view, -1)
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
-    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
+    typed = _picture_values("live")
+    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), width="stretch")
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
@@ -3734,7 +3765,8 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
                        help="Starts at the first moment at which a FET permission or a protection channel changes; "
                             "at the end of the run when nothing changes.")
     state = state_at(view, int(round(moment / ts)))
-    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}"), width="stretch")
+    typed = _picture_values("result")
+    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}", **typed), width="stretch")
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
                "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
                "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "
