@@ -288,3 +288,84 @@ def test_a_charge_request_that_the_open_charge_fet_refuses_is_named_with_what_th
     texts = _texts(circuit_svg({**s, "charge_enable": True, "i_pack_a": 7.29, "i_cmd_a": 7.29, "trips": {}}))
     assert "16.8 V set (4.2 V × Ns)" in texts and "refused by the CHG FET" not in texts
     assert not any(t.startswith("The open CHG FET refuses") for t in texts)
+
+
+# ------------------------------------------------------------------------------------- colour and a current that moves
+def _state(**over) -> dict:
+    s = {"t_s": 10.0, "ns": 4, "np": 4, "v_group": [4.0] * 4, "soc_group": [0.5] * 4, "i_pack_a": 0.0, "i_cmd_a": 0.0,
+         "charge_enable": True, "discharge_enable": True, "trips": {}, "seen": {}}
+    s.update(over)
+    return s
+
+
+def test_a_cell_bar_is_lit_to_the_state_of_charge_green_then_amber_then_red():
+    """The bar of a series group has twenty lamps. A lamp is lit when the state of charge reaches the middle of its
+    part of the scale; the lamps are green, the two from 85 % amber and the last one, from 95 %, red."""
+    from bms_core.report.circuit import AMBER_FROM, CRIT, DARK, GOOD, RED_FROM, SEGMENTS, WARN, lamp_colour, lit_lamps
+
+    assert (SEGMENTS, AMBER_FROM, RED_FROM) == (20, 17, 19)
+    assert [lit_lamps(x) for x in (0.0, 0.02, 0.03, 0.5, 0.874, 0.875, 0.96, 0.98, 1.0, 1.2, -0.1)] == [0, 0, 1, 10, 17, 18, 19, 20, 20, 20, 0]
+    assert lit_lamps(None) == 0 and lit_lamps(float("nan")) == 0
+    assert [lamp_colour(k) for k in (0, 16, 17, 18, 19)] == [GOOD, GOOD, WARN, WARN, CRIT]
+    root = ET.fromstring(circuit_svg(_state(soc_group=[0.5, 0.875, 0.99, 0.02])))
+    lamps = [el for el in root.iter(f"{SVG}rect") if "cell-lamp" in (el.get("class") or "").split()]
+    assert len(lamps) == 4 * SEGMENTS
+    by_group = {g: [el for el in lamps if el.get("data-group") == str(g)] for g in (1, 2, 3, 4)}
+    lit = {g: [el for el in els if "lit" in el.get("class").split()] for g, els in by_group.items()}
+    assert {g: len(v) for g, v in lit.items()} == {1: 10, 2: 18, 3: 20, 4: 0}
+    assert {el.get("fill") for el in lit[1]} == {GOOD}
+    assert sorted(el.get("fill") for el in lit[2]) == sorted([GOOD] * 17 + [WARN])
+    assert sorted(el.get("fill") for el in lit[3]) == sorted([GOOD] * 17 + [WARN] * 2 + [CRIT])
+    assert {el.get("fill") for el in by_group[4]} == {DARK}                       # an empty cell: every lamp dark
+    # without a counted state of charge the bars stay dark and the panel says why
+    svg = circuit_svg(_state(soc_group=None))
+    assert not [el for el in ET.fromstring(svg).iter(f"{SVG}rect") if "lit" in (el.get("class") or "").split()]
+    assert "the state of charge is not counted: the bars stay dark" in _texts(svg)
+
+
+def test_the_pack_current_moves_as_dots_in_its_direction_and_stands_still_without_one():
+    """Blue into the pack, orange out of it, no dots without a current; around a FET that is off the way is its body
+    diode; more current is faster; and the dots stand where the time of the tick puts them."""
+    from bms_core.report.circuit import BLUE, DOT_PITCH, ORANGE, flow_of
+
+    def flows(svg: str) -> list:
+        return [el for el in ET.fromstring(svg).iter(f"{SVG}path") if "flow" in (el.get("class") or "").split()]
+
+    out = flows(circuit_svg(_state(i_pack_a=-20.0, i_cmd_a=-20.0)))
+    assert len(out) == 1 and out[0].get("class") == "flow" and out[0].get("stroke") == ORANGE
+    assert out[0].get("data-through") == "fets"
+    into = flows(circuit_svg(_state(i_pack_a=5.0, i_cmd_a=5.0)))
+    assert len(into) == 1 and into[0].get("class") == "flow flow-back" and into[0].get("stroke") == BLUE
+    assert flows(circuit_svg(_state())) == [] and flows(circuit_svg(_state(i_pack_a=0.004))) == []
+    over_chg = flows(circuit_svg(_state(i_pack_a=-10.0, charge_enable=False)))[0]
+    over_dsg = flows(circuit_svg(_state(i_pack_a=3.0, discharge_enable=False)))[0]
+    assert over_chg.get("data-through") == "charge-diode" and over_dsg.get("data-through") == "discharge-diode"
+    assert len({out[0].get("d"), over_chg.get("d"), over_dsg.get("d")}) == 3      # three different ways
+    assert flow_of(0.0, 1.0) is None and flow_of(-0.004, 1.0) is None
+    slow, fast, most = flow_of(-5.0, 0.0), flow_of(-20.0, 0.0), flow_of(-500.0, 0.0)
+    assert (slow["period_s"], fast["period_s"], most["period_s"]) == (pytest.approx(1.2), pytest.approx(0.3), pytest.approx(0.3))
+    assert flow_of(-1.0, 0.0)["period_s"] == pytest.approx(2.4)
+    assert slow["direction"] == "discharge" and flow_of(5.0, 0.0)["direction"] == "charge"
+    a, b = flow_of(-5.0, 10.0), flow_of(-5.0, 10.1)                               # one tick later: a twelfth of the pitch on
+    assert (a["offset"] - b["offset"]) % DOT_PITCH == pytest.approx(DOT_PITCH * 0.1 / 1.2, abs=0.02)
+    assert flow_of(5.0, 10.1)["offset"] == pytest.approx(-b["offset"], abs=0.011)  # the other direction, the other way
+    one = flows(circuit_svg(_state(t_s=10.1, i_pack_a=-5.0)))[0]
+    assert float(one.get("stroke-dashoffset")) == b["offset"] and "animation-duration:1.200s" in one.get("style")
+
+
+def test_a_set_lamp_has_the_colour_of_its_row_and_a_fet_that_is_on_a_green_lamp():
+    from bms_core.report.circuit import BLUE, CRIT, DARK, GOOD, WARN
+
+    board = {"no_data": (True, 0.3), "last_valid_t": 0.2, "protection": {**{c: (False, None) for c in CHANNELS}, "OCD": (True, 1.5)},
+             "pack_state": [("SHUT DOWN", True, 2.0), ("SLEEP", False, None), ("MCU OFF", None, None), ("FAULT PIN", None, None)],
+             "outside": [("CHARGER", True, 0.0), ("SHUTDOWN REQ", False, None), ("HOST LOST", False, None), ("BUTTON", False, None)],
+             "status_word": 3, "live": False}
+    svg = circuit_svg(_state(discharge_enable=False, board=board))
+    fill = {el.get("data-lamp"): el.get("fill") for el in ET.fromstring(svg).iter(f"{SVG}circle") if el.get("data-lamp")}
+    assert (fill["OCD"], fill["COV"]) == (CRIT, DARK)                             # a protection: red
+    assert (fill["NO DATA"], fill["SHUT DOWN"], fill["SLEEP"]) == (WARN, WARN, DARK)   # a state of the pack: amber
+    assert (fill["CHARGER"], fill["BUTTON"]) == (BLUE, DARK)                      # a command from outside: blue
+    assert fill["MCU OFF"] == "none"                                              # not reported: a dashed ring
+    assert (fill["CHG FET"], fill["DSG FET"]) == (GOOD, DARK)
+    texts = _texts(svg)
+    assert "SET since 1.5 s" in texts and "SET since 2.0 s" in texts and "tripped: OCD" in texts

@@ -171,15 +171,33 @@ the simulation was ahead of the page.
 
 ## The picture of the closed loop (pages ⑤ and ⑥)
 
-`bms_core.report.circuit.circuit_svg` draws one tick in black and white: the voltage and the counted state of charge
-of every series group as a cell symbol, the pack voltage and current with its direction, the temperature (with the
-heat model the hottest and the coldest cell), the charge and the discharge FET with their body diodes and the
-permissions the firmware gave, the load or the charger with its request, and what the firmware saw. Page ⑤ draws the
-last row of `live.csv` while a run in pieces goes on; page ⑥ draws a finished closed-loop run at the moment of a
-slider, which starts at the first tick at which a FET permission or a protection channel changes.
+`bms_core.report.circuit.circuit_svg` draws one tick in four panels (2026-11-24, after a sample the lead approved):
 
-Under the circuit a status board names every state the logs can show and marks the ones that are set, each with the
-time since which it is set (2026-11-24):
+- **Pack**: the pack voltage, the pack current with its direction, the counted state of charge and the temperature
+  (with the heat model the hottest and the coldest cell), each in a display field.
+- **Cells**: one bar per series group with its voltage over it and its state of charge under it. A bar has twenty
+  lamps and is lit up to the state of charge of the group: green at the foot, amber from 85 % and red from 95 % of
+  the scale. The colour is the place on the scale, not a verdict: a full cell lights the red lamp. With more than
+  five groups the bars get narrower and the voltages are written upwards; with more than ten the state of charge is
+  only the bar.
+- **Circuit**: the pack as a battery symbol, the charge and the discharge FET with their body diodes and the
+  permissions the firmware gave (a green lamp and ON, a dark lamp and OFF), the load or the charger with its request,
+  and what the firmware saw. The pack current is drawn as dots that move along the way it takes: blue into the pack
+  (charge), orange out of it (discharge), faster for more current, under a FET that is on through its channel and
+  over a FET that is off through its body diode. Without a current there are no dots.
+- **Status**: the board below.
+
+The dots stand where the time of the tick puts them and a style rule inside the SVG lets them run while a page shows
+the picture, so page ⑤ (a new picture for every piece of the run) and a recording of consecutive ticks both show a
+current that moves. A browser that asks for reduced motion shows them standing. `flow_of` gives the direction, the
+colour, the speed and the place of the dots; `lit_lamps` the number of lit lamps of a bar.
+
+Page ⑤ draws the last row of `live.csv` while a run in pieces goes on; page ⑥ draws a finished closed-loop run at the
+moment of a slider, which starts at the first tick at which a FET permission or a protection channel changes.
+
+Under the panels a status board names every state the logs can show and lights the ones that are set, each with the
+time since which it is set (2026-11-24). A lit lamp is red for a protection, amber for a state of the pack and blue
+for a command from outside; the name beside it is written heavier, so the colour is never the only sign:
 
 | row | lamps | from |
 |---|---|---|
@@ -193,7 +211,7 @@ time since which it is set (2026-11-24):
 - The fail-safe output sets every trip flag. The board does not show six trips for it: the protection lamps hold the
   state of the last valid tick, NO DATA is set, and a line under the board names that tick. The cause is not in the
   logs (no answer from the gauge, a gauge that is shut down, an invalid input).
-- A lamp whose value the logs do not hold is drawn dashed with "not reported". `live.csv` has no telemetry and no
+- A lamp whose value the logs do not hold is drawn as a dashed ring with "not reported". `live.csv` has no telemetry and no
   report, so on page ⑤ the lamps SHUT DOWN, SLEEP, MCU OFF and FAULT PIN say "after the run"; page ⑥ has them. The
   commands of a run that is going on come from its scenario.
 - A value the firmware reported and reports no more (the telemetry of a firmware whose MCU is off) holds its last
