@@ -16,7 +16,8 @@ from bms_core.pyengine.thermal import HeatError, HeatModel
 ROOT = Path(__file__).resolve().parents[2]
 REFS = ROOT / "tests" / "fixtures" / "pyengine_refs"
 HEAT_REF = REFS / "heat_network_500s"
-SPREAD = ROOT / "tests" / "fixtures" / "closed_loop_baseline" / "suite1" / "runs" / "RUN-20261110-0002"
+LUMPED_REF = REFS / "heat_lumped_500s"
+SPREAD =ROOT / "tests" / "fixtures" / "closed_loop_baseline" / "suite1" / "runs" / "RUN-20261110-0002"
 SCHEMA = json.loads((ROOT / "contracts" / "result_json" / "1" / "result.schema.json").read_text(encoding="utf-8"))
 sys.path.insert(0, str(ROOT / "tools" / "regression"))
 import compare_engines as ce  # noqa: E402
@@ -139,3 +140,20 @@ def test_a_run_in_pieces_ends_at_the_stop_request_as_a_run_with_that_stop_time(t
     head = (live / "live.csv").read_text(encoding="ascii").splitlines()[0]
     assert head.startswith("t,max_group_voltage_v,min_group_voltage_v,pack_current_a,temperature_c,charge_enable")
     assert head.endswith("i_pack_a,i_cmd_a")
+
+
+@needs_msvc
+def test_the_recorded_lumped_heat_run_is_reproduced_with_its_verdict(tmp_path, capsys):
+    """500 s that MATLAB R2026a recorded with the heat model "lumped" (the numbers of the layout options square, 2 mm,
+    forced cooling: eight paths between the groups; the sensor cells 2-2 and 1-1, the air from 60 to 30 degC at 421 s,
+    24 A discharge, OT trip at 365.2 s): the firmware's inputs and outputs and the cell temperatures within the
+    tolerances, and the Python logs judged again give the recorded verdict and checks."""
+    code = ce.main(["--out", str(tmp_path / "out"), "--fixture", str(LUMPED_REF), "--json", str(tmp_path / "rep.json")])
+    assert code == 0, capsys.readouterr().out
+    rep = json.loads((tmp_path / "rep.json").read_text(encoding="utf-8"))["reports"][0]
+    assert not rep["signals"]["output_ticks"] and rep["signals"]["max_dt"] <= ce.TOL_T, rep["signals"]
+    assert rep["plant"]["common_rows"] == 501 and rep["plant"]["max_dt_cell"] <= ce.TOL_T, rep["plant"]
+    assert rep["judge"]["same"] == {"verdict": True, "checks": True, "plant_envelope_status": True}, rep["judge"]
+    res = json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
+    assert res["pack_thermal"]["model"] == "lumped" and res["pack_thermal"]["intergroup_paths"] == 8
+    jsonschema.validate(res, SCHEMA)

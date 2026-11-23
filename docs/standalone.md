@@ -70,10 +70,11 @@ runs recorded MATLAB runs again with the Python engine:
 | the closed-loop baseline (tests/fixtures/closed_loop_baseline) | 24 | every run within 1 mV and 1e-6 A on every tick; DUT outputs, verdicts, checks and plant envelope equal (largest voltage difference 1e-7 V) |
 | heat model "network", sensors, air profile, telemetry, commands, report, live runs (demonstration folder) | 9 | within the tolerances; cell temperatures within 5e-6 K (tolerance 0.1 K); 7 telemetry values one step of the firmware's resolution apart, at listed ticks whose inputs differ |
 | code coverage of two recorded runs | 2 | MC/DC 1 of 43 conditions in both tools |
+| heat model "lumped" (layout options, forced cooling, eight paths between the groups), two sensor cells, air profile; recorded for this comparison on 2026-11-23 (tests/fixtures/pyengine_refs/heat_lumped_500s) | 1 | within the tolerances; DUT outputs equal on every tick (OT trip at 365.2 s in both); cell temperatures within 5e-6 K; verdict (INCONCLUSIVE, ONSET_AMBIGUOUS) and checks equal |
+| a pack that starts with its FETs off (the spread job of the baseline, startup_s 5; recorded on 2026-11-23, tests/fixtures/pyengine_refs/fets_off_spread_12s) | 1 | within the tolerances (largest voltage difference 1.3e-8 V); no current in the first tick in both; verdict PASS and checks equal, CHK-STARTUP-CONNECT included |
 
 The heat of a cell in the Python engine is i²R0 + v1²/R1 + v2²/R2; with i²R0 alone the cell temperatures of a recorded
-run were 1.7 K off. Not yet compared with a MATLAB run: the heat model "lumped" and a pack that starts with its FETs off
-(no recorded MATLAB run holds them).
+run were 1.7 K off.
 
 ## What differs from the full installation
 

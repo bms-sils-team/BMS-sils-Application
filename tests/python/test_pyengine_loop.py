@@ -25,6 +25,7 @@ needs_msvc = pytest.mark.skipif(not HAVE_MSVC, reason="MSVC x64 not found (vswhe
 SPREAD = FIXTURE / "suite1" / "runs" / "RUN-20261110-0002"      # 3S4P with cell deviations, COV trip
 NOISE = FIXTURE / "suite2" / "runs" / "RUN-20261110-0020"       # noise fault on the pack current, seed 7
 SYNTH = FIXTURE / "suite2" / "runs" / "RUN-20261110-0022"       # synthetic mode
+FETS_OFF = REFS / "fets_off_spread_12s"                         # SPREAD with the FETs off at the start, MATLAB
 
 
 def _run(ref: Path, tmp_path: Path, **kw) -> tuple[Path, dict]:
@@ -122,3 +123,23 @@ def test_a_missing_source_is_reported_as_such(tmp_path):
     res = run_job_python(out / "job.json", out)
     assert res["engine_status"] == "error" and res["error_class"] == "dut_missing_source"
     jsonschema.validate(res, json.loads(SCHEMA.read_text(encoding="utf-8")))
+
+
+@needs_msvc
+def test_the_recorded_run_of_a_pack_that_starts_with_its_fets_off_is_reproduced_with_its_verdict(tmp_path, capsys):
+    """MATLAB R2026a ran the job of SPREAD with the pack starting with its FETs off (startup_s 5): no current in the
+    first tick, the current the firmware enables from the second. The Python engine gives the inputs and outputs within
+    the tolerances, and its logs judged again give the recorded verdict and checks, CHK-STARTUP-CONNECT among them."""
+    code = ce.main(["--out", str(tmp_path / "out"), "--fixture", str(FETS_OFF), "--json", str(tmp_path / "rep.json")])
+    assert code == 0, capsys.readouterr().out
+    rep = json.loads((tmp_path / "rep.json").read_text(encoding="utf-8"))["reports"][0]
+    assert rep["signals"]["max_dv"] <= ce.TOL_V and not rep["signals"]["output_ticks"], rep["signals"]
+    assert rep["judge"]["same"] == {"verdict": True, "checks": True, "plant_envelope_status": True}, rep["judge"]
+    recorded = json.loads((FETS_OFF / "run_record.json").read_text(encoding="utf-8"))["results"]
+    assert recorded["verdict"] == "PASS" and "CHK-STARTUP-CONNECT" in [c["check_id"] for c in recorded["checks"]]
+    rows = (FETS_OFF / "signals.csv").read_text(encoding="ascii").splitlines()
+    cols = rows[0].split(",")
+    assert float(rows[1].split(",")[cols.index("pack_current_a")]) == 0.0
+    assert float(rows[2].split(",")[cols.index("pack_current_a")]) > 0.0
+    res = json.loads((tmp_path / "out" / "result.json").read_text(encoding="utf-8"))
+    assert res["pack_initial_fets"] == "off"
