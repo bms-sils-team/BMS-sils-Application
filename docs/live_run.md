@@ -171,12 +171,38 @@ the simulation was ahead of the page.
 
 ## The picture of the closed loop (pages ⑤ and ⑥)
 
-`bms_core.report.circuit.circuit_svg` draws one tick: the voltage and the counted state of charge of every series
-group, the pack voltage and current with its direction, the temperature (with the heat model the hottest and the
-coldest cell), the two FETs with the permissions the firmware gave, what the firmware saw, and the protection
-channels that are tripped. Page ⑤ draws the last row of `live.csv` while a run in pieces goes on; page ⑥ draws a
-finished closed-loop run at the moment of a slider, which starts at the first tick at which a FET permission or a
-protection channel changes.
+`bms_core.report.circuit.circuit_svg` draws one tick in black and white: the voltage and the counted state of charge
+of every series group as a cell symbol, the pack voltage and current with its direction, the temperature (with the
+heat model the hottest and the coldest cell), the charge and the discharge FET with their body diodes and the
+permissions the firmware gave, the load or the charger with its request, and what the firmware saw. Page ⑤ draws the
+last row of `live.csv` while a run in pieces goes on; page ⑥ draws a finished closed-loop run at the moment of a
+slider, which starts at the first tick at which a FET permission or a protection channel changes.
+
+Under the circuit a status board names every state the logs can show and marks the ones that are set, each with the
+time since which it is set (2026-11-24):
+
+| row | lamps | from |
+|---|---|---|
+| protection | COV, CUV, OCC, OCD, OT, UT | the trip flags of the firmware |
+| pack state | NO DATA | the fail-safe output of the firmware: a status below 0 or the INVALID bit of the fault mask |
+| | SHUT DOWN, SLEEP | the report of the firmware, power mode 2 and 1 |
+| | MCU OFF | the telemetry of the firmware, supply hold 0 |
+| | FAULT PIN | the report of the firmware |
+| from outside | CHARGER, SHUTDOWN REQ, HOST LOST, BUTTON | the commands of the scenario (host lost: heartbeat 0) |
+
+- The fail-safe output sets every trip flag. The board does not show six trips for it: the protection lamps hold the
+  state of the last valid tick, NO DATA is set, and a line under the board names that tick. The cause is not in the
+  logs (no answer from the gauge, a gauge that is shut down, an invalid input).
+- A lamp whose value the logs do not hold is drawn dashed with "not reported". `live.csv` has no telemetry and no
+  report, so on page ⑤ the lamps SHUT DOWN, SLEEP, MCU OFF and FAULT PIN say "after the run"; page ⑥ has them. The
+  commands of a run that is going on come from its scenario.
+- A value the firmware reported and reports no more (the telemetry of a firmware whose MCU is off) holds its last
+  value.
+- The load box names the current the scenario asks, also while a FET cuts it off, and the voltage at the terminals:
+  the pack voltage for a load (the pack model has no wire and no FET resistance), and for a charger the nominal
+  4.2 V per series group, a set value that is not simulated.
+- A FET that is off while the other one is on carries the current through its body diode, and the picture names that
+  current. Nothing judges it: the pack model has no diode voltage and no heat of a FET.
 
 The picture shows logged values. No check reads it.
 
@@ -186,7 +212,8 @@ The picture shows logged values. No check reads it.
   The load cannot be changed while a run goes on.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
-- The pack model has no wire resistance, no precharge path and no DC link, so the picture has none.
+- The pack model has no wire resistance, no precharge path and no DC link. The picture draws the precharge and the
+  predischarge path in grey, for orientation only, and says so under the board.
 - A run in pieces through a shared MATLAB session (the engine adapter) was run on this PC once through
   `run_tier_b` and once from the pages (2026-11-18, above). At the speed "as fast as this PC simulates" the
   simulation is several pieces ahead of what page ⑤ shows, so a run ends later than the time on the page at the

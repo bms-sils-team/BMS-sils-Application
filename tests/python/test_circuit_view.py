@@ -98,7 +98,7 @@ def test_the_picture_says_what_the_state_holds(view):
     tripped = [c for c in CHANNELS if s["trips"][c]]
     assert tripped == ["COV"] and "tripped: COV" in texts
     assert not s["charge_enable"] and s["discharge_enable"]
-    assert joined.count("OFF") == 1 and "ON" in texts                            # the charge FET is open, the other closed
+    assert texts.count("OFF") == 1 and texts.count("ON") == 1                    # the charge FET is open, the other closed
     assert "nan" not in joined.lower() and "None" not in joined
     assert "Charger" in texts or "No request" in texts
 
@@ -156,3 +156,119 @@ def test_a_folder_without_closed_loop_logs_has_no_view(tmp_path):
     shutil.copyfile(RECORDED / "plant.csv", tmp_path / "plant.csv")
     v = load_run_view(tmp_path)                                                  # no job.json, no result.json: no SOC
     assert v is not None and state_at(v, 0)["soc_group"] is None and v["np"] == 1
+
+
+# ------------------------------------------------------------------------------------------------- the status board
+INVALID = 1 << 31                                          # BMS_DUT_V2_FAULT_INVALID: the fail-safe output
+
+
+def _live_rows(masks, **columns) -> dict:
+    n = len(masks)
+    rows = {"t": np.arange(n) * 0.1, "max_group_voltage_v": np.full(n, 2.6), "min_group_voltage_v": np.full(n, 2.5),
+            "pack_current_a": np.zeros(n), "temperature_c": np.full(n, 25.0), "charge_enable": np.zeros(n),
+            "discharge_enable": np.zeros(n), "fault_mask": np.array(masks, dtype=float), "v_group_1": np.full(n, 2.5),
+            "v_group_2": np.full(n, 2.6), "i_pack_a": np.zeros(n), "i_cmd_a": np.zeros(n)}
+    rows.update({k: np.array(v, dtype=float) for k, v in columns.items()})
+    return rows
+
+
+def test_the_protection_lamps_hold_their_last_valid_state_while_the_firmware_gives_no_data():
+    """The fail-safe output sets every trip flag: the board must not show six trips for it, but NO DATA and the
+    protection state of the last valid tick, each with the time since which it is set."""
+    cuv = 1 << CHANNELS.index("CUV")
+    v = live_view(_live_rows([0, cuv, cuv, INVALID | 0x3F, INVALID | 0x3F, INVALID | 0x3F]), {"ns": 2, "np": 4})
+    during, after = state_at(v, 2), state_at(v, -1)
+    assert during["board"]["no_data"] == (False, None) and during["board"]["last_valid_t"] is None
+    assert during["board"]["protection"] == {**{c: (False, None) for c in CHANNELS}, "CUV": (True, pytest.approx(0.1))}
+    assert after["trips"] == {c: True for c in CHANNELS}                         # what the firmware gave is still what it gave
+    assert after["board"]["no_data"] == (True, pytest.approx(0.3)) and after["board"]["last_valid_t"] == pytest.approx(0.2)
+    assert after["board"]["protection"] == during["board"]["protection"]
+    texts = _texts(circuit_svg(after))
+    assert "tripped: CUV" in texts and "NO DATA" in texts and texts.count("SET since 0.1 s") == 1 and "SET since 0.3 s" in texts
+    assert any(t.startswith("No valid data from the firmware") and "t = 0.2 s" in t for t in texts)
+    # a run that never had a valid tick has no state to hold
+    never = state_at(live_view(_live_rows([INVALID | 0x3F] * 3)), -1)
+    assert never["board"]["no_data"] == (True, 0.0) and never["board"]["last_valid_t"] is None
+    assert never["board"]["protection"] == {c: (False, None) for c in CHANNELS}
+    assert "no protection channel tripped" in _texts(circuit_svg(never))
+    # a fail-safe tick between two tripped ticks does not start the lamp again
+    again = state_at(live_view(_live_rows([0, cuv, INVALID | 0x3F, cuv, cuv])), -1)
+    assert again["board"]["protection"]["CUV"] == (True, pytest.approx(0.1)) and again["board"]["no_data"] == (False, None)
+
+
+def test_a_live_view_has_the_commands_of_its_scenario_and_no_value_for_what_only_the_finished_run_logs():
+    rows = _live_rows([0] * 6)
+    plain = state_at(live_view(rows), -1)["board"]
+    assert plain["live"] and all(state is None for _, state, _ in plain["pack_state"] + plain["outside"])
+    assert "after the run" in _texts(circuit_svg(state_at(live_view(rows), -1)))
+    schedule = {"t": [0.0, 0.3], "values": {"charger_present": [0.0, 1.0]}}
+    board = state_at(live_view(rows, commands=schedule), -1)["board"]
+    assert board["outside"] == [("CHARGER", True, pytest.approx(0.3)), ("SHUTDOWN REQ", False, None), ("HOST LOST", False, None),
+                                ("BUTTON", False, None)]
+    assert all(state is None for _, state, _ in board["pack_state"])            # live.csv has no telemetry and no report
+    assert state_at(live_view(rows, commands={}), -1)["board"]["outside"] == [(n, False, None) for n in
+                                                                              ("CHARGER", "SHUTDOWN REQ", "HOST LOST", "BUTTON")]
+    # the request of the scenario is what the load asks, also while a FET cuts it off
+    s = state_at(live_view(rows, request={"t": [0.0, 0.2], "i_a": [-12.0, -22.0]}), -1)
+    assert s["request_a"] == -22.0 and s["i_cmd_a"] == 0.0
+    texts = _texts(circuit_svg(s))
+    assert "Load" in texts and "request −22.00 A" in texts and "cut off by the DSG FET" in texts
+    assert state_at(live_view(rows), -1)["request_a"] is None
+
+
+def test_the_lamps_of_a_finished_run_come_from_its_report_its_telemetry_and_its_commands(tmp_path):
+    for name in ("signals.csv", "plant.csv", "job.json", "result.json"):
+        shutil.copyfile(RECORDED / name, tmp_path / name)
+    t = [row["t"] for row in _csv(RECORDED / "signals.csv")]
+    n = len(t)
+    assert all(state is None for _, state, _ in state_at(load_run_view(tmp_path), -1)["board"]["pack_state"])   # none of the three files
+    assert "not reported" in _texts(circuit_svg(state_at(load_run_view(tmp_path), -1)))
+
+    def write(name, columns):
+        lines = ["t," + ",".join(columns)] + [f"{t[k]:g}," + ",".join(str(col[k]) for col in columns.values()) for k in range(n)]
+        (tmp_path / name).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    write("report.csv", {"rpt_power_mode": [0] * 30 + [2] * 5 + ["NaN"] * (n - 35), "rpt_fault_pin": ["NaN"] * n})
+    write("telemetry.csv", {"fw_status": [0] * 20 + [18] * (n - 20), "fw_supply_hold": [1] * 25 + [0] * (n - 25)})
+    write("commands.csv", {"cmd_charger_present": [0] * n, "cmd_shutdown_request": [0] * 10 + [1] * (n - 10),
+                           "cmd_heartbeat": [1] * 40 + [0] * (n - 40), "cmd_button": [0] * n})
+    view = load_run_view(tmp_path)
+    early, late = state_at(view, 5)["board"], state_at(view, n - 1)["board"]
+    assert early["pack_state"] == [("SHUT DOWN", False, None), ("SLEEP", False, None), ("MCU OFF", False, None), ("FAULT PIN", None, None)]
+    assert early["outside"] == [("CHARGER", False, None), ("SHUTDOWN REQ", False, None), ("HOST LOST", False, None), ("BUTTON", False, None)]
+    assert early["status_word"] == 0 and late["status_word"] == 18 and not late["live"]
+    # a value the firmware does not report any more holds its last one: the pack that reported "shut down" is shut down
+    assert late["pack_state"] == [("SHUT DOWN", True, pytest.approx(t[30])), ("SLEEP", False, None),
+                                  ("MCU OFF", True, pytest.approx(t[25])), ("FAULT PIN", None, None)]
+    assert late["outside"] == [("CHARGER", False, None), ("SHUTDOWN REQ", True, pytest.approx(t[10])),
+                               ("HOST LOST", True, pytest.approx(t[40])), ("BUTTON", False, None)]
+    texts = _texts(circuit_svg(state_at(view, n - 1)))
+    assert "SHUT DOWN" in texts and f"SET since {t[30]:.1f} s" in texts and "not reported" in texts and "status word 18" in texts
+    assert "nan" not in " | ".join(texts).lower()
+
+
+def test_a_fet_that_is_off_carries_the_current_through_its_body_diode_and_the_load_names_its_terminals():
+    s = {"t_s": 30.0, "ns": 4, "np": 4, "v_group": [4.15, 4.16, 4.15, 4.16], "soc_group": [0.99] * 4, "i_pack_a": -5.78,
+         "i_cmd_a": -5.78, "charge_enable": False, "discharge_enable": True, "trips": {"COV": True}, "seen": {}}
+    texts = _texts(circuit_svg(s))
+    assert "body diode: −5.78 A" in texts and "16.620 V at the terminals" in texts and "CHG FET" in texts and "DSG FET" in texts
+    assert texts.count("OFF") == 1 and texts.count("ON") == 1 and "tripped: COV" in texts
+    # both FETs on: no body diode carries the current; a charger shows its nominal set voltage, 4.2 V per series group
+    texts = _texts(circuit_svg({**s, "charge_enable": True, "i_pack_a": 5.0, "i_cmd_a": 5.0, "trips": {}}))
+    assert not any(t.startswith("body diode") for t in texts) and "Charger" in texts and "16.8 V set (4.2 V × Ns)" in texts
+    # a charge current through the discharge FET that is off
+    texts = _texts(circuit_svg({**s, "charge_enable": True, "discharge_enable": False, "i_pack_a": 3.0, "i_cmd_a": 3.0}))
+    assert "body diode: 3.00 A" in texts
+    # no current: nothing to carry
+    texts = _texts(circuit_svg({**s, "i_pack_a": 0.0, "i_cmd_a": 0.0}))
+    assert not any(t.startswith("body diode") for t in texts)
+
+
+def test_the_picture_is_one_svg_of_its_size_for_a_few_and_for_many_groups():
+    from bms_core.report.circuit import HEIGHT, WIDTH
+    for ns in (1, 4, 16):
+        s = {"t_s": 1.0, "ns": ns, "np": 2, "v_group": [3.7] * ns, "soc_group": [0.5] * ns, "i_pack_a": 0.0, "i_cmd_a": 0.0,
+             "charge_enable": True, "discharge_enable": True, "trips": {}, "seen": {}}
+        root = ET.fromstring(circuit_svg(s))
+        assert (root.get("width"), root.get("height")) == (str(WIDTH), str(HEIGHT))
+        assert sum(1 for el in root.iter(f"{SVG}text") if (el.text or "").startswith("G")) == ns
