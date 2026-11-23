@@ -75,6 +75,7 @@ files:   # default owner of every Python file
   tools/get_data.py: CELL
   tools/verify_data.py: CELL
   tools/mutants/make_mutants.py: DUT
+  tools/regression/compiler_parity.py: DUT     # added 2026-11-23: what the MSVC build and the clang build refuse
   tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
   tools/regression/compare_engines.py: RUN         # added 2026-11-22: the Python engine against recorded MATLAB runs
   tools/standalone/bms_sils_entry.py: CLI          # added 2026-11-22: the entry script of the standalone bundle
@@ -195,8 +196,9 @@ modules:
   DUT:   {name: DUT port, firmware build and Tier A execution, owner: lead, repo: platform,
           today: ["dut/**", bms_core/dut_build.py, "bms_core/dut_build_clang.py (the clang build of the same contract, chosen by name)",
                   "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
-                  "bms_core/adapter_docs.py (documents of an adapter request as text, pure)",
+                  "bms_core/adapter_docs.py (documents of an adapter request as text or as the pages of a PDF, pure)",
                   "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
+                  "tools/regression/compiler_parity.py (what the two DUT builds refuse, measured)",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
                   "engine/+bms_engine/build_harness.m: build_model l.341-343, l.346-387, check_prototype, dut_identity",
                   "engine/+bms_engine/run_job.m: run_job l.156-158"],

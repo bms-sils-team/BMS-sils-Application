@@ -23,6 +23,7 @@ from pathlib import Path
 import pytest
 
 from bms_core import adapter_ai as aa
+from bms_core import dut_build_clang as dbc
 from bms_core.cli import main
 from bms_core.harness_a.dll_runner import DutConfig, DutDll, TickStepper
 from test_adapter_documents import BASE, Canned, data_sheet, firmware, front_draft, needs_msvc  # noqa: E402
@@ -124,6 +125,44 @@ def test_a_changed_drafted_file_or_a_failed_build_keeps_what_was_there(tmp_path,
     assert aa._sha256((work / aa.PLATFORM_DIR / GAUGE).read_bytes()) == old
     assert not (work / f"{aa.PLATFORM_DIR}_before_refresh").exists()
     assert main(["adapter-refresh-parts", str(work)]) == 2
+
+
+# ---------------------------------------------------------------------------------------------- the compiler of a draft
+@pytest.mark.skipif(dbc.find_clang() is None, reason="the clang compiler of llvm-mingw is absent (set BMS_CLANG_ROOT)")
+def test_every_later_build_of_an_adapter_is_made_with_the_compiler_of_its_draft(tmp_path, monkeypatch):
+    """A draft that was built with clang (toolchain "clang", for a PC without MSVC): the approval, the refresh of the
+    platform parts, the approval after it and the build with the data flash of a gauge are made with clang too. The
+    MSVC builder is never called, and the record keeps the compiler through every step."""
+    from bms_core import gauge_gg
+
+    def no_msvc(*_args, **_kwargs):
+        raise AssertionError("a build of an adapter that is built with clang called the MSVC builder")
+
+    def compiler(dll) -> str:
+        return json.loads((Path(dll).parent / "build_record.json").read_text(encoding="utf-8"))["compiler"]["name"]
+
+    monkeypatch.setattr(aa, "build_dut", no_msvc)
+    work = tmp_path / "work"
+    record = aa.draft_adapter(firmware(tmp_path), work, Canned([front_draft()]), consent=True, documents=[data_sheet()],
+                              toolchain="clang")
+    assert record["status"] == "draft_built" and record["toolchain"] == "clang", record["reason"]
+    old = _older_copy(work)
+    approved, built = aa.approve_build(work, "a person", out_dir=tmp_path / "build")
+    assert approved["status"] == "approved" and approved["toolchain"] == "clang" and compiler(built.dll).startswith("clang ")
+    refreshed = aa.refresh_platform_parts(work)
+    assert refreshed["status"] == "draft_built" and refreshed["toolchain"] == "clang"
+    assert refreshed["parts_refreshed"][-1]["files"][0]["before"] == old
+    assert compiler(refreshed["build"]["dll_path"]).startswith("clang ")
+    again, rebuilt = aa.approve_build(work, "a person", out_dir=tmp_path / "build_again")
+    assert again["status"] == "approved" and compiler(rebuilt.dll).startswith("clang ")
+    export = aa.ROOT / "dut" / "data_flash" / "m50t_3s4p_test.gg.csv"
+    text = export.read_text(encoding="utf-8-sig")
+    gg = {**gauge_gg.parse_gg(text), "file": export.name, "sha256": aa._sha256(export.read_bytes())}
+    flashed_record, flashed = aa.gauge_build(work, gauge_gg.build_file(gg))
+    assert flashed.ok and flashed_record["toolchain"] == "clang" and compiler(flashed.dll).startswith("clang ")
+    assert flashed_record["gauge_flash"]["file"] == export.name and aa.read_record(work)["status"] == "approved"
+    stepper = TickStepper(DutDll(flashed.dll), DutConfig.from_flat(BASE["thresholds"], BASE["delays"]))
+    assert [stepper.step(3.7, 3.7, 0.0, 25.0) for _ in range(3)] == [0, 0, 0]
 
 
 # ---------------------------------------------------------------------------------------------- page 2 of the app

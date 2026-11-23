@@ -385,17 +385,20 @@ Rules for the adapter (an answer that breaks one is not accepted):
 #: llvm-mingw through bms_core.dut_build_clang (since 2026-11-23, for a PC without MSVC: the standalone build). Rule 7
 #: names the compiler: RULES holds the sentence for MSVC, a draft that is built with clang gets the one below in its
 #: place. The demands are the same: the fourteen recorded drafts that were written for MSVC built with clang as they
-#: were, and their Tier A logs equal those of the MSVC builds bit for bit (2026-11-23). The clang sentence keeps MSVC
-#: in view because the closed loop of another PC may compile the same files with it.
+#: were, and their Tier A logs equal those of the MSVC builds bit for bit (2026-11-23). The clang build makes the
+#: warnings errors that MSVC reports too (bms_core.dut_build_clang.WARNING_ERRORS) and has no warning for some of
+#: what MSVC refuses, so the clang sentence keeps MSVC in view and names what the clang build does not check: the
+#: closed loop of another PC may compile the same files with MSVC.
 TOOLCHAINS = ("msvc", "clang")
 _RULE_7 = {
     "msvc": ("7. C only, as MSVC compiles it with /W4 /WX /TC: no warning may remain (cast unused parameters to void, cast\n"
              "   narrowing conversions), include guards in headers, no #pragma, ASCII characters only.\n"),
-    "clang": ("7. C only, as clang compiles it with -Wall -Wextra -Werror for Windows (x86_64-w64-mingw32): no warning may\n"
-              "   remain (cast unused parameters to void, cast narrowing conversions, define no static function or\n"
-              "   variable that is not used), include guards in headers, no #pragma, ASCII characters only. Nothing that\n"
-              "   only one compiler takes (no __attribute__, no typeof, no statement expression, no array of variable\n"
-              "   length): MSVC with /W4 /WX /TC must compile the same files.\n"),
+    "clang": ("7. C only, as clang compiles it for Windows (x86_64-w64-mingw32) with the warnings as errors that MSVC\n"
+              "   reports under /W4 /WX: no warning may remain (cast unused parameters to void, cast narrowing\n"
+              "   conversions), include guards in headers, no #pragma, ASCII characters only. Write for MSVC as well: it\n"
+              "   compiles the same files with /W4 /WX /TC on another PC and refuses what only one compiler takes\n"
+              "   (__attribute__, typeof, a statement expression, an array of variable length), a conversion that loses\n"
+              "   data without a cast and a local variable that is not used.\n"),
 }
 
 

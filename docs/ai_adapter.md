@@ -26,7 +26,21 @@ without touching the firmware. This page describes the adapter that a language m
   - `cli`: 이 PC에 설치되어 로그인된 `claude` 명령줄 도구를 터미널 없이 실행합니다. API 키가 필요 없고, 로그인한
     계정의 사용량을 씁니다. 이 PC의 주인이 자기 계정으로 쓰는 용도입니다.
   - `api`: `anthropic` 패키지와 API 키(`ANTHROPIC_API_KEY`)로 Claude API를 부릅니다. 다른 사람에게 배포하는 경우의
-    방식입니다. 2026-11-16 현재 이 PC에는 패키지와 키가 없어 실제 호출로는 확인하지 못했습니다.
+    방식입니다. 이 PC에는 API 키가 없어 실제 API 호출로는 확인하지 못했습니다(2026-11-23 현재도 같음). 2026-11-23에
+    실제 `anthropic` 패키지를 이 PC 안의 대역 서버(127.0.0.1)에 연결해 요청 형식과 응답 처리까지는 확인했습니다.
+- **MSVC 없이 쓰기(2026-11-23)**: 독립 실행 묶음([`standalone.md`](standalone.md))에는 MSVC도, PDF를 읽는 패키지도
+  없습니다. 그래서 두 가지를 더했습니다. 기본 동작은 그대로이고, 둘 다 이름으로 고를 때만 씁니다.
+  - **clang 빌드**: `adapter-draft --toolchain clang`(clang으로 빌드하는 앱의 ② 화면도 같음)은 어댑터의 모든 빌드
+    (펌웨어 단독, 초안, 승인, 부품 새로 받기, 게이지 설정 빌드)를 함께 넣은 clang으로 합니다. 기록에 `toolchain`이
+    남고, 승인과 그 뒤의 빌드는 초안을 만든 컴파일러를 따릅니다. 모델이 MSVC용으로 쓴 초안 14건(사람이 승인한 8건
+    포함)을 기록된 파일 그대로 clang으로 빌드해 보니 14건 모두 빌드됐고, Tier A 로그가 MSVC 빌드와 비트 단위로
+    같았습니다.
+  - **두 컴파일러의 차이**: clang 빌드는 MSVC도 거부하는 것만 오류로 처리합니다(빌더 1.2.0). 그 전에는 MSVC가 받는
+    펌웨어를 clang이 거부하는 경우가 있었습니다. 반대로 MSVC만 거부하는 것(캐스트 없는 축소 변환, 쓰지 않는 지역
+    변수 등)은 clang 빌드에서 걸러지지 않습니다. 목록은 [`standalone.md`](standalone.md)에 있습니다.
+  - **PDF를 쪽 그대로**: `--pdf-as pages`는 고른 쪽을 텍스트로 읽지 않고 PDF로 잘라 보내며(pypdf), Claude API가
+    쪽마다 이미지와 텍스트로 직접 읽습니다. `api` 경로에서만 됩니다. 입력 토큰이 텍스트로 보낼 때보다 여러 배 들고,
+    보내기 전에 그 범위를 보여 줍니다. 실제 Claude API로 보낸 확인은 아직 없습니다.
 - **무엇이 전송되는가**: 요청문(규칙, 계약 헤더 2개, 손으로 쓴 예제 어댑터, 펌웨어 폴더의 모든 `.c`·`.h` 파일, 적었다면
   요청자 메모)이 Anthropic으로 갑니다. `cli` 경로에서는 그 도구가 모든 요청에 덧붙이는 정보(작업 폴더, 운영체제, 로그인 계정)도 함께
   갑니다. 작업 폴더는 빈 임시 폴더로 지정합니다.
@@ -70,7 +84,8 @@ without touching the firmware. This page describes the adapter that a language m
   이제 초안을 요청할 때 그 IC의 문서(데이터시트, 참조 매뉴얼, 설정 내보내기 파일)를 첨부할 수 있습니다.
   - **첨부하는 곳**: 앱 ② 화면의 "Documents of the gauge IC (optional)", 명령줄은 `--doc 파일[#쪽]`(문서마다 한 번).
     텍스트 파일과 PDF를 받습니다. 참조 매뉴얼은 수백 쪽이므로 레지스터 장의 쪽만 고릅니다(예: `manual.pdf#12-40,55`).
-    PDF를 읽으려면 PyMuPDF 패키지가 필요합니다(`py -3.12 -m pip install --user pymupdf`).
+    PDF를 텍스트로 읽어 보내려면 PyMuPDF 패키지가 필요합니다(`py -3.12 -m pip install --user pymupdf`). 2026-11-23부터는
+    쪽을 PDF 그대로 보내 Claude API가 읽게 할 수도 있습니다(위 "MSVC 없이 쓰기").
   - **모델이 하는 일**: 주소·비트 위치·단위를 기억이 아니라 문서에서 읽고, 가상 게이지 위에 그 IC의 **레지스터
     번역층(register front)** 을 씁니다. 번역만 합니다. 측정 레지스터는 계약 입력을 그 IC의 단위로 바꾼 값이고, 상태
     비트는 가상 게이지의 상태(트립 배열, FET 핀)에서만 가져옵니다. 보호 판단은 계속 플랫폼의 가상 게이지가 실행의
@@ -291,7 +306,8 @@ per document: the data sheet, the reference manual, an export of the settings.
 - A text file is taken as it is (UTF-8, UTF-16 with a byte order mark, code page 949). A PDF is read with PyMuPDF
   (`py -3.12 -m pip install --user pymupdf`; it is no requirement of the platform, and without it a PDF is refused
   with that line). The text of a page starts with `[page N]`; blanks and empty lines that only carry the layout of
-  a page are shortened.
+  a page are shortened. Since 2026-11-23 a PDF can also go as its pages, which the Claude API then reads itself
+  (section "Without MSVC" below).
 - A reference manual has hundreds of pages. Choose the pages of its register chapters: `manual.pdf#12-40,55`, or
   the field under the file on page ②.
 - At most 8 documents, 400 kB of text each and 600 kB in all. A document beyond that, a scan without text, a page
@@ -370,7 +386,7 @@ a prepared answer of a test, are accepted as they are.
 | backend | what it is | needs |
 |---|---|---|
 | `cli` | the `claude` command line tool that is installed and logged in on this PC, run without a terminal | the tool and its login; no API key. The usage is that of the logged-in account |
-| `api` | the Claude API through the `anthropic` package | `py -3.12 -m pip install --user anthropic` and an API key in `ANTHROPIC_API_KEY` |
+| `api` | the Claude API through the `anthropic` package; it also takes a PDF as its pages (below) | `py -3.12 -m pip install --user anthropic` (the standalone bundle holds the package) and an API key in `ANTHROPIC_API_KEY` |
 
 The `cli` backend is meant for the owner of the PC on their own account. The documentation of the Claude Agent SDK,
 as read on 2026-11-16, says that a product offered to others does not offer claude.ai login or its rate limits to
@@ -392,6 +408,63 @@ folders of this PC: the firmware folder, the work folder of the adapter, the pla
 the home folder of the user are written as `<firmware>`, `<work>`, `<platform>`, `<temp>` and `<home>`, and a log
 tail that was cut begins with a whole line. Before that the paths were sent as the compiler printed them.
 
+## Without MSVC: clang builds, and a PDF that the Claude API reads (2026-11-23)
+
+The standalone build ([`standalone.md`](standalone.md)) has no MSVC and no package that reads PDFs. Two additions let
+the adapter draft work there. The full installation does what it did: both are chosen by name.
+
+**The compiler of an adapter's builds.** `adapter-draft --toolchain clang` (and page ② of an app that builds with
+clang, `BMS_SILS_TOOLCHAIN=clang`) makes every build of the adapter with the clang of llvm-mingw
+(`bms_core/dut_build_clang.py`) in place of MSVC: the firmware alone, each draft, the approval, a refresh of the
+platform parts and a build with the data flash of a gauge. The record keeps `"toolchain": "clang"`; the record of a
+draft that is built with MSVC has the keys it had. The compiler belongs to the draft: an adapter is approved and
+built again with the compiler it was drafted with, and page ② says so when the app builds with the other one. Rule 7
+of the request names the compiler. For clang it says that the build makes the warnings errors that MSVC reports too,
+and it asks for code that MSVC compiles as well, because the closed loop of another PC may compile the same files
+with it.
+
+What was checked: the fourteen drafts that models wrote for MSVC between 2026-11-16 and 2026-11-21 (eight of them
+approved by a person) were built with clang from their recorded files, without a model and without an approval. 14
+of 14 build as they are, and the Tier A logs of the 174 generated M50T scenarios and 100,000 ticks of boundary inputs
+equal those of their MSVC DLLs bit for bit, 14 of 14.
+
+**What the two compilers accept.** The clang build is not the MSVC build. Until builder 1.2.0 it made every warning of
+`-Wall -Wextra` an error and so refused firmware that MSVC builds. The test fixture `broken_hal` showed it: its own
+file has a static variable that is set and never read, and an adapter may not change a firmware file, so such
+firmware could get no adapter. Since 1.2.0 a warning of clang is an error only where MSVC refuses the same construct
+(`WARNING_ERRORS` of `bms_core/dut_build_clang.py`, measured on 217 small constructs,
+`tests/fixtures/compiler_parity/cases.json`, which `tools/regression/compiler_parity.py` measures again). [`standalone.md`](standalone.md) lists what is left: two constructs
+that only clang refuses, both of them text that only MSVC knows, and 36 that only MSVC refuses, for which clang has
+no warning that would not also refuse code MSVC takes. A draft that is built with clang is therefore not checked for
+a narrowing conversion without a cast or for an unused local. Rule 7 asks the model for both, and the MSVC build of
+another PC would refuse them.
+
+**A PDF as its pages.** `--pdf-as pages` sends the chosen pages of a PDF as a PDF instead of as text. Page ② does so
+by itself where no reader of PDFs is installed, as in the standalone build, and offers a tick box where both ways
+are open. The pages are cut out with pypdf (`py -3.12 -m pip install --user pypdf`; BSD-3-Clause), nothing of them
+is read on the PC, and the Claude API reads them itself, every page as an image with its text: a table, or a bit
+field drawn as a figure, reaches the model as it is printed. Only the `api` backend takes such a PDF; the `cli`
+backend gets its request as text and refuses one with a sentence. The request text names the PDF and says which page
+of the original each of its pages is. The record keeps its name, pages, size and SHA-256 with the kind `pdf_pages`,
+and `<work>/documents/` holds the PDF as it went.
+
+- At most 150 pages and 30 MB of PDFs in one request. A protected PDF is refused. The whole file goes when no page
+  is chosen.
+- The cost: the API counts 1,500 to 3,000 tokens of text and at most 1,568 of image for a page (its documentation,
+  read on 2026-11-23), several times what the text of the same pages costs. The 61 pages of the BQ76952 manual of
+  the draft of 2026-11-18 are about 190,000 to 280,000 input tokens of every request. Page ② and `adapter-draft` say
+  the range before anything is sent.
+- What was checked: the page selections of the two drafts with real manuals (61 of the 207 pages of the BQ76952
+  manual, 121 of the 153 pages of the ISL94202 data sheet), cut by the platform with pypdf 7.1.1. Every page of the
+  PDF that would go has the text and the size of the chosen page of the original, 61 of 61 and 121 of 121, and none
+  has the text of the page after it; the files are 1.1 MB and 1.5 MB. The 121 pages are about 370,000 to 550,000
+  input tokens of every request. Nothing of this was sent.
+- The request of the `api` backend was made with the real `anthropic` package (2.12.0) against a stand-in for the
+  API on 127.0.0.1: it got the PDF as a document block in front of the text, and its streamed answer became the
+  draft. The smoke check of the bundle drafts an adapter that way ([`standalone.md`](standalone.md)).
+- **Not checked: a request to the real Claude API.** This PC has no API key. Whether the API takes the request as it
+  is, and what a model makes of pages it reads itself, shows with the first real draft.
+
 ## Use
 
 On page ② of the app: attach the team firmware, then in the tab "Host MCU adapter" (it comes first for a copy that
@@ -405,6 +478,7 @@ From the command line:
 ```
 py -3.12 -P -m bms_core adapter-draft <firmware folder> --send-sources [--backend cli|api] [--work <dir>]
                                       [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
+                                      [--pdf-as text|pages] [--toolchain msvc|clang]
 py -3.12 -P -m bms_core adapter-approve <work dir> --by "<name>"
 py -3.12 -P -m bms_core adapter-settings <work dir> --reqset <set.yaml>     (a draft that read a settings export)
 py -3.12 -P -m bms_core suite <scenarios> --reqset <set.yaml> --dut-params dut/dut_params_v2.json --dll <work dir>/build/bms_dut_v2.dll
@@ -437,7 +511,8 @@ comment in Korean for example, and the platform flags turn that into an error.
 
 ```
 <work>/adapter/               the drafted files of the last attempt
-<work>/documents/             the text of the attached documents as it was sent, one file each
+<work>/documents/             the text of the attached documents as it was sent, one file each; a PDF that went as
+                              its pages lies here as that PDF
 <work>/attempt_01.json ...    every answer of the model with what the check and the build said
 <work>/plain_build/           the build of the firmware alone
 <work>/draft_build/           the build of the last attempt (a draft: not for judging)
@@ -670,7 +745,10 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
 - The text of a PDF is what the PDF gives: the columns of a table can come out in an order of their own, a figure
   (a timing diagram, a bit field drawn as a picture) has no text, and a scan has none at all. The text as it was
   sent lies in `<work>/documents/` for the reviewer. PyMuPDF, which reads the PDF, is an optional package under its
-  own licence (AGPL or commercial); the platform does not require it, and a text file needs no package.
+  own licence (AGPL or commercial); the platform does not require it, and a text file needs no package. With the
+  `api` backend the pages can go as they are instead (section "Without MSVC"): the model then sees tables and
+  figures as they are printed, at several times the input tokens, and no real request has shown yet how it reads
+  them.
 - The request offers the optional entries of the contract (rule 12: commands from outside, telemetry, report) since
   the evening of 2026-11-16, and a prepared answer that defines the command entry builds and exports it
   (`tests/python/test_adapter_platform_parts.py`). No answer of a model has used it in an approved run yet: whether
@@ -678,7 +756,12 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
 - The notes of the requester (rule 13) are tested with prepared answers: that they reach every request and the
   record, and that notes which cannot be sent stop the draft. How a model follows a note, and whether it lists a
   note it must not follow, shows only in its answer; the reviewer reads `assumptions` and `open_questions` for it.
-- The `api` backend has not been run against the real API: this PC has neither the package nor a key.
+- The `api` backend has not been run against the real API: this PC has no key. On 2026-11-23 its request was made
+  with the real `anthropic` package against a stand-in on 127.0.0.1 (section "Without MSVC"), which shows the form
+  of the request and the reading of a streamed answer, not what the API says to it.
+- A draft that is built with clang is checked for less than one that is built with MSVC: clang has no warning for 36
+  of the constructs that MSVC refuses ([`standalone.md`](standalone.md)), a narrowing conversion without a cast and
+  an unused local among them. Such a draft builds with clang and is refused by the MSVC build of another PC.
 - The answers of a model differ from call to call. A draft is therefore fixed as files, hashed, and bound to the
   approval; drafting again gives another adapter that needs its own approval.
 - An adapter can build and pass a suite and still map something wrongly (a swapped channel, a wrong period). The

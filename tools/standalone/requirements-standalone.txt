@@ -1,7 +1,11 @@
 # Python packages of the standalone build (tools/standalone/build_standalone.ps1 installs them into its own virtual
-# environment, never into the user's Python). The versions are those the platform's tests ran with on 2026-11-22.
-# Not bundled: scipy (no module of bms_core or the app imports it), the MATLAB engine, anthropic (the API backend of
-# the adapter draft; the command-line backend needs no package), pytest.
+# environment, never into the user's Python). The versions are those the platform's tests ran with on 2026-11-22;
+# anthropic and pypdf were added on 2026-11-23, at the versions current then, for the adapter draft in the bundle:
+# anthropic is the Claude API backend (a PC without the claude command line tool has no other), and pypdf cuts the
+# chosen pages out of a PDF that the Claude API then reads itself.
+# Not bundled: scipy (no module of bms_core or the app imports it), the MATLAB engine, pytest, and PyMuPDF (the reader
+# that turns a PDF into text on the PC: its licence is the AGPL or a commercial one, so the bundle sends the pages of
+# a PDF instead).
 numpy==2.5.4
 pandas==3.1.0
 matplotlib==3.11.2
@@ -9,4 +13,6 @@ PyYAML==6.0.3
 jsonschema==4.26.0
 Jinja2==3.1.6
 streamlit==1.66.1
+anthropic==2.12.0
+pypdf==7.1.1
 pyinstaller==6.22.3

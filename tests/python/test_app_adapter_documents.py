@@ -29,7 +29,8 @@ st_testing = pytest.importorskip("streamlit.testing.v1")
 from bms_core import adapter_ai as aa  # noqa: E402
 from bms_core import adapter_docs as ad  # noqa: E402
 from test_adapter_documents import (DATA_SHEET, DATA_SHEET_NAME, DRAFTED_DELAYS, DRAFTED_THRESHOLDS, REGISTERS,  # noqa: E402
-                                    SETTINGS_EXPORT, SETTINGS_NAME, Canned, firmware, front_draft, settings_draft)
+                                    SETTINGS_EXPORT, SETTINGS_NAME, Canned, PagesBackend, _fake_pdf, _FakePdfLib, firmware,
+                                    front_draft, settings_draft)
 from test_app_adapter import _attached, _button, _sha12, _texts, msvc, ui  # noqa: E402,F401
 
 CONSENT_PLAIN = "are sent to Anthropic through this choice."
@@ -150,6 +151,60 @@ def test_a_pdf_gets_a_field_for_the_pages_to_send(tmp_path, ui, msvc, monkeypatc
     assert sent["kind"] == "pdf" and sent["pages"] == "2" and sent["page_count"] == 3
     assert "----- BEGIN documents/xg4.pdf -----\n[page 2]\n0x00 STATUS bit 4 OT\n----- END documents/xg4.pdf -----" in backend.prompts[0]
     assert "Features of the part" not in backend.prompts[0]
+
+
+def test_a_pdf_goes_as_its_pages_where_the_backend_reads_pdfs_and_no_reader_is_installed(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
+    """The way of the standalone build (2026-11-23): no package of the PC reads PDFs, and the chosen backend reads
+    them itself, as the Claude API does. The page says how the PDF goes, the consent names the pages and what they
+    cost, and the draft keeps the PDF as it went."""
+    monkeypatch.setattr(ad, "pdf_reader", lambda: None)
+    monkeypatch.setattr(ad, "pdf_splitter", lambda: _FakePdfLib)
+    backend = PagesBackend([front_draft()])
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
+    at = _attached(tmp_path, firmware(tmp_path))
+    assert "A PDF is sent as its pages: the Claude API reads every page as an image with its text" in _texts(at.caption)
+    assert not [c for c in at.checkbox if c.key == f"adapter_pdf_pages_{_sha12(at)}"]         # there is one way only
+    _uploader(at).set_value([("xg4_manual.pdf", _fake_pdf(["one", "two", "three"]), "application/pdf")]).run()
+    assert not at.exception, at.exception
+    at.text_input(key=f"adapter_doc_pages_{_sha12(at)}_0").set_value("2-3").run()
+    listed = next(d.value for d in at.dataframe if "document" in d.value.columns)
+    assert listed.iloc[0]["read"] == "pages 2-3 of 3, sent as PDF pages" and "PDF sent [kB]" in listed.columns
+    box = _consent(at)
+    assert "and the 1 document(s) above (" in box.label and "2 page(s) of PDF as they are) are sent to Anthropic" in box.label
+    assert "The 2 page(s) of PDF cost about 6,136 to 9,136 input tokens in every request of the draft" in _texts(at.caption)
+    box.check().run()
+    _button(at, "Draft an adapter").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built", record["reason"]
+    (sent,) = record["documents"]
+    assert sent["kind"] == "pdf_pages" and sent["pages"] == "2-3" and sent["sent_pages"] == 2
+    (given,) = backend.attachments
+    work = Path(at.session_state["team_fw"]["folder"]) / "adapter_ai"
+    assert (work / sent["file"]).read_bytes() == given[0]["data"] == _fake_pdf(["two", "three"])
+    assert "%PDF-fake" not in backend.prompts[0] and "documents/xg4_manual.pdf: a PDF of 2 page(s)" in backend.prompts[0]
+    shown = next(d.value for d in at.dataframe if "as it was sent" in d.value.columns)
+    assert shown.iloc[0]["read"] == "pages 2-3 of 3, sent as PDF pages"
+    assert "The pages of a PDF went as they are: the Claude API read them" in _texts(at.caption)
+
+
+def test_where_a_pdf_can_go_both_ways_a_tick_box_sends_its_pages(tmp_path, ui, msvc, monkeypatch):  # noqa: F811
+    """A PC with the reader of PDFs and the package that cuts pages, and a backend that reads PDFs: the text is read
+    on the PC, as before, unless the person ticks the box. A backend that takes text only gets no such box."""
+    monkeypatch.setattr(ad, "pdf_reader", lambda: object())            # installed; this test reads no PDF with it
+    monkeypatch.setattr(ad, "pdf_splitter", lambda: _FakePdfLib)
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: PagesBackend([front_draft()]))
+    at = _attached(tmp_path, firmware(tmp_path))
+    box = at.checkbox(key=f"adapter_pdf_pages_{_sha12(at)}")
+    assert box.label.startswith("Send the pages of a PDF as they are (the Claude API reads them") and not box.value
+    assert "A PDF is sent as its pages" not in _texts(at.caption)
+    box.check().run()
+    assert not at.exception, at.exception
+    assert "A PDF is sent as its pages: the Claude API reads every page as an image with its text" in _texts(at.caption)
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: Canned([front_draft()]))
+    at = _attached(tmp_path / "text_only", firmware(tmp_path / "text_only"))
+    assert not [c for c in at.checkbox if c.key == f"adapter_pdf_pages_{_sha12(at)}"]
+    assert "A PDF is sent as its pages" not in _texts(at.caption)
 
 
 def test_the_settings_a_draft_read_are_the_dut_configuration_only_after_the_approval(tmp_path, ui, msvc, monkeypatch):  # noqa: F811

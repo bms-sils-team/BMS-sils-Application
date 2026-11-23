@@ -21,13 +21,23 @@ temporary folder only. The steps:
 7. the app: ``bms_sils.exe --port P --no-browser`` answers /_stcore/health with "ok" on 127.0.0.1, serves its page,
    and the port is closed on the other addresses of the PC; with Microsoft Edge on the PC, the rendered page shows the
    seven pages of the app (headless Edge, read through its DevTools protocol once the app has drawn them);
-8. the folder that stood for the user's profile is still empty.
+8. the adapter draft without MSVC (since 2026-11-23): without credentials the Claude API backend of the bundle says
+   that credentials are missing (its package is in the bundle); then ``adapter-draft --backend api --toolchain clang``
+   for firmware that includes a vendor header, with two pages of a PDF, against a stand-in for the Claude API on
+   127.0.0.1 that this script runs (the address the bundle is given in ANTHROPIC_BASE_URL; no key, nothing leaves the
+   PC, no model is asked): the stand-in receives the two pages as a PDF document in front of the text, the bundle
+   builds the firmware alone and the draft with its clang, and the record names clang and the PDF as it went;
+9. the DLL of that draft runs one Tier A scenario and the run says that nobody approved the adapter. The smoke check
+   approves nothing: the approval of an adapter is a person's step;
+10. the folder that stood for the user's profile is still empty.
 Exit code 0 when every step passes, 1 otherwise.
 """
 
 from __future__ import annotations
 
 import argparse
+import base64
+import hashlib
 import json
 import os
 import shutil
@@ -35,8 +45,10 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import urllib.request
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -60,7 +72,8 @@ class Smoke:
 
     def env(self) -> dict:
         env = {k: v for k, v in os.environ.items()
-               if k.upper() not in ("PYTHONPATH", "PYTHONHOME", "BMS_CLANG_ROOT", "BMS_SILS_UI_DIR")}
+               if k.upper() not in ("PYTHONPATH", "PYTHONHOME", "BMS_CLANG_ROOT", "BMS_SILS_UI_DIR", "ANTHROPIC_API_KEY",
+                                    "ANTHROPIC_AUTH_TOKEN", "ANTHROPIC_PROFILE", "ANTHROPIC_BASE_URL")}
         env.update({"PATH": str(Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32"),
                     "BMS_MATLAB_EXE": str(self.work / "no_matlab" / "matlab.exe"),
                     "BMS_VCVARS64": str(self.work / "no_msvc" / "vcvars64.bat"),
@@ -69,9 +82,9 @@ class Smoke:
                     "TEMP": str(self.temp), "TMP": str(self.temp), "PYTHONIOENCODING": "utf-8"})
         return env
 
-    def exe_run(self, *args, timeout: int = 900) -> subprocess.CompletedProcess:
-        return subprocess.run([str(self.exe), *map(str, args)], cwd=str(self.bundle), env=self.env(), capture_output=True,
-                              timeout=timeout)
+    def exe_run(self, *args, timeout: int = 900, extra_env: dict | None = None) -> subprocess.CompletedProcess:
+        return subprocess.run([str(self.exe), *map(str, args)], cwd=str(self.bundle), env={**self.env(), **(extra_env or {})},
+                              capture_output=True, timeout=timeout)
 
     def check(self, name: str, ok: bool, detail: str = "") -> bool:
         self.results.append((name, ok, detail))
@@ -164,6 +177,160 @@ def _other_addresses() -> list:
         return sorted({a[4][0] for a in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)} - {"127.0.0.1"})
     except OSError:
         return []
+
+
+# ---------------------------------------------------------------------------------------- the adapter draft (step 8)
+#: the firmware of step 8: the reference logic with an include of a vendor header, which no PC has
+ADAPTER_FIRMWARE = REPO / "tests" / "fixtures" / "team_fw" / "broken_hal"
+#: the answer the stand-in gives: a stand-in for the vendor header and the tick counter behind it (the prepared draft
+#: of tests/python/test_adapter_ai.py). No model wrote it and no model is asked.
+ADAPTER_ANSWER = {
+    "summary": "The firmware includes stm32f4xx_hal.h and calls HAL_GetTick; a stand-in replaces both.",
+    "mapping": {"step": "The firmware defines the entry itself.", "inputs": [], "outputs": [], "configuration": [],
+                "state": "A tick counter in the stand-in.",
+                "stand_ins": [{"header": "stand_ins/stm32f4xx_hal.h", "provides": "HAL_GetTick",
+                               "why": "the vendor header does not exist on a PC"}],
+                "excluded_sources": [], "gauge_registers": [], "gauge_settings": [], "assumptions": [], "open_questions": []},
+    "files": [{"path": "stand_ins/stm32f4xx_hal.h", "purpose": "stand-in for the vendor header",
+               "content": "#ifndef ADAPTER_STM32F4XX_HAL_H\n#define ADAPTER_STM32F4XX_HAL_H\n\n#include <stdint.h>\n\n"
+                          "uint32_t HAL_GetTick(void);\n\n#endif\n"},
+              {"path": "adapter_hal.c", "purpose": "the tick counter behind HAL_GetTick",
+               "content": '#include "stm32f4xx_hal.h"\n\nstatic uint32_t s_tick_ms;\n\nuint32_t HAL_GetTick(void)\n{\n'
+                          "    s_tick_ms += 100U;\n    return s_tick_ms;\n}\n"}],
+    "platform_parts": [],
+}
+
+
+def _blank_pdf(pages: int) -> bytes:
+    """A PDF of ``pages`` empty pages, written by hand: the check needs no package to make one."""
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [" + b" ".join(f"{3 + k} 0 R".encode("ascii") for k in range(pages))
+            + f"] /Count {pages} >>".encode("ascii")]
+    objs += [b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] >>" for _ in range(pages)]
+    out, offsets = b"%PDF-1.4\n", []
+    for n, body in enumerate(objs, start=1):
+        offsets.append(len(out))
+        out += f"{n} 0 obj\n".encode("ascii") + body + b"\nendobj\n"
+    xref = len(out)
+    out += f"xref\n0 {len(objs) + 1}\n".encode("ascii") + b"0000000000 65535 f \n"
+    out += b"".join(f"{o:010d} 00000 n \n".encode("ascii") for o in offsets)
+    out += f"trailer\n<< /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n".encode("ascii")
+    return out
+
+
+def _sse(event: str, data: dict) -> bytes:
+    return f"event: {event}\ndata: {json.dumps(data, separators=(',', ':'))}\n\n".encode("utf-8")
+
+
+class _ApiStandIn(BaseHTTPRequestHandler):
+    """Stands in for the Messages endpoint of the Claude API on 127.0.0.1: it keeps every request it gets and answers
+    with the events of a streamed message whose text is ``server.answer``. It asks no model."""
+
+    def log_message(self, *_args):
+        pass
+
+    def do_POST(self):
+        raw = self.rfile.read(int(self.headers.get("content-length") or 0))
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            body = None
+        self.server.requests.append({"path": self.path, "beta": self.headers.get("anthropic-beta"), "body": body})
+        text = self.server.answer
+        half = len(text) // 2
+        events = [
+            _sse("message_start", {"type": "message_start", "message": {
+                "id": "msg_stand_in", "type": "message", "role": "assistant", "model": "stand-in", "content": [],
+                "stop_reason": None, "stop_sequence": None,
+                "usage": {"input_tokens": 0, "output_tokens": 0, "cache_creation_input_tokens": 0,
+                          "cache_read_input_tokens": 0}}}),
+            _sse("content_block_start", {"type": "content_block_start", "index": 0, "content_block": {"type": "text", "text": ""}}),
+            _sse("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                         "delta": {"type": "text_delta", "text": text[:half]}}),
+            _sse("content_block_delta", {"type": "content_block_delta", "index": 0,
+                                         "delta": {"type": "text_delta", "text": text[half:]}}),
+            _sse("content_block_stop", {"type": "content_block_stop", "index": 0}),
+            _sse("message_delta", {"type": "message_delta", "delta": {"stop_reason": "end_turn", "stop_sequence": None},
+                                   "usage": {"output_tokens": 0}}),
+            _sse("message_stop", {"type": "message_stop"}),
+        ]
+        self.send_response(200)
+        self.send_header("content-type", "text/event-stream; charset=utf-8")
+        self.send_header("cache-control", "no-cache")
+        self.end_headers()
+        for event in events:
+            self.wfile.write(event)
+        self.wfile.flush()
+        self.close_connection = True
+
+
+def _adapter_draft_steps(s: Smoke, work: Path, scenario: Path | None) -> None:
+    """Steps 8 and 9 (module docstring)."""
+    fw = work / "adapter_fw"
+    shutil.copytree(ADAPTER_FIRMWARE, fw)
+    manual = work / "manual.pdf"
+    manual.write_bytes(_blank_pdf(3))
+    command = ["-m", "bms_core", "adapter-draft", fw, "--send-sources", "--backend", "api", "--toolchain", "clang",
+               "--doc", f"{manual}#2-3"]
+    p = s.exe_run(*command, "--work", work / "adapter_no_key", timeout=300)
+    out = _text(p)
+    s.check("8a the Claude API backend is in the bundle and asks for credentials", p.returncode == 2
+            and "no credentials for the Claude API were found" in out and "anthropic package is not installed" not in out
+            and "sent as PDF pages (2 page(s)," in out and not (work / "adapter_no_key").exists(),
+            " ".join(out.split())[-260:])
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _ApiStandIn)
+    server.requests, server.answer = [], json.dumps(ADAPTER_ANSWER)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    adapter_work = work / "adapter_work"
+    try:
+        p = s.exe_run(*command, "--work", adapter_work, timeout=900,
+                      extra_env={"ANTHROPIC_BASE_URL": f"http://127.0.0.1:{server.server_address[1]}",
+                                 "ANTHROPIC_API_KEY": "no-key-the-stand-in-on-127.0.0.1-answers"})
+    finally:
+        server.shutdown()
+    out = _text(p)
+    record_file = adapter_work / "adapter_record.json"
+    record = json.loads(record_file.read_text(encoding="utf-8")) if record_file.is_file() else {}
+    sent = (record.get("documents") or [{}])[0]
+    kept = adapter_work / str(sent.get("file") or "missing")
+    kept_bytes = kept.read_bytes() if kept.is_file() else b""
+    requests = [r for r in server.requests if r["body"] is not None]
+    content = requests[0]["body"]["messages"][0]["content"] if requests else []
+    document = content[0] if content and isinstance(content, list) and isinstance(content[0], dict) else {}
+    carried = base64.standard_b64decode(((document.get("source") or {}).get("data") or "").encode("ascii"))
+    builds = {}
+    for folder in ("plain_build", "draft_build"):
+        rec = adapter_work / folder / "build_record.json"
+        builds[folder] = json.loads(rec.read_text(encoding="utf-8")) if rec.is_file() else {}
+    ok = (p.returncode == 0 and record.get("status") == "draft_built" and record.get("toolchain") == "clang"
+          and len(requests) == 1 and requests[0]["path"].startswith("/v1/messages")
+          and [b.get("type") for b in content] == ["document", "text"] and document.get("title") == "documents/manual.pdf"
+          and (document.get("source") or {}).get("media_type") == "application/pdf"
+          and sent.get("kind") == "pdf_pages" and sent.get("pages") == "2-3" and sent.get("sent_pages") == 2
+          and kept_bytes[:5] == b"%PDF-" and carried == kept_bytes and hashlib.sha256(kept_bytes).hexdigest() == sent.get("sha256")
+          and builds["plain_build"].get("status") == "build_failed" and builds["draft_build"].get("status") == "ok"
+          and all(str((b.get("compiler") or {}).get("name", "")).startswith("clang ") for b in builds.values())
+          and "every build of this adapter is made with clang" in out and "a draft built" in out)
+    s.check("8b adapter draft in the bundle: clang builds, the API backend, a PDF as its pages", ok,
+            f"exit {p.returncode}, status {record.get('status')}, toolchain {record.get('toolchain')}, requests "
+            f"{len(requests)}, content {[b.get('type') for b in content] if isinstance(content, list) else type(content).__name__}, "
+            f"document {sent.get('kind')} pages {sent.get('pages')}, the PDF the stand-in got is the one kept: "
+            f"{carried == kept_bytes and bool(kept_bytes)}, builds "
+            f"{ {k: (v.get('status'), (v.get('compiler') or {}).get('name')) for k, v in builds.items()} }"
+            + ("" if ok else f": {' '.join(out.split())[-400:]}"))
+
+    dll = adapter_work / "draft_build" / "bms_dut_v2.dll"
+    if scenario is None or not dll.is_file():
+        s.check("9 the draft DLL runs and says that nobody approved the adapter", False,
+                "no scenario of step 4 or no draft DLL of step 8")
+        return
+    p = s.exe_run("-m", "bms_core", "run", scenario, "--reqset", REQSET, "--dut-params", "dut/dut_params_v2.json", "--dll",
+                  dll, "--out", work / "adapter_run", timeout=300)
+    out = _text(p)
+    s.check("9 the draft DLL runs and says that nobody approved the adapter", p.returncode in (0, 1)
+            and "NOT approved" in out and any(v in out for v in ("PASS", "FAIL", "INCONCLUSIVE")),
+            f"exit {p.returncode}: " + " ".join(out.split())[:240])
 
 
 def main(argv=None) -> int:
@@ -264,8 +431,10 @@ def main(argv=None) -> int:
     finally:
         subprocess.run(["taskkill", "/PID", str(app.pid), "/T", "/F"], capture_output=True)
 
+    _adapter_draft_steps(s, work, next(iter(sorted(gen.rglob("*.yaml"))), None))
+
     left = [str(p.relative_to(s.home)) for p in s.home.rglob("*") if p.is_file()]
-    s.check("8 nothing written into the user's profile", not left, ", ".join(left[:10]))
+    s.check("10 nothing written into the user's profile", not left, ", ".join(left[:10]))
     failed = [n for n, ok, _ in s.results if not ok]
     print(f"{len(s.results) - len(failed)} / {len(s.results)} checks passed" + (f"; failed: {', '.join(failed)}" if failed else ""))
     if not failed and not a.work:

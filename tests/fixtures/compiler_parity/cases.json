@@ -1,0 +1,2339 @@
+{
+ "schema": "bms-sils/compiler-parity/1",
+ "about": "Small C constructs with what the two DUT builds say about each: MSVC (cl /W4 /WX /TC /O2 /fp:precise) and clang (the warning flags of bms_core.dut_build_clang). Every source is compiled after '#include <stdint.h>'; a header is written next to it as probe.h. 'accept' and 'refuse' are the exit codes of the two compilers; 'msvc_says' and 'clang_says' are the warnings and errors each named.",
+ "measured": {
+  "date": "2026-11-23",
+  "msvc": "MSVC cl 19.44.35215 (x64)",
+  "clang": "clang 23.1.5 (llvm-mingw 20261104, x86_64-w64-mingw32)",
+  "clang_builder": "1.2.0"
+ },
+ "cases": [
+  {
+   "name": "clean",
+   "source": "int f(int a) { return a + 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "static global set but not read",
+   "source": "static uint32_t g_last;\nvoid f(uint32_t now) { g_last = now; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "parameter set but not read",
+   "source": "void f(int a) { a = 3; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "local set but not read",
+   "source": "void f(void) { int a; a = 3; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "local initialised but not read",
+   "source": "void f(void) { int a = 3; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4189"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused local",
+   "source": "void f(void) { int a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4101"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused parameter",
+   "source": "int f(int a, int b) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4100"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-parameter"
+   ]
+  },
+  {
+   "name": "unused static function",
+   "source": "static int g(void) { return 1; }\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static function declared only",
+   "source": "static int g(void);\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static inline function",
+   "source": "static inline int g(void) { return 1; }\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static const in the file",
+   "source": "static const int k_table[2] = {1, 2};\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static variable never set",
+   "source": "static int s_unused;\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static function of a header",
+   "source": "#include \"probe.h\"\nint f(void) { return 2; }\n",
+   "header": "static int g(void) { return 1; }\n",
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static inline function of a header",
+   "source": "#include \"probe.h\"\nint f(void) { return 2; }\n",
+   "header": "static inline int g(void) { return 1; }\n",
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused static const of a header",
+   "source": "#include \"probe.h\"\nint f(void) { return 2; }\n",
+   "header": "static const int k_limit = 3;\n",
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused local typedef",
+   "source": "int f(void) { typedef int local_t; return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unused label",
+   "source": "void f(void) { out: return; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4102"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-label"
+   ]
+  },
+  {
+   "name": "unused value",
+   "source": "void f(int a) { a + 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4552"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-value"
+   ]
+  },
+  {
+   "name": "unused comparison",
+   "source": "void f(int a, int b) { a == b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4553"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-comparison"
+   ]
+  },
+  {
+   "name": "self assignment",
+   "source": "void f(int a) { a = a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "narrowing uint32 to uint8",
+   "source": "uint8_t f(uint32_t a) { uint8_t b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "narrowing on return",
+   "source": "uint8_t f(uint32_t a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "narrowing int to uint16 in a call",
+   "source": "void g(uint16_t x);\nvoid f(int a) { g(a); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "narrowing uint64 to uint32",
+   "source": "uint32_t f(uint64_t a) { uint32_t b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshorten-64-to-32"
+   ]
+  },
+  {
+   "name": "narrowing int to char",
+   "source": "char f(int a) { char c = a; return c; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "size_t to int",
+   "source": "int f(int *p) { return sizeof(*p); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 arithmetic assigned back",
+   "source": "void f(uint8_t *p) { *p = *p + 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 compound add",
+   "source": "void f(uint16_t *p, uint16_t d) { *p += d; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 from the sum of two uint16",
+   "source": "uint16_t f(uint16_t a, uint16_t b) { uint16_t c = a + b; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "double constant to float",
+   "source": "float f(void) { float x = 1.1; return x; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4305"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-float-conversion"
+   ]
+  },
+  {
+   "name": "double variable to float",
+   "source": "float f(double a) { float b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-float-conversion"
+   ]
+  },
+  {
+   "name": "float to int",
+   "source": "int f(float a) { int b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int to float",
+   "source": "float f(int a) { float b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wimplicit-int-float-conversion"
+   ]
+  },
+  {
+   "name": "float literal to int",
+   "source": "int f(void) { int x = 1.5; return x; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wliteral-conversion"
+   ]
+  },
+  {
+   "name": "constant too large for uint8",
+   "source": "uint8_t f(void) { uint8_t x = 300; return x; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4305"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wconstant-conversion"
+   ]
+  },
+  {
+   "name": "constant too large for a bit field",
+   "source": "typedef struct { unsigned a : 2; } b_t;\nvoid f(b_t *b) { b->a = 7; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wbitfield-constant-conversion"
+   ]
+  },
+  {
+   "name": "negative constant to unsigned",
+   "source": "uint32_t f(void) { uint32_t x = -1; return x; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4245"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "negating unsigned",
+   "source": "uint32_t f(uint32_t a) { return -a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4146"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "enum to int and back",
+   "source": "typedef enum { A, B } e_t;\ne_t f(int a) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a masked uint32",
+   "source": "uint8_t f(uint32_t a) { uint8_t b = a & 0xFF; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a shifted uint32 with a cast",
+   "source": "uint8_t f(uint32_t a) { return (uint8_t)(a >> 8); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a shifted uint32 without a cast",
+   "source": "uint8_t f(uint32_t a) { uint8_t b = a >> 24; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 from two bytes",
+   "source": "uint16_t f(const uint8_t *b) { uint16_t v = b[0] | (b[1] << 8); return v; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 from two bytes with casts",
+   "source": "uint16_t f(const uint8_t *b) { return (uint16_t)(b[0] | ((uint16_t)b[1] << 8)); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a uint16 variable",
+   "source": "uint8_t f(uint16_t a) { uint8_t b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int8 from an int16 variable",
+   "source": "int8_t f(int16_t a) { int8_t b = a; return b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 product of two uint8",
+   "source": "uint8_t f(uint8_t a, uint8_t b) { uint8_t c = a * b; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 sum of two uint8",
+   "source": "uint8_t f(uint8_t a, uint8_t b) { uint8_t c = a + b; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 shifted left",
+   "source": "uint8_t f(uint8_t a) { uint8_t c = a << 1; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 complement",
+   "source": "uint8_t f(uint8_t a) { uint8_t c = ~a; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 xor with a constant",
+   "source": "uint8_t f(uint8_t a) { uint8_t c = a ^ 0xFF; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 increment and compound operators",
+   "source": "uint8_t f(uint8_t a) { a++; a <<= 1; a *= 3; a |= 0x80; return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 sum returned",
+   "source": "uint16_t f(uint16_t a, uint16_t b) { return a + b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a conditional of constants",
+   "source": "uint8_t f(int a) { uint8_t c = a ? 1 : 2; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from a comparison",
+   "source": "uint8_t f(int a, int b) { uint8_t c = (a > b); return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from an enum variable",
+   "source": "typedef enum { IDLE, RUN } s_t;\nuint8_t f(s_t s) { uint8_t c = s; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 from an enum constant",
+   "source": "typedef enum { IDLE, RUN } s_t;\nuint8_t f(void) { uint8_t c = RUN; return c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "char from a digit sum",
+   "source": "char f(int digit) { char c = '0' + digit; return c; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 argument from a uint16 variable",
+   "source": "void g(uint8_t x);\nvoid f(uint16_t a) { g(a); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 argument from an int constant",
+   "source": "void g(uint8_t x);\nvoid f(void) { g(5); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "bit field from an unsigned variable",
+   "source": "typedef struct { unsigned mode : 3; } r_t;\nvoid f(r_t *r, unsigned m) { r->mode = m; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "bit field from a uint8 variable",
+   "source": "typedef struct { uint8_t mode : 3; } r_t;\nvoid f(r_t *r, uint8_t m) { r->mode = m; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int16 from an int32 difference",
+   "source": "int16_t f(int32_t a, int32_t b) { int16_t d = a - b; return d; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int from an unsigned variable",
+   "source": "int f(unsigned a) { int b = a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "unsigned from an int variable",
+   "source": "unsigned f(int a) { unsigned b = a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint32 from an int32 argument",
+   "source": "void g(uint32_t x);\nvoid f(int32_t a) { g(a); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint16 loop counter against an int",
+   "source": "int f(int n) { uint16_t i; int s = 0; for (i = 0; i < n; i++) s += i; return s; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int16 negated",
+   "source": "int16_t f(int16_t a) { int16_t b = -a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 array index from an int",
+   "source": "uint8_t t[4];\nuint8_t f(int i) { return t[i]; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "strlen result to int",
+   "source": "#include <string.h>\nint f(const char *s) { return strlen(s); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4267"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshorten-64-to-32"
+   ]
+  },
+  {
+   "name": "pointer difference to int",
+   "source": "int f(int *a, int *b) { return a - b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshorten-64-to-32"
+   ]
+  },
+  {
+   "name": "uint64 shifted to uint32",
+   "source": "uint32_t f(uint64_t a) { return a >> 32; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint64 product to uint32",
+   "source": "uint32_t f(uint16_t a) { uint64_t t = a; return t * 1000 / 7; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshorten-64-to-32"
+   ]
+  },
+  {
+   "name": "long long to int",
+   "source": "int f(long long a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshorten-64-to-32"
+   ]
+  },
+  {
+   "name": "uint32 product of uint16",
+   "source": "uint32_t f(uint16_t a, uint16_t b) { return a * b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint32 counter against size_t",
+   "source": "#include <stddef.h>\nuint32_t f(size_t n) { uint32_t i = 0; while (i < n) i++; return i; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "float times a double constant",
+   "source": "float f(float x) { return x * 2.0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-float-conversion"
+   ]
+  },
+  {
+   "name": "float times an int constant",
+   "source": "float f(float x) { return x * 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "exact double constant to float",
+   "source": "float f(void) { float x = 0.5; return x; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "float table of double constants",
+   "source": "static const float k[2] = {4.2, 2.5};\nfloat f(int i) { return k[i]; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4305"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-float-conversion"
+   ]
+  },
+  {
+   "name": "float compared with a double constant",
+   "source": "int f(float x) { return x > 4.2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "float to double",
+   "source": "double f(float a) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int16 to float",
+   "source": "float f(int16_t a) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 to float",
+   "source": "float f(uint8_t a) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint32 to float",
+   "source": "float f(uint32_t a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wimplicit-int-float-conversion"
+   ]
+  },
+  {
+   "name": "uint32 scaled by a float constant",
+   "source": "float f(uint32_t raw) { return raw * 0.001f; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wimplicit-int-float-conversion"
+   ]
+  },
+  {
+   "name": "int16 scaled by a float constant",
+   "source": "float f(int16_t raw) { return raw * 0.1f; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "int division to float",
+   "source": "float f(int a, int b) { return a / b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wimplicit-int-float-conversion"
+   ]
+  },
+  {
+   "name": "sqrt result to float",
+   "source": "#include <math.h>\nfloat f(float x) { return sqrt(x); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-float-conversion"
+   ]
+  },
+  {
+   "name": "float to int with a cast",
+   "source": "int f(float a) { return (int)a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "float to uint16 without a cast",
+   "source": "uint16_t f(float a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4244"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "float to bool condition",
+   "source": "int f(float a) { if (a) return 1; return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "implicit bool to int math",
+   "source": "int f(int a, int b) { return (a > b) + (a == b); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "signed with unsigned comparison",
+   "source": "int f(int a, unsigned b) { return a < b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4018"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wsign-compare"
+   ]
+  },
+  {
+   "name": "signed with unsigned equality",
+   "source": "int f(int a, unsigned b) { return a == b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4389"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wsign-compare"
+   ]
+  },
+  {
+   "name": "unsigned compared with zero",
+   "source": "int f(unsigned a) { return a >= 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "uint8 compared with 300",
+   "source": "int f(uint8_t a) { return a > 300; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wtautological-constant-out-of-range-compare"
+   ]
+  },
+  {
+   "name": "int8 compared with 200",
+   "source": "int f(int8_t a) { return a < 200; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wtautological-constant-out-of-range-compare"
+   ]
+  },
+  {
+   "name": "self comparison",
+   "source": "int f(int a) { return a == a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wtautological-compare"
+   ]
+  },
+  {
+   "name": "comparison of float with ==",
+   "source": "int f(float a) { return a == 0.1f; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "array compared with zero",
+   "source": "int t[4];\nint f(void) { return t == 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wtautological-pointer-compare"
+   ]
+  },
+  {
+   "name": "function name as a condition",
+   "source": "int g(void);\nint f(void) { if (g) return 1; return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wpointer-bool-conversion"
+   ]
+  },
+  {
+   "name": "string compared with ==",
+   "source": "int f(const char *s) { return s == \"x\"; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4130"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wstring-compare"
+   ]
+  },
+  {
+   "name": "enum compared with another enum",
+   "source": "typedef enum { A } a_t;\ntypedef enum { B } b_t;\nint f(a_t a, b_t b) { return a == b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C5287"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wenum-compare"
+   ]
+  },
+  {
+   "name": "pointer compared with an integer",
+   "source": "int f(int *p, int a) { return p == a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4047"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wpointer-integer-compare"
+   ]
+  },
+  {
+   "name": "assignment in a condition",
+   "source": "int f(int a, int b) { if (a = b) return 1; return 0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4706"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wparentheses"
+   ]
+  },
+  {
+   "name": "constant condition if",
+   "source": "#define FEATURE 1\nint f(void) { if (FEATURE) return 1; return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "while (1) loop",
+   "source": "int g(void);\nvoid f(void) { while (1) { if (g()) break; } }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "do while (0) macro",
+   "source": "#define SET(x) do { (x) = 1; } while (0)\nvoid f(int *p) { SET(*p); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "mixed and or without parentheses",
+   "source": "int f(int a, int b, int c) { return a && b || c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wlogical-op-parentheses"
+   ]
+  },
+  {
+   "name": "bitwise and with comparison",
+   "source": "int f(int a, int b) { return a & b == 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4554"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wparentheses"
+   ]
+  },
+  {
+   "name": "bitwise or with and",
+   "source": "int f(int a, int b, int c) { return a | b & c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wbitwise-op-parentheses"
+   ]
+  },
+  {
+   "name": "shift with addition",
+   "source": "int f(int a, int b) { return a << b + 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4554"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshift-op-parentheses"
+   ]
+  },
+  {
+   "name": "logical not left of a comparison",
+   "source": "int f(int a, int b) { return !a == b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wlogical-not-parentheses"
+   ]
+  },
+  {
+   "name": "extra parentheses around an equality",
+   "source": "int f(int a, int b) { if ((a == b)) return 1; return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wparentheses-equality"
+   ]
+  },
+  {
+   "name": "dangling else",
+   "source": "int g(void);\nint f(int a, int b) { if (a) if (b) return g(); else return 2; return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wdangling-else"
+   ]
+  },
+  {
+   "name": "bitwise and in a conditional",
+   "source": "int f(int a, int b) { return a & b ? 1 : 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "logical and with a constant",
+   "source": "int f(int a) { return a && 4; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wconstant-logical-operand"
+   ]
+  },
+  {
+   "name": "empty statement after if",
+   "source": "void g(void);\nvoid f(int a) { if (a); g(); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wempty-body"
+   ]
+  },
+  {
+   "name": "empty statement after for",
+   "source": "void f(int *p) { int i; for (i = 0; i < 3; i++); *p = i; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wempty-body"
+   ]
+  },
+  {
+   "name": "misleading indentation",
+   "source": "int g(void);\nint f(int a) {\n    if (a)\n        g();\n        g();\n    return 0;\n}\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "enum switch without all cases",
+   "source": "typedef enum { A, B, C } e_t;\nint f(e_t e) { switch (e) { case A: return 1; case B: return 2; } return 0; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wswitch"
+   ]
+  },
+  {
+   "name": "enum switch with default",
+   "source": "typedef enum { A, B, C } e_t;\nint f(e_t e) { switch (e) { case A: return 1; default: return 0; } }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "switch fallthrough",
+   "source": "int f(int a) { int r = 0; switch (a) { case 1: r = 1; case 2: r += 2; break; default: break; } return r; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "case value out of range",
+   "source": "int f(uint8_t a) { switch (a) { case 300: return 1; default: return 0; } }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wswitch"
+   ]
+  },
+  {
+   "name": "break after return",
+   "source": "int f(int a) { switch (a) { case 1: return 1; break; default: return 0; } }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "missing braces in an initialiser",
+   "source": "typedef struct { int a[2]; int b; } s_t;\nint f(void) { s_t s = {1, 2, 3}; return s.b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "zero initialiser of a nested struct",
+   "source": "typedef struct { struct { int a; int b; } in; int c; } o_t;\nint f(void) { o_t o = {0}; return o.c; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "partly initialised struct",
+   "source": "typedef struct { int a; int b; } s_t;\nint f(void) { s_t s = {1}; return s.b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "empty initialiser",
+   "source": "typedef struct { int a; } s_t;\nint f(void) { s_t s = {}; return s.a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "designated initialiser",
+   "source": "typedef struct { int a; int b; } s_t;\nint f(void) { s_t s = {.b = 2}; return s.a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "compound literal",
+   "source": "typedef struct { int a; int b; } s_t;\nint f(void) { s_t s = (s_t){1, 2}; return s.a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "nameless struct in a union",
+   "source": "typedef union { uint32_t w; struct { uint16_t lo; uint16_t hi; }; } r_t;\nuint16_t f(r_t r) { return r.lo; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4201"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "bit fields of uint8",
+   "source": "typedef struct { uint8_t a : 3; uint8_t b : 5; } bits_t;\nint f(bits_t x) { return x.a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "zero length array",
+   "source": "typedef struct { int n; int data[0]; } z_t;\nint f(z_t *z) { return z->n; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4200"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wzero-length-array"
+   ]
+  },
+  {
+   "name": "flexible array member",
+   "source": "typedef struct { int n; int data[]; } z_t;\nint f(z_t *z) { return z->n; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4200"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "variable length array",
+   "source": "int f(int n) { int a[n]; a[0] = 1; return a[0]; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2057",
+    "C2133",
+    "C2466"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wvla"
+   ]
+  },
+  {
+   "name": "extern initialised",
+   "source": "extern int g_x = 3;\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wextern-initializer"
+   ]
+  },
+  {
+   "name": "duplicate const",
+   "source": "int f(const const int a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4114"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wduplicate-decl-specifier"
+   ]
+  },
+  {
+   "name": "function without a prototype (empty parens)",
+   "source": "int g();\nint f(void) { return g(); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "definition with empty parens",
+   "source": "int f() { return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "old style definition",
+   "source": "int f(a) int a; { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4131"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wdeprecated-non-prototype"
+   ]
+  },
+  {
+   "name": "call with arguments of a function declared with empty parens",
+   "source": "int g();\nint f(void) { return g(1, 2); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wdeprecated-non-prototype"
+   ]
+  },
+  {
+   "name": "void function that returns a value",
+   "source": "void f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4098"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wreturn-mismatch"
+   ]
+  },
+  {
+   "name": "parameter without a name in a definition",
+   "source": "int f(int) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2055"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wc23-extensions"
+   ]
+  },
+  {
+   "name": "empty struct",
+   "source": "struct nothing {};\nint f(struct nothing *p) { return p != 0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2016"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "label at the end of a block",
+   "source": "void f(int a) { if (a) goto out; a = 1; out: }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2143"
+   ],
+   "clang": "accept",
+   "clang_says": [
+    "-Wc23-extensions"
+   ]
+  },
+  {
+   "name": "pragma once in a header",
+   "source": "#include \"probe.h\"\nint f(void) { return k_one; }\n",
+   "header": "#pragma once\nenum { k_one = 1 };\n",
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "msvc warning pragma that hides an unused parameter",
+   "source": "#pragma warning(disable: 4100)\nint f(int a, int b) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-parameter"
+   ]
+  },
+  {
+   "name": "gcc diagnostic pragma that hides an unused parameter",
+   "source": "#pragma GCC diagnostic ignored \"-Wunused-parameter\"\nint f(int a, int b) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4068",
+    "C4100"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "static assert",
+   "source": "_Static_assert(sizeof(int) == 4, \"int\");\nint f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2059",
+    "C2143"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "plain inline function",
+   "source": "inline int g(int a) { return a + 1; }\nint f(int a) { return g(a); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "register variable",
+   "source": "int f(int a) { register int b = a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "typedef repeated",
+   "source": "typedef int my_t;\ntypedef int my_t;\nmy_t f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "tentative definition repeated",
+   "source": "int g_x;\nint g_x;\nint f(void) { return g_x; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "call of an undeclared function",
+   "source": "int f(void) { return g(1); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4013"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-function-declaration"
+   ]
+  },
+  {
+   "name": "missing return value",
+   "source": "int f(int a) { if (a) return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4715"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wreturn-type"
+   ]
+  },
+  {
+   "name": "return without a value",
+   "source": "int f(int a) { if (a) return 1; return; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4033"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wreturn-mismatch"
+   ]
+  },
+  {
+   "name": "implicit int return type",
+   "source": "f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4431"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wimplicit-int"
+   ]
+  },
+  {
+   "name": "possibly uninitialised local",
+   "source": "int f(int a) { int r; if (a) r = 1; return r; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4701"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wsometimes-uninitialized"
+   ]
+  },
+  {
+   "name": "uninitialised local used",
+   "source": "int f(void) { int r; return r; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4700"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wuninitialized"
+   ]
+  },
+  {
+   "name": "address of a local returned",
+   "source": "int *f(void) { int a = 1; return &a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4172"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wreturn-stack-address"
+   ]
+  },
+  {
+   "name": "unreachable code after return",
+   "source": "int f(void) { return 1; return 2; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4702"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "return after a loop that never ends",
+   "source": "void g(void);\nint f(void) { for (;;) { g(); } return 0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4702"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "return after a switch that always returns",
+   "source": "int f(int a) { switch (a) { case 1: return 1; default: return 0; } return 2; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4702"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "return after if and else that both return",
+   "source": "int f(int a) { if (a) { return 1; } else { return 0; } return 2; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4702"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "call after a return in a block",
+   "source": "int g(void);\nint f(int a) { if (a) { return 1; g(); } return 0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4702"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "call after a loop that never ends",
+   "source": "void g(void);\nvoid f(void) { while (1) { g(); } g(); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "dead branch of a zero condition",
+   "source": "int g(void);\nint f(void) { if (0) { return g(); } return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "dead branch of a macro condition",
+   "source": "#define USE_X 0\nint g(void);\nint f(void) { if (USE_X) { return g(); } return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "shadowed local",
+   "source": "int f(int a) { { int a = 2; return a; } }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4100",
+    "C4457"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wunused-parameter"
+   ]
+  },
+  {
+   "name": "pointer sign mismatch",
+   "source": "void g(const uint8_t *p);\nvoid f(const char *s) { g(s); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4057"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wpointer-sign"
+   ]
+  },
+  {
+   "name": "incompatible pointer types",
+   "source": "void g(int *p);\nvoid f(float *q) { g(q); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4133"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wincompatible-pointer-types"
+   ]
+  },
+  {
+   "name": "function pointer of another type",
+   "source": "int g(int a);\nvoid f(void) { void (*p)(void) = g; p(); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4113"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wincompatible-function-pointer-types"
+   ]
+  },
+  {
+   "name": "pointer to int cast",
+   "source": "uint32_t f(void *p) { return (uint32_t)p; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4311"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wvoid-pointer-to-int-cast"
+   ]
+  },
+  {
+   "name": "int to pointer cast",
+   "source": "void *f(uint32_t a) { return (void *)a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4312"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wint-to-void-pointer-cast"
+   ]
+  },
+  {
+   "name": "int to pointer without a cast",
+   "source": "int *f(int a) { return a; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4047"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wint-conversion"
+   ]
+  },
+  {
+   "name": "discarded const",
+   "source": "void g(char *p);\nvoid f(const char *s) { g(s); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4090"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wincompatible-pointer-types-discards-qualifiers"
+   ]
+  },
+  {
+   "name": "arithmetic on a void pointer",
+   "source": "void *f(void *p) { return p + 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2036"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wgnu-pointer-arith"
+   ]
+  },
+  {
+   "name": "char as an array index",
+   "source": "int t[256];\nint f(char c) { return t[c]; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "array out of bounds constant",
+   "source": "int f(void) { int a[2] = {0, 0}; return a[2]; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Warray-bounds"
+   ]
+  },
+  {
+   "name": "sizeof pointer division",
+   "source": "int f(int *p) { return (int)(sizeof(p) / sizeof(p[0])); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wsizeof-pointer-div"
+   ]
+  },
+  {
+   "name": "sizeof of an array parameter",
+   "source": "unsigned long long f(int a[4]) { return sizeof(a); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wsizeof-array-argument"
+   ]
+  },
+  {
+   "name": "volatile register read unused",
+   "source": "void f(volatile uint32_t *r) { (void)*r; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "shift of a negative constant",
+   "source": "int f(void) { return -1 << 3; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "signed left shift into the sign bit",
+   "source": "int32_t f(void) { return 1 << 31; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "shift count too large",
+   "source": "uint32_t f(uint32_t a) { return a << 40; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4293"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wshift-count-overflow"
+   ]
+  },
+  {
+   "name": "integer overflow in a constant",
+   "source": "int f(void) { return 2147483647 + 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4307"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Winteger-overflow"
+   ]
+  },
+  {
+   "name": "division by zero constant",
+   "source": "int f(void) { return 1 / 0; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2124"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wdivision-by-zero"
+   ]
+  },
+  {
+   "name": "unsequenced modification",
+   "source": "int f(int i) { i = i++ + 1; return i; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wunsequenced"
+   ]
+  },
+  {
+   "name": "absolute value of unsigned",
+   "source": "#include <stdlib.h>\nint f(unsigned a) { return abs(a); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wabsolute-value"
+   ]
+  },
+  {
+   "name": "nested comment",
+   "source": "/* outer /* inner */\nint f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wcomment"
+   ]
+  },
+  {
+   "name": "trigraph like text",
+   "source": "const char *f(void) { return \"what??!\"; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wtrigraphs"
+   ]
+  },
+  {
+   "name": "multi character constant",
+   "source": "int f(void) { return 'ab'; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wmultichar"
+   ]
+  },
+  {
+   "name": "macro redefined",
+   "source": "#define LIMIT 1\n#define LIMIT 2\nint f(void) { return LIMIT; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4005"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wmacro-redefined"
+   ]
+  },
+  {
+   "name": "extra tokens after endif",
+   "source": "#ifdef X\n#endif X\nint f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": [
+    "-Wextra-tokens"
+   ]
+  },
+  {
+   "name": "unknown pragma",
+   "source": "#pragma some_vendor_thing\nint f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4068"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "pragma pack",
+   "source": "#pragma pack(push, 1)\ntypedef struct { char a; int b; } p_t;\n#pragma pack(pop)\nint f(p_t *p) { return p->b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "warning directive",
+   "source": "#warning check this\nint f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C1021"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-W#warnings"
+   ]
+  },
+  {
+   "name": "printf format mismatch",
+   "source": "#include <stdio.h>\nvoid f(long long a) { printf(\"%d\", a); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4477"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wformat"
+   ]
+  },
+  {
+   "name": "printf with too few arguments",
+   "source": "#include <stdio.h>\nvoid f(void) { printf(\"%d\"); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4473"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wformat-insufficient-args"
+   ]
+  },
+  {
+   "name": "mixed declarations and code",
+   "source": "int f(int a) { a += 1; int b = a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "for loop declaration",
+   "source": "int f(void) { int s = 0; for (int i = 0; i < 3; i++) s += i; return s; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "line comment and long long",
+   "source": "long long f(void) { return 1LL; } // comment\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "bool from stdbool",
+   "source": "#include <stdbool.h>\nbool f(int a) { return a; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "binary literal",
+   "source": "int f(void) { return 0b101; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "memset on a struct",
+   "source": "#include <string.h>\ntypedef struct { int a; } s_t;\nvoid f(s_t *s) { memset(s, 0, sizeof *s); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "gnu attribute",
+   "source": "__attribute__((unused)) static int g(void) { return 1; }\nint f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2059",
+    "C2085",
+    "C2091",
+    "C2143",
+    "C4047",
+    "C4431"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "gnu packed attribute",
+   "source": "typedef struct __attribute__((packed)) { char a; int b; } p_t;\nint f(p_t *p) { return p->b; }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2054",
+    "C2059",
+    "C2143",
+    "C4218",
+    "C4431"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "gnu statement expression",
+   "source": "int f(int a) { return ({ int b = a; b + 1; }); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2059",
+    "C2065",
+    "C4552"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "-Wgnu-statement-expression"
+   ]
+  },
+  {
+   "name": "gnu typeof",
+   "source": "int f(int a) { __typeof__(a) b = a; return b; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "gnu case range",
+   "source": "int f(int a) { switch (a) { case 1 ... 3: return 1; default: return 0; } }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2143"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "gnu asm",
+   "source": "void f(void) { __asm__(\"nop\"); }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C4013"
+   ],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "msvc asm block",
+   "source": "void f(void) { __asm { nop } }\n",
+   "header": null,
+   "msvc": "refuse",
+   "msvc_says": [
+    "C2065",
+    "C2143",
+    "C4235"
+   ],
+   "clang": "refuse",
+   "clang_says": [
+    "error: expected 'volatile', 'inline', 'goto', or '('"
+   ]
+  },
+  {
+   "name": "declspec",
+   "source": "__declspec(noinline) int f(void) { return 2; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  },
+  {
+   "name": "msvc forceinline",
+   "source": "static __forceinline int g(int a) { return a + 1; }\nint f(int a) { return g(a); }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "refuse",
+   "clang_says": [
+    "error: cannot combine with previous 'static' declaration specifier"
+   ]
+  },
+  {
+   "name": "msvc int64 type",
+   "source": "__int64 f(void) { return 1; }\n",
+   "header": null,
+   "msvc": "accept",
+   "msvc_says": [],
+   "clang": "accept",
+   "clang_says": []
+  }
+ ]
+}
