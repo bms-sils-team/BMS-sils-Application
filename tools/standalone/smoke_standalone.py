@@ -1,10 +1,12 @@
 """Smoke check of the standalone bundle (after tools/standalone/build_standalone.ps1): the bundle alone, as on a PC
 without MATLAB, MSVC or Python.
 
-    py -3.12 -P tools/standalone/smoke_standalone.py [--bundle dist/bms_sils] [--port 8765] [--work DIR]
+    py -3.12 -P tools/standalone/smoke_standalone.py [--bundle dist/bms_sils | --zip FILE] [--port 8765] [--work DIR]
 
 The bundle is first copied into the work folder, as onto another PC, so that the built bundle stays as it was built
-and a bundle that depends on the folder it was built in shows up. Every step runs bms_sils.exe with PATH reduced to
+and a bundle that depends on the folder it was built in shows up. With --zip the bundle is unpacked from the zip that
+build_standalone.ps1 -Zip wrote, after its SHA-256 was compared with the .sha256 file next to it: the check is then
+of what a receiver gets. Every step runs bms_sils.exe with PATH reduced to
 C:\\Windows\\System32 (no MATLAB, no Visual Studio, no Python
 launcher), BMS_MATLAB_EXE and BMS_VCVARS64 pointing to files that do not exist, and USERPROFILE, HOME, APPDATA and
 LOCALAPPDATA pointing to an empty folder, which must stay empty: the bundle writes into its own folder and the
@@ -33,7 +35,10 @@ temporary folder only. The steps:
    for which the tool counted fewer input tokens than the pages need is not taken;
 9. the DLL of that draft runs one Tier A scenario and the run says that nobody approved the adapter. The smoke check
    approves nothing: the approval of an adapter is a person's step;
-10. the folder that stood for the user's profile is still empty.
+10. the folder that stood for the user's profile is still empty;
+11. the notices (checked first, before a step writes into the bundle): NOTICE.md names every data source that a cell
+    model file of the bundle names, the source that is derived from foxBMS and the terms of the data; licenses/ holds
+    the licence of Python, of the toolchain and of the bootloader, and a licence file for every package of its index.
 Exit code 0 when every step passes, 1 otherwise.
 """
 
@@ -44,6 +49,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import socket
 import subprocess
@@ -455,23 +461,103 @@ def _adapter_draft_steps(s: Smoke, work: Path, scenario: Path | None) -> None:
             f"exit {p.returncode}: " + " ".join(out.split())[:240])
 
 
+_DOI = re.compile(r"10\.\d{4,9}/[A-Za-z0-9._/-]+")
+
+
+def notice_problems(bundle: Path) -> list:
+    """What is missing in the notices of a bundle (step 11), as sentences; [] when nothing is. NOTICE.md names every
+    DOI that a cell model file of the bundle names, the source that is derived from foxBMS and the licence of the
+    data; licenses/ holds the licence of Python, of the toolchain and of the bootloader; every package of the index
+    has a licence file there, and the index says of none that it has no licence text."""
+    problems = []
+    notice = bundle / "NOTICE.md"
+    text = notice.read_text(encoding="utf-8") if notice.is_file() else ""
+    if not text:
+        problems.append("no NOTICE.md in the bundle")
+    named = {m.rstrip(".,)") for f in sorted((bundle / "engine" / "plant").glob("*.json"))
+             for m in _DOI.findall(f.read_text(encoding="utf-8"))}
+    if not named:
+        problems.append("no cell model file with a data source in engine/plant")
+    problems += [f"NOTICE.md does not name the source {doi} of a cell model file" for doi in sorted(named) if doi not in text]
+    for words in ("foxBMS", "BSD-3-Clause", "CC BY 4.0", "creativecommons.org/licenses/by/4.0", "no licence file"):
+        if text and words not in text:
+            problems.append(f"NOTICE.md does not say {words!r}")
+    licenses = bundle / "licenses"
+    for name in ("Python-LICENSE.txt", "llvm-mingw-LICENSE.TXT", "THIRD_PARTY.md", "third_party.json"):
+        if not (licenses / name).is_file():
+            problems.append(f"licenses/{name} is missing")
+    try:
+        index = json.loads((licenses / "third_party.json").read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        index = {"packages": [], "missing": ["the index"]}
+    if len(index.get("packages") or []) < 20:
+        problems.append(f"the index of the packages lists {len(index.get('packages') or [])} packages")
+    if index.get("missing"):
+        problems.append(f"the index says that these have no licence text: {', '.join(index['missing'])}")
+    if not any(str(e.get("name", "")).lower() == "pyinstaller" for e in index.get("packages") or []):
+        problems.append("the index does not list PyInstaller, whose bootloader starts the bundle")
+    for entry in index.get("packages") or []:
+        absent = [f for f in entry.get("files") or [] if not (licenses / f).is_file()]
+        if absent or not entry.get("files"):
+            problems.append(f"{entry.get('name')}: " + (f"{len(absent)} listed licence file(s) are not in licenses/" if absent
+                                                        else "no licence file"))
+    soc = bundle / "dut" / "examples" / "afe_host_i2c" / "firmware" / "soc_counting.c"
+    if not soc.is_file() or "SPDX-License-Identifier: BSD-3-Clause" not in soc.read_text(encoding="utf-8", errors="replace"):
+        problems.append("the source that is derived from foxBMS does not carry its licence notice")
+    return problems
+
+
+def _from_zip(zip_file: Path, work: Path) -> tuple:
+    """(the bundle folder unpacked from ``zip_file`` into ``work``, a sentence about the hash check). The zip holds one
+    folder bms_sils; the file <zip>.sha256 next to it names the SHA-256 the zip must have."""
+    import zipfile
+
+    digest = hashlib.sha256()
+    with zip_file.open("rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    side = Path(str(zip_file) + ".sha256")
+    said = side.read_text(encoding="ascii").split()[0].lower() if side.is_file() else ""
+    with zipfile.ZipFile(zip_file) as z:
+        z.extractall(work)
+    return work / "bms_sils", (digest.hexdigest() == said, f"SHA-256 {digest.hexdigest()[:16]}..., the .sha256 file says "
+                               f"{said[:16] + '...' if said else 'nothing (no such file)'}")
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--bundle", default=str(REPO / "dist" / "bms_sils"))
+    ap.add_argument("--zip", default=None, help="check this zip of the bundle (build_standalone.ps1 -Zip) in place of the "
+                                                "folder: its SHA-256 against the .sha256 file next to it, and the bundle "
+                                                "as it comes out of the zip")
     ap.add_argument("--port", type=int, default=8765)
     ap.add_argument("--work", default=None, help="a new folder for the outputs (default: a new temporary folder)")
     a = ap.parse_args(argv)
-    source = Path(a.bundle).resolve()
     work = Path(a.work).resolve() if a.work else Path(tempfile.mkdtemp(prefix="bms_sils_smoke_"))
     work.mkdir(parents=True, exist_ok=True)
-    if not (source / "bms_sils.exe").is_file():
-        print(f"[FAIL] bundle: no bms_sils.exe in {source}")
-        return 1
     bundle = work / "bms_sils"
-    shutil.copytree(source, bundle)
-    s = Smoke(bundle, work)
-    s.check("bundle copied to another folder", s.exe.is_file(), f"{source} -> {bundle}")
+    if a.zip:
+        source = Path(a.zip).resolve()
+        if not source.is_file():
+            print(f"[FAIL] zip: {source} is no file")
+            return 1
+        bundle, (same, said) = _from_zip(source, work)
+        s = Smoke(bundle, work)
+        s.check("the zip has the SHA-256 its .sha256 file names", same, said)
+        s.check("bundle unpacked from the zip", s.exe.is_file(), f"{source} -> {bundle}")
+    else:
+        source = Path(a.bundle).resolve()
+        if not (source / "bms_sils.exe").is_file():
+            print(f"[FAIL] bundle: no bms_sils.exe in {source}")
+            return 1
+        shutil.copytree(source, bundle)
+        s = Smoke(bundle, work)
+        s.check("bundle copied to another folder", s.exe.is_file(), f"{source} -> {bundle}")
     print(f"work folder: {work}", flush=True)
+    if not s.exe.is_file():
+        return 1
+    missing = notice_problems(bundle)                       # before any step writes into the bundle folder
+    s.check("11 notices: NOTICE.md and the licence files of every part", not missing, "; ".join(missing[:6]))
 
     p = s.exe_run("-P", "-m", "unknown.module", timeout=120)
     s.check("1 unknown child ends with 2", p.returncode == 2, _text(p).strip()[:200])

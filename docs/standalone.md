@@ -20,6 +20,16 @@ MATLAB 실행과 비교했습니다(아래 "Compared with MATLAB"). 묶음은 `t
   결과가 갈렸고, 그중 43개는 MSVC가 받는 코드를 clang이 거부한 것이었습니다. 지금은 clang이 MSVC도 거부하는 것만
   오류로 처리합니다. 남은 차이는 clang만 거부하는 2개(MSVC 전용 문법)와 MSVC만 거부하는 36개이고, 아래 "What the clang
   build refuses and what the MSVC build refuses"에 목록이 있습니다.
+- **전달 준비(고지 파일, zip, 해시)**: 묶음에 `NOTICE.md`(누구의 것이 어떤 조건으로 들어 있는지)와 패키지별 라이선스
+  목록(`licenses\THIRD_PARTY.md`)이 들어갑니다. `build_standalone.ps1 -Zip`은 전달용 zip과 SHA-256 파일을 만들고,
+  점검 스크립트는 `--zip`으로 그 zip을 풀어 받는 사람 입장에서 점검합니다.
+  - 플랫폼 자체에는 라이선스 파일이 없습니다. 그래서 고지 파일은 "팀 안에서 쓰는 용도"라고만 적습니다. 팀 밖으로
+    보내려면 팀의 결정이 먼저 필요합니다.
+  - 셀 모델 파일은 CC BY 4.0 공개 데이터에서 만든 결과라서, 보고서나 발표에 쓸 때 출처 표시가 필요합니다. 고지
+    파일에 네 데이터의 인용 문구가 있습니다.
+  - 라이선스 파일 수집을 고쳤습니다. 전에는 이름이 같은 파일이 서로 덮어써져 115개 중 28개가 빠졌습니다.
+  - 사람이 할 일이 남아 있습니다: 다른 PC에서 한 번 실행해 보기, 누구에게 줄지 정하기. 이 정리는 법률 검토가
+    아닙니다.
 
 ## What it is
 
@@ -58,10 +68,11 @@ adapter draft).
 The smoke check copies the bundle to another folder, as onto another PC, and runs the copy as on a PC without MATLAB,
 MSVC or Python (PATH reduced to System32, MATLAB and MSVC pointed to files that do not exist, the user's profile replaced
 by an empty folder that must stay empty, no API key in the environment). Its steps and the result of 2026-11-23
-(15 of 15):
+(16 of 16; 17 of 17 with `--zip`, which adds the hash of the zip):
 
 | step | result |
 |---|---|
+| the notices of the bundle, read before any step writes into it | `NOTICE.md` names every data source of the cell model files, the source derived from foxBMS and the terms of the data; `licenses\` holds a licence file for every package of its index |
 | a child process the bundle does not run | ends with 2, no app started |
 | healthcheck | the Python engine and clang found |
 | the five example DLLs built with the bundled clang | every record verified |
@@ -179,12 +190,57 @@ not report (`WARNING_ONLY` of the builder; `&&` inside `||` without parentheses,
 DLLs then do was compared apart from it (the Tier A logs and boundary inputs above), and the firmware that has been
 built with both compilers so far behaves alike with both.
 
-## Licences
+## Passing the bundle on
 
-`licenses\` of the bundle holds the licence files of Python, of every bundled package and of llvm-mingw (LLVM:
-Apache-2.0 WITH LLVM-exception; the mingw-w64 runtime and headers: ZPL 2.1 and public-domain parts). PyInstaller's
-bootloader is GPL-2.0 with an exception that allows bundles under any licence. The packages added on 2026-11-23 are
-`anthropic` (Apache-2.0) and pypdf (BSD-3-Clause), with the packages they need (MIT, BSD-3-Clause, Apache-2.0 and
-PSF-2.0, as their own metadata says). PyMuPDF (AGPL-3.0 or a commercial licence), which the full installation can
-use to read a PDF into text, is left out of the bundle on purpose. This is a reading of the licence files and of
-the package metadata, not a legal review.
+    powershell -ExecutionPolicy Bypass -File tools\standalone\build_standalone.ps1 -Zip
+    py -3.12 -P tools\standalone\smoke_standalone.py --zip dist\bms_sils-<version>-<date>.zip
+
+`-Zip` writes one file to pass on, `dist\bms_sils-<version>-<date>.zip` with the folder `bms_sils` in it, and next to
+it `<zip>.sha256` with its SHA-256 (the zip of 2026-11-23: 228 MB for the bundle of 697 MB). With `--zip` the smoke
+check compares the hash with that file, unpacks the zip and checks the bundle as a receiver gets it. The receiver
+compares the hash too (`Get-FileHash -Algorithm SHA256 <zip>` in PowerShell), unpacks the zip into a folder they can
+write to and starts `bms_sils\bms_sils.exe`.
+
+What a person still does:
+
+- Start the bundle once on another PC. The smoke check runs a copy on the PC that built it, with MATLAB, MSVC and
+  Python hidden from it; it has not been started on a second PC.
+- Decide who may get it. The repository holds no licence file for the platform itself, and `NOTICE.md` of the bundle
+  says so: the bundle is for use inside the team. Before it goes to anyone else, the terms of the platform and the
+  notices below need a decision of the team and, outside the university, a legal review.
+- A signature of `bms_sils.exe` is optional. Without one, Windows may warn at the first start (SmartScreen); a
+  signing certificate costs money and takes days to get.
+
+## Licences and notices
+
+`NOTICE.md` in the bundle (its source: `tools/standalone/NOTICE.md`) says whose work is inside and under which terms
+each part came:
+
+- the platform itself (no licence file in the repository: for use inside the team);
+- Python, and the DLLs that come with the python.org build of it (the C runtime of Microsoft, OpenSSL, libffi,
+  SQLite);
+- the Python packages: `licenses\THIRD_PARTY.md` lists every package of the build environment with its version, the
+  licence its metadata names and its licence files in `licenses\`;
+- PyInstaller's bootloader, which starts the bundle (GPL-2.0-or-later with an exception that allows bundles under
+  other terms);
+- llvm-mingw (LLVM: Apache-2.0 WITH LLVM-exception; the mingw-w64 runtime and headers: ZPL 2.1 and public-domain
+  parts);
+- `soc_counting.c` of the AFE example, which is derived from foxBMS 2 (Fraunhofer, BSD-3-Clause);
+- the cell model files, which are results derived from four public data sets under CC BY 4.0, with the citation each
+  needs in a report or a presentation.
+
+`tools/standalone/collect_licenses.py` fills `licenses\` (130 files of 61 packages on 2026-11-23). Since that day:
+
+- a licence file keeps its path in its name. Before, the name was the package and the file name only, and 28 of 115
+  files overwrote another (numpy alone carries ten `LICENSE.md` of the libraries it bundles);
+- files such as `<NAME>_LICENSE`, as pandas names the licences of what it bundles, are collected too (15 more);
+- a package whose wheel holds no licence file gets the text its metadata names when that is the Apache License 2.0
+  and other packages carry the same terms (streamlit 1.66.1), and the build stops for any other package without a
+  licence text;
+- the smoke check reads the notices of the bundle first (step 11): `NOTICE.md` must name every data source (DOI) that
+  a cell model file of the bundle names, and every package of the index needs its licence file.
+
+PyMuPDF (AGPL-3.0 or a commercial licence), which the full installation can use to read a PDF into text, is left
+out of the bundle on purpose. For OpenSSL, libffi and SQLite the bundle carries no licence file of its own: the
+notice names them and points to the Python documentation. All of this is a reading of the licence files and of the
+package metadata, not a legal review.
