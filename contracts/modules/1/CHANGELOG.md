@@ -15,8 +15,20 @@ PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22�
 같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
 MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
 CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
-`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
+`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 2026-11-24에 어댑터 초안을 요청하기 전에
+모델 없이 알 수 있는 것을 뽑는 코드 `bms_core/adapter_intake.py`(펌웨어가 부르는 라이브러리 함수를 이름으로 분류하는
+스캔, ② 화면 양식의 답을 요청 메모의 줄로 바꾸는 함수)를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-24 (additive)
+
+- New file `bms_core/adapter_intake.py` with the owner DUT (`files`, and the `today` list of DUT): what is known about
+  a firmware before a host MCU adapter is drafted, found without a language model. `library_scan` lists the functions
+  a firmware calls inside its function bodies and does not define, sorted by their names into the operations of an
+  adapter; `form_notes` writes the answers of the form of page 2 as lines of the notes of an adapter request. It
+  imports nothing from bms_core.
+- `app/streamlit_app.py` (UI by default, DEBT-07) calls it from the team firmware part of page 2.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-23 (additive)
 

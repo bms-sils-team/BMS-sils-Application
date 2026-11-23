@@ -1910,6 +1910,188 @@ def _show_build(b: dict) -> None:
                    f"<scenario> --reqset <set> --dut-desc {_rel(desc_file)}` (closed loop).")
 
 
+#: page ②, team firmware: the four parts a person goes through, as (number, title, what it is about)
+FW_SECTIONS = (("1", "Structure", "which electronics the firmware runs in"),
+               ("2", "Host MCU", "what your firmware asks of the MCU library"),
+               ("3", "IC", "what your firmware and the gauge IC or AFE say to each other"),
+               ("4", "Check and build", "the draft of the adapter, your approval and the builds"))
+#: the fields of the form of part 3: key of bms_core.adapter_intake.FORM_FIELDS -> (label, an example of an answer)
+FW_FORM_LABELS = {
+    "bus_address": ("Bus address of the IC", "for example 0x0B"),
+    "chg_state": ("CHG FET state: where the firmware reads it (command and bit)", "for example command 0x54, bit 2"),
+    "dsg_state": ("DSG FET state: where the firmware reads it (command and bit)", "for example command 0x54, bit 1"),
+    "chg_switch": ("How the firmware switches the CHG FET (command and bit, or the pin of the MCU)", "for example pin PB3"),
+    "dsg_switch": ("How the firmware switches the DSG FET (command and bit, or the pin of the MCU)", "for example pin PB4"),
+    "all_off": ("Command that turns every FET off", "for example 0x0010 written to command 0x00"),
+    "all_off_then": ("What the IC does after that command, and when", "for example FETs off after 10 s, the IC off after 20 s"),
+}
+FW_SORT_SHOWN = 8          # library functions that no name rule placed: so many get a field of their own
+FW_NAMES_SHOWN = 6         # function names a row of the table of part 2 shows before it says "and n more"
+
+
+def _section_bar(number: str) -> None:
+    """The bar that opens one of the four parts of the team firmware page. Its text is fixed text of this file: nothing
+    a person typed and nothing of a file goes into it."""
+    title, said = next((t, s) for n, t, s in FW_SECTIONS if n == number)
+    st.markdown('<div style="background:#16202E;color:#FFFFFF;padding:8px 14px;margin:10px 0 8px;border-radius:3px;'
+                'display:flex;justify-content:space-between;align-items:baseline;gap:16px">'
+                f'<span style="font-weight:700;letter-spacing:0.08em">{number} · {title.upper()}</span>'
+                f'<span style="font-size:0.85rem;opacity:0.85">{said}</span></div>', unsafe_allow_html=True)
+
+
+def _fw_steps(slots, states: dict) -> None:
+    """The line of the four parts at the top of the team firmware page, each with where it stands."""
+    for slot, (number, title, _said) in zip(slots, FW_SECTIONS):
+        with slot:
+            st.markdown(f"**{number} · {title}**")
+            st.caption(states.get(number, ""))
+
+
+def _fw_scan(fw: dict) -> dict:
+    """The scan by name of an attached copy (bms_core.adapter_intake.library_scan), made once per copy and kept with it
+    for the session: {"scan", "error"} (never raises). The files are read as text; a byte that is no UTF-8 is replaced,
+    which does not touch a name."""
+    if "scan" not in fw:
+        try:
+            from bms_core.adapter_intake import library_scan
+            src = Path(fw["src"])
+            fw["scan"] = {"scan": library_scan({f["path"]: (src / f["path"]).read_text(encoding="utf-8", errors="replace")
+                                                for f in fw["files"]}), "error": ""}
+        except Exception as e:  # noqa: BLE001 - the scan is an aid: whatever stops it is said, and nothing depends on it
+            fw["scan"] = {"scan": None, "error": f"{type(e).__name__}: {e}"}
+    return fw["scan"]
+
+
+def _names_text(functions: list) -> str:
+    """The names of a row of the table of part 2, with how often each is called."""
+    shown = [f"`{f['name']}`" + (f" ×{f['calls']}" if f["calls"] > 1 else "") for f in functions[:FW_NAMES_SHOWN]]
+    return ", ".join(shown) + (f" and {len(functions) - FW_NAMES_SHOWN} more" if len(functions) > FW_NAMES_SHOWN else "")
+
+
+def _md_table(header: list, rows: list) -> str:
+    """A table as markdown text (the tables of part 2: plain text of names and counts, drawn without a grid widget)."""
+    def cell(x) -> str:
+        return str(x).replace("|", "\\|").replace("\n", " ")
+    return "\n".join(["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+                     + ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows])
+
+
+def _mcu_panel(fw: dict, form: dict) -> tuple[dict, str]:
+    """Part 2 below the intake: the vendor library the copy names, when the firmware runs, and the library functions it
+    calls, sorted by their names into the operations of a host MCU adapter (bms_core.adapter_intake). Returns
+    ({library function: the operation a person chose for it}, where the part stands)."""
+    from bms_core import adapter_intake as intake
+    res = _fw_scan(fw)
+    period = 1000.0 * float(_reqset().ts_s)
+    scan = res["scan"]
+    if not scan:
+        st.warning(f"The scan of the copied sources stopped ({res['error']}). Nothing depends on it: the draft reads the "
+                   "sources itself.")
+        st.markdown(f"**When it runs:** one call of the contract entry is one control period of {period:g} ms (the tick of "
+                    "the requirement set, page ③).")
+        return {}, "the scan of the sources stopped"
+    libs = scan["libraries"]
+    if libs:
+        found = "; ".join(f"{lib['name']} (from " + ", ".join(f"`{h}`" for h in lib["headers"][:3])
+                          + (f" and {len(lib['headers']) - 3} more" if len(lib["headers"]) > 3 else "") + ")" for lib in libs)
+    elif scan["missing_headers"]:
+        found = ("not recognised. The copy names headers it does not hold: "
+                 + ", ".join(f"`{h}`" for h in scan["missing_headers"][:6])
+                 + (f" and {len(scan['missing_headers']) - 6} more" if len(scan["missing_headers"]) > 6 else ""))
+    else:
+        found = "none named: the copy holds every header it includes"
+    st.markdown(f"**Library found:** {found}")
+    sched = scan["schedule"]
+    if not sched["main"]:
+        runs = "The copy defines no `main()`."
+    elif sched["loop_found"]:
+        runs = (f"`main()` ({sched['main']}) calls " + (", ".join(f"`{n}()`" for n in sched["start"]) or "nothing")
+                + " before its loop and " + (", ".join(f"`{n}()`" for n in sched["loop"]) or "nothing") + " in it.")
+    else:
+        runs = (f"`main()` ({sched['main']}) has no endless loop the scan knows; it calls "
+                + (", ".join(f"`{n}()`" for n in sched["start"]) or "nothing") + ".")
+    st.markdown(f"**When it runs:** one call of the contract entry is one control period of {period:g} ms (the tick of the "
+                f"requirement set, page ③). {runs}")
+    rows, n_sorted, unsorted = [], 0, []
+    for o in scan["operations"]:
+        fns = o["functions"]
+        if o["operation"] == intake.NOT_SORTED:
+            unsorted = [f["name"] for f in fns]
+            state = f"{len(fns)} to sort" if fns else "none"
+        elif o["operation"] == intake.NO_EFFECT:
+            state = "listed" if fns else "none"
+            n_sorted += len(fns)
+        else:
+            state = "found" if fns else "not used"
+            n_sorted += len(fns)
+        # no-break spaces: the two narrow columns keep each of their cells on one line
+        rows.append([f"**{o['operation']}**".replace(" ", chr(0xA0)), _names_text(fns) if fns else "—",
+                     state.replace(" ", chr(0xA0))])
+    st.markdown(_md_table(["Operation", "Found in your firmware", "State"], rows))
+    st.caption(f"A scan by name of the {scan['files']} copied file(s), made without a language model: the functions that are "
+               "called inside a function body and that the copy does not define, sorted by what their names say. It reads "
+               "no vendor header and compiles nothing, so a row can be wrong, and a name it cannot place is left to you. "
+               "\"Event\" also lists the interrupt handlers and library callbacks the copy defines. \"No effect\" is "
+               "set-up, clocks, power modes, watchdogs and CAN, UART and USB: CAN is not modelled. The draft of the "
+               "adapter does not use this table; it reads the sources itself.")
+    if scan["c_library"]:
+        st.caption("Also called, and provided by the compiler of this PC (C library): "
+                   + ", ".join(f"`{n}`" for n in scan["c_library"][:12])
+                   + (f" and {len(scan['c_library']) - 12} more" if len(scan["c_library"]) > 12 else "") + ".")
+    every = [[f"`{f['name']}`", o["operation"], f["calls"] or "defined here", ", ".join(f["where"]), f["why"]]
+             for o in scan["operations"] for f in o["functions"]]
+    if every:
+        with st.expander(f"Every function of the table with its places ({len(every)})"):
+            st.markdown(_md_table(["Function", "Operation", "Calls", "First places", "What the name says"], every))
+    chosen: dict = {}
+    if unsorted:
+        sha12 = fw["content_sha256"][:12]
+        kept = form.setdefault("sorted", {}).setdefault(sha12, {})
+        with st.expander(f"Not sorted: {len(unsorted)} function(s). Say what they are", expanded=True):
+            for name in unsorted[:FW_SORT_SHOWN]:
+                options = ["not sorted"] + list(intake.SORT_CHOICES)
+                cur = kept.get(name, "not sorted")
+                pick = st.selectbox(f"`{name}` is", options, index=options.index(cur) if cur in options else 0,
+                                    key=f"fw_sort_{sha12}_{name}")
+                kept[name] = pick
+                if pick != "not sorted":
+                    chosen[name] = pick
+            if len(unsorted) > FW_SORT_SHOWN:
+                st.caption(f"{len(unsorted) - FW_SORT_SHOWN} more are in the list of every function above; write what they "
+                           "are into the notes of part 3.")
+            st.caption("What you choose here goes into the notes the draft is asked with, one line per function.")
+    return chosen, (f"{n_sorted} library function(s) sorted by name" + (f", {len(unsorted) - len(chosen)} not sorted" if unsorted else ""))
+
+
+def _ic_form(form: dict, structure: str | None) -> tuple[dict, list | None, str]:
+    """Part 3, the form: what the firmware and the IC say to each other, in a few fields instead of sentences
+    (bms_core.adapter_intake.FORM_FIELDS). Returns (the answers, the protections the IC runs or None without a
+    structure, where the part stands). Nothing is asked before a structure is chosen in part 1."""
+    from bms_core import adapter_intake as intake
+    if not structure:
+        st.caption("Choose the structure in part 1. This part then asks, in a few fields, what the firmware and the IC say "
+                   "to each other, and each filled field becomes one line of the notes the draft is asked with. Until "
+                   "then the draft is asked with what you type below, as before.")
+        return {}, None, "choose the structure first"
+    ns = int(st.session_state.pack["ns"])
+    st.markdown(f"**Cells in series:** {ns} (the pack of page ①; not asked again)")
+    answers = form.setdefault("answers", {})
+    asked = [key for key, (_line, by) in intake.FORM_FIELDS.items() if structure in by]
+    for key in asked:
+        label, example = FW_FORM_LABELS[key]
+        answers[key] = st.text_input(label, value=str(answers.get(key, "")), key=f"fw_form_{key}", placeholder=example)
+    kept = form.setdefault("ic_protections", {})
+    chosen = st.multiselect("Protections the IC runs by itself (the firmware runs the others)", list(intake.PROTECTIONS),
+                            default=kept.get(structure, intake.default_ic_protections(structure)),
+                            key=f"fw_form_protections_{structure}")
+    kept[structure] = list(chosen)
+    filled = sum(1 for key in asked if str(answers.get(key, "")).strip())
+    st.caption("Each filled field becomes one line of the notes the draft is asked with (\"name: value\"), together with "
+               "the structure, the cells in series and who runs the protections. An empty field asks nothing: the model "
+               "then works that point out from the sources and the documents, as before.")
+    return {key: answers.get(key, "") for key in asked}, list(chosen), f"{filled} of {len(asked)} fields filled"
+
+
 def _team_firmware() -> None:
     st.subheader("Team firmware")
     st.caption("Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy is "
@@ -1925,25 +2107,48 @@ def _team_firmware() -> None:
     if not allowed:
         st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
         return
-    kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
-    # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
-    # everything after it, and the browser then opens the first tab again instead of the one the person was on.
-    if kind == "folder on this PC":
-        path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
-        copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
-        with st.container():
-            if copy_now:
-                _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
-    else:
-        up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
-        copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
-        with st.container():
-            if copy_now and up is not None:
-                data = up.getvalue()
-                _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
-                                                            "sha256": hashlib.sha256(data).hexdigest()})
+    from bms_core import adapter_intake as intake
+    # what a person chose and typed in parts 1 to 3: kept for the session, so that it is still there after another page
+    form = st.session_state.setdefault("fw_form", {"structure": None, "answers": {}, "ic_protections": {}, "sorted": {}})
+    steps = [c.container(border=True) for c in st.columns(len(FW_SECTIONS))]     # filled at the end, when every part is known
+    states = {"1": "choose one of the two", "2": "attach the firmware", "3": "waits for the firmware",
+              "4": "waits for the firmware"}
+    _section_bar("1")
+    keys = list(intake.STRUCTURES)
+    structure = st.radio("Structure of the pack electronics (one of the two)", keys,
+                         index=keys.index(form["structure"]) if form.get("structure") in keys else None,
+                         format_func=lambda k: intake.STRUCTURES[k][0], captions=[intake.STRUCTURES[k][1] for k in keys],
+                         horizontal=True, key="fw_structure")
+    form["structure"] = structure
+    if structure:
+        states["1"] = intake.STRUCTURES[structure][0]
+    col_mcu, col_ic = st.columns(2)
+    with col_mcu:
+        _section_bar("2")
+        kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
+        # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
+        # everything after it, and the browser then opens the first tab again instead of the one the person was on.
+        if kind == "folder on this PC":
+            path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
+            copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
+            with st.container():
+                if copy_now:
+                    _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+        else:
+            up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
+            copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
+            with st.container():
+                if copy_now and up is not None:
+                    data = up.getvalue()
+                    _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
+                                                                "sha256": hashlib.sha256(data).hexdigest()})
     fw = st.session_state.team_fw
     if fw is None:
+        with col_ic:
+            _section_bar("3")
+            st.caption("Attach the firmware in part 2 first. This part then asks what the firmware and the IC say to each "
+                       "other and takes the documents of the IC.")
+        _section_bar("4")
         st.info("No team firmware attached yet.")
         # what the page offers once a folder is attached, so that it can be found before one is
         st.subheader("Host MCU adapter (drafted by a language model)")
@@ -1951,11 +2156,21 @@ def _team_firmware() -> None:
                    f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
                    "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval "
                    "(docs/ai_adapter.md).")
+        _fw_steps(steps, states)
         return
     sha12 = fw["content_sha256"][:12]
     origin = fw.get("origin") or {}
-    st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
-                f"`{origin.get('name') or origin.get('path') or ''}`")
+    with col_mcu:
+        st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
+                    f"`{origin.get('name') or origin.get('path') or ''}`")
+        sorted_by_hand, states["2"] = _mcu_panel(fw, form)
+    with col_ic:
+        _section_bar("3")
+        ic_place = st.container()           # the form now; the notes, the documents and what a draft read of the IC later
+        with ic_place:
+            answers, ic_protections, states["3"] = _ic_form(form, structure)
+    form_lines = intake.form_notes(structure, answers, series_cells=int(st.session_state.pack["ns"]) if structure else None,
+                                   ic_protections=ic_protections, sorted_by_hand=sorted_by_hand)
     prop = fw.get("proposal") or {}
     raw = {} if prop.get("error") else (prop.get("raw") or {})
     c_files = [f["path"] for f in fw["files"] if f["path"].lower().endswith(".c")]
@@ -1967,6 +2182,7 @@ def _team_firmware() -> None:
         + [str(n) for n in raw.get("notes") or [] if "MCU headers" in str(n)]
     plain_ok = (fw.get("build") or {}).get("status") == "ok" and not (fw.get("build") or {}).get("adapter")
     adapter_first = bool(why_adapter) and not plain_ok
+    _section_bar("4")
     if adapter_first:
         st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
                 "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
@@ -2033,7 +2249,21 @@ def _team_firmware() -> None:
                 st.warning(b["origin_note"])
             _show_build(b)
     with tabs["Host MCU adapter"]:
-        _adapter_section(fw)
+        _adapter_section(fw, ic=ic_place, form_lines=form_lines)
+    record = (fw.get("adapter") or {}).get("record") or {}
+    build = fw.get("build") or {}
+    if record.get("status") == "approved":
+        states["4"] = (f"approved by {record['approval']['by']}"
+                       + ("" if build.get("adapter") else "; not built in this session yet"))
+    elif record.get("status") == "draft_built":
+        states["4"] = "a draft built: read it, then approve it"
+    elif record:
+        states["4"] = "no adapter: the draft did not build"
+    elif build.get("status") == "ok":
+        states["4"] = "built as it is"
+    else:
+        states["4"] = "no draft and no build yet"
+    _fw_steps(steps, states)
 
 
 def _adapter_work(fw: dict) -> Path:
@@ -2170,8 +2400,10 @@ def _adapter_changes(build: dict) -> list[str]:
         return [str(e)]
 
 
-def _show_adapter(record: dict, work: Path) -> None:
-    """What a person reads before approving: the mapping the model chose, what it left out, and its files."""
+def _show_adapter(record: dict, work: Path, ic=None) -> None:
+    """What a person reads before approving: the mapping the model chose, what it left out, and its files. ``ic`` is the
+    place of part 3 of the page: what the draft read of the IC (its registers, its settings) is drawn there, and here
+    when no place is given."""
     status = record.get("status")
     draft = record.get("draft") or {}
     n = len(record.get("attempts") or [])
@@ -2248,26 +2480,32 @@ def _show_adapter(record: dict, work: Path) -> None:
         if behind:
             st.warning(behind)
     registers = m.get("gauge_registers") or []
-    if registers:
-        st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
-        st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The adapter "
-                   "translates these registers onto the virtual gauge and decides nothing: a status bit is a piece of the "
-                   "state of the virtual gauge. Read every row against the document it names. An address, a bit position or "
-                   "a scale that is wrong here reaches the firmware as a wrong value, and a run cannot tell that from a "
-                   "fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
-        st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
-                     hide_index=True, width="stretch")
     settings = m.get("gauge_settings") or []
-    if settings:
-        st.markdown(f"**Settings read from the export of the gauge IC: {len(settings)} of 24 slots**")
-        st.caption("The model read these thresholds and delays from the attached export of the settings, with the pages that "
-                   "say how it is read. No file of the adapter holds one of them, and nothing uses them yet. Compare every "
-                   "row with the export: the value, its unit and the conversion. After the approval, page ③ offers them as "
-                   "the DUT configuration (\"Settings of another gauge IC\"). A slot that is missing here keeps the value "
-                   "derived from the requirement set; the open questions say why it is missing.")
-        st.dataframe(pd.DataFrame([{"slot": s["slot"], "value": s["value"], "unit": s["unit"],
-                                    "in the export": f"{s['parameter']} = {s['raw']}", "how": s["how"], "source": s["source"]}
-                                   for s in settings]), hide_index=True, width="stretch")
+    with (ic if ic is not None else st.container()):       # what a draft read of the IC belongs to part 3 of the page
+        if registers:
+            st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
+            st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The "
+                       "adapter translates these registers onto the virtual gauge and decides nothing: a status bit is a "
+                       "piece of the state of the virtual gauge. Read every row against the document it names. An address, a "
+                       "bit position or a scale that is wrong here reaches the firmware as a wrong value, and a run cannot "
+                       "tell that from a fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
+            st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
+                         hide_index=True, width="stretch")
+        if settings:
+            st.markdown(f"**Settings read from the export of the gauge IC: {len(settings)} of 24 slots**")
+            st.caption("The model read these thresholds and delays from the attached export of the settings, with the pages "
+                       "that say how it is read. No file of the adapter holds one of them, and nothing uses them yet. "
+                       "Compare every row with the export: the value, its unit and the conversion. After the approval, page "
+                       "③ offers them as the DUT configuration (\"Settings of another gauge IC\"). A slot that is missing "
+                       "here keeps the value derived from the requirement set; the open questions say why it is missing.")
+            st.dataframe(pd.DataFrame([{"slot": s["slot"], "value": s["value"], "unit": s["unit"],
+                                        "in the export": f"{s['parameter']} = {s['raw']}", "how": s["how"], "source": s["source"]}
+                                       for s in settings]), hide_index=True, width="stretch")
+    if ic is not None and (registers or settings):
+        st.caption("What this draft read of the IC ("
+                   + " and ".join(x for x in (f"{len(registers)} register(s)" if registers else "",
+                                              f"{len(settings)} setting(s)" if settings else "") if x)
+                   + ") is shown in part 3 · IC, above.")
     for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
@@ -2380,8 +2618,11 @@ def _adapter_toolchain(record: dict) -> str:
         return "msvc"
 
 
-def _adapter_section(fw: dict) -> None:
-    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person."""
+def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
+    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person. ``ic`` is
+    the place of part 3 of the page: the notes, the documents and what a draft read of the IC are drawn there (here
+    when no place is given). ``form_lines`` are the lines the form of part 3 adds to the notes of the request
+    (bms_core.adapter_intake.form_notes); without them the request is asked with what the person typed, as before."""
     st.subheader("Host MCU adapter (drafted by a language model)")
     st.caption("For firmware that does not build on this PC as it is: it includes headers of the MCU vendor's library (HAL, "
                "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. A language "
@@ -2401,28 +2642,39 @@ def _adapter_section(fw: dict) -> None:
             state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
         except aa.AdapterError:
             pass
+    place = ic if ic is not None else st.container()
     label = st.radio("Where the draft is made", list(ADAPTER_BACKENDS), key=f"adapter_backend_{sha12}")
     backend = aa.backend_by_name(ADAPTER_BACKENDS[label])
     problem = backend.problem()
     if problem:
         st.warning(f"This choice cannot be used now: {problem}.")
     n_bytes = sum(int(f["size"]) for f in fw["files"])
-    notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
-                         help="Choices where the rules of the request leave one open: the voltage of a charger, the number of "
-                              "cells in series, the wiring of the board around the MCU, or how a command (a shutdown request, "
-                              "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
-                              "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
-                              "logic and changes no firmware file (docs/ai_adapter.md).")
-    pdf_as = _adapter_pdf_mode(backend, sha12)
-    documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
-    pdf_pages = _adapter_pdf_pages(documents)
-    pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
-    pdf_limit = getattr(backend, "max_pdf_bytes", None)
-    if pdf_limit is not None and pdf_bytes > pdf_limit:
-        # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
-        doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice takes "
-                            f"at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
-        st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
+    with place:
+        st.markdown("**Anything else**")
+        notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
+                             help="Choices where the rules of the request leave one open: the voltage of a charger, the number "
+                                  "of cells in series, the wiring of the board around the MCU, or how a command (a shutdown "
+                                  "request, a fault reset) reaches firmware that has no input for it. The notes are sent with "
+                                  "the request and kept in the adapter record. A note lifts no rule: the adapter still holds "
+                                  "no protection logic and changes no firmware file (docs/ai_adapter.md).")
+        pdf_as = _adapter_pdf_mode(backend, sha12)
+        documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
+        pdf_pages = _adapter_pdf_pages(documents)
+        pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
+        pdf_limit = getattr(backend, "max_pdf_bytes", None)
+        if pdf_limit is not None and pdf_bytes > pdf_limit:
+            # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
+            doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice "
+                                f"takes at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
+            st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
+        st.caption("Levels and delays of the protections the IC runs are not typed here: a gauge settings file (.gg.csv) sets "
+                   "them on page ③, \"Gauge IC settings (.gg.csv)\".")
+    from bms_core.adapter_intake import join_notes
+    notes_all = join_notes(list(form_lines), notes)
+    if form_lines:
+        with st.expander(f"What the draft is asked with from parts 1 to 3 ({len(form_lines)} line(s) of the form"
+                         + (" and what you typed" if (notes or "").strip() else "") + ")"):
+            st.code(notes_all, language=None)
     if documents and pdf_pages:
         # the pages of a PDF go as they are: the consent names them, and what they cost is said before they are sent
         doc_bytes = sum(d["bytes"] for d in documents)
@@ -2445,14 +2697,14 @@ def _adapter_section(fw: dict) -> None:
                               "are sent to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
     if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems)):
         with st.spinner("asking the model and building its draft (one to three minutes; longer with documents)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes, documents))
+            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes_all, documents))
         fw.pop("approved_build", None)          # the approval was of the draft before this one
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")
     if record is None:
         return
-    _show_adapter(record, work)
+    _show_adapter(record, work, ic=ic)
     if record.get("status") not in ("draft_built", "approved"):
         return
     built_with = _adapter_toolchain(record)
@@ -2473,19 +2725,20 @@ def _adapter_section(fw: dict) -> None:
                 state.update(record=aa.read_record(work), error="")
                 st.rerun()
     drafted = (record.get("draft") or {}).get("mapping") or {}
-    if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
-        st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and delays "
-                   "of page ③. The draft read them from the export of the settings (the table above); once the adapter is "
-                   "approved, page ③ offers them as the DUT configuration (\"Settings of another gauge IC\").")
-    elif aa.uses_virtual_gauge(record) and drafted.get("gauge_registers"):
-        st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and no code of the platform "
-                   "reads the settings export of that IC. Its protections run in the virtual gauge with the thresholds and "
-                   "delays of page ③: enter the values of that IC in the table \"DUT configuration\" there, or attach the "
-                   "export and the pages that say how it is read to the draft, which then lists the values it read.")
-    elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
-        st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
-                   "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
-                   "(.gg.csv)\".")
+    with place:
+        if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
+            st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and "
+                       "delays of page ③. The draft read them from the export of the settings (the table above); once the "
+                       "adapter is approved, page ③ offers them as the DUT configuration (\"Settings of another gauge IC\").")
+        elif aa.uses_virtual_gauge(record) and drafted.get("gauge_registers"):
+            st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and no code of the platform "
+                       "reads the settings export of that IC. Its protections run in the virtual gauge with the thresholds "
+                       "and delays of page ③: enter the values of that IC in the table \"DUT configuration\" there, or attach "
+                       "the export and the pages that say how it is read to the draft, which then lists the values it read.")
+        elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
+            st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and "
+                       "the data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
+                       "(.gg.csv)\".")
     by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
     if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
         with st.spinner("building with clang..." if built_with == "clang" else "building with MSVC..."):

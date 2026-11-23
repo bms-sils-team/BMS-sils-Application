@@ -41,6 +41,7 @@ files:   # default owner of every Python file
   bms_core/standalone.py: CLI                       # added 2026-11-22: the launcher of the standalone bundle
   bms_core/adapter_ai.py: DUT                       # added 2026-11-16: host adapter drafted by a language model
   bms_core/adapter_docs.py: DUT                     # added 2026-11-18: documents of an adapter request as text (pure)
+  bms_core/adapter_intake.py: DUT                   # added 2026-11-24: the library calls of a firmware by a scan of names, and the form of page 2 as notes (pure)
   bms_core/adapters/**: LOOP
   bms_core/cli.py: CLI
   bms_core/dut_build.py: DUT
@@ -197,6 +198,7 @@ modules:
           today: ["dut/**", bms_core/dut_build.py, "bms_core/dut_build_clang.py (the clang build of the same contract, chosen by name)",
                   "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
                   "bms_core/adapter_docs.py (documents of an adapter request as text or as the pages of a PDF, pure)",
+                  "bms_core/adapter_intake.py (what is known before a draft without a model: the library functions a firmware calls, sorted by name, and the form of page 2 as notes of the request; pure)",
                   "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
                   "tools/regression/compiler_parity.py (what the two DUT builds refuse, measured)",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
