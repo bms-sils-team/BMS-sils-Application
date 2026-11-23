@@ -120,6 +120,17 @@
           "description": "Optional response rules of the pack (addition of 2026-11-18): what its enables do, and by when, after a command from outside or a pack condition. Declared by the person who runs the pack; run_job.m does not read them, the judge does (bms_core/oracle/responses.py). The writer checks them and writes them only when the scenario has some.",
           "items": {"$ref": "#/$defs/response_rule"}
         },
+        "body_diode": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["forward_voltage_v", "max_power_w", "for_s"],
+          "description": "Optional body diode limit of a pack whose charge and discharge FET are back to back (addition of 2026-11-24). Declared by the person who runs the pack, from the data sheet of the FET; run_job.m does not read it, the judge does (bms_core/oracle/body_diode.py, CHK-BODY-DIODE). The writer checks it and writes it only when the scenario declares it.",
+          "properties": {
+            "forward_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 5, "description": "Forward voltage of the body diode in V."},
+            "max_power_w": {"type": "number", "exclusiveMinimum": 0, "description": "The largest power a body diode may dissipate, in W."},
+            "for_s": {"type": "number", "minimum": 0, "description": "For how long the power may be above the limit, in s. The writer writes 0 when the scenario names no time."}
+          }
+        },
         "thermal": {
           "type": "object",
           "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. Addition of 2026-11-20: the model 'network' takes them from a thermal network file of the pack repository's layout editor instead (bms_core.pack_thermal.network_job_section), an estimate for comparing layouts that was not compared with a measured pack either. The cell tables do not depend on temperature, so the heat model changes temperatures only.",
