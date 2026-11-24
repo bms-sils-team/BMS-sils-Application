@@ -83,6 +83,7 @@ def test_a_pack_kept_with_the_box_of_before_is_read_once(ui_dir, recorder):  # n
     kept = {k: v for k, v in dict(first.session_state["pack"]).items() if k != "fet_arrangement"}
     for ticked, value in ((True, SERIES), (False, None)):
         at = AppTest.from_file(str(APP), default_timeout=180)
+        at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
         at.session_state["pack"] = {**kept, "back_to_back": ticked}
         at.session_state["selected_specs"] = list(first.session_state["selected_specs"])
         at.run()

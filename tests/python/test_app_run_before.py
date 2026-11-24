@@ -104,6 +104,7 @@ def test_take_out_removes_that_scenario_and_the_queue_runs_what_is_left(ui_dir, 
 def test_a_scenario_of_the_examples_is_listed_with_its_own_length_and_can_be_taken_out(ui_dir, recorder):
     example = ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")
     at = AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [example]
     at.run()
     _page(at, "⑤ Run")

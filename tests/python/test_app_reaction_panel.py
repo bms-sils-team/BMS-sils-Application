@@ -69,6 +69,7 @@ def test_the_panel_says_what_the_log_shows_after_a_switch_went_on(ui_dir, held, 
     record["scenario"]["faults"] = [{"signal": "vmin", "type": "nan_dropout", "t0_s": 2.0, "t1_s": 30.0, "value": 0.0}]
     (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
     page = AppTest.from_file(str(APP), default_timeout=180)
+    page.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     page.run()
     _page(page, "⑥ Results")
     page.text_input(key="results_path").set_value(str(run)).run()

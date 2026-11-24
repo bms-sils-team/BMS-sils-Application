@@ -98,6 +98,7 @@ def _finished_run(folder, *, diode_current: bool, pack: dict):
 
 def test_the_results_page_says_it_for_a_finished_run_without_a_declared_diode(ui_dir, tmp_path):  # noqa: F811
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "⑥ Results")
     plain = _finished_run(tmp_path / "RUN-20261110-0001", diode_current=True, pack={})

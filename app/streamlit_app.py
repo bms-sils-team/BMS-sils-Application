@@ -210,7 +210,11 @@ DUT_CHOICES = {
         "dll": _example_dll(ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll")},
 }
 TEAM_DUT = "team firmware (your C sources and headers)"
-DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
+#: the second option of the choice of page ②: it opens the list of the shipped examples (DUT_CHOICES). The examples are
+#: for a first try and as a reference; the DUT a person brings is team firmware, which is the choice a session starts
+#: with (asked for by the lead on 2026-11-24)
+SHIPPED_DUT = "a shipped example (for a first try, and as a reference)"
+DUT_OPTIONS = [TEAM_DUT] + list(DUT_CHOICES)       # every value the DUT choice of a session can have; the first is its start
 BADGE = {"PASS": "🟢 PASS", "FAIL": "🔴 FAIL", "INCONCLUSIVE": "🟡 INCONCLUSIVE"}
 ENTRY = "bms_dut_step_v2"
 INTERFACE_HEADER = "dut/interface/bms_dut_v2.h"
@@ -455,7 +459,8 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_")                                                               # buttons
-KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_", "run_board_ma")
+KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
+                 "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
 RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
@@ -3362,7 +3367,14 @@ def page_firmware() -> None:
             st.markdown(f"**{title}**")
             st.caption(text)
     cur = st.session_state.dut_choice
-    choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
+    # team firmware first; the shipped examples behind one option that opens their list. Both widgets are drawn from
+    # the DUT choice of the session, so a session that was kept with an example comes back with that example
+    kind = st.radio("DUT under test", [TEAM_DUT, SHIPPED_DUT], index=1 if cur in DUT_CHOICES else 0, key="dut_radio")
+    if kind == SHIPPED_DUT:
+        examples = list(DUT_CHOICES)
+        choice = st.radio("Shipped example", examples, index=examples.index(cur) if cur in DUT_CHOICES else 0, key="dut_example")
+    else:
+        choice = TEAM_DUT
     st.session_state.dut_choice = choice
     if choice == TEAM_DUT:
         _team_firmware()

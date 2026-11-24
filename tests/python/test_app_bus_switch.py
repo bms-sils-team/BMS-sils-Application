@@ -114,6 +114,7 @@ def test_the_bus_switch_is_offered_for_a_dut_with_the_virtual_gauge_and_the_pane
     record["scenario"]["stimulus"] = {**(record["scenario"].get("stimulus") or {}), "bus_lost": [{"from_s": 2.0}]}
     (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
     page = AppTest.from_file(str(APP), default_timeout=180)
+    page.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     page.run()
     _page(page, "⑥ Results")
     page.text_input(key="results_path").set_value(str(run)).run()
