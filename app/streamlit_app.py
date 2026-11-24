@@ -419,6 +419,143 @@ def _init_state() -> None:
     s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
 
+# ----------------------------------------------------------------------------- the settings of one cycle are kept
+# Streamlit keeps the value of a widget only while the widget is drawn. At the end of every run it forgets the widgets
+# that the run did not draw (another page was shown, or a part of this page was not), and such a widget starts from
+# its default when it is drawn again: the notes typed on page ②, a load of page ④ or the engine chosen on page ⑤ were
+# gone after a look at another page. _keep_settings and _hand_back_settings keep them, for every text, number, choice
+# and tick widget that has a key, in two steps. Both use st.session_state as its documentation describes it; nothing
+# inside Streamlit is read.
+#
+#   1. At the end of a run _keep_settings assigns every such value to itself (st.session_state[key] = value). For a
+#      widget that the run drew, Streamlit refuses the assignment, because the value is the widget's own: this is how
+#      the keys of widgets are told from the other entries of the session. For a widget that the run did not draw,
+#      the assignment makes the value an entry of the session like any other, and the clean-up at the end of the run
+#      takes only what belongs to widgets. The key is noted as absent.
+#   2. At the top of a run, before the page draws anything, _hand_back_settings assigns the absent values of that
+#      page to themselves once more. A widget that is drawn in a run in which its key was assigned takes that value
+#      and tells the browser to show it; without this step the script could get the kept value while the browser
+#      showed the default. A widget that stays on the page is handed nothing, so nothing is written over what is
+#      being typed, and what belongs to another page waits in the session until that page is shown.
+#
+# Left alone on purpose:
+#   - buttons, uploads and table editors (KEPT_NEVER). Streamlit refuses a value for them, a button that looked
+#     pressed again would be wrong, and a browser upload is gone with its field: the pages say that the file has to be
+#     chosen again (_upload_note) and do not pretend to hold it;
+#   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ①, the DUT choice and the
+#     form of page ②, the requirement set of page ③. The model brings their value back already, and a kept widget
+#     value would win over a model that another page or a file changed meanwhile.
+# A new session has nothing to hand back, so it starts with the defaults, and a run that is queued without a change
+# gets what it got before. When a page fails in a run in which values were handed back to it, those of the widgets it
+# had not drawn yet are dropped and not handed back again in this session: a value that a widget no longer takes must
+# not stop the page for good. The kept values of the other pages are not touched by that.
+KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
+              "dut_editor_", "ex_editor",                                                                       # table editors
+              "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
+              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_")    # buttons
+KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select")
+KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
+#                                 "absent", "back" and "refused", sets of keys
+RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
+
+
+def _kept_value(key, value) -> bool:
+    """True for an entry of the session that _keep_settings may keep: a text, a number or a tick, or a list of them
+    (the choices of a multiselect), under a key that is neither one of this mechanism nor in KEPT_NEVER or
+    KEPT_BY_MODEL. An upload, the edits of a table and "nothing chosen" (None) are no such value."""
+    if not isinstance(key, str) or key.startswith("_") or key.startswith(KEPT_NEVER) or key.startswith(KEPT_BY_MODEL):
+        return False
+    if isinstance(value, (list, tuple)):
+        return all(isinstance(x, (str, int, float, bool)) for x in value)
+    return isinstance(value, (str, int, float, bool))
+
+
+def _hand_back_settings(page: str) -> None:
+    """Step 2 of the comment above, at the top of a run, when the page is known and before it draws anything: hand the
+    values of the widgets of this page that the last run did not draw back to their keys, so that a widget that is
+    drawn in this run takes its value and shows it. Only this page's: what belongs to another page waits in the
+    session until that page is shown."""
+    s = st.session_state
+    s[RUN_NUMBER] = int(s.get(RUN_NUMBER, 0)) + 1
+    kept = s.setdefault(KEPT_STATE, {"known": {}, "absent": set(), "back": set(), "refused": set()})
+    back = set()
+    for key in sorted(kept["absent"] - kept["refused"]):
+        if kept["known"].get(key) != page:
+            continue
+        try:
+            s[key] = s[key]
+            back.add(key)
+        except (KeyError, st.errors.StreamlitAPIException):
+            pass                                    # the entry is gone, or a part of the page holds the widget already
+    kept["back"] = back
+
+
+def _keep_settings(page: str, failed: bool = False) -> None:
+    """Step 1 of the comment above, at the end of a run of ``page`` (``failed``: the page raised an error): save the
+    values of the widgets that this run did not draw from the clean-up, note their keys for _hand_back_settings, and
+    note for every widget that was drawn that it belongs to this page."""
+    s = st.session_state
+    kept = s.get(KEPT_STATE)
+    if not isinstance(kept, dict):
+        return
+    drawn = st.errors.StreamlitAPIException            # what an assignment to the key of a drawn widget raises
+    try:
+        if failed:
+            for key in sorted(kept["back"]):
+                try:
+                    s[key] = s[key]
+                except drawn:
+                    continue                            # drawn before the page failed: the value is the widget's again
+                except KeyError:
+                    pass
+                else:
+                    del s[key]
+                kept["refused"].add(key)
+        absent = set()
+        for key in list(s.keys()):
+            if key in kept["refused"]:
+                continue
+            try:
+                value = s[key]
+            except KeyError:
+                continue
+            if not _kept_value(key, value):
+                continue
+            try:
+                s[key] = value
+            except drawn:
+                kept["known"][key] = page
+                continue
+            if key in kept["known"]:
+                absent.add(key)
+        kept["absent"] = absent
+    except Exception:  # noqa: BLE001 - keeping a setting must never be what stops a page
+        kept["absent"] = set()
+
+
+def _upload_note(key: str, files, also: str = "", kept_as: str | None = None) -> None:
+    """One line under an upload field that is empty now and held a file when it was last drawn, unless that was in the
+    run before this one (the person took the file out then). A browser upload is not kept while its field is not
+    drawn, and nothing else keeps it, so the page says that it has to be chosen again. ``also`` is what follows from
+    it on this page. ``kept_as`` is the name of a file the app holds itself by now (the copy made of a zip, the gauge
+    file in use): an upload of that name needs no choosing again, and nothing is said."""
+    seen = st.session_state.setdefault("uploads_seen", {})
+    run = int(st.session_state.get(RUN_NUMBER, 0))
+    held = files if isinstance(files, (list, tuple)) else ([] if files is None else [files])
+    if held:
+        seen[key] = {"names": [str(f.name) for f in held], "run": run}
+        return
+    last = seen.get(key)
+    if last is None:
+        return
+    if last["run"] >= run - 1 or last["names"] == [kept_as]:
+        del seen[key]                                   # taken out by hand one run ago, or held by the app itself
+        return
+    names = ", ".join(last["names"])
+    st.caption(f"Choose {names} again to use {'it' if len(last['names']) == 1 else 'them'}: an uploaded file is not kept "
+               f"while its field is not shown.{' ' + also if also else ''}")
+
+
 @st.cache_resource(show_spinner=False)
 def _load_reqset(path: str, mtime_ns: int, size: int):
     """The requirement set, loaded once per file version (loading and validating takes about 0.2 s)."""
@@ -973,6 +1110,10 @@ def _layout_file_section(p: dict) -> None:
     c1, c2 = st.columns(2)
     up = c1.file_uploader("Layout file (.layout.json)", type=["json"], key="pack_layout_file")
     up_net = c2.file_uploader("Thermal network file (.thermal.json, optional)", type=["json"], key="pack_thermal_network_file")
+    with c1:
+        _upload_note("pack_layout_file", up)
+    with c2:
+        _upload_note("pack_thermal_network_file", up_net)
     st.session_state.pop("pack_layout_upload", None)
     if up is None:
         if up_net is not None:
@@ -2272,6 +2413,8 @@ def _team_firmware() -> None:
                     _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
         else:
             up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
+            made_from = (st.session_state.team_fw or {}).get("origin") or {}
+            _upload_note("fw_zip", up, kept_as=made_from.get("name") if made_from.get("kind") == "zip" else None)
             copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
             with st.container():
                 if copy_now and up is not None:
@@ -2388,7 +2531,9 @@ def _team_firmware() -> None:
         _adapter_section(fw, ic=ic_place, form_lines=form_lines)
     record = (fw.get("adapter") or {}).get("record") or {}
     build = fw.get("build") or {}
-    if record.get("status") == "approved":
+    if str(_adapter_work(fw)) in st.session_state.get("adapter_drafts", {}):
+        states["4"] = "a draft is being made"
+    elif record.get("status") == "approved":
         states["4"] = (f"approved by {record['approval']['by']}"
                        + ("" if build.get("adapter") else "; not built in this session yet"))
     elif record.get("status") == "draft_built":
@@ -2407,21 +2552,170 @@ def _adapter_work(fw: dict) -> Path:
     return Path(fw["folder"]) / "adapter_ai"
 
 
-def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None) -> dict:
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None,
+                   progress=None) -> dict:
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
     (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
     {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
     encoding (_source_flags). With APP_TOOLCHAIN "clang" (the standalone build) every build of the adapter is made
-    with the bundled clang; else with MSVC, called as before."""
+    with the bundled clang; else with MSVC, called as before. ``progress`` is called with every step the draft says
+    (one line of text, as the command line prints it)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
                                   control_period_ms=period_ms, notes=notes or None, documents=documents or None,
-                                  flags=_source_flags(fw), **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
+                                  flags=_source_flags(fw), progress=progress,
+                                  **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
     return {"record": record, "error": ""}
+
+
+# A draft takes minutes: every attempt asks the model once and builds its answer, and there are up to DEFAULT_ATTEMPTS
+# attempts. So it runs in a thread of this server, beside the page, and the page shows the step it is in and the time
+# that has passed. It shows no percentage: how long the model takes is not known. The steps are the ones
+# bms_core.adapter_ai.draft_adapter says through its ``progress`` (the lines the command line prints).
+DRAFT_WAIT_ENV = "BMS_SILS_DRAFT_WAIT"
+DRAFT_FIRST_STEP = "getting the files of the copy ready"
+DRAFT_STEP_WORDS = {"building the firmware alone": "building the firmware alone (what it lacks on a PC goes into the request)"}
+
+
+@st.cache_resource(show_spinner=False)
+def _draft_registry() -> dict:
+    """The drafts that run on this server, by the work folder they write: {"lock", "jobs"}. One at a time for a
+    folder, whichever session asks: a second one would write the same files."""
+    return {"lock": threading.Lock(), "jobs": {}}
+
+
+def _draft_waits() -> bool:
+    """True when a page run that finds a draft running waits for its end instead of drawing its steps. Without a
+    browser connection (AppTest, a script that runs inside a process) nothing draws a fragment again, so that run is
+    the only one that can show the end. BMS_SILS_DRAFT_WAIT=0 or 1 says it outright (the tests of the steps)."""
+    said = os.environ.get(DRAFT_WAIT_ENV, "").strip()
+    return said == "1" if said in ("0", "1") else CLIENT["where"] == "none"
+
+
+def _elapsed(seconds: float) -> str:
+    """A time that has passed, in words: '42 s', '3 min 05 s', '1 h 02 min'."""
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def _attempt_reason(work: Path, number: int) -> str:
+    """Why attempt ``number`` of a draft was not accepted, from <work>/attempt_NN.json, which draft_adapter writes
+    before it says so: what the check of the answer lacked, or how the build with the draft ended. One line of at most
+    300 characters; "" when the file cannot be read or says nothing."""
+    try:
+        attempt = json.loads((work / f"attempt_{number:02d}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    build = attempt.get("build") or {}
+    text = str(attempt.get("check") or "")
+    if not text and build:
+        text = f"the build with the draft ended with status {build.get('status')}: {build.get('reason')}"
+    line = " ".join(text.split())
+    return line if len(line) <= 300 else line[:297] + "..."
+
+
+def _draft_event(job: dict, text: str) -> None:
+    """One step of a draft as draft_adapter says it, kept with its time. It is called in the thread of the draft and
+    touches nothing of Streamlit. An attempt that was not accepted gets its reason."""
+    event = {"t": time.time(), "text": str(text), "reason": ""}
+    refused = re.match(r"attempt (\d+): not accepted$", event["text"])
+    if refused:
+        event["reason"] = _attempt_reason(Path(job["work"]), int(refused.group(1)))
+    job["events"].append(event)
+
+
+def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, documents: list | None) -> dict:
+    """Start the draft of an adapter for the copy in a thread and return its job; when a draft of this copy already
+    runs (started in another session of this server), that job, and nothing is started. A job is a plain dict that the
+    thread fills and the pages read: {"work", "started", "attempts", "documents", "events", "done", "ended", "result",
+    "thread"}; "result" is what _draft_adapter returns."""
+    from bms_core import adapter_ai as aa
+    registry = _draft_registry()
+    work = str(_adapter_work(fw))
+    _source_flags(fw)                               # worked out here: the thread reads the copy and writes nothing into it
+    with registry["lock"]:
+        job = registry["jobs"].get(work)
+        if job is not None:
+            return job
+        job = {"work": work, "started": time.time(), "attempts": int(aa.DEFAULT_ATTEMPTS), "documents": len(documents or []),
+               "events": [], "done": False, "ended": None, "result": None, "thread": None}
+
+        def run() -> None:
+            try:
+                job["result"] = _draft_adapter(fw, backend_name, period_ms, notes, documents,
+                                               progress=lambda text: _draft_event(job, text))
+            finally:
+                job["ended"] = time.time()
+                with registry["lock"]:
+                    registry["jobs"].pop(work, None)
+                job["done"] = True
+
+        job["thread"] = threading.Thread(target=run, name="adapter-draft", daemon=True)
+        registry["jobs"][work] = job
+        job["thread"].start()
+    return job
+
+
+def _draft_job(fw: dict) -> dict | None:
+    """The draft that runs for the copy, or that has ended and whose result this session has not taken yet; None when
+    there is none. A session keeps the jobs it watches by work folder, so the draft is found again after another page
+    was shown; a draft that another session of this server started for the same copy is taken up too."""
+    watched = st.session_state.setdefault("adapter_drafts", {})
+    work = str(_adapter_work(fw))
+    job = watched.get(work) or _draft_registry()["jobs"].get(work)
+    if job is not None:
+        watched[work] = job
+    return job
+
+
+def _draft_steps(job: dict, now: float) -> list[dict]:
+    """The steps of a draft so far, oldest first: {"step", "seconds", "reason"}; the last one is the step it is in. The
+    first step is what draft_adapter does before it says anything (it reads the copy, empties the work folder and
+    writes the documents); the others are what it says, an attempt k as "attempt k of n"."""
+    def words(text: str) -> str:
+        attempt = re.match(r"attempt (\d+): (.*)$", text)
+        if attempt:
+            return f"attempt {attempt.group(1)} of {job['attempts']}: {attempt.group(2)}"
+        return DRAFT_STEP_WORDS.get(text, text)
+
+    first = DRAFT_FIRST_STEP + (f" (with {job['documents']} document(s))" if job["documents"] else "")
+    marks = [(job["started"], first, "")] + [(e["t"], words(e["text"]), e["reason"]) for e in list(job["events"])]
+    end = job["ended"] or now
+    return [{"step": text, "reason": reason, "seconds": max(0.0, (marks[k + 1][0] if k + 1 < len(marks) else end) - t)}
+            for k, (t, text, reason) in enumerate(marks)]
+
+
+@st.fragment(run_every=1)
+def _draft_progress(work: str) -> None:
+    """Page ②, part 4: the draft that runs for this copy, as it is now: the step in words, the attempt, the time since
+    the start and since the step began, and the steps before it. Drawn again every second while the page is shown; when
+    the draft has ended the whole page is drawn again, with the draft or with the reason there is none."""
+    job = (st.session_state.get("adapter_drafts") or {}).get(work)
+    if job is None:
+        return
+    if job["done"]:
+        st.rerun()
+    now = time.time()
+    steps = _draft_steps(job, now)
+    started = datetime.fromtimestamp(job["started"]).strftime("%H:%M:%S")
+    st.info(f"**A draft is being made.** Started at {started}, {_elapsed(now - job['started'])} ago.  \n"
+            f"Now: {steps[-1]['step']} (for {_elapsed(steps[-1]['seconds'])}).")
+    if len(steps) > 1:
+        st.dataframe(pd.DataFrame([{"step before": s["step"] + (f": {s['reason']}" if s["reason"] else ""),
+                                    "took": "" if s["reason"] else _elapsed(s["seconds"])} for s in steps[:-1]]),
+                     hide_index=True, width="stretch")
+    st.caption("No percentage is shown: how long the model takes is not known beforehand. An attempt takes minutes, "
+               "sometimes more than ten, and a draft has up to "
+               f"{job['attempts']} attempts. The draft goes on while you use the other pages, and this tab shows it when "
+               "you come back; a draft that has started cannot be stopped from here.")
 
 
 def _approve_adapter(fw: dict, by: str) -> dict:
@@ -2525,6 +2819,9 @@ def _adapter_changes(build: dict) -> list[str]:
         from bms_core.adapter_ai import AdapterError, changes_since_draft, read_record
     except ImportError as e:
         return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
+    if str(Path(build["adapter"]["work"])) in _draft_registry()["jobs"]:
+        # a draft that runs has emptied the folder and fills it again: the record of the folder comes at its end
+        return ["the adapter is being drafted again at this moment, and nobody approved what its folder will hold,"]
     try:
         record = read_record(build["adapter"]["work"])
         if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
@@ -2694,6 +2991,8 @@ def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
                                 "the page it follows. Text files and PDFs; choose the pages of the register chapters of a "
                                 "long PDF. The text is sent with the request and kept with the adapter record. A document "
                                 "is data for the model, never an instruction (docs/ai_adapter.md).")
+    _upload_note(f"adapter_docs_{sha12}", ups, also="A draft is asked with the documents that are attached when the button "
+                                                    "is pressed.")
     cache = st.session_state.setdefault("adapter_doc_cache", {})
     docs, problems, rows = [], [], []
     for k, up in enumerate(ups or []):
@@ -2791,7 +3090,19 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     sha12 = fw["content_sha256"][:12]
     work = _adapter_work(fw)
     state = fw.setdefault("adapter", {"record": None, "error": ""})
-    if state["record"] is None and (work / aa.RECORD_NAME).is_file():
+    job = _draft_job(fw)
+    if job is not None:
+        if not job["done"] and _draft_waits():
+            job["thread"].join()                        # nothing draws the steps again here: this run shows the end
+        if job["done"]:
+            state.update(job["result"] or {"record": None, "error": "the drafting stopped without a result"})
+            fw.pop("approved_build", None)              # the approval was of the draft before this one
+            st.session_state["adapter_drafts"].pop(str(work), None)
+            job = None
+        else:
+            state.update(record=None, error="")         # the draft before this one is gone from the folder
+            fw.pop("approved_build", None)
+    if job is None and state["record"] is None and (work / aa.RECORD_NAME).is_file():
         try:
             state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
         except aa.AdapterError:
@@ -2849,10 +3160,16 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     else:
         consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
                               "are sent to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
-    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems)):
-        with st.spinner("asking the model and building its draft (one to three minutes; longer with documents)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes_all, documents))
-        fw.pop("approved_build", None)          # the approval was of the draft before this one
+    # The draft runs beside the page (_start_draft). While one runs for this copy the button is greyed, and a click that
+    # still arrives starts nothing; the steps are drawn in place of the draft, which is no longer in the folder.
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems) or job is not None) \
+            and job is None:
+        st.session_state["adapter_drafts"][str(work)] = _start_draft(fw, ADAPTER_BACKENDS[label],
+                                                                     1000.0 * float(_reqset().ts_s), notes_all, documents)
+        st.rerun()                              # the page again: it finds the draft, greys the button and draws the steps
+    if job is not None:
+        _draft_progress(str(work))
+        return
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")
@@ -3248,6 +3565,7 @@ def _gauge_file_section(rs, params: dict) -> None:
     with st.container():
         _gauge_flash_state()
         up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        _upload_note("gauge_file", up, kept_as=(st.session_state.get("gauge_flash") or {}).get("name"))
         recent, picked = _gauge_recent(), None
         if recent:
             labels = ["(none)"] + [f"{i['name']} · used {i['used_local'].replace('T', ' ')} · {i['sha256'][:12]}" for i in recent]
@@ -3424,7 +3742,8 @@ def page_scenarios() -> None:
         # (a scenario of the load tab has the family LOAD, so it stays selected here)
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     with tabs[1]:
-        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"])
+        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"],
+                              key="scenario_families")
         if st.button("Generate from the requirement set"):
             trips = rs.applicable_trips(temperature_c=p["temperature_c"], np_cells=p["np"], tier="A")
             reqs = [oracle_view(r) for r in trips] + [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "fail_safe"]
@@ -4067,6 +4386,84 @@ def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
         st.warning(note)
 
 
+# The load tab of page ④ ends the title of a scenario that was made with "Run until I press Stop" with these words
+# (_load_tab); nothing else of a scenario says so. Its stop time is then the longest it runs.
+LOAD_UNTIL_STOP = ", until Stop"
+
+
+def _length_text(seconds: float) -> str:
+    """The length of a run in words: '120 s', '3600 s (60 min)'."""
+    s = float(seconds)
+    return f"{s:g} s" + (f" ({s / 60.0:g} min)" if s >= 600.0 else "")
+
+
+def _runs_until_stop(spec: ScenarioSpec) -> bool:
+    """True for a scenario of the load tab that was made with "Run until I press Stop": its title ends with
+    LOAD_UNTIL_STOP, and its stop time is the longest it runs."""
+    return str(spec.title or "").endswith(LOAD_UNTIL_STOP)
+
+
+def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list, live_on: bool) -> None:
+    """Page ⑤, above the button that queues: what the closed-loop queue will run, from what the page already knows.
+    The pack (Ns x Np and the state of charge it starts with), the DUT and whether it is built, the engine, and every
+    selected closed-loop scenario with its length and a button that takes it out of the selection. The notes are
+    facts of this page and nothing else: more than one scenario is selected, a scenario runs until Stop, the DUT is
+    not built."""
+    with st.container(border=True):
+        st.markdown("**What the queue will run**")
+        soc = [100.0 * float(x) for x in _soc_values(pack)]
+        if max(soc) - min(soc) < 0.05:
+            soc_text = f"{soc[0]:.3g} % in every group"
+        elif len(soc) <= 8:
+            soc_text = ", ".join(f"{x:.3g} %" for x in soc) + " (group 1 first)"
+        else:
+            soc_text = f"{min(soc):.3g} % to {max(soc):.3g} % over the {len(soc)} groups"
+        build = dut.get("build") or {}
+        not_built = ""
+        if dut["tier_b"] == "run":
+            if dut["kind"] != "team":
+                built = "an example of the repository (the run compiles its sources)"
+            elif build.get("adapter"):
+                built = f"built, with the adapter approved by {build['adapter']['approved_by']}"
+            else:
+                built = "built"
+        elif dut["kind"] == "team" and build.get("status") != "ok":
+            built, not_built = "not built", f"The DUT is not built: {dut['tier_b_why']}."
+        else:
+            built, not_built = "no run of it can start", f"No run of this DUT can start: {dut['tier_b_why']}."
+        engine_text = next(label for label, name in ENGINE_CHOICES.items() if name == engine)
+        if engine == "python":
+            engine_text += ", firmware DLL built with " + next(label for label, name in TOOLCHAIN_CHOICES.items()
+                                                               if name == toolchain)
+        st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
+                    f"- DUT: {dut['label']}: {built}\n"
+                    f"- Engine: {engine_text}\n"
+                    + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
+                       "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
+        notes = []
+        if len(tier_b) > 1:
+            notes.append(f"{len(tier_b)} scenarios are selected: the button queues {len(tier_b)} runs, one after the other.")
+        for spec in tier_b:
+            stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+            until_stop = _runs_until_stop(spec)
+            c1, c2 = st.columns([5, 2])
+            c1.markdown(f"`{spec.id}` · " + (f"until Stop, at the longest {_length_text(stop)}" if until_stop else _length_text(stop)))
+            if c2.button("Take out", key=f"run_take_out_{spec.id}",
+                         help="Takes this scenario out of the selection. Page ④ selects it again."):
+                st.session_state.selected_specs = [x for x in st.session_state.selected_specs if x.id != spec.id]
+                st.rerun()
+            if until_stop and live_on:
+                notes.append(f"`{spec.id}` has no end of its own: it runs until Stop is pressed on this page, or for "
+                             f"{_length_text(stop)} at the longest.")
+            elif until_stop:
+                notes.append(f"`{spec.id}` was made to run until Stop, and Live is off, so there is no Stop for it: it runs "
+                             f"its whole {_length_text(stop)}.")
+        if not_built:
+            notes.append(not_built)
+        if notes:
+            st.markdown("Notes:\n" + "\n".join(f"- {note}" for note in notes))
+
+
 def page_run() -> None:
     st.header("⑤ Run")
     rs = _reqset()
@@ -4140,6 +4537,7 @@ def page_run() -> None:
                               help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
                                    "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
         speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
+        _before_run(pack, dut, engine, toolchain, tier_b, live_on)
         if st.button("Queue closed-loop selection",
                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)
                      or bool(engine_problem)):
@@ -4884,9 +5282,17 @@ _sidebar_network()
 page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
 st.sidebar.markdown("---")
 summary = st.sidebar.container()        # filled after the page, so it shows what the page changed in this run
+_hand_back_settings(page)               # before the page draws anything ("the settings of one cycle are kept", above)
 _sync_dut_params()
-{PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
- PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+page_failed = False
+try:
+    {PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
+     PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+except Exception:
+    page_failed = True
+    raise
+finally:
+    _keep_settings(page, page_failed)   # also when the page stopped or asked for a rerun: those are no Exception
 _sync_dut_params()                      # page ① may have changed Np or the temperature in this run
 with summary:
     _sidebar_summary()

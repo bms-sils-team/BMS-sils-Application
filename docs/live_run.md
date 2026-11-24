@@ -173,6 +173,14 @@ With "Live" on (the default) a queued closed-loop run is simulated in pieces:
   that the run was ended on request.
 - "Run until I press Stop" on page ④ gives the scenario a long stop time (60 minutes by default, at most 240): the
   run ends at Stop or there.
+- Above the button that queues, page ⑤ lists what the queue will run, from what the page already knows: the pack
+  (Ns x Np and the state of charge it starts with), the DUT and whether it is built, the engine, and every selected
+  closed-loop scenario with its length; a scenario made with "Run until I press Stop" is named as such, with the
+  longest it runs. Notes under the list say what follows from the page itself and nothing else: more than one
+  scenario is selected (one run each, in the order of the list), a scenario runs until Stop (with Live off there is
+  no Stop, and it runs its whole length), the DUT is not built. "Take out" next to a scenario takes it out of the
+  selection; page ④ selects it again. Before this list a scenario of the load tab could only be replaced by adding
+  one with the same id, and two runs were queued where one was meant.
 - The speed is "as fast as this PC simulates" (pieces of 2 s), real time or 10 times real time
   (`pace`, simulated seconds per second of the clock).
 - Cancel is something else: it ends the MATLAB process, and the run is then INCONCLUSIVE (CANCELLED) without logs.
