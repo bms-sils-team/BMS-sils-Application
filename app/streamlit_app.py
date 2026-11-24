@@ -2274,6 +2274,7 @@ def _show_adapter(record: dict, work: Path) -> None:
                    "state of the virtual gauge. Read every row against the document it names. An address, a bit position or "
                    "a scale that is wrong here reaches the firmware as a wrong value, and a run cannot tell that from a "
                    "fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
+    if registers:                                           # the rows of both kinds of front: the table the captions ask to read
         st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
                      hide_index=True, width="stretch")
     settings = m.get("gauge_settings") or []
