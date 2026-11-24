@@ -353,3 +353,36 @@ def test_the_live_charts_span_the_values_of_their_curves(ui_dir, recorder):
     assert lo < -25.0 < hi and abs((lo + hi) / 2 + 25.0) < 1e-9 and hi - lo >= 2.0
     next(b for b in at.button if b.label == "Stop").click().run()
     _wait(lambda: recorder[0].get("returned") is True)
+
+
+def test_the_typed_circuit_values_of_the_results_page_show_in_the_picture_and_change_nothing_else(ui_dir, recorder, tmp_path):
+    """Page ⑥ offers three typed values of the picture: the wire resistance and the resistors of the precharge and the
+    predischarge path. A zero shows nothing; a typed value is written into the picture, and a wire resistance changes
+    the voltage the picture names at the terminals. The files of the run are not touched."""
+    run = tmp_path / "RUN-20261110-0001"
+    shutil.copytree(RECORDED, run)
+    record = {"run_id": run.name, "tier": "B", "created_utc": "2026-11-10T00:00:00+00:00",
+              "scenario": {"id": "SCN-COV-CL-301", "verifies": ["REQ-COV-TRIP-01"], "expect": "trip", "pack": {}, "faults": []},
+              "engine": json.loads((run / "result.json").read_text(encoding="utf-8")),
+              "harness": {"ts_s": 0.1}, "results": {"verdict": "PASS", "basis": ["assumed"], "checks": []}}
+    (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
+    before = {p.name: p.read_bytes() for p in run.iterdir()}
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.run()
+    _page(at, "⑥ Results")
+    at.text_input(key="results_path").set_value(str(run)).run()
+    assert not at.exception, at.exception
+    assert "Circuit values of the picture (typed, not simulated)" in [e.label for e in at.expander]
+    keys = ("result_wire_mohm", "result_pchg_ohm", "result_pdsg_ohm")
+    assert [at.number_input(key=k).value for k in keys] == [0.0, 0.0, 0.0]
+    at.slider(key=f"circuit_t_{run.name}").set_value(2.0).run()               # the pack is charged: a current flows
+    (svg,) = _svg_pictures(at)
+    assert ">R wire<" not in svg and "in the wire" not in svg and ">PCHG<" in svg and ">PDSG<" in svg   # the names alone
+    at.number_input(key="result_wire_mohm").set_value(10.0).run()
+    at.number_input(key="result_pchg_ohm").set_value(100.0).run()
+    at.number_input(key="result_pdsg_ohm").set_value(10.0).run()
+    assert not at.exception, at.exception
+    (svg,) = _svg_pictures(at)
+    assert ">R wire<" in svg and "10 mΩ" in svg and "V in the wire" in svg and "PCHG  100 Ω" in svg and "PDSG  10 Ω" in svg
+    assert at.session_state["picture_values"] == {"wire_mohm": 10.0, "pchg_ohm": 100.0, "pdsg_ohm": 10.0}
+    assert {p.name: p.read_bytes() for p in run.iterdir()} == before             # a picture value changes no file of the run
