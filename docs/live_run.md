@@ -300,9 +300,17 @@ page ④.
   switched run, byte for byte (`tests/python/test_pyengine_fault_switches.py`). The MATLAB engine applies one fault
   per input and is not given a scenario with more.
 - **Page ⑤.** The strip "Switch a fault on or off" under the live picture of a run in pieces of the Python engine:
-  four switches, each with its state and the time since which it is on, and a button that switches it. A switch
-  that waits for the engine says so; a refused one shows its reason. The changes are rows of "Changes of this run".
-  A run of the MATLAB engine and a run in one piece have no strip and say why.
+  five switches in the order of the table above, each with its state and the time since which it is on, and a button
+  that switches it. A switch that waits for the engine says so; a refused one shows its reason. The changes are rows
+  of "Changes of this run". A switch that cannot reach the DUT of the run is shown switched off with the sentence
+  that says why: one of the three commands for a firmware without the command entry ("no command entry in this
+  firmware"), and COM BUS LOST for a DUT without the bus fault entry ("not for this DUT: it has no bus fault
+  entry"). The page reads both from the job file of the run folder: the command entry by its name, the bus fault
+  entry from the sources (`bms_core.dut_build.fault_entries_defined`). Before that file is there every switch is
+  offered, and the engine answers. A run of the MATLAB engine and a run in one piece have no strip and say why.
+- **The picture.** While the bus is lost the firmware box carries the tag "COM BUS LOST" with "no transfer reaches
+  the IC", in the live picture and in the picture of a saved run (the times come from `stimulus.bus_lost` of the
+  scenario of the run). Nothing else of the picture changes.
 - Not in this stage: the lost bus for a DUT with an AFE (the AFE structure has no bus fault entry yet).
 
 ### What the firmware did about it (2026-11-24)
@@ -328,7 +336,20 @@ shutdown_request to 1). Both are read the same way, from the scenario of the run
 - **Asked for:** what covers the input in the session. For NaN the fail-safe requirements of the requirement
   set with their titles (one the set leaves open is named as such); a set without one "says nothing about an input
   that is not valid". For HOST LOST, BUTTON and SHUTDOWN REQ the response rules of the pack that name the command
-  with that value, with their deadline; without one, nothing asks for a reaction and nothing judges it.
+  with that value, with their deadline; without one, nothing asks for a reaction and nothing judges it. For COM BUS
+  LOST: "nothing. No requirement of this requirement set covers a lost bus between the host MCU and its IC."
+- **COM BUS LOST** is read from `stimulus.bus_lost` of the scenario of the run, like the other switches from its
+  faults and commands. Its panel has the same head line, rows and summary, and one more sentence under them, which
+  is about the fault and not about the log: with the bus lost the firmware cannot read its IC and cannot switch its
+  FETs, so the FET permissions the rows name are those the IC holds by its own protections. A firmware that lets go
+  of its supply while the bus is lost runs no more; the tick in which its NO DATA output ends for that reason is
+  said as "the firmware runs no more (MCU OFF), so it reports NO DATA no more; the status is that of the IC", not as
+  valid data. A run that goes on does not log MCU OFF; its row says "the firmware reports NO DATA no more, while the
+  bus is still lost", and that the lamp MCU OFF says after the run whether it still runs. Only NO DATA that ends in
+  the tick the bus is back is valid data again. With the shipped gauge IC + host MCU example the rows are: the firmware reports no valid data at once
+  (every poll fails), MCU OFF 2.9 s later (3 s after its last valid poll), and the FETs stay as the gauge holds
+  them, so a load goes on ("No reaction so far"); an over-current in that time is opened by the gauge in the tick it
+  would open it with the bus there (`tests/python/test_pyengine_bus_lost.py`).
 - **No judgment words.** The panel holds facts of the log and the names of requirements and rules that exist. The
   verdict is that of the judged run: none while a run goes on, the table of checks on page ⑥ after it.
 - With a declared board current the current the panel reads is that of the FET path, as the judge reads it.
