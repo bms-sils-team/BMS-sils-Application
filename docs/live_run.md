@@ -10,9 +10,12 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
 ## 한국어 요약
 
 - **부하 설정(④ 화면의 네 번째 탭)**: 부하나 충전기가 팩에 요구하는 전류를 화면에서 정해 폐루프 시나리오를 만듭니다.
-  모양은 일정, 계단, 구형파, 사인 네 가지이고 방향(방전·충전), 크기, 주파수, 시작 시각을 넣습니다. 사인은 계단으로
-  근사합니다(주기당 최대 40개 표본, 주파수는 그대로). 만든 시나리오는 이 세션의 선택 목록에만 들어가고 `scenarios/`
-  아래에는 아무것도 쓰지 않습니다.
+  먼저 "무엇이 팩에 전류를 요구하는가"를 고릅니다(2026-11-24 추가): **부하**(전류원) 또는 **충전기(CC-CV)**.
+  부하의 모양은 일정, 계단, 구형파, 사인 네 가지이고 방향(방전·충전), 크기, 주파수, 시작 시각을 넣습니다. 사인은 계단으로
+  근사합니다(주기당 최대 40개 표본, 주파수는 그대로). 구형파 방전 부하는 주기의 나머지 구간에 제동(회생)을 넣을 수 있고,
+  되돌려 주는 전류는 부하 전류의 0~100 %로만 정합니다. 충전기는 충전 전류, 직렬 그룹당 전압(기본 4.20 V, 팩 전압은
+  × Ns로 화면에 표시), 시작 시각, 선택 사항인 종료 전류, 그리고 "충전기 연결을 펌웨어에 알림"을 넣습니다. 만든 시나리오는
+  이 세션의 선택 목록에만 들어가고 `scenarios/` 아래에는 아무것도 쓰지 않습니다.
 - **무엇을 검증하나**: "어떤 보호가 동작할 것으로 기대하는가"를 고릅니다. "없음"이면 이 실행에 적용되는 모든 트립
   요구사항을 검증하고, 트립 조건이 한 번도 생기지 않았거나 생긴 트립이 제때 나오면 통과입니다. 채널 하나를 고르면 그
   채널의 요구사항을 검증하고, 조건이 끝까지 생기지 않으면 통과가 아니라 INCONCLUSIVE입니다. 실행 조건(전류 방향, 온도,
@@ -22,20 +25,29 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   않으면 기본값(충전·방전 허용, 하트비트 있음, 나머지 없음)이고 시나리오는 전과 같습니다. 명령 입력 함수가 있는
   DUT(게이지+호스트 예제, 명령을 매핑한 어댑터 펌웨어)에만 전달됩니다. 기본값을 벗어나는 명령이 있는 실행은 그 명령
   전까지만 판정하고 그 뒤는 기록만 합니다(요구사항 세트에 명령에 대한 응답이 정의되어 있지 않기 때문). 충전기는
-  "충전기 연결" 명령과 충전 방향 전류 요청 두 가지로 넣습니다. 전압을 따라가는 충전기 모델은 없습니다.
+  "충전기 연결" 명령과 충전 전류 두 가지입니다. 탭에서 "충전기(CC-CV)"를 고르면 전압을 따라가는 충전기가 선언되고
+  (Python 엔진만 모델링), "부하"에서 방향을 충전으로 두면 전처럼 전압 제한이 없는 전류원입니다.
 - **Stop을 누를 때까지 실행(⑤ 화면)**: "Live"를 켜면(기본값) 시뮬레이션을 구간 단위로 이어 돌립니다. 실행 중에 회로
   그림과 전압·전류 곡선이 갱신되고, Stop을 누르면 그 구간의 끝에서 실행이 끝나며 그때까지가 기록되고 판정됩니다.
   "Stop까지 실행"을 고른 시나리오는 최대 시간(기본 60분)까지 돕니다. 속도는 최대, 실시간, 10배 중에서 고릅니다.
+- **실행 중에 전원 바꾸기(⑤ 화면, 2026-11-24 추가)**: Python 엔진으로 Live 실행 중이면 그림 오른쪽 칸에서 팩에 전류를
+  요구하는 것을 **부하 / 충전기(CC-CV) / 연결 없음**으로 바꿀 수 있습니다. 엔진은 지금 돌고 있는 구간이 끝날 때 요청을
+  읽고 다음 틱부터 적용합니다(구간 길이: 최대 속도 2 s, 실시간 0.5 s, 10배 2 s). 팩·게이지·펌웨어의 상태는 그대로
+  이어지고 아무것도 다시 시작하지 않습니다. 적용된 변경은 표에 남고, 실행은 "이 변경들을 담은 시나리오"로 저장·판정됩니다.
+  그 시나리오를 한 번에 돌리면 로그가 바이트까지 같습니다. MATLAB 엔진 실행과 Live를 끈 실행에는 이 칸이 없고 이유를
+  화면에 적습니다.
 - **결과는 한 번에 돌린 것과 같습니다**: 구간으로 나눠 돌린 실행의 `signals.csv`와 `plant.csv`는 같은 작업을 한 번에
   돌린 것과 바이트까지 같습니다. Stop으로 끝난 실행은 "정지 시간이 그 시각인 같은 시나리오"의 실행과 바이트까지
   같고, 실행 폴더의 `job.json`도 그 시나리오로 다시 쓰이므로 `job.json`을 다시 돌리면 같은 로그가 나옵니다
   (`engine/tests/test_live_run.m`, 2026-11-16 통과).
 - **회로 보기(⑤, ⑥ 화면)**: 팩(직렬 그룹별 전압과 SOC), 충전 FET, 방전 FET, 부하, 펌웨어(본 값과 트립 채널)를 한
   장에 그립니다. ⑥에서는 끝난 실행을 시간 슬라이더로 되돌려 봅니다. 슬라이더는 FET나 트립이 처음 바뀌는 시각에서
-  시작합니다.
+  시작합니다. 오른쪽 칸은 그 순간 팩에 전류를 요구하는 것을 적습니다(2026-11-24): 선언된 충전기는 CC·CV 램프와 설정
+  전류·전압 한계, 부하는 요청 전류(회생하는 시나리오면 DRIVE·BRAKE 램프), 충전기 선언이 없는 충전은 "Charge current
+  source"와 "no voltage limit". 예전의 "16.8 V set (4.2 V × Ns)"는 실제 제한이 아니어서 뺐습니다.
 - **한계**
   - 실행은 MATLAB이 계산하는 대로 진행됩니다. MATLAB이 뜨고 모델이 준비되는 약 1분 동안은 값이 없습니다(공유
-    MATLAB 세션을 쓰면 짧아집니다). 실행 중에 부하를 바꿀 수는 없습니다.
+    MATLAB 세션을 쓰면 짧아집니다). MATLAB 엔진의 실행은 도는 중에 부하를 바꿀 수 없습니다(Python 엔진만 가능).
   - 그림의 SOC는 팩 전류를 적산한 값입니다(Np 셀이 전류를 똑같이 나눈다고 봄). 플랜트는 SOC를 기록하지 않습니다.
   - 배선 저항, 프리차지 경로, DC 링크는 팩 모델에 없어서 그림에도 없습니다.
   - 그림과 실시간 화면은 실행 정보입니다. 판정은 실행이 끝난 뒤 로그로 하며, 그림을 읽는 검사는 없습니다.
@@ -47,7 +59,13 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
 ## Load settings (page ④)
 
 The fourth tab of page ④ makes a closed-loop (Tier B) scenario from the current that a load or a charger asks of the
-pack. `bms_core.scenarios.load_request` turns the settings into the breakpoints of `stimulus.request` (`t`, `i_a`;
+pack. Its first choice is "What asks the pack for current?" (2026-11-24, after a sample the lead approved):
+
+- **Load**, a current source: the pack gives the current the load draws, whatever its voltage. This is the tab as it
+  was, and the choice it starts with.
+- **Charger (CC-CV)**: a charger with a current setting and a voltage setting (below, "A charger").
+
+For a load, `bms_core.scenarios.load_request` turns the settings into the breakpoints of `stimulus.request` (`t`, `i_a`;
 + charge, held from each breakpoint to the next, every time a whole number of ticks):
 
 | shape | settings | request |
@@ -60,6 +78,36 @@ pack. `bms_core.scenarios.load_request` turns the settings into the breakpoints 
 `load_scenario` makes the scenario: tier B, generator family `LOAD` (so the other tabs leave it selected), no pack
 section (a queued run uses the pack of page ①, as every closed-loop run of the app). Nothing is written under
 `scenarios/`.
+
+A square load that discharges can brake in the rest of its period ("The drive brakes in the rest of the period and
+returns current"): the returned current is typed as a part of the load current, 0 to 100 %, and takes the place of the
+rest current. The slider ends at 100 % because a drive returns at most the current it drew, and the scenario is made
+with the rule of the builder (`load_scenario(..., regeneration_within_load=True)`). The load stays a current source:
+to have a refused regeneration judged, the pack of page ① declares the capacitance at its terminals and the voltage
+its charge FET takes (`docs/refused_charge_check.md`).
+
+### A charger
+
+"Charger (CC-CV)" makes a charge scenario with `bms_core.scenarios.charge_scenario` (generator family `CHARGE`):
+
+| field | what it becomes |
+|---|---|
+| Charge current [A] | the request from the start of the charge: the current setting of the charger. The field starts at 0.5 C of the pack of page ① |
+| Voltage per series group [V] | `stimulus.charger.group_voltage_v` (4.20 at first). The page shows the voltage it makes at the terminals of the pack of page ① |
+| The charge starts at [s] | the request is 0 until then |
+| The charger stops below [A] | `stimulus.charger.cutoff_a`; 0 leaves the key out, and the charger holds its voltage until the run ends |
+| Tell the firmware that a charger is connected | on at first: the command `charger_present` is 1 from the start of the charge |
+
+The chart shows the current setting. Where the pack reaches the voltage of the charger is found by the run, not
+typed. When the voltage per group is at or above the over-voltage (COV) trip level of the requirement set of the
+session, the page warns that a charge that reaches this voltage will end in a COV trip, and what to change: the
+voltage, or the requirement set. With REQSET-M50T-3S4P-V0 the default of 4.20 V per group is such a voltage (the
+trip comes 4.9 s after the voltage limit begins; with 4.19 V it does not). It is a warning and no refusal: a person
+may want exactly that run (`docs/charger_model.md`). The Python engine models the
+charger; the MATLAB engine refuses such a run, and page ⑤ says so before a run with the MATLAB engine is queued.
+
+A load whose direction is "charge" is still made by the choice "Load": a current source without a voltage limit, as
+before. The picture then names it "Charge current source".
 
 What the run verifies follows from one choice, "Which protection do you expect to act?":
 
@@ -103,7 +151,11 @@ page says why.
   (`CHK-COMMAND-RESPONSE`, INCONCLUSIVE): the requirement set does not describe the answer to a command.
   `commands.csv`, `telemetry.csv` and the plots of the run show what happened.
 - A charger in a scenario is two things: the command `charger_present`, and a charge current as the request. The
-  platform has no charger model that follows a voltage: the requested current flows while the pack lets it.
+  choice "Charger (CC-CV)" of the tab declares a charger that follows a voltage (`stimulus.charger`, constant current
+  and then constant voltage, addition of 2026-11-24, `docs/charger_model.md`) and, with its checkbox, gives the
+  command from the start of the charge. A run with that command is judged up to it unless the pack of page ① declares
+  how it answers a charger (its response rules). A charge made with the choice "Load" has no such charger: the
+  requested current flows while the pack lets it.
 
 ## A run until Stop (page ⑤)
 
@@ -129,6 +181,62 @@ With "Live" on (the default) a queued closed-loop run is simulated in pieces:
 `pack_current_a`, `temperature_c`, `charge_enable`, `discharge_enable`, `fault_mask`), the plant at the tick
 (`v_group_<k>`, `i_pack_a`, `i_cmd_a`) and with the heat model `temp_cell_max_c` and `temp_cell_min_c`. It is a view
 of the run while it runs; nothing reads it for a verdict.
+
+### Changing the source while the run goes on (2026-11-24)
+
+Decision of the lead of 2026-11-24. A run in pieces of the **Python engine** takes a change of what asks the pack
+for current while it goes on: a load, a charger, nothing. Nothing is started again: the pack, the virtual gauge and
+the firmware keep their state, so a channel that has tripped stays tripped and the state of charge goes on from
+where it was.
+
+- **The request.** The page writes `change.request` into the run folder
+  (`bms_core.adapters.live.request_change`): `{"seq": N, "source": {...}}`, with a number that is above that of
+  every request before it. A source is one of
+  `{"kind": "load", "current_a": A}` (a current source that draws A),
+  `{"kind": "charger", "current_a": A, "group_voltage_v": V, "cutoff_a": A, "tell_firmware": true}` (a CC-CV
+  charger as `stimulus.charger`, with the current setting A; `cutoff_a` is optional; with `tell_firmware` the
+  command `charger_present` is 1 while it is connected) and `{"kind": "none"}`
+  (`bms_core.scenarios.source_change`).
+- **When it is applied.** Between two pieces, where the engine looks for `stop.request`, it reads the request and
+  applies it from the first tick of the next piece. A piece is 2 s of simulated time at full speed, 0.5 s at real
+  time and 2 s at 10 times real time (0.2 s on the clock). From that tick on the requested current is that of the
+  new source, a charger that was there ends and a new one begins when the source is one, and the command
+  `charger_present` is 1 for a charger that tells the firmware and 0 for every other source. What the scenario had
+  planned for the request after that tick is gone.
+- **The answer.** Every request gets one line in `change.applied` (`read_change_answers`): `accepted`, the `tick`
+  from which the change holds and its time, and the source in one form; or, for a request that cannot be applied,
+  the `reason` as a sentence. A refused request changes nothing. Refused are: a source that is no source (a current
+  that is not above 0, a voltage per group that is not above 0 or is above 10 V, a key the kind does not take), a
+  number that is not above the one before, a charger in a run whose pack declares `pack.regeneration`, a charger
+  that shall tell a firmware without the command entry, and any change of a run in the mode `synthetic`.
+- **The record.** `result.json` lists the changes that were applied (`live.changes`). `run_tier_b` records the run
+  as the scenario that holds them (`bms_core.scenarios.with_source_changes`): the request, the chargers with their
+  times (`stimulus.charger` as a list, job/1) and the command schedule are those of the run as it ran, the title
+  ends with "source changed by hand" and the notes list the changes. `job.json` of the run folder is that
+  scenario, and running it in one piece gives the logs of the changed run, byte for byte
+  (`tests/python/test_pyengine_source_changes.py`). A Stop after the changes cuts that scenario at the stop time, as
+  before.
+- **Where a breakpoint of a change lies.** Half a tick before the tick from which the change held (184.55 s for the
+  tick at 184.6 s, `source_breakpoint_s`). An engine holds a profile from the first tick whose time is at or after a
+  breakpoint, and the time of a tick on the grid of a run is its number times the tick period only up to the last
+  bits: the grid is built from both ends of the run, so the same tick has another last bit in a run of another
+  length. Half a tick in front, a breakpoint falls on its tick on every grid.
+- **Judging.** The run is judged as that scenario, with the rules every scenario has: a requirement whose range a
+  new current leaves is judged up to that tick, and a run that gave its firmware a command is judged up to the
+  command unless the pack declares the answer (`pack.responses`). The verified requirements stay those the scenario
+  was made with, and the judge has no rule for a requirement whose range a run enters after its start. So a
+  protection that trips after a change and has no requirement in that list is a mismatch of the reference trace
+  (CHK-TRACE-REFMODEL FAIL), also when the firmware did what the requirement set asks. Seen on 2026-11-24: a load
+  scenario (it verifies the discharge-side requirements), by hand a charger that holds 4.20 V per group, and the
+  over-voltage trip that REQSET-M50T-3S4P-V0 asks for at 4.20 V ended the run as FAIL with "expected 0, logged 1"
+  for the COV channel. A scenario that is made as a charge on page ④ verifies the charge-side requirements and has
+  no such mismatch.
+- **Page ⑤.** Next to the live picture: the choice of the source, its fields (for a charger the current, the voltage
+  per series group, an optional cut-off and "Tell the firmware"), the button "Apply from the next tick the engine
+  reaches", and the table "Changes of this run" with the source of the scenario and every change a person made. A
+  request that waits for the engine is in the table as such, and a refused one shows its reason. The panel is there
+  for a run in pieces of the Python engine. A run of the MATLAB engine and a run in one piece say why they have
+  none: `run_job.m` does not read the request, and a run in one piece has no place between two pieces.
 
 ### What was checked on 2026-11-16
 
@@ -182,8 +290,14 @@ lead showed (2026-11-24, after samples the lead approved):
   name of the group.
 - **The circuit** lies between the + rail at the top and the - rail at the bottom: a meter with the pack current, the
   charge and the discharge FET with their body diodes and the permissions the firmware gave (a green lamp and ON, a
-  dark lamp and OFF), the terminals PACK+ and PACK-, the load or the charger with its request, the voltage at the
+  dark lamp and OFF), the terminals PACK+ and PACK-, the box of what asks the pack for current, the voltage at the
   terminals, and what the firmware saw.
+- **The source** (the box on the right, 2026-11-24): a declared charger reads "Charger" with the lamps CC and CV,
+  the pack current, its current setting and its voltage limit; CC is lit while the charger gives its setting and CV
+  while its voltage limit holds the current below it, decided from the logged pack current and the request. A load
+  reads "Load" with the pack current and the request, and with the lamps DRIVE and BRAKE when the scenario returns
+  current; a braking load names what it returns as a part of the largest current it draws. A charge request of a
+  scenario that declares no charger and never discharges reads "Charge current source" and "no voltage limit".
 - **The pack current** is drawn as arrowheads that run along the way it takes: red into the pack (charge), blue out
   of it (discharge), faster for more current, under a FET that is on through its channel and over a FET that is off
   through its body diode. Inside the pack the current is drawn as one stream per parallel cell (at most twelve), with
@@ -227,21 +341,27 @@ for a command from outside; the name beside it is written heavier, so the colour
   commands of a run that is going on come from its scenario.
 - A value the firmware reported and reports no more (the telemetry of a firmware whose MCU is off) holds its last
   value.
-- The load box names the current the scenario asks, also while a FET cuts it off, and the voltage at the terminals:
-  the pack voltage for a load (the pack model has no wire and no FET resistance), and for a charger the nominal
-  4.2 V per series group, a set value that is not simulated.
+- The box of the source names the current the scenario asks, also while a FET cuts it off. The voltage at the
+  terminals is the pack voltage, for a load and for a charge alike (the pack model has no wire and no FET
+  resistance). Until 2026-11-24 a charge read "16.8 V set (4.2 V × Ns)" there, a voltage that limited nothing: the
+  limit of a declared charger is now in its box, and a charge without one says "no voltage limit".
 - A FET that is off while the other one is on carries the current through its body diode, and the picture names that
   current. The picture judges nothing: the pack model has no diode voltage and no heat of a FET.
 - A charge request that the open charge FET refuses (after an overvoltage trip) gets no current in the pack model,
   which has no bus. The picture says "refused by the CHG FET" and, under the board, that a source that cannot stop (a
   regenerating load) would raise the bus voltage in a real system. That voltage is not simulated and nothing judges it.
+  For a declared charger the line under the board says instead that a charger stops by itself.
 
 The picture shows logged values. No check reads it.
 
 ## Limits
 
 - The run moves as MATLAB simulates it. For about a minute after the start (MATLAB, the model) there is no value.
-  The load cannot be changed while a run goes on.
+  The source of a run of the MATLAB engine cannot be changed while it goes on; that of a run in pieces of the Python
+  engine can ("Changing the source while the run goes on").
+- A change of the source is taken at the end of a piece, never inside one, and one request at a time: a second
+  request written before the engine has answered the first replaces it. A state is not carried from one run to the
+  next: the next run starts from the pack of page ① and a firmware that is switched on anew.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
 - The pack model has no wire resistance, no precharge path and no DC link. The picture draws the precharge and the

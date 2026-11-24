@@ -146,6 +146,19 @@ Addition of 2026-11-18: `pack.responses` holds the response rules of the pack, a
 condition. A scenario without them is run and judged as before: up to its first command, and recorded after it. A
 Tier A scenario has no pack section: there the rules are conditions declared for the run (`--responses FILE`).
 
+Addition of 2026-11-24: `stimulus.charger` (`group_voltage_v`, optional `cutoff_a`) declares a charger with a voltage
+setting (job/1, section `stimulus.charger`): the positive part of the request is then the current setting of a
+charger that goes from constant current to constant voltage. A scenario without it charges with the requested
+current as it is, as before. `bms_core/scenarios.py:charge_scenario` makes such a scenario from settings
+(`generator.family` `CHARGE`, `variant` `cc-cv`), and `load_scenario` takes a charger for the charge part of a load
+profile. Only the Python engine runs such a scenario.
+
+Second addition of 2026-11-24: a charger can be there for a part of the run (`from_s`, `until_s`), and
+`stimulus.charger` can hold a list of such chargers (job/1, fourth addition of 2026-11-24). It is how a run whose
+source was changed while it went on is written down: `bms_core/scenarios.py:with_source_changes` gives the scenario
+that holds the changes (the request, the chargers and the command `charger_present` from each change on), with a
+title and notes that say it was changed by hand. Its run in one piece gives the logs of the changed run.
+
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys

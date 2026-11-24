@@ -213,7 +213,8 @@ into the demo would need S3 earlier.
 - The tier-2 AI adapter in the app was moved before the demo on 2026-11-16 (section 9). What remains of it
   for later: a run against the real Claude API, and the adapter in the HTML report.
 - Gauge-IC configurations: a charger model (CC-CV that follows the charge request). The rest of this item
-  was moved before the demo on 2026-11-13 (section 8).
+  was moved before the demo on 2026-11-13 (section 8). A first stage of the charger exists since 2026-11-24 in the
+  Python engine (`stimulus.charger`, `docs/charger_model.md`); the MATLAB engine and the screens are still to come.
 - Verification of an RSOC estimation algorithm: a wider contract through which the firmware reports its
   RSOC (with the voltage of every cell as an input), the true SOC of the virtual pack in the log, and
   checks for the error limit, convergence and jumps. The criterion is an error limit written as a

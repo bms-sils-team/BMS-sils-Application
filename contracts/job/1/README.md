@@ -43,6 +43,16 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 단자의 캐패시턴스와 FET이 견디는 드레인-소스 전압을 사용자가 선언한 것입니다. 엔진은 읽지 않고 판정기만 읽으며, 시나리오가
 선언할 때만 쓰므로 이 키가 없는 job은 전과 바이트가 같습니다.
 
+같은 날 `stimulus`에 선택 키 `charger`(전압 설정이 있는 충전기)도 생겼습니다. 이 키가 있으면 요청 전류의 충전(+) 부분은
+충전기의 전류 설정이 되고, 충전기는 팩 단자 전압이 `group_voltage_v` × `ns`를 넘지 않게 전류를 줄입니다(CC-CV). 방전(−)
+부분은 전처럼 전류원입니다. Python 엔진만 이 충전기를 모델링하며, MATLAB 엔진은 모델링하지 않으므로 이런 job에는
+시작되지 않습니다. `pack.regeneration`과 함께 선언할 수 없습니다. 이 키가 없는 job은 전과 바이트가 같습니다.
+
+같은 날 `stimulus.charger`가 실행의 일부 구간에만 있는 충전기도 적을 수 있게 됐습니다(`from_s`, `until_s`, 그리고 그런
+충전기 여러 개의 목록). 실행 중에 전원을 손으로 바꾼 실행(부하 → 연결 없음 → 충전기)을 한 번에 돌릴 수 있는 시나리오로
+적기 위해서입니다. 충전기가 없는 구간의 충전 요청은 전처럼 전류원입니다. 실행 전체에 있는 충전기는 전과 같은 한 개의
+객체로 쓰이므로, 지금 유효한 job은 모두 그대로 유효하고 바이트도 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -52,7 +62,7 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 | schema | [`job.schema.json`](job.schema.json) (`$id` `bms-sils/job/1`, JSON Schema 2020-12) |
 | file | `<run folder>/job.json`; a job/1 file carries no `schema` key (absent means job/1) |
 | producer | LOOP: `bms_core/tier_b.py:scenario_to_job`, written by `run_tier_b` with `json.dumps(job, indent=2)`; the MATLAB tests write job files of the same form (`engine/tests/*.m`, `engine/tests/jobs/smoke_cov_3s4p.json`) |
-| consumers | `engine/+bms_engine/run_job.m` (LOOP, with the PACK, SENSE, FLT and DUT-port parts); ORC and JDG read `pack` and `stimulus` as the run's declared conditions (`oracle/applicability.py:tier_b_conditions`, `tier_b.py:run_conditions_b`, `run_plant_envelope`); EVD copies `pack`, `stimulus` and `faults` into the run record (`scenario.pack`, `scenario.stimulus`, `scenario.faults`); RPT |
+| consumers | `engine/+bms_engine/run_job.m` (LOOP, with the PACK, SENSE, FLT and DUT-port parts); the Python engine `bms_core/pyengine/loop.py` (RUN, since 2026-11-22; the one engine that reads `stimulus.charger`); ORC and JDG read `pack` and `stimulus` as the run's declared conditions (`oracle/applicability.py:tier_b_conditions`, `tier_b.py:run_conditions_b`, `run_plant_envelope`); EVD copies `pack`, `stimulus` and `faults` into the run record (`scenario.pack`, `scenario.stimulus`, `scenario.faults`); RPT |
 | owner | the lead (producer LOOP; partitions: PHOST and INIT) |
 
 Bytes: the writer uses `Path.write_text`, so on Windows the line ends are CRLF. Readers parse JSON; no tool compares
@@ -175,7 +185,8 @@ voltage and its current falls to zero. A load that regenerates goes on: its curr
 pack terminals, and the voltage there, which lies across the open charge FET, climbs with dV/dt = I / C. The pack
 model has no bus and simulates nothing of it. The person who runs the pack declares that the source of this run
 does not stop by itself, with the two numbers an estimate needs; the job carries them for the judge. `run_job.m`
-does not read them. A run with a charger declares nothing and gets no check.
+does not read them. A run with a charger declares nothing and gets no check; a job that declares a charger
+(`stimulus.charger`, below) cannot declare this key.
 
 | key | type | meaning |
 |---|---|---|
@@ -322,11 +333,66 @@ absent; it refuses a scenario without `stop_time_s` and a `temperature` without 
 | `request` | `{t[], i_a[]}` | plant mode: requested pack current in A, +charge; zero-order hold from each breakpoint, the first value before the first breakpoint (`run_job.m:hold_profile`; mirrored by `oracle/applicability.py:hold_schedule`) |
 | `synthetic` | `{t[], vmax[], vmin[], i[], temp[]}` | synthetic mode: the four DUT inputs, zero-order hold; the pack is still simulated with a zero request |
 | `temperature` | `{t[], c[]}` | optional: what the DUT's temperature sensor reports (zero-order hold); the plant stays at `pack.temperature_c` |
+| `charger` | `{group_voltage_v, cutoff_a}`, or with `from_s` / `until_s`, or a list of such objects | optional, third addition of 2026-11-24: a charger with a voltage setting (below); fourth addition: a charger for a part of the run, and several one after the other. Plant mode only; read by the Python engine, not by `run_job.m` |
 
 | `commands` | `{t[], values{<name>[]}}` | optional, addition of 2026-11-14: what reaches the pack from outside (zero-order hold, as `request`). `<name>` is one of the sixteen values of the command entry (`bms_core.dut_build.COMMAND_NAMES`), with one number per breakpoint of `t`. A command the job does not name has its default. Read only for a DUT with the command entry (`dut.command_entry`); `scenario_to_job` refuses an unknown name, lists of unequal length and a `t` that is not ascending |
 
 Each profile's lists are non-empty and of equal length (`hold_profile` asserts it). A single number is read as a
 one-element list by both readers; every recorded job holds lists.
+
+### `stimulus.charger`: a charger with a voltage setting (third addition of 2026-11-24)
+
+Without the key the positive part of `request` is a current source: the engine gives that current, through the charge
+FET, whatever the pack voltage is. With it, the positive part of `request` is the **current setting of a charger**
+that also holds a voltage, constant current first and constant voltage after (CC-CV). The negative part of `request`
+stays a current source: a load draws its current whatever the pack voltage is.
+
+| key | type | meaning |
+|---|---|---|
+| `group_voltage_v` | number above 0, at most 10, V | the voltage setting of the charger per series group; the charger holds `group_voltage_v` x `pack.ns` at the pack terminals |
+| `cutoff_a` | number >= 0, A, optional | once the current of the charger in its voltage-limited phase is at or below this value the charger stops, until the request has been 0 and rises again (a new charge); absent: it goes on holding its voltage |
+| `from_s` | number >= 0, s, optional | fourth addition of 2026-11-24: the charger is there from the first tick whose time is at or after this value; absent: from the first tick |
+| `until_s` | number above `from_s`, s, optional | fourth addition of 2026-11-24: the charger is there in the ticks before this time; absent: to the end of the run |
+
+**A charger for a part of the run (fourth addition of 2026-11-24).** The key holds one object, as above, or a list
+of objects in the order of time. An object without `from_s` and `until_s` is a charger of the whole run. With them
+the charger is there in the ticks `from_s <= t < until_s`, placed on the tick grid as every profile of the job is
+(the first tick at or after a breakpoint), so a breakpoint of `request` and a charger with the same time fall on the
+same tick. The chargers of a list do not overlap, and only the last one may be without `until_s`. Each is a charger
+of its own: one that comes later starts a new charge. **In a tick without a charger a charge request is a current
+source**, as in a job without the key.
+
+The reason for the addition is a run whose source was changed while it went on (`docs/live_run.md`, "Changing the
+source while the run goes on"): a load, then nothing, then a charger. Such a run is recorded as the scenario that
+holds these changes, and that scenario needs a charger that begins and ends inside the run. The breakpoints of such
+a change lie half a tick before the tick from which the change held (`bms_core/scenarios.py:source_breakpoint_s`):
+the time of a tick on the grid is its number times `ts_s` only up to the last bits, and half a tick in front a
+breakpoint falls on that tick in a run of any length.
+
+What an engine that models it does in every tick (`bms_core/pyengine/charger.py`, `docs/charger_model.md`): for the
+states of the pack at the tick it takes the current at which the voltage at the pack terminals (the sum of the group
+voltages) equals the voltage setting, gives the smaller of that current and the request and never less than 0, and
+passes it through the charge FET permission of the tick before, as every charge current. While that permission is 0
+the charger gives nothing and does not end its charge. The current is held over the tick.
+
+The writer (`scenario_to_job`, with `bms_core/oracle/charger.py:charger_setting`) checks the values and writes the
+key in one form, only when the scenario declares it: a charger from the first tick to the end of the run as the one
+object without a time (the form of the third addition, whatever way the scenario wrote it), every other declaration
+as a list whose objects name `from_s`. It refuses, as CHK-SCENARIO SCENARIO_INVALID before an engine is started: a
+declaration it cannot use (a key it does not know, a time below 0, an end that is not after its start, chargers that
+overlap or are not in the order of time, an empty list), a charger in a run that is not in the mode `plant`, and a
+charger together with `pack.regeneration` (a charger stops by itself when the charge FET refuses its current;
+`pack.regeneration` declares a source that does not). The schema states the last two as well.
+
+**An engine that does not model the charger refuses the job; it never runs it as a plain current source.** Today the
+Python engine models it and the MATLAB engine does not: `bms_core/tier_b.py:run_tier_b` does not start MATLAB for a
+job with the key (`engine_refusal`; the run ends as CHK-ENGINE SIMULATION_ERROR with a sentence that names
+`--adapter python`). `run_job.m` itself does not read the key yet, so a job file handed to it by hand is run without
+the charger: that refusal comes with the charger of the MATLAB engine.
+
+Judging: the judge records the declaration with the conditions of the run
+(`bms_core/oracle/applicability.py:tier_b_conditions`, `charger`) and judges nothing about the charger. The
+requested current stays the request (now the current setting); the current that flowed is in `plant.csv`.
 
 ## `faults`
 

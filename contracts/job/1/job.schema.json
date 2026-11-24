@@ -28,6 +28,11 @@
       }
     }
   },
+  "not": {
+    "description": "A charger stops by itself when the charge FET refuses its current; pack.regeneration declares a source that does not. A job declares one of them at most (third addition of 2026-11-24).",
+    "required": ["pack", "stimulus"],
+    "properties": {"pack": {"required": ["regeneration"]}, "stimulus": {"required": ["charger"]}}
+  },
   "$defs": {
     "response_rule": {
       "type": "object",
@@ -245,6 +250,13 @@
           "additionalProperties": true,
           "properties": {"t": {"$ref": "#/$defs/profile_values"}, "c": {"$ref": "#/$defs/profile_values"}}
         },
+        "charger": {
+          "description": "Optional (third addition of 2026-11-24): a charger with a voltage setting, one object. Fourth addition of 2026-11-24: an object can name from_s and until_s (a charger that is there for a part of the run), and the key can hold a list of such objects, in the order of time and without an overlap (only the last one may be without until_s). In a tick without a charger a charge request is a current source, as in a job without the key. The writer writes a charger of the whole run as the one object without a time, and every other declaration as a list whose objects name from_s.",
+          "oneOf": [
+            {"$ref": "#/$defs/charger"},
+            {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/charger"}}
+          ]
+        },
         "commands": {
           "type": "object",
           "description": "Optional (addition of 2026-11-14): what reaches the pack from outside, for a DUT with the command entry. Zero-order hold from each breakpoint; a command the job does not name has its default (bms_core.dut_build.COMMAND_DEFAULTS). A DUT without the command entry is not given it.",
@@ -264,8 +276,21 @@
       },
       "allOf": [
         {"if": {"properties": {"mode": {"const": "plant"}}, "required": ["mode"]}, "then": {"required": ["request"]}},
-        {"if": {"properties": {"mode": {"const": "synthetic"}}, "required": ["mode"]}, "then": {"required": ["synthetic"]}}
+        {"if": {"properties": {"mode": {"const": "synthetic"}}, "required": ["mode"]}, "then": {"required": ["synthetic"]}},
+        {"if": {"required": ["charger"]}, "then": {"properties": {"mode": {"const": "plant"}}}}
       ]
+    },
+    "charger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_voltage_v"],
+      "description": "A charger with a voltage setting (stimulus.charger). The positive part of the requested current is then the current setting of a charger that also holds group_voltage_v times pack.ns at the pack terminals: it gives the smaller of the request and the current that brings the terminal voltage (the sum of the group voltages) to that setting, never less than 0, through the charge FET permission of the tick before (constant current, then constant voltage). The negative part of the request stays a current source. Read in plant mode by the Python engine (bms_core/pyengine/charger.py). run_job.m does not model it: an engine that does not model the charger refuses the job, and bms_core/tier_b.py:run_tier_b does not start the MATLAB engine for such a job. The writer checks it and writes it only when the scenario declares it; it refuses a job that also declares pack.regeneration.",
+      "properties": {
+        "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Voltage setting of the charger per series group, in V (4.2 for a pack charged to 4.2 V per cell). The charger holds this times pack.ns at the pack terminals."},
+        "cutoff_a": {"type": "number", "minimum": 0, "description": "Optional, in A: once the current of the charger in its voltage-limited phase is at or below this value the charger stops, until the request has been 0 and rises again (a new charge). Absent: the charger goes on holding its voltage."},
+        "from_s": {"type": "number", "minimum": 0, "description": "Optional (fourth addition of 2026-11-24), in s: the charger is there from the first tick whose time is at or after this value, the hold of every profile of a job. Absent: from the first tick."},
+        "until_s": {"type": "number", "exclusiveMinimum": 0, "description": "Optional (fourth addition of 2026-11-24), in s, after from_s: the charger is there in the ticks before this time. Absent: to the end of the run."}
+      }
     },
     "fault": {
       "type": "object",

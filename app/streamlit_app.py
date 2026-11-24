@@ -334,6 +334,23 @@ class JobRunner:
                 elif j["status"] == "QUEUED":
                     j["status"] = "CANCELLED"
 
+    def change(self, job_id: str, change: dict) -> int | None:
+        """Asks the running job in pieces for a change while it goes on (bms_core.adapters.live.request_change):
+        ``{"source": {...}}``, what asks the pack for current from the next tick the engine reaches. The job keeps what
+        was asked (``changes``: [{"seq", "source"}]); the engine answers in the run folder. Returns the number of the
+        request, or None when no such job runs in pieces with a run folder."""
+        from bms_core.adapters.live import request_change
+
+        with self.lock:
+            for j in self.jobs:
+                if j["id"] == job_id and j["status"] == "RUNNING" and j.get("live") and j.get("out_dir") is not None:
+                    asked = j.setdefault("changes", [])
+                    seq = len(asked) + 1
+                    request_change(j["out_dir"], seq, change)
+                    asked.append({"seq": seq, **change})
+                    return seq
+        return None
+
     def _worker(self) -> None:
         while True:
             with self.lock:
@@ -3498,6 +3515,168 @@ def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list,
     return keep, left_out
 
 
+#: what asks the pack for current on the load tab, with the sentence under each choice (sample approved 2026-11-24)
+LOAD_SOURCE, CHARGER_SOURCE = "Load", "Charger (CC-CV)"
+LOAD_SOURCES = {
+    LOAD_SOURCE: "A current source: the pack gives the current the load draws, whatever its voltage. A drive can return a "
+                 "part of it when it brakes.",
+    CHARGER_SOURCE: "A charger with a current setting and a voltage setting: constant current first, then constant "
+                    "voltage with a current that falls by itself.",
+}
+CHARGER_ENGINE_NOTE = ("**Python engine.** The MATLAB engine does not model the charger yet: a run with a charger is refused "
+                       "there, not run as a plain current source.")
+
+
+def _load_braking(direction: str, amount: float) -> tuple[bool, float]:
+    """Page ④, a square load: whether the drive brakes in the rest of every period and returns current, and that
+    current (A, into the pack). It is typed as a part of the load current and cannot be more than all of it: a drive
+    returns at most the current it drew (bms_core.scenarios.load_scenario, regeneration_within_load)."""
+    if direction != "discharge":
+        return False, 0.0
+    if not st.checkbox("The drive brakes in the rest of the period and returns current (regeneration)", key="load_regen"):
+        return False, 0.0
+    c1, c2 = st.columns([3, 2])
+    percent = c1.slider("Returned current [% of the load current]", 0, 100, 30, step=5, key="load_regen_pct")
+    back = round(float(amount) * percent / 100.0, 6)
+    c2.metric("Returned current", f"+{back:g} A", f"{percent} % of {amount:g} A", delta_color="off")
+    st.caption("The slider ends at 100 %: a drive returns at most the current it drew. A scenario file written by hand that "
+               "asks for more still runs, and its run record says so. The load stays a current source. To have a refused "
+               "regeneration judged (the voltage on the open charge FET), declare the bus capacitance and the FET voltage "
+               "on page ①, as today.")
+    return True, back
+
+
+def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
+    """Page ④: the warning for a charger whose voltage per series group is at or above the over-voltage (COV) trip level
+    of the requirement set of the session; "" when the voltage lies below every such level. A charger holds equal
+    groups exactly on its voltage, so the trip condition lasts for as long as the constant-voltage part does, and the
+    charge ends in a COV trip (docs/charger_model.md; with REQSET-M50T-3S4P-V0 and 4.20 V the trip comes 4.9 s after
+    the voltage limit begins, with 4.19 V it does not). A warning, not a refusal: a person may want exactly that run."""
+    levels = []
+    for r in rs.requirements:
+        if r.usable and r.kind == "trip" and str(r.channel) == "COV":
+            try:
+                levels.append(float(r.data["condition"]["threshold"]["value"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+    if not levels or group_voltage_v < min(levels) - 1e-9:
+        return ""
+    return (f"The charger's voltage ({group_voltage_v:.2f} V per group) is at or above the COV level of the requirement "
+            f"set ({min(levels):.2f} V): a charge that reaches this voltage will end in a COV trip. Lower the voltage, or "
+            "use a requirement set whose COV level is above it.")
+
+
+def _charger_form(rs, ts: float) -> None:
+    """Page ④, the load tab with a charger: a closed-loop scenario that charges the pack of page ① with a CC-CV charger
+    (bms_core.scenarios.charge_scenario: the request is the current setting, ``stimulus.charger`` the voltage per
+    series group and the optional cut-off). With the checkbox the scenario also tells the firmware that a charger is
+    connected, from the start of the charge (the command ``charger_present``)."""
+    from bms_core.scenarios import charge_request, charge_scenario
+
+    pack = st.session_state.pack
+    ns, np_cells = int(pack["ns"]), int(pack["np"])
+    capacity = _cell_capacity_ah(pack)
+    pack_ah = capacity * np_cells if capacity else None
+    c1, c2, c3 = st.columns(3)
+    current = c1.number_input("Charge current [A]", 0.1, 2000.0, round(0.5 * pack_ah, 1) if pack_ah else 5.0, step=0.5,
+                              key="charge_current", help="The current setting of the charger: what it gives while the "
+                                                         "pack is below its voltage (constant current).")
+    if pack_ah:
+        c1.caption(f"{current / pack_ah:.2g} C of the pack of page ① ({pack_ah:.1f} Ah)")
+    volts = c2.number_input("Voltage per series group [V]", 0.1, 10.0, 4.20, step=0.01, format="%.2f", key="charge_group_voltage",
+                            help="The voltage setting of the charger, for one series group: the charger holds this times "
+                                 "the number of groups in series at the pack terminals (constant voltage).")
+    c2.caption(f"**{volts * ns:.2f} V** at the terminals of the {ns}S pack of page ①")
+    start = c3.number_input("The charge starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="charge_start")
+    over = _charger_over_voltage_note(rs, volts)
+    if over:
+        st.warning(over)
+    c1, c2, c3 = st.columns(3)
+    cutoff = c1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
+                             help="Optional. Once the current of the charger in its constant-voltage part is at or below "
+                                  "this value the charger stops, until a new charge starts.")
+    c1.caption("0: it stays at its voltage until the run ends")
+    until_stop = c2.checkbox("Run until I press Stop", value=True, key="charge_until_stop",
+                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                  "longest time below.")
+    if until_stop:
+        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 240.0, step=5.0, key="charge_cap_min")
+    else:
+        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 3600.0, step=10.0, key="charge_duration")
+    trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
+    channels = sorted({str(r.channel) for r in trips})
+    expect_choice = c3.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="charge_expect",
+                                 help="none: every trip requirement of the set is verified, and the run passes when no "
+                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                      "trip requirements are verified, and a run in which its condition is never met is "
+                                      "INCONCLUSIVE, not a pass.")
+    if expect_choice == LOAD_EXPECT_NONE:
+        wanted, expect = trips, "no_trip"
+    else:
+        wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    tell = st.checkbox("Tell the firmware that a charger is connected", value=True, key="charge_tell")
+    st.caption("The command `charger_present` is 1 from the start of the charge. Firmware that waits for a charger before it "
+               "closes its charge FET needs it. A run with a command that leaves its default is judged on the part before "
+               "that command, unless the pack of page ① declares how it answers a charger (its response rules).")
+    changes = ([{"t_s": float(start), "command": "charger_present", "value": 1}] if tell else []) + _load_command_changes()
+    if st.session_state.get("charge_id") is None:
+        st.session_state["charge_id"] = "SCN-CHARGE-CC-CV-01"
+    scenario_id = st.text_input("Scenario id", key="charge_id").strip().upper()
+    try:
+        request = charge_request(current_a=current, stop_time_s=stop_time, ts_s=ts, start_s=start)
+        commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    applies, left_out = _load_applicable(wanted, request, stop_time)
+    verifies = [r.id for r in applies]
+    if not verifies:
+        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                 + (": " + " ".join(left_out) if left_out else "."))
+        return
+    try:
+        spec = charge_scenario(scenario_id, verifies=verifies, expect=expect, current_a=current, stop_time_s=stop_time, ts_s=ts,
+                               group_voltage_v=volts, cutoff_a=cutoff if cutoff > 0 else None, start_s=start,
+                               title=f"CC-CV charge of page ④, {current:g} A to {volts:g} V per group"
+                               + (", until Stop" if until_stop else ""), commands=commands or None)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    shown = min(stop_time, max(30.0, 4.0 * start))
+    xs, ys = [0.0], [float(request["i_a"][0])]
+    for tk, ik in zip(request["t"][1:], request["i_a"][1:]):         # the held curve: a corner at every breakpoint
+        if tk > shown:
+            break
+        xs += [tk, tk]
+        ys += [ys[-1], float(ik)]
+    xs.append(shown)
+    ys.append(ys[-1])
+    st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
+    st.caption(f"The first {shown:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
+               f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
+               "itself (constant voltage). Where that happens is found by the run, not typed. "
+               f"Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+    if left_out:
+        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                   + " ".join(left_out))
+    st.caption("The charge ends when the charger stops, the run ends, or the pack opens its charge FET. With the charge FET "
+               "open the charger gives 0 A.")
+    st.warning(CHARGER_ENGINE_NOTE)
+    if st.button("Add this run to the selection", type="primary", key="charge_add"):
+        others = [s for s in st.session_state.selected_specs if s.id != spec.id]
+        st.session_state.selected_specs = others + [spec]
+        st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
+
+
+def _charger_engine_note(specs: list, engine: str) -> None:
+    """Page ⑤, before a run is queued: the MATLAB engine refuses a scenario that declares a charger."""
+    named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
+    if named and engine != "python":
+        st.warning(f"{', '.join(named)}: the scenario declares a charger (CC-CV). The MATLAB engine does not model the "
+                   "charger and refuses such a run, so it would end without a simulation. Choose the Python engine above "
+                   "for it.")
+
+
 def _load_tab(rs) -> None:
     """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
     pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
@@ -3505,19 +3684,27 @@ def _load_tab(rs) -> None:
                "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
                "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
     ts = float(rs.ts_s)
+    source = st.radio("What asks the pack for current?", list(LOAD_SOURCES), key="load_source", horizontal=True,
+                      captions=list(LOAD_SOURCES.values()))
+    if source == CHARGER_SOURCE:
+        _charger_form(rs, ts)
+        return
     c1, c2, c3 = st.columns(3)
     shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
     direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
     sign = -1.0 if direction == "discharge" else 1.0
     amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
     base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
+    regenerates = False
     if shape == "step":
         start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
     elif shape == "square":
         c1, c2, c3 = st.columns(3)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
         duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
-        base = sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_base")
+        regenerates, back = _load_braking(direction, amount)
+        base = back if regenerates else sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0,
+                                                                step=1.0, key="load_base")
     elif shape == "sine":
         c1, c2 = st.columns(2)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
@@ -3562,9 +3749,11 @@ def _load_tab(rs) -> None:
                  + (": " + " ".join(left_out) if left_out else "."))
         return
     try:
+        # a load that brakes is held to the rule of the builder: it returns at most the current it draws
         spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
-                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""),
-                             commands=commands)
+                             title=f"{shape} {direction} load of page ④" + (", regenerating" if regenerates else "")
+                             + (", until Stop" if until_stop else ""),
+                             commands=commands, **({"regeneration_within_load": True} if regenerates else {}))
     except ValueError as e:
         st.error(f"No scenario from these settings: {e}.")
         return
@@ -3937,6 +4126,7 @@ def page_run() -> None:
                            "scenario's notes and expected numbers describe its own pack.")
         if st.session_state.ui_faults:
             st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        _charger_engine_note(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -4092,6 +4282,247 @@ def _picture_values(where: str) -> dict:
     return {"wire_mohm": float(kept["wire_mohm"]), "pchg_ohm": float(kept["pchg_ohm"]) or None, "pdsg_ohm": float(kept["pdsg_ohm"]) or None}
 
 
+# ----------------------------------------------------------------------------- page 5: the source of a running job
+SOURCE_PANEL_TITLE = "Change the source while the run goes on"
+SOURCE_KINDS = {"Load": "load", CHARGER_SOURCE: "charger", "Nothing connected": "none"}
+SOURCE_APPLY = "Apply from the next tick the engine reaches"
+SOURCE_SAVED_NOTE = ("The run is saved with these changes as its scenario: it can be run again in one piece with the same "
+                     "logs, and it is judged as that scenario. A requirement whose range a new current leaves is judged up "
+                     "to the change. The run verifies the requirements its scenario was made with: a protection that trips "
+                     "after a change and has no requirement among them (over-voltage after a load became a charger) is "
+                     "reported as a trace mismatch, also when the firmware did what the requirement set asks.")
+SOURCE_ENGINE_NOTE = "**Python engine first.** The MATLAB engine keeps its fixed schedule until the same reader is built there."
+SOURCE_NOT_MATLAB = ("The source of this run cannot be changed while it goes on: it runs on the MATLAB engine, which keeps "
+                     "its fixed schedule until the same reader is built there. Queue the run with the Python engine to "
+                     "change its source.")
+SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off when it was queued), so its source cannot be "
+                        "changed while it goes on: the engine looks for a change only between the pieces of a live run.")
+
+
+def _piece_s(pace: float) -> float:
+    """Simulated seconds per piece of a live run at a pace: the options page ⑤ queues such a run with."""
+    return 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace))
+
+
+def _source_hint(live: dict) -> str:
+    """When the engine takes a change of a run in pieces, with the lengths of a piece of this run and of every speed."""
+    chunk, pace = float(live.get("chunk_s") or 0.0), float(live.get("pace") or 0.0)
+    clock = f" ({chunk / pace:g} s on the clock)" if pace > 0 else ""
+    speeds = ", ".join(f"{_piece_s(v):g} s at " + ("full speed" if v <= 0 else "real time" if v == 1 else f"{v:g} times real time")
+                       for v in LOAD_SPEEDS.values())
+    return (f"The engine takes a change at the end of the piece it is in: this run goes in pieces of {chunk:g} s of simulated "
+            f"time{clock}, so within {chunk:g} s. A piece is {speeds}. The pack, the gauge and the firmware keep their "
+            "state: nothing is started again.")
+
+
+def _source_text(source: dict) -> str:
+    """A source a person set while a run went on (bms_core.scenarios.source_change), as the table of changes names it."""
+    if source.get("kind") == "none":
+        return "Nothing connected"
+    if source.get("kind") == "load":
+        return f"Load · {float(source.get('current_a') or 0):g} A"
+    return (f"Charger · {float(source.get('current_a') or 0):g} A, {float(source.get('group_voltage_v') or 0):.2f} V per group"
+            + (f" · stops below {float(source['cutoff_a']):g} A" if source.get("cutoff_a") is not None else "")
+            + (" · charger_present 1" if source.get("tell_firmware") else ""))
+
+
+def _scenario_source_text(spec: ScenarioSpec) -> str:
+    """What asks the pack for current in a scenario as it was queued, in a few words (the first row of the table of
+    changes): its charger with the current setting, its load with the currents it draws and returns, or nothing."""
+    stimulus = spec.stimulus or {}
+    request = stimulus.get("request") or {}
+    try:
+        levels = [float(v) for v in request.get("i_a") or []]
+        times = [float(v) for v in request.get("t") or []]
+    except (TypeError, ValueError):
+        levels, times = [], []
+    draws, charges = max((-v for v in levels if v < 0), default=0.0), max((v for v in levels if v > 0), default=0.0)
+    charger = stimulus.get("charger")
+    if isinstance(charger, dict) and charges:
+        told = any(float(v) for v in ((stimulus.get("commands") or {}).get("values") or {}).get("charger_present") or [])
+        try:
+            volts = f", {float(charger.get('group_voltage_v')):.2f} V per group"
+        except (TypeError, ValueError):
+            volts = ""
+        return f"Charger · {charges:g} A{volts}" + (" · charger_present 1" if told else "") + (
+            f" · with a load of {draws:g} A" if draws else "")
+    shape = str((spec.generator or {}).get("variant") or "") if (spec.generator or {}).get("family") == "LOAD" else ""
+    if draws:
+        text = "Load · " + (f"{shape} " if shape else "") + f"−{draws:g} A" + (f" / +{charges:g} A" if charges else "")
+        if shape == "square" and len(times) >= 3 and times[2] > times[0]:
+            text += f", {1.0 / (times[2] - times[0]):g} Hz"
+        return text
+    if charges:
+        return f"Charge current source · +{charges:g} A, no voltage limit"
+    return "Nothing connected"
+
+
+def _job_ts_s(job: dict) -> float:
+    """The tick period of a queued job: that of its scenario when it pins one, else that of its requirement set (the
+    rule of bms_core.tier_b.scenario_to_job)."""
+    if "ts_s" not in job:
+        own = (job["spec"].stimulus or {}).get("ts_s")
+        job["ts_s"] = float(own) if own else float(load_requirement_set(job["reqset"]).ts_s)
+    return job["ts_s"]
+
+
+def _job_takes_commands(job: dict) -> bool | None:
+    """Whether the firmware of a running job has the command entry, from the job file of its run folder; None while
+    that file is not there."""
+    if job.get("takes_commands") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut") or {}
+        except (OSError, ValueError):
+            return None
+        job["takes_commands"] = bool(dut.get("command_entry"))
+    return job.get("takes_commands")
+
+
+def _change_answers(job: dict) -> dict:
+    """The answers of the engine to the changes this page asked a running job for, by the number of the request."""
+    if job.get("out_dir") is None or not job.get("changes"):
+        return {}
+    from bms_core.adapters.live import read_change_answers
+
+    return {a.get("seq"): a for a in read_change_answers(job["out_dir"])}
+
+
+def _stimulus_now(job: dict) -> dict:
+    """The stimulus of a running job as it is now: that of its scenario with the changes of its source the engine has
+    applied so far (bms_core.scenarios.with_source_changes), for the live picture."""
+    spec = job["spec"]
+    applied = [a for a in _change_answers(job).values() if a.get("accepted")]
+    if not applied:
+        return spec.stimulus or {}
+    from bms_core.scenarios import with_source_changes
+
+    try:
+        return with_source_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job)).stimulus or {}
+    except (ValueError, KeyError, TypeError):
+        return spec.stimulus or {}
+
+
+def _source_panel_absent(runner: JobRunner) -> None:
+    """Page ⑤, while a closed-loop job runs in one piece: why its source cannot be changed."""
+    job = next((j for j in runner.jobs if j["status"] == "RUNNING" and not j.get("live")), None)
+    if job is not None:
+        st.caption(SOURCE_NOT_ONE_PIECE.format(id=job["spec"].id))
+
+
+def _source_fields(job: dict, kind: str) -> dict:
+    """The fields of the panel for one kind of source; what they hold as a source (not checked yet)."""
+    jid, pack = job["id"], job["spec"].pack or {}
+    ns, np_cells = int(pack.get("ns") or 1), int(pack.get("np") or 1)
+    cell_ah = _cell_capacity_ah(pack)
+    half_c = round(0.5 * cell_ah * np_cells, 1) if cell_ah else 5.0
+    if kind == "none":
+        st.caption("No current is asked for. The FETs stay as the firmware has them.")
+        return {"kind": "none"}
+    if kind == "load":
+        levels = ((job["spec"].stimulus or {}).get("request") or {}).get("i_a") or []
+        try:
+            drawn = max((-float(v) for v in levels if float(v) < 0), default=0.0)
+        except (TypeError, ValueError):
+            drawn = 0.0
+        amps = st.number_input("Load current [A]", 0.0, 2000.0, float(drawn or half_c), step=1.0, key=f"source_load_a_{jid}",
+                               help="The load draws this current as a current source, through the discharge FET.")
+        return {"kind": "load", "current_a": float(amps)}
+    c1, c2 = st.columns(2)
+    amps = c1.number_input("Charge current [A]", 0.0, 2000.0, float(half_c), step=0.5, key=f"source_charge_a_{jid}",
+                           help="The current setting of the charger (CC).")
+    volts = c2.number_input("Voltage per series group [V]", 0.0, 10.0, 4.20, step=0.01, format="%.2f",
+                            key=f"source_group_v_{jid}", help="The charger holds this times the number of series groups (CV).")
+    st.caption(f"{volts * ns:.2f} V at the terminals of the {ns}S pack")
+    cutoff = st.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key=f"source_cutoff_a_{jid}",
+                             help="0: it stays at its voltage until the next change or the end of the run.")
+    takes = _job_takes_commands(job)
+    tell = st.checkbox("Tell the firmware that a charger is connected (`charger_present`)", value=True,
+                       key=f"source_tell_{jid}", disabled=takes is False)
+    if takes is False:
+        st.caption("The firmware of this run has no command entry, so it cannot be told.")
+    source = {"kind": "charger", "current_a": float(amps), "group_voltage_v": float(volts),
+              "tell_firmware": bool(tell) and takes is not False}
+    if cutoff > 0:
+        source["cutoff_a"] = float(cutoff)
+    return source
+
+
+def _source_panel(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, next to the live picture of a run in pieces of the Python engine: what asks the pack for current from the
+    next tick the engine reaches (a load, a charger, nothing). The engine applies a change between two pieces and keeps
+    every state; the run is then recorded as the scenario that holds the changes (bms_core.tier_b.run_tier_b)."""
+    from bms_core.scenarios import source_change
+
+    jid = job["id"]
+    with st.container(border=True):
+        st.markdown(f"**{SOURCE_PANEL_TITLE}**")
+        kind = SOURCE_KINDS[st.radio("The source from the next tick on", list(SOURCE_KINDS), key=f"source_kind_{jid}",
+                                     horizontal=True, label_visibility="collapsed")]
+        raw = _source_fields(job, kind)
+        answers = _change_answers(job)
+        waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+        ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+        if st.button(SOURCE_APPLY, type="primary", key=f"source_apply_{jid}", disabled=not ready, width="stretch"):
+            try:
+                seq = runner.change(jid, {"source": source_change(raw)})
+            except ValueError as e:
+                st.error(f"Not asked for: {e}.")
+            else:
+                if seq is None:
+                    st.error("Not asked for: the run has ended.")
+        st.caption(_source_hint(job.get("live") or {}))
+        st.caption(SOURCE_ENGINE_NOTE)
+
+
+def _source_changes_table(job: dict) -> None:
+    """Page ⑤, under the live picture: the source of the scenario and every change a person made while this run went
+    on, with the tick time from which the engine applied it. A request the engine has not answered yet is in the table
+    as one that waits; one it refused shows its reason and is no row."""
+    asked = job.get("changes") or []
+    answers = _change_answers(job)
+    rows = [{"t [s]": "0.0", "source": _scenario_source_text(job["spec"]), "set by": "scenario"}]
+    for c in asked:
+        answer = answers.get(c["seq"])
+        if answer is None:
+            rows.append({"t [s]": "…", "source": _source_text(c["source"]) + " (waiting for the engine)", "set by": "you"})
+        elif answer.get("accepted"):
+            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _source_text(answer.get("source") or c["source"]),
+                         "set by": "you"})
+    made = sum(1 for r in rows if r["set by"] == "you" and r["t [s]"] != "…")
+    st.markdown(f"**Changes of this run** · {made} made by hand")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    last = answers.get(asked[-1]["seq"]) if asked else None
+    if last is not None and not last.get("accepted"):
+        st.error(f"Not applied, and nothing was changed: {last.get('reason')}.")
+    st.caption(SOURCE_SAVED_NOTE)
+
+
+def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str) -> None:
+    """Page ⑤: the live picture with the table of the changes of the run under it and, at their right, the panel that
+    changes the source. Both are for a run in pieces of the Python engine; a run of the MATLAB engine gets the picture
+    over the whole width and the sentence that says why it has no panel."""
+    if (job.get("engine_kw") or {}).get("adapter") != "python":
+        st.image(picture, width="stretch")
+        st.caption(SOURCE_NOT_MATLAB)
+        return
+    left, right = st.columns([5, 2])
+    with right:                                   # first: a change asked for in this run of the page is in the table at once
+        _source_panel(runner, job)
+    with left:
+        st.image(picture, width="stretch")
+        _source_changes_table(job)
+
+
+def _changes_by_hand_caption(rec: dict) -> None:
+    """Page ⑥: a finished run whose source was changed while it went on says so, with every change."""
+    live = (rec.get("engine") or {}).get("live")
+    changes = [c for c in (live.get("changes") or []) if isinstance(c, dict)] if isinstance(live, dict) else []
+    if changes:
+        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_source_text(c.get('source') or {})}" for c in changes)
+        st.caption(f"The source of this run was changed by hand while it went on ({said}). It is recorded and judged as the "
+                   "scenario that holds these changes: job.json in the run folder gives these logs again in one piece.")
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
     """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
@@ -4099,6 +4530,7 @@ def _live_panel() -> None:
     runner = get_runner()
     job = next((j for j in runner.jobs if j["status"] == "RUNNING" and j.get("live")), None)
     if job is None:
+        _source_panel_absent(runner)
         return
     st.subheader(f"Live: {job['spec'].id}")
     out_dir = job.get("out_dir")
@@ -4107,8 +4539,9 @@ def _live_panel() -> None:
         from bms_core.adapters import read_live
         rows = read_live(out_dir)
     pack = job["spec"].pack or {}
-    stimulus = job["spec"].stimulus or {}
-    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {})
+    stimulus = _stimulus_now(job)
+    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
+                     charger=stimulus.get("charger"))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
@@ -4124,7 +4557,7 @@ def _live_panel() -> None:
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
     typed = _picture_values("live")
-    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), width="stretch")
+    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed))
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
@@ -4317,6 +4750,7 @@ def _show_run() -> None:
         st.caption(f"This run was ended with Stop at {float((rec.get('engine') or {}).get('stop_time_s') or 0):g} s; it could "
                    f"have gone on to {float(ended.get('stop_time_requested_s') or 0):g} s. It is recorded and judged as the "
                    "run of the same scenario with its stop time there: job.json in the run folder gives these logs again.")
+    _changes_by_hand_caption(rec)
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),

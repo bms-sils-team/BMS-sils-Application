@@ -57,6 +57,7 @@ from bms_core.oracle.applicability import (RunConditions, applicability_record, 
                                            judged_until_tick, not_applicable_check, regeneration_of, responses_of,
                                            startup_condition, startup_of, tier_b_conditions)
 from bms_core.oracle.body_diode import body_diode_check, body_diode_limit
+from bms_core.oracle.charger import charger_setting
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
@@ -64,7 +65,7 @@ from bms_core.oracle.refused_charge import refused_charge_check, regeneration_li
 from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec, stopped_at
+from bms_core.scenarios import ScenarioSpec, stopped_at, with_source_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -85,6 +86,11 @@ ENGINE_ERROR_IDENTIFIER = {"Simulink:CustomCode:CustomCodeLibBuildError": DUT_BU
 # the Korean locale)
 ENGINE_REASON_FIELDS = ("error_reason", "error_compiler_line", "error")
 SCENARIO_INVALID = "SCENARIO_INVALID"
+# a job with a charger that holds a voltage (stimulus.charger, job/1) and an engine that does not model it: the run is
+# not started, because that engine would give the requested current without the voltage limit
+CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimulus.charger, CC-CV), which only the Python "
+                  "engine models; the MATLAB engine would give the requested current without the voltage limit, so the "
+                  "run was not started. Run it with --adapter python (in the app: the Python engine on page 5)")
 # the hazard-limit rows (kind outcome) a run with a settings record always judges on plant.csv (critique C5, D-20(5))
 HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
@@ -165,6 +171,21 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         stim["commands"] = job_commands(spec.id, stim["commands"])
     else:
         stim.pop("commands", None)               # an empty schedule is no schedule: the job keeps the form it had
+    # a charger with a voltage setting (CC-CV): the engine makes the charge current with it. The job carries it, checked
+    # and in one form, only when the scenario declares it; a scenario without it gives the job it gave before
+    try:
+        charger = charger_setting(stim.pop("charger", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: stimulus.{e}") from None
+    if charger:
+        if stim["mode"] != "plant":
+            raise ValueError(f"{spec.id}: stimulus.charger needs the mode 'plant': a charger gives the requested current "
+                             f"of the pack, and a run in the mode '{stim['mode']}' has none")
+        if regen:
+            raise ValueError(f"{spec.id}: stimulus.charger and pack.regeneration are both declared. A charger stops by "
+                             f"itself when the charge FET refuses its current; pack.regeneration declares a source that "
+                             f"does not. Declare the one this run has")
+        stim["charger"] = charger
     faults = []
     for f in spec.faults:
         if f.type not in HARNESS_FAULT:
@@ -216,6 +237,19 @@ def job_commands(scenario_id: str, commands) -> dict:
         except (TypeError, ValueError):
             raise ValueError(f"{scenario_id}: stimulus.commands.values.{name} must hold numbers") from None
     return {"t": t, "values": values}
+
+
+def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
+    """The engine result of a job that the named engine does not model, or None when it can be given the job. Today
+    there is one such case: a charger with a voltage setting (``stimulus.charger``) and an adapter other than
+    ``python``. The Python engine is chosen by name only (bms_core.adapters.choose_adapter), so every other name means
+    MATLAB, which would run the job as a plain current source. The answer is found before an adapter is chosen, so
+    MATLAB is not started and no session is looked for."""
+    stim = (job or {}).get("stimulus")
+    if isinstance(stim, dict) and stim.get("charger") is not None and str(adapter) != "python":
+        return {"engine_status": "error", "error": CHARGER_ENGINE, "error_class": "engine_error",
+                "error_reason": CHARGER_ENGINE, "error_identifier": "bms_core:chargerNeedsPythonEngine"}
+    return None
 
 
 def optional_dut_entries(host_build: Optional[dict]) -> dict:
@@ -822,6 +856,14 @@ def _json_sha(obj) -> Optional[str]:
         return None
 
 
+class _EngineRefused(Exception):
+    """Carries the engine result of engine_refusal out of the block that starts an engine."""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("error", ""))
+        self.result = result
+
+
 def ended_on_request(engine: Optional[dict]) -> Optional[float]:
     """The simulated time at which a run in pieces was ended on request (result.json: live.stopped_on_request with
     stop_time_s), or None for every other run."""
@@ -834,6 +876,14 @@ def ended_on_request(engine: Optional[dict]) -> Optional[float]:
         return float(engine["stop_time_s"])
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def changed_by_hand(engine: Optional[dict]) -> list:
+    """The changes that were applied to a run in pieces while it went on (result.json: live.changes), in their order:
+    each ``{"seq", "tick", "t_s", "source"}``. [] for every other run."""
+    live = (engine or {}).get("live")
+    changes = live.get("changes") if isinstance(live, dict) else None
+    return [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
 
 
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
@@ -852,6 +902,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     (bms_core.scenarios.stopped_at): job.json and the scenario of the record are that scenario, so running job.json
     again gives these logs, and the record's engine.live says what the stop time was before and that the run was
     ended on request. Without ``live`` nothing changes.
+
+    The source of a run in pieces of the Python engine can be changed while it goes on (bms_core/adapters/live.py,
+    request_change). Such a run is recorded and judged as the scenario that holds these changes
+    (bms_core.scenarios.with_source_changes): job.json and the scenario of the record are that scenario, its title says
+    that it was changed by hand, and the record's engine.live.changes lists every change with the tick from which it
+    held.
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
     CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
@@ -916,6 +972,9 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         engine = {"engine_status": "not_run", "error": why}
     else:
         try:
+            refused = engine_refusal(job, adapter)
+            if refused is not None:               # the named engine does not model this job: it is not started
+                raise _EngineRefused(refused)
             used_adapter = choose_adapter(adapter)
             if used_adapter == "python":
                 # the Python closed-loop engine (bms_core/pyengine), only when a caller names it; it builds the job's
@@ -931,21 +990,39 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                 run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
             engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
+        except _EngineRefused as e:
+            engine = e.result
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback
             engine = {"engine_status": "error", "error": f"{type(e).__name__}: {e}", "adapter_exception": type(e).__name__}
         engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
         status = engine.get("engine_status")
         ended = ended_on_request(engine) if status == "ok" else None
-        if ended is not None:
-            # the run is the one of this scenario with its stop time there: record, job file and conditions follow
-            spec = stopped_at(spec, ended)
-            job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
-            job["dut"].update(optional_dut_entries(pf.host_build))
-            (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
-            cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
-            applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
+        by_hand = changed_by_hand(engine) if status == "ok" else []
+        as_it_ran_error = None
+        if ended is not None or by_hand:
+            # the run is the one of this scenario with the sources that were set by hand and with its stop time where
+            # it ended: record, job file and conditions follow
+            try:
+                as_it_ran = with_source_changes(spec, by_hand, float(job["stimulus"]["ts_s"])) if by_hand else spec
+                if ended is not None:
+                    as_it_ran = stopped_at(as_it_ran, ended)
+                new_job = scenario_to_job(as_it_ran, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
+            except (ValueError, KeyError, TypeError) as e:
+                as_it_ran_error = str(e)
+            else:
+                spec, job = as_it_ran, new_job
+                job["dut"].update(optional_dut_entries(pf.host_build))
+                (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+                cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
+                applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
         problem = classify_engine_error(engine) if status != "ok" else None
-        if status == "ok" and (out_dir / "signals.csv").is_file():
+        if as_it_ran_error is not None:
+            # the logs are those of a run nobody can describe as a scenario: they are kept and not judged
+            verdict = INCONCLUSIVE
+            checks = [CheckResult("CHK-SCENARIO", ",".join(spec.verifies), INCONCLUSIVE, reason_code=SCENARIO_INVALID,
+                                  reason=f"the run was changed while it went on, and the scenario of the run as it ran "
+                                         f"cannot be built: {as_it_ran_error}"[:500])]
+        elif status == "ok" and (out_dir / "signals.csv").is_file():
             verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)
             judged = True
         elif problem is not None:

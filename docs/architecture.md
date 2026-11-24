@@ -101,6 +101,19 @@ for a stage without a hysteresis model runs normally (the state has no electrica
 `engine` section; the report's run section, the app's results page and `python -m bms_core run-b`
 show them, marked as run information. They never change a check.
 
+**The pack current of a tick, and the charger.** The current of tick k is the requested current of
+the scenario (`stimulus.request`, + charge), its charge part times the charge permission and its
+discharge part times the discharge permission that the DUT gave in tick k - 1 (REQ-ACT-DELAY-01).
+The discharge part is a current source: a load draws its current whatever the pack voltage is. The
+charge part is a current source too, unless the scenario declares a charger with a voltage setting
+(`stimulus.charger`, addition of 2026-11-24): then it is the current setting of a charger that gives
+the smaller of the request and the current at which the pack terminals reach `group_voltage_v` x Ns
+(constant current, then constant voltage), decided once per tick from the states of the pack.
+Only the Python engine models that charger, and the MATLAB engine is not started for such a job
+(`docs/charger_model.md`, `contracts/job/1/README.md`). The charger is the surroundings of the pack:
+it is recorded with the conditions of the run and in `result.json` (`kernel.charger`), and nothing
+judges it.
+
 ## Verdict semantics
 
 - PASS / FAIL / INCONCLUSIVE per check, aggregated FAIL > INCONCLUSIVE > PASS.
@@ -251,7 +264,10 @@ reason in the issues). When they differ only in capacity, R0, RC resistance or t
 `results.plant_envelope.approximation` (also in the summary and in the CHK-PLANT-VALIDITY
 reason) says that the per-cell C-rate and SOC are the equal split.
 Status: `inside`, `outside`, `unvalidated` (no validity declared, an empty map or an empty
-box) or `unknown` (no plant log, or unequal cells as above).
+box) or `unknown` (no plant log, a judged part without a plant sample, or unequal cells as
+above). A judged part has no plant sample when the first command from outside comes in the
+first tick of the run (`docs/dut_interface.md`, "How such a run is judged"): the envelope then
+holds the temperature only, and the issue says that SOC and current were not evaluated.
 
 **What it gates, and why only that.**
 

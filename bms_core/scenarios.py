@@ -112,6 +112,11 @@ LOAD_EXPECT = ("trip", "no_trip", "trip_latched")
 #: compares them with bms_core.dut_build, which this module does not import
 LOAD_COMMANDS = {"charge_request": 1.0, "discharge_request": 1.0, "shutdown_request": 0.0, "charger_present": 0.0,
                  "button": 0.0, "fault_reset": 0.0, "heartbeat": 1.0}
+CHARGE_FAMILY = "CHARGE"            # generator.family of a scenario made from the settings of a charger
+CHARGE_VARIANT = "cc-cv"            # its generator.variant: constant current, then constant voltage
+#: the voltage setting of a charger is given per series group; a number above this is most likely the voltage of a
+#: pack. A test compares this reader with the one of the judge (bms_core.oracle.charger), which this module does not import
+CHARGER_GROUP_VOLTAGE_MAX_V = 10.0
 _SCENARIO_ID = re.compile(r"^SCN-[A-Z0-9][A-Z0-9-]*$")
 _REQUIREMENT_ID = re.compile(r"^REQ-[A-Z0-9-]+$")
 
@@ -248,12 +253,99 @@ def load_commands(changes, *, stop_time_s: float, ts_s: float) -> dict:
     return {"t": [round(tick * ts_s, 9) for tick in breakpoints], "values": values}
 
 
+def _finite(name: str, value) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not np.isfinite(value):
+        raise ValueError(f"{name} must be a finite number, not {value!r}")
+    return float(value)
+
+
+def charger_settings(group_voltage_v: float, cutoff_a: Optional[float] = None) -> dict:
+    """The charger of a closed-loop scenario (``stimulus.charger``, job/1): ``{"group_voltage_v": V}`` and, when a
+    cut-off current is given, ``"cutoff_a": A``. The positive part of the requested current is then the current setting
+    of a charger that holds ``group_voltage_v`` times the number of series groups at the pack terminals: constant
+    current while the pack is below that voltage, constant voltage after (CC-CV). With a cut-off current the charger
+    stops once its current in the voltage-limited phase is at or below it, until the request has been 0 and rises again.
+
+    ValueError for a voltage that is not above 0 or is above CHARGER_GROUP_VOLTAGE_MAX_V (it is the voltage of one
+    series group, not of the pack), and for a cut-off current below 0."""
+    volts = _finite("group_voltage_v", group_voltage_v)
+    if not 0.0 < volts <= CHARGER_GROUP_VOLTAGE_MAX_V:
+        raise ValueError(f"group_voltage_v must be above 0 and at most {CHARGER_GROUP_VOLTAGE_MAX_V:g} V, not {volts:g}: it is "
+                         f"the voltage of one series group, and the charger holds that times the number of groups in "
+                         f"series at the pack terminals")
+    out = {"group_voltage_v": volts}
+    if cutoff_a is not None:
+        cutoff = _finite("cutoff_a", cutoff_a)
+        if cutoff < 0.0:
+            raise ValueError(f"cutoff_a must not be negative, not {cutoff:g}")
+        out["cutoff_a"] = cutoff
+    return out
+
+
+def charge_request(*, current_a: float, stop_time_s: float, ts_s: float, start_s: float = 0.0,
+                   end_s: Optional[float] = None) -> dict:
+    """The requested pack current of a charge, {"t": [...], "i_a": [...]} (+ charge, held from each breakpoint to the
+    next, every time a whole number of ticks): 0 until ``start_s``, the current setting ``current_a`` of the charger
+    from there, and 0 again from ``end_s`` when one is given (the charger is taken off before the run ends).
+
+    ValueError for settings that give no charge: a number that is not finite, a current that is not above 0, a run
+    shorter than a tick, a start at or after the end of the run, an end that is not after the start."""
+    current_a, stop_time_s, ts_s, start_s = (_finite("current_a", current_a), _finite("stop_time_s", stop_time_s),
+                                             _finite("ts_s", ts_s), _finite("start_s", start_s))
+    if not current_a > 0.0:
+        raise ValueError(f"current_a is the current setting of the charger and must be above 0, not {current_a:g}")
+    if ts_s <= 0:
+        raise ValueError("ts_s must be positive")
+    if start_s < 0:
+        raise ValueError("start_s must not be negative")
+    n_end = _nearest(stop_time_s / ts_s)
+    if n_end < 1:
+        raise ValueError(f"the run must last at least one tick ({ts_s:g} s)")
+    k0 = _nearest(start_s / ts_s)
+    if k0 >= n_end:
+        raise ValueError(f"the charge starts at {k0 * ts_s:g} s, when the run of {n_end * ts_s:g} s is over")
+    level = round(current_a, 6) + 0.0               # one microampere, as load_request
+    ticks, values = ([0], [level]) if k0 == 0 else ([0, k0], [0.0, level])
+    if end_s is not None:
+        k1 = _nearest(_finite("end_s", end_s) / ts_s)
+        if k1 <= k0:
+            raise ValueError(f"the charge ends at {k1 * ts_s:g} s, which is not after its start at {k0 * ts_s:g} s")
+        if k1 < n_end:                              # an end at or after the end of the run changes nothing
+            ticks.append(k1)
+            values.append(0.0)
+    return {"t": [round(k * ts_s, 9) for k in ticks], "i_a": values}
+
+
+def regeneration_ratio(request: dict) -> Optional[float]:
+    """The largest charge current of a request ({"t", "i_a"}, + charge) over its largest discharge current: what a load
+    that regenerates gives back, relative to what it draws. None when the request never charges, infinity when it
+    charges and never discharges. A drive returns at most the current it draws, so a ratio above 1 is more than a load
+    alone gives back."""
+    values = [float(v) for v in (request.get("i_a") or [])]
+    charge = max((v for v in values if v > 0.0), default=0.0)
+    if charge <= 0.0:
+        return None
+    discharge = max((-v for v in values if v < 0.0), default=0.0)
+    return float("inf") if discharge <= 0.0 else charge / discharge
+
+
 def load_scenario(scenario_id: str, *, verifies: list[str], expect: str, request: dict, stop_time_s: float, shape: str,
-                  title: str = "", notes: str = "", commands: Optional[dict] = None) -> ScenarioSpec:
+                  title: str = "", notes: str = "", commands: Optional[dict] = None, charger: Optional[dict] = None,
+                  regeneration_within_load: bool = False) -> ScenarioSpec:
     """A closed-loop (Tier B) scenario whose stimulus is a requested current (load_request), with a command schedule
     (load_commands) when one is given. The pack is the one of the run: the scenario states none. ValueError for an id
     or a requirement id of another form, an expectation a load scenario cannot state, or a request without
-    breakpoints."""
+    breakpoints.
+
+    The discharge part of the request is a current source: the load draws that current whatever the pack voltage is.
+    The charge part is a current source too, unless ``charger`` (charger_settings) says that a charger with a voltage
+    setting gives it; a scenario that only charges is made with charge_scenario.
+
+    ``regeneration_within_load`` True (addition of 2026-11-24; not the default, so every scenario that was made before
+    is made as before) states that the charge part of the request is what the load itself gives back, and refuses a
+    request whose largest charge current is above its largest discharge current (regeneration_ratio above 1): a load
+    that regenerates returns at most the current it draws. With ``charger`` the charge part is the current of the
+    charger and the rule does not apply."""
     if not _SCENARIO_ID.match(str(scenario_id)):
         raise ValueError(f"the scenario id '{scenario_id}' must be SCN- followed by capital letters, digits and hyphens")
     verifies = [str(v) for v in verifies]
@@ -266,25 +358,304 @@ def load_scenario(scenario_id: str, *, verifies: list[str], expect: str, request
         raise ValueError("the request needs as many times as currents, and at least one")
     if not float(stop_time_s) > 0:
         raise ValueError("stop_time_s must be positive")
+    if regeneration_within_load and charger is None:
+        ratio = regeneration_ratio({"i_a": i_a})
+        if ratio is not None and ratio > 1.0 + 1e-9:
+            charge, discharge = max(float(v) for v in i_a), max(0.0, -min(float(v) for v in i_a))
+            if discharge <= 0.0:
+                raise ValueError(f"the request charges with up to {charge:g} A and never discharges: that is a charge, not a "
+                                 f"load that regenerates. Make it a charge scenario with a charger (charge_scenario)")
+            raise ValueError(f"the request charges with up to {charge:g} A, more than the {discharge:g} A it draws: a load "
+                             f"that regenerates returns at most the current it draws. Lower the charge current to "
+                             f"{discharge:g} A or less, or give the charge a charger")
     stimulus = {"mode": "plant", "stop_time_s": float(stop_time_s), "request": {"t": t, "i_a": i_a}}
     if commands:                                    # no schedule: the scenario keeps the form it had
-        if not isinstance(commands, dict) or not commands.get("t") or not isinstance(commands.get("values"), dict):
-            raise ValueError("the command schedule needs a list 't' and a map 'values' (load_commands)")
-        stimulus["commands"] = {"t": [float(x) for x in commands["t"]],
-                                "values": {str(k): [float(x) for x in v] for k, v in commands["values"].items()}}
+        stimulus["commands"] = _commands_of(commands)
+    if charger is not None:                         # no charger: the scenario keeps the form it had
+        stimulus["charger"] = _charger_of(charger)
     return ScenarioSpec(id=str(scenario_id), tier="B", verifies=verifies, expect=expect,
                         generator={"family": LOAD_FAMILY, "variant": str(shape), "seed": 0}, title=str(title), notes=str(notes),
                         stimulus=stimulus)
 
 
+def _commands_of(commands) -> dict:
+    """A command schedule (load_commands) in the form a scenario holds; ValueError when it is none."""
+    if not isinstance(commands, dict) or not commands.get("t") or not isinstance(commands.get("values"), dict):
+        raise ValueError("the command schedule needs a list 't' and a map 'values' (load_commands)")
+    return {"t": [float(x) for x in commands["t"]],
+            "values": {str(k): [float(x) for x in v] for k, v in commands["values"].items()}}
+
+
+def _charger_of(charger) -> dict:
+    """The settings of a charger (charger_settings) in the form a scenario holds, checked again; ValueError when the
+    value is no such map."""
+    if not isinstance(charger, dict) or set(charger) - {"group_voltage_v", "cutoff_a"} or "group_voltage_v" not in charger:
+        raise ValueError("the charger needs group_voltage_v and may name cutoff_a (charger_settings)")
+    return charger_settings(charger["group_voltage_v"], charger.get("cutoff_a"))
+
+
+def charge_scenario(scenario_id: str, *, verifies: list[str], expect: str, current_a: float, stop_time_s: float,
+                    ts_s: float, group_voltage_v: float, cutoff_a: Optional[float] = None, start_s: float = 0.0,
+                    end_s: Optional[float] = None, title: str = "", notes: str = "",
+                    commands: Optional[dict] = None) -> ScenarioSpec:
+    """A closed-loop (Tier B) scenario that charges the pack with a charger (addition of 2026-11-24): the request is
+    charge_request (the current setting ``current_a`` from ``start_s``, until ``end_s`` when one is given) and
+    ``stimulus.charger`` is charger_settings (``group_voltage_v`` per series group, ``cutoff_a`` when given), so the
+    engine gives constant current while the pack is below the voltage of the charger and constant voltage after. The
+    pack is the one of the run.
+
+    The charger of the pack model and the command ``charger_present`` are two things: the first limits the current,
+    the second is what the firmware is told. A scenario whose firmware must know of the charger gives the command in
+    ``commands`` (load_commands), and the run declares how the pack answers it (``pack.responses``).
+
+    ValueError as load_scenario, charge_request and charger_settings raise it."""
+    if not _SCENARIO_ID.match(str(scenario_id)):
+        raise ValueError(f"the scenario id '{scenario_id}' must be SCN- followed by capital letters, digits and hyphens")
+    verifies = [str(v) for v in verifies]
+    if not verifies or not all(_REQUIREMENT_ID.match(v) for v in verifies):
+        raise ValueError("a scenario verifies at least one requirement (REQ-...)")
+    if expect not in LOAD_EXPECT:
+        raise ValueError(f"expect must be one of {', '.join(LOAD_EXPECT)}, not '{expect}'")
+    request = charge_request(current_a=current_a, stop_time_s=stop_time_s, ts_s=ts_s, start_s=start_s, end_s=end_s)
+    stimulus = {"mode": "plant", "stop_time_s": float(stop_time_s), "request": request}
+    if commands:
+        stimulus["commands"] = _commands_of(commands)
+    stimulus["charger"] = charger_settings(group_voltage_v, cutoff_a)
+    return ScenarioSpec(id=str(scenario_id), tier="B", verifies=verifies, expect=expect,
+                        generator={"family": CHARGE_FAMILY, "variant": CHARGE_VARIANT, "seed": 0}, title=str(title),
+                        notes=str(notes), stimulus=stimulus)
+
+
+# ------------------------------------------------------------------ the source of a run that is changed while it goes on
+SOURCE_KINDS = ("load", "charger", "none")
+SOURCE_COMMAND = "charger_present"  # the command a change of the source sets: 1 while a charger that says so is connected
+CHARGER_WINDOW_KEYS = ("from_s", "until_s")     # a charger that is there for a part of the run (job/1)
+SOURCE_CHANGED_TITLE = ", source changed by hand"
+
+
+def charger_windows(charger) -> list:
+    """The chargers a closed-loop scenario declares (``stimulus.charger``, job/1), in the order of time:
+    ``[(from_s, until_s, settings)]`` with ``until_s`` None for a charger that stays to the end of the run and
+    ``settings`` as charger_settings gives them. The declaration is one object (a charger for the whole run, or with
+    ``from_s`` / ``until_s`` for a part of it) or a list of such objects; [] for a scenario without one.
+
+    ValueError (its text starts with ``charger``) for a declaration that is neither, a key it does not know, a time that
+    is not a finite number >= 0, an end that is not after its start, and chargers that are not in the order of time or
+    overlap."""
+    if charger is None:
+        return []
+    in_list = isinstance(charger, (list, tuple))
+    entries = list(charger) if in_list else [charger]
+    if not entries:
+        raise ValueError("charger is an empty list: a scenario without a charger has no such key")
+    out: list = []
+    for k, entry in enumerate(entries):
+        name = f"charger[{k}]" if in_list else "charger"
+        known = ("group_voltage_v", "cutoff_a") + CHARGER_WINDOW_KEYS
+        if not isinstance(entry, dict) or [key for key in entry if key not in known] or entry.get("group_voltage_v") is None:
+            raise ValueError(f"{name} needs group_voltage_v and may name cutoff_a, from_s and until_s")
+        try:
+            start = 0.0 if entry.get("from_s") is None else _finite("from_s", entry["from_s"])
+            end = None if entry.get("until_s") is None else _finite("until_s", entry["until_s"])
+            settings = charger_settings(entry["group_voltage_v"], entry.get("cutoff_a"))
+        except ValueError as e:
+            raise ValueError(f"{name}: {e}") from None
+        if start < 0.0:
+            raise ValueError(f"{name}.from_s must not be negative, not {start:g}")
+        if end is not None and not end > start:
+            raise ValueError(f"{name} ends at {end:g} s, which is not after its start at {start:g} s")
+        if out and (out[-1][1] is None or start < out[-1][1] - 1e-9):
+            raise ValueError(f"{name} starts at {start:g} s, before the charger in front of it has ended: the chargers of a "
+                             f"run come one after the other, and only the last one may go on to the end")
+        out.append((start, end, settings))
+    return out
+
+
+def _charger_form(windows: list):
+    """The windows of charger_windows in the form a scenario holds: nothing (None) for no charger, the one object
+    without a time for a charger of the whole run, else a list of objects with ``from_s`` (and ``until_s``)."""
+    if not windows:
+        return None
+    if len(windows) == 1 and windows[0][0] == 0.0 and windows[0][1] is None:
+        return dict(windows[0][2])
+    return [{**settings, "from_s": float(start), **({} if end is None else {"until_s": float(end)})}
+            for start, end, settings in windows]
+
+
+def source_change(raw) -> dict:
+    """A change of the source of a closed-loop run while it goes on, checked and in one form:
+
+        {"kind": "load", "current_a": A}             a load draws A (above 0), as a current source
+        {"kind": "charger", "current_a": A, "group_voltage_v": V, "cutoff_a": A, "tell_firmware": true}
+                                                     a CC-CV charger (charger_settings; cutoff_a is optional) with the
+                                                     current setting A (above 0). tell_firmware (false without it): the
+                                                     command ``charger_present`` is 1 while this charger is connected
+        {"kind": "none"}                             nothing is connected: no current is asked
+
+    ValueError with a sentence for anything else."""
+    if not isinstance(raw, dict) or raw.get("kind") not in SOURCE_KINDS:
+        raise ValueError(f"a source is a map with a kind ({', '.join(SOURCE_KINDS)})")
+    kind = raw["kind"]
+    allowed = {"load": ("kind", "current_a"), "none": ("kind",),
+               "charger": ("kind", "current_a", "group_voltage_v", "cutoff_a", "tell_firmware")}[kind]
+    unknown = sorted(str(k) for k in raw if k not in allowed)
+    if unknown:
+        raise ValueError(f"a source of the kind {kind} does not take {', '.join(unknown)} (it takes {', '.join(allowed)})")
+    if kind == "none":
+        return {"kind": "none"}
+    current = _finite("current_a", raw.get("current_a"))
+    if not current > 0.0:
+        raise ValueError(f"current_a must be above 0, not {current:g}: it is the current the load draws, or the current "
+                         f"setting of the charger")
+    current = round(current, 6) + 0.0               # one microampere, as load_request
+    if kind == "load":
+        return {"kind": "load", "current_a": current}
+    tell = raw.get("tell_firmware", False)
+    if not isinstance(tell, bool):
+        raise ValueError(f"tell_firmware must be true or false, not {tell!r}")
+    return {"kind": "charger", "current_a": current, **charger_settings(raw.get("group_voltage_v"), raw.get("cutoff_a")),
+            "tell_firmware": tell}
+
+
+def source_request_a(source: dict) -> float:
+    """The requested pack current of a source (source_change), A, + charge."""
+    return {"load": -1.0, "charger": 1.0, "none": 0.0}[source["kind"]] * float(source.get("current_a", 0.0)) + 0.0
+
+
+def source_command(source: dict) -> float:
+    """The value of the command ``charger_present`` from a change of the source on: 1 for a charger that tells the
+    firmware, 0 for every other source (a load or nothing: no charger is connected)."""
+    return 1.0 if source["kind"] == "charger" and source.get("tell_firmware") else 0.0
+
+
+def source_breakpoint_s(tick: int, ts_s: float) -> float:
+    """The time a change that holds from ``tick`` on is written with in a scenario: half a tick before that tick.
+
+    An engine holds a profile from the first tick whose time is at or after a breakpoint, and the time of a tick on the
+    grid of a run is its number times the tick period only up to the last bits (the grid is built from both ends of the
+    run, so the same tick has another last bit in a run of another length). A breakpoint written as the time of the
+    tick therefore falls on that tick in one run and on the next one in another. Half a tick before, it falls on that
+    tick on every grid."""
+    return round((int(tick) - 0.5) * float(ts_s), 9)
+
+
+def _set_command(commands: Optional[dict], name: str, t_s: float, value: float) -> Optional[dict]:
+    """A command schedule ({"t", "values"}) in which ``name`` has ``value`` from ``t_s`` on and whatever the schedule
+    planned for it later is gone. A command the schedule does not name is added only when the value differs from its
+    default; None for a schedule that names nothing."""
+    times = [float(x) for x in (commands or {}).get("t") or []]
+    values = {str(n): [float(v) for v in series] for n, series in ((commands or {}).get("values") or {}).items()}
+    if name not in values and value == LOAD_COMMANDS.get(name, 0.0):
+        return commands if values else None
+    points = {n: list(zip(times, series)) for n, series in values.items()}
+    kept = [(tk, v) for tk, v in points.get(name, []) if tk < t_s - 1e-9] or [(0.0, LOAD_COMMANDS.get(name, 0.0))]
+    points[name] = kept + [(float(t_s), float(value))]
+    merged = sorted({tk for series in points.values() for tk, _ in series})
+
+    def held(series, at):
+        before = [v for tk, v in series if tk <= at + 1e-9]
+        return before[-1] if before else series[0][1]
+
+    order = [n for n in LOAD_COMMANDS if n in points] + [n for n in points if n not in LOAD_COMMANDS]
+    return {"t": merged, "values": {n: [held(points[n], tk) for tk in merged] for n in order}}
+
+
+def source_words(source: dict) -> str:
+    """A source (source_change) in a few words, for the notes of a scenario and a list of changes."""
+    if source["kind"] == "none":
+        return "nothing connected"
+    if source["kind"] == "load":
+        return f"a load of {source['current_a']:g} A"
+    return (f"a charger of {source['current_a']:g} A at {source['group_voltage_v']:g} V per group"
+            + (f" that stops below {source['cutoff_a']:g} A" if source.get("cutoff_a") is not None else "")
+            + (", charger_present 1" if source.get("tell_firmware") else ""))
+
+
+def with_source_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
+    """The scenario of a closed-loop run whose source was changed while it went on. ``changes`` is the list of
+    ``{"tick": K, "source": source_change}`` in the order they were applied, K the first tick of the new source (the
+    engine applies a change at the end of a piece, bms_core/pyengine/loop.py). From tick K on
+
+    * the requested current is the one of the new source (a constant: the current a load draws, the current setting
+      of a charger, nothing), and what the scenario had planned for later is gone;
+    * a charger that was there ends, and a new charger begins when the source is one (``stimulus.charger`` then holds
+      the chargers of the run with their times, charger_windows);
+    * the command ``charger_present`` is 1 for a charger that tells the firmware and 0 for every other source.
+
+    Every breakpoint of a change lies half a tick before its tick (source_breakpoint_s), so that it falls on that tick
+    in a run of any length. The result is the scenario whose run in one piece gives the logs of the run that was
+    changed by hand; its title and its notes say that it was. The scenario itself for no change.
+
+    ValueError for a scenario without a requested current (the synthetic mode), a change that is no source, and
+    changes that are not in the order of their ticks."""
+    out = ScenarioSpec.from_dict(spec.to_dict())
+    stim = dict(out.stimulus or {})
+    ts_s = _finite("ts_s", ts_s)
+    if ts_s <= 0:
+        raise ValueError("ts_s must be positive")
+    if not changes:
+        return out
+    if str(stim.get("mode", "plant")) != "plant" or not isinstance(stim.get("request"), dict):
+        raise ValueError("the source of a run can be changed only where the scenario asks the pack for a current "
+                         "(stimulus.request in the mode plant)")
+    points = list(zip([float(x) for x in stim["request"].get("t") or []], [float(x) for x in stim["request"].get("i_a") or []]))
+    if not points:
+        raise ValueError("stimulus.request needs as many times as currents, and at least one")
+    windows = charger_windows(stim.get("charger"))
+    commands = stim.get("commands") or None
+    said, last = [], 0
+    for change in changes:
+        tick = change.get("tick") if isinstance(change, dict) else None
+        if isinstance(tick, bool) or not isinstance(tick, int) or tick <= last:
+            raise ValueError(f"a change names the tick from which its source holds, a whole number above that of the "
+                             f"change before it (above 0 for the first), not {tick!r}")
+        source = source_change(change.get("source"))
+        last, at = tick, source_breakpoint_s(tick, ts_s)
+        kept = [(tk, v) for tk, v in points if tk < at - 1e-9] or [(0.0, points[0][1])]    # the first value holds before
+        points = kept + [(at, source_request_a(source))]
+        windows = [(a, at if b is None or b > at else b, s) for a, b, s in windows if a < at - 1e-9]
+        if source["kind"] == "charger":
+            windows.append((at, None, {k: source[k] for k in ("group_voltage_v", "cutoff_a") if k in source}))
+        commands = _set_command(commands, SOURCE_COMMAND, at, source_command(source))
+        said.append(f"{round(tick * ts_s, 9):.10g} s: {source_words(source)}")
+    stim["request"] = {"t": [tk for tk, _ in points], "i_a": [v for _, v in points]}
+    declared = _charger_form(windows)
+    if declared is None:
+        stim.pop("charger", None)
+    else:
+        stim["charger"] = declared
+    if commands:
+        stim["commands"] = commands
+    else:
+        stim.pop("commands", None)
+    out.stimulus = stim
+    if not out.title.endswith(SOURCE_CHANGED_TITLE.lstrip(", ")):
+        out.title = (out.title + SOURCE_CHANGED_TITLE) if out.title else SOURCE_CHANGED_TITLE.lstrip(", ")
+    out.notes = ((out.notes.rstrip() + " ") if out.notes.strip() else "") + \
+        "The source was changed by hand while the run went on: " + "; ".join(said) + "."
+    return out
+
+
 def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:
     """The scenario of a closed-loop run that was ended on request at ``stop_time_s``: the same scenario with that stop
     time, and of every profile of its stimulus (the request, the temperature, the commands, the synthetic inputs) only
-    the breakpoints up to it. It is the scenario whose run in one piece gives the logs of the ended run."""
+    the breakpoints up to it; of chargers that come and go (charger_windows) only the ones that begin up to it, without
+    an end that lies after it. It is the scenario whose run in one piece gives the logs of the ended run."""
     stop = float(stop_time_s)
     out = ScenarioSpec.from_dict(spec.to_dict())
     stim = dict(out.stimulus or {})
     stim["stop_time_s"] = stop
+    declared = stim.get("charger")
+    if isinstance(declared, (list, tuple)) or (isinstance(declared, dict) and set(CHARGER_WINDOW_KEYS) & set(declared)):
+        try:                                        # a charger of the whole run (one object without a time) stays as it is
+            kept = _charger_form([(a, b if b is not None and b <= stop + 1e-9 else None, s)
+                                  for a, b, s in charger_windows(declared) if a <= stop + 1e-9])
+        except ValueError:
+            kept = declared                         # not readable: the writer of the job says why
+        if kept is None:
+            stim.pop("charger")
+        else:
+            stim["charger"] = kept
 
     def cut(profile):
         if not isinstance(profile, dict) or not isinstance(profile.get("t"), (list, tuple)):

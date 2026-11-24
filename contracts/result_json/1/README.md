@@ -63,6 +63,24 @@ soon as the job is read, so a result of such a job that ended in an error has it
 
 Only for a run in pieces (second addition of 2026-11-16; the third argument of `bms_engine.run_job`): `live` {`chunk_s`, `pace`, `pieces`, `stop_time_requested_s`, `stopped_on_request`}; `stop_time_s` is then where the run ended, which a stop request can put before `stimulus.stop_time_s` of the job (`docs/live_run.md`).
 
+Only for a run in pieces of the Python engine that was changed while it went on (second addition of 2026-11-24):
+`live.changes`, the list of the changes that were applied, each {`seq` (the number of the request), `tick` (the
+first tick of the change), `t_s` (its time), `source` (what asks the pack for current from there on: `kind` `load`,
+`charger` or `none`, with `current_a`, and for a charger `group_voltage_v`, optional `cutoff_a` and
+`tell_firmware`)}. The logs of such a run are those of the scenario that holds these changes, run in one piece;
+`run_tier_b` records the run as that scenario. A request that was refused changed nothing and is not listed
+(`docs/live_run.md`, "Changing the source while the run goes on").
+
+Only for a run in which a charger was there, which only the Python engine runs (addition of 2026-11-24):
+`kernel.charger` {`model` cc_cv_per_tick, `group_voltage_v`, `voltage_v` (the setting at the pack terminals),
+`cutoff_a` (null without one), `ticks` {`current_limited`, `voltage_limited`, `stopped`, `charge_fet_off`},
+`first_voltage_limited_s`, `stopped_at_s`}: how the charge current of the run was made (`../../job/1/README.md`,
+`docs/charger_model.md`). Run information; no check reads it. That is the form for one charger from the first to the
+last tick. For chargers that were there for a part of the run (second addition of 2026-11-24: `stimulus.charger`
+with `from_s` / `until_s`, or a source that was changed while the run went on) it is {`model`, `chargers`}, the list
+of them in the order of time, each with the same facts and `from_s` (the time of its first tick) and `until_s` (the
+time of the first tick after it; null: it was there to the end).
+
 Only for a job with `pack.thermal` (addition of 2026-11-16): `pack_thermal` {`model` lumped, `temperature_source`,
 `ambient_c`, `initial_temperature_c`, `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths` (their
 number)}, and `pack_library` then names `bms_thermal_pack_<np>p_rc2h`. They are engine facts of a heat model that was
