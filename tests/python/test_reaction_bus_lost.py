@@ -105,15 +105,16 @@ def test_the_same_log_under_nan_keeps_its_wording_and_has_no_note():
 
 def test_a_protection_of_the_ic_that_opens_its_fet_while_the_bus_is_lost():
     """An over-current in discharge: the IC opens its discharge FET in tick 50, 0.9 s after the bus was lost. The
-    firmware reports nothing of it; its protection lamp holds the last state it had with valid data until tick 71."""
+    firmware reports nothing of it, but the trip flag is in the log from that tick, and the panel reads the log (the
+    status board holds its lamp at the last state it had with valid data; that rule is the board's)."""
     n = 200
     trips = np.zeros((n, 6))
     trips[50:, 3] = 1.0
     log = _gauge_example_log(n, current=_from(51, n, -40.0, 0.0), discharge=_from(50, n), trips=trips)
     found = reaction(log, LOST_AT_4)
     assert found["head"] == "COM BUS LOST from 4.1 s, while the pack gave 40.0 A"
-    assert _rows(found) == [(0.0, "the firmware reports no valid data (NO DATA)"), (0.9, "DSG FET off"), (1.0, "the pack current is 0"),
-                            (2.9, "MCU OFF set"), (3.0, "OCD set"), (3.0, MCU_OFF_NO_REPORT)]
+    assert _rows(found) == [(0.0, "the firmware reports no valid data (NO DATA)"), (0.9, "DSG FET off"), (0.9, "OCD set"),
+                            (1.0, "the pack current is 0"), (2.9, "MCU OFF set"), (3.0, MCU_OFF_NO_REPORT)]
     assert found["summary"] == {"kind": "opened", "text": "The current path was opened 0.9 s after the fault: the DSG FET went off."}
     assert found["note"] == BUS_LOST_NOTE
 

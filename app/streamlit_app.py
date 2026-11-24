@@ -5106,8 +5106,9 @@ REACTION_TITLE = "What the firmware did about it"
 def _reaction_panel(view: dict | None, windows: list, pack: dict, *, finished: bool = False) -> None:
     """Pages ⑤ and ⑥: for every fault switch the scenario of the shown run has had on (by hand, or written into the
     scenario), what its logs show after it: the head line, every change with the time after the switch went on, one
-    summary line, and what asks for a reaction in this session. Facts of the logs (bms_core.report.reaction); "No
-    reaction so far" is shown as a warning, never as an error: nothing judges a run that goes on."""
+    summary line, for a switch that went off again what the log shows after that until the pack is back as it was,
+    and what asks for a reaction in this session. Facts of the logs (bms_core.report.reaction); "No reaction so far"
+    is shown as a warning, never as an error: nothing judges a run that goes on."""
     from bms_core.report.reaction import asked_for, reaction
 
     found = [r for r in (reaction(view, w) for w in windows) if r is not None] if view is not None else []
@@ -5126,6 +5127,13 @@ def _reaction_panel(view: dict | None, windows: list, pack: dict, *, finished: b
             (st.warning if r["summary"]["kind"] == "no_reaction" else st.info)(r["summary"]["text"])
             if r.get("note"):                   # what the fault itself is, where the facts of the log need it
                 st.caption(r["note"])
+            after = r.get("after")
+            if after:                           # the switch went off: what the log shows until the pack is back as it was
+                st.markdown(f"After {r['label']} was switched off")
+                if after["rows"]:
+                    st.table(pd.DataFrame([{"after": f"{row['after_s']:.1f} s", "what happened then": row["what"]}
+                                           for row in after["rows"]]).set_index("after"))     # after the switch went off
+                st.caption(after["text"])
             st.caption(asked_for(r["name"], fail_safe=fail_safe, responses=(pack or {}).get("responses"), finished=finished))
 
 

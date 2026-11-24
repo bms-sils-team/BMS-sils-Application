@@ -333,9 +333,22 @@ shutdown_request to 1). Both are read the same way, from the scenario of the run
   6.0 A". A fault a scenario wrote for one input names it ("NaN on the smallest group voltage from 10.0 s"); a
   switch that went off again names both times.
 - **Rows "after | what happened":** every change after the switch went on, with the time after it: a FET permission
-  going off or on, a protection lamp set or cleared, the firmware's own NO DATA output, a pack state it reports
+  going off or on, a protection flag set or cleared, the firmware's own NO DATA output, a pack state it reports
   (SHUT DOWN, SLEEP, MCU OFF, FAULT PIN), the pack current reaching 0 or flowing again. For a switch that went off
   the rows end with that tick.
+- **The protection flags are those of the log.** A firmware that writes the fail-safe outputs of the DUT contract
+  sets all six flags in the tick of the fault. The panel says that once, in that tick: "the fail-safe outputs: all
+  six protection flags set". All six cleared in one tick is one row too; every other change of a flag is a row of
+  its own. The status board of the picture is another thing: it holds a protection lamp at its last valid state
+  while the firmware gives no valid data, and that rule is unchanged. (Until this change the panel used the lamps of
+  the board, so the six flags showed as six rows at the time the data came back, as if six protections had tripped
+  then.)
+- **After the switch went off:** a second table under the line "After NaN was switched off", "after | what happened
+  then", with what the log shows from there on: the flags clearing, the FETs coming on again, the pack current coming
+  back, each with the time after the switch went off. It ends in the tick in which the pack is back as it was before the fault (both FET
+  permissions, the six flags, NO DATA and the pack states the firmware reports as in the tick before the switch
+  went on, and a current in the direction it had), or with the log. One sentence closes it: "The pack is back as it
+  was before the fault 6.1 s after the switch went off.", or what still differs.
 - **One summary line, by rule:** the pack carried a current when the fault began and carries none now: when the
   current path was opened and which FET permission went off. Both FET permissions as they were and the pack still
   carries its current: "No reaction so far: both FETs are as they were and the pack gives 10.0 A, 90.0 s after the

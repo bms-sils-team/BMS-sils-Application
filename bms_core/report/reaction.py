@@ -9,7 +9,8 @@ as times of ``stimulus.bus_lost`` and as breakpoints of ``stimulus.commands``. T
                      command schedule;
 ``reaction``         for one such time and the logs of the run (a view of bms_core/report/circuit.py): the head line
                      (which switch, since when, what the pack was doing), every change after the switch went on with
-                     the time after it, and one summary line;
+                     the time after it, one summary line, and for a switch that went off again what the log shows
+                     after that, until the pack is back as it was;
 ``asked_for``        what covers the input in the session, if anything: the fail-safe requirement of the requirement
                      set, or the response rules of the pack.
 
@@ -55,6 +56,7 @@ INPUTS = {"vmax": "the largest group voltage", "vmin": "the smallest group volta
           "min_group_voltage_v": "the smallest group voltage", "pack_current_a": "the pack current",
           "temperature_c": "the temperature"}
 NAN_FAULTS = ("nan_dropout", "dropout_nan")
+FLAGS = "FLAGS"                      # the name of the six protection flags where they are told together (_told)
 NO_VERDICT = "No verdict while the run goes on: the verdict is that of the judged run on page ⑥."
 VERDICT_OF_THE_RUN = "The verdict is that of the judged run: the table of its checks."
 
@@ -132,8 +134,13 @@ def _fet_current(view: dict) -> np.ndarray:
 
 def _lamps(view: dict) -> dict:
     """The states of a view whose changes the panel lists, each a list of True / False / None (not known) per tick:
-    the two FET permissions, the protection lamps (they hold their last valid state while the firmware gives no valid
-    data), NO DATA as the firmware reports it, and the pack states it reports about itself."""
+    the two FET permissions, the six protection flags as the log has them, NO DATA as the firmware reports it, and the
+    pack states it reports about itself.
+
+    The status board of the picture holds a protection lamp at its last valid state while the firmware gives no valid
+    data (bms_core/report/circuit.py); that rule is the board's and stays. The panel reads the flags of the log
+    themselves: the flags a firmware sets with its fail-safe output are a fact of the tick they are set in, and how
+    long they stay after the data is back is what a person wants to read (_told names them together)."""
     n = len(view["t"])
     invalid = view.get("invalid")
     invalid = np.zeros(n, dtype=bool) if invalid is None or len(invalid) != n else np.asarray(invalid, dtype=bool)
@@ -141,12 +148,7 @@ def _lamps(view: dict) -> dict:
              "DSG FET": [bool(v > 0.5) for v in np.asarray(view["discharge_enable"], float)]}
     trips = np.asarray(view["trips"], float)
     for j, channel in enumerate(CHANNELS):
-        held, state = [], False
-        for k in range(n):
-            if not invalid[k]:
-                state = bool(trips[k, j] > 0.5)
-            held.append(state)
-        lamps[channel] = held
+        lamps[channel] = [bool(v > 0.5) for v in trips[:, j]]
     lamps["NO DATA"] = [bool(v) for v in invalid]
     extra = view.get("extra") or {}
     for name, key, value in PACK_STATES:
@@ -171,15 +173,112 @@ def _said(name: str, now: bool) -> str:
     return f"{name} {'set' if now else 'cleared'}"
 
 
+def _told(lamps: dict, k: int) -> list:
+    """What changed from tick k - 1 to tick k, as (name, state now, words) in the order of the lamps; nothing for tick 0
+    and for a state that is not known in one of the two ticks. The six protection flags are told together where they
+    change together: all six set after two or more of them were set in one tick is one entry under the name
+    FLAGS, "the fail-safe outputs: all six protection flags set" in a tick in which the firmware reports no valid
+    data (the outputs the DUT contract names for such a tick) and "all six protection flags set" otherwise; all six
+    cleared in one tick is "all six protection flags cleared". Any other change of a flag is an entry of its own."""
+    if k == 0:
+        return []
+    changed = [(name, states[k]) for name, states in lamps.items()
+               if states[k] is not None and states[k - 1] is not None and states[k] != states[k - 1]]
+    flags = [(name, now) for name, now in changed if name in CHANNELS]
+    together = None
+    if len(flags) >= 2 and all(now for _, now in flags) and all(lamps[c][k] for c in CHANNELS):
+        together = ("the fail-safe outputs: all six protection flags set" if lamps["NO DATA"][k]
+                    else "all six protection flags set")
+    elif len(flags) == len(CHANNELS) and not any(now for _, now in flags):
+        together = "all six protection flags cleared"
+    out, told_together = [], False
+    for name, now in changed:
+        if name in CHANNELS and together is not None:
+            if not told_together:
+                out.append((FLAGS, bool(flags[0][1]), together))
+                told_together = True
+            continue
+        out.append((name, now, _said(name, now)))
+    return out
+
+
+def _state_words(name: str, now: bool) -> str:
+    """A state that differs from the one before the fault, in the words of the closing line."""
+    if name == "NO DATA":
+        return "the firmware reports no valid data" if now else "the firmware reports valid data"
+    return _said(name, now)
+
+
+def _afterwards(lamps: dict, current: np.ndarray, t: np.ndarray, k_on: int, k_off: int, k_now: int, at_fault: float) -> dict:
+    """What the log shows after a switch went off in tick ``k_off``, up to tick ``k_now`` or to the tick in which
+    the pack is back as it was before the switch went on, whichever comes first.
+
+    "As it was" is the state of tick ``k_on`` - 1: both FET permissions, the six protection flags, NO DATA and the
+    pack states the firmware reports, where the log knows them in both ticks; and a pack that carried a current when
+    the fault began (``at_fault``, + charge) carries one in that direction again (a pack that carried none carries
+    none).
+
+    ``rows``     [{"after_s", "what"}], the time after the switch went off
+    ``back_s``   the time after the switch went off at which the pack was back as it was; None when it is not by k_now
+    ``text``     one sentence that says it; one that is not back names what differs."""
+    before = {name: states[k_on - 1] for name, states in lamps.items()} if k_on > 0 else {}
+
+    def differs(k: int) -> list:
+        out = [_state_words(name, lamps[name][k]) for name, was in before.items()
+               if was is not None and lamps[name][k] is not None and lamps[name][k] != was]
+        i = float(current[k])
+        flows = abs(i) >= RESIDUAL_A
+        if carried and not flows:
+            out.append("the pack carries no current")
+        elif carried and (i < 0) != (at_fault < 0):
+            out.append(f"the pack {'gives' if i < 0 else 'takes'} {_amps(i)} (it {'gave' if at_fault < 0 else 'took'} "
+                       f"{_amps(at_fault)} before the fault)")
+        elif not carried and flows:
+            out.append(f"the pack {'gives' if i < 0 else 'takes'} {_amps(i)}")
+        return out
+
+    carried = abs(at_fault) >= RESIDUAL_A
+    rows, k = [], k_off
+    flowing = abs(float(current[k_off])) >= RESIDUAL_A
+    back = 0.0 if k_on > 0 and not differs(k_off) else None
+    while back is None and k < k_now:
+        k += 1
+        after = float(t[k] - t[k_off])
+        rows += [{"after_s": after, "what": words} for _name, _now, words in _told(lamps, k)]
+        now_flows = abs(float(current[k])) >= RESIDUAL_A
+        if now_flows != flowing:
+            as_before = carried and (current[k] < 0) == (at_fault < 0)
+            rows.append({"after_s": after, "what": "the pack current is 0" if not now_flows else
+                         f"the pack {'gives' if current[k] < 0 else 'takes'} {_amps(float(current[k]))}"
+                         + (" again" if as_before else "")})
+        flowing = now_flows
+        if k_on > 0 and not differs(k):
+            back = after
+    span = _seconds(float(t[k] - t[k_off]))
+    if k_on == 0:
+        text = "The switch was on from the first tick of the run, so the log has no state before it to compare with."
+    elif back is not None:
+        text = ("The pack was as it was before the fault in the tick the switch went off." if back == 0.0 else
+                f"The pack is back as it was before the fault {_seconds(back)} after the switch went off.")
+    else:
+        text = f"{span} after the switch went off the pack is not back as it was before the fault: {', '.join(differs(k))}."
+    return {"rows": rows, "back_s": back, "text": text}
+
+
 def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[dict]:
     """What the logs of a run show after the switch of ``window`` (switch_windows) went on, up to tick ``k_now`` (the
     last tick without it), or up to the tick the switch went off when that comes first. None when the run has not
     reached the switch yet.
 
     ``head``      "NaN from 8.0 s, while the pack gave 6.0 A" (with "to 20.0 s" for a switch that went off)
-    ``rows``      [{"after_s", "what"}]: every change of a FET permission, a protection lamp, NO DATA as the firmware
+    ``rows``      [{"after_s", "what"}]: every change of a FET permission, a protection flag, NO DATA as the firmware
                   reports it and a pack state it reports, and the pack current reaching 0 or flowing again, each with
-                  the time after the switch went on; the last row of a switch that went off says so
+                  the time after the switch went on; the last row of a switch that went off says so. The flags are
+                  those of the log: the six flags a firmware sets with its fail-safe output are one row, in the
+                  tick the log has them (_told)
+    ``after``     only for a switch that went off before the last tick read: what the log shows after that, until
+                  the pack is back as it was before the fault or the log ends (_afterwards: ``rows`` with the time
+                  after the switch went off, ``back_s``, ``text``)
     ``summary``   {"kind": "opened" | "no_reaction" | "still_flows" | "no_current", "text"} (module text)
     and ``name``, ``label``, ``from_s``, ``until_s`` (the time it went off, None while it is on), ``after_s`` (how
     long after the switch went on the logs were read) and ``current_a`` (the current through the FETs when it went on,
@@ -212,18 +311,14 @@ def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[
     flowing = carried
     for k in range(k_on, k_end + 1):
         after = float(t[k] - t[k_on])
-        for name, states in lamps.items():
-            before = states[k - 1] if k > 0 else None
-            if k == 0 or states[k] is None or before is None or states[k] == before:
-                continue
-            said = _said(name, states[k])
-            if window["name"] == "bus_lost" and name == "NO DATA" and not states[k] and not (off and k == k_off):
+        for name, state, said in _told(lamps, k):
+            if window["name"] == "bus_lost" and name == "NO DATA" and not state and not (off and k == k_off):
                 mcu_off = (lamps.get("MCU OFF") or [None] * n)[k]
                 said = MCU_OFF_NO_REPORT if mcu_off else BUS_LOST_NO_REPORT if mcu_off is False else BUS_LOST_NO_REPORT_YET
             rows.append({"after_s": after, "what": said})
             if name in ("CHG FET", "DSG FET"):
                 fet_changed = True
-                if not states[k] and name not in went_off:
+                if not state and name not in went_off:
                     went_off[name] = after
         now_flows = abs(float(current[k])) >= RESIDUAL_A
         if k > k_on and now_flows != flowing:
@@ -265,6 +360,8 @@ def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[
            "after_s": after_now, "current_a": at_fault, "head": head, "rows": rows, "summary": {"kind": kind, "text": text + "."}}
     if window["name"] == "bus_lost":
         out["note"] = BUS_LOST_NOTE
+    if off and k_off < k_now:
+        out["after"] = _afterwards(lamps, current, t, k_on, k_off, k_now, at_fault)
     return out
 
 
