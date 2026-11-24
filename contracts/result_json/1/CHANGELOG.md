@@ -16,7 +16,17 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 2026-11-24에 `kernel`의 선택 키 `charger`(충전기가 선언된 job에서 Python 엔진이 충전 전류를 어떻게 만들었는지: 설정 값,
 CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다. 같은 날 `live.changes`(실행
 중에 손으로 바꾼 전원의 기록)와, 일부 구간에만 있던 충전기들의 `kernel.charger` 형식(`chargers` 목록)을 더했습니다.
-실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다.
+실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다. 같은 날 `live.changes`의 항목이
+결함 스위치(`switch`: NO DATA, HOST LOST, BUTTON, SHUTDOWN REQ의 켜짐·꺼짐)도 담게 했습니다.
+
+## 1, third addition of 2026-11-24 (additive)
+
+- An entry of `live.changes` holds either `source` (second addition) or `switch`: `{name, on}`, a fault switch that
+  went on or off at the tick of the entry. `no_data` makes every DUT input NaN while it is on; `host_lost`, `button`
+  and `shutdown_request` force their command (`heartbeat` 0, `button` 1, `shutdown_request` 1) while they are on,
+  whatever the schedule of the job says. The run is recorded as the scenario that holds these switches
+  (`bms_core/scenarios.py:with_changes`): the commands as a schedule, NO DATA as `nan_dropout` faults.
+- A run in which no switch was used is unchanged.
 
 ## 1, second addition of 2026-11-24 (additive)
 

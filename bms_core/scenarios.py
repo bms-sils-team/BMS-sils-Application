@@ -430,7 +430,6 @@ def charge_scenario(scenario_id: str, *, verifies: list[str], expect: str, curre
 SOURCE_KINDS = ("load", "charger", "none")
 SOURCE_COMMAND = "charger_present"  # the command a change of the source sets: 1 while a charger that says so is connected
 CHARGER_WINDOW_KEYS = ("from_s", "until_s")     # a charger that is there for a part of the run (job/1)
-SOURCE_CHANGED_TITLE = ", source changed by hand"
 
 
 def charger_windows(charger) -> list:
@@ -571,23 +570,97 @@ def source_words(source: dict) -> str:
             + (", charger_present 1" if source.get("tell_firmware") else ""))
 
 
-def with_source_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
-    """The scenario of a closed-loop run whose source was changed while it went on. ``changes`` is the list of
-    ``{"tick": K, "source": source_change}`` in the order they were applied, K the first tick of the new source (the
-    engine applies a change at the end of a piece, bms_core/pyengine/loop.py). From tick K on
+# ------------------------------------------------------------------ fault switches of a run that goes on
+#: the switches a person has under the picture of a run (decision of the lead of 2026-11-24: on or off, no value to
+#: type): the name the status board has for it, and the command it forces while it is on with the value it forces.
+#: NO DATA forces no command: every DUT input is NaN while it is on (the measurement is not valid)
+SWITCHES = {"no_data": ("NO DATA", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0),
+            "button": ("BUTTON", "button", 1.0), "shutdown_request": ("SHUTDOWN REQ", "shutdown_request", 1.0)}
+NO_DATA_SIGNALS = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c")
 
-    * the requested current is the one of the new source (a constant: the current a load draws, the current setting
-      of a charger, nothing), and what the scenario had planned for later is gone;
-    * a charger that was there ends, and a new charger begins when the source is one (``stimulus.charger`` then holds
-      the chargers of the run with their times, charger_windows);
-    * the command ``charger_present`` is 1 for a charger that tells the firmware and 0 for every other source.
+
+def switch_change(raw) -> dict:
+    """A fault switch of a run that goes on, checked and in one form: ``{"name": <one of SWITCHES>, "on": true |
+    false}``. ValueError with a sentence for anything else."""
+    if not isinstance(raw, dict) or raw.get("name") not in SWITCHES:
+        raise ValueError(f"a switch is a map with a name ({', '.join(SWITCHES)}) and on (true or false)")
+    unknown = sorted(str(k) for k in raw if k not in ("name", "on"))
+    if unknown:
+        raise ValueError(f"a switch does not take {', '.join(unknown)} (it takes name and on)")
+    if not isinstance(raw.get("on"), bool):
+        raise ValueError(f"on must be true or false, not {raw.get('on')!r}")
+    return {"name": raw["name"], "on": raw["on"]}
+
+
+def switch_words(switch: dict) -> str:
+    """A switch (switch_change) in a few words: "NO DATA on"."""
+    return f"{SWITCHES[switch['name']][0]} {'on' if switch['on'] else 'off'}"
+
+
+def _held(points: list, at: float):
+    """The value a schedule of (time, value) points has at the time ``at``: that of its last point at or before it,
+    and of its first point before that."""
+    before = [v for tk, v in points if tk <= at + 1e-9]
+    return before[-1] if before else points[0][1]
+
+
+def _with_command_points(commands: Optional[dict], name: str, points: list) -> dict:
+    """A command schedule ({"t", "values"}) in which ``name`` has the (time, value) ``points`` and every other command
+    what it had."""
+    times = [float(x) for x in (commands or {}).get("t") or []]
+    series = {str(n): list(zip(times, [float(v) for v in vs])) for n, vs in ((commands or {}).get("values") or {}).items()}
+    series[name] = [(float(tk), float(v)) for tk, v in points]
+    merged = sorted({tk for one in series.values() for tk, _ in one})
+    order = [n for n in LOAD_COMMANDS if n in series] + [n for n in series if n not in LOAD_COMMANDS]
+    return {"t": merged, "values": {n: [_held(series[n], tk) for tk in merged] for n in order}}
+
+
+def _forced_command(commands: Optional[dict], name: str, value: float, windows: list) -> dict:
+    """A command schedule in which ``name`` is ``value`` in every one of ``windows`` ((from, until) in seconds, until
+    None: to the end) and, outside them, what the schedule says: at the end of a window the command has the value the
+    schedule has there, and a breakpoint of the schedule inside a window does not show."""
+    times = [float(x) for x in (commands or {}).get("t") or []]
+    own = ((commands or {}).get("values") or {}).get(name)
+    base = list(zip(times, [float(v) for v in own])) if own else [(0.0, LOAD_COMMANDS.get(name, 0.0))]
+
+    def inside(tk: float) -> bool:
+        return any(a - 1e-9 <= tk and (b is None or tk < b - 1e-9) for a, b in windows)
+
+    points = [(tk, v) for tk, v in base if not inside(tk)]
+    for a, b in windows:
+        points.append((a, float(value)))
+        if b is not None:
+            points.append((b, _held(base, b)))
+    return _with_command_points(commands, name, sorted(points))
+
+
+def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
+    """The scenario of a closed-loop run that was changed by hand while it went on. ``changes`` is the list of the
+    changes in the order they were applied (the engine applies a change at the end of a piece,
+    bms_core/pyengine/loop.py), each with ``tick``, the first tick from which it held, and one of
+
+    ``source`` (source_change): what asks the pack for current. From that tick on
+        * the requested current is the one of the new source (a constant: the current a load draws, the current
+          setting of a charger, nothing), and what the scenario had planned for later is gone;
+        * a charger that was there ends, and a new charger begins when the source is one (``stimulus.charger`` then
+          holds the chargers of the run with their times, charger_windows);
+        * the command ``charger_present`` is 1 for a charger that tells the firmware and 0 for every other source;
+
+    ``switch`` (switch_change): a fault switch goes on or off. While it is on
+        * HOST LOST, BUTTON and SHUTDOWN REQ force their command (``heartbeat`` 0, ``button`` 1, ``shutdown_request``
+          1) whatever the scenario's own schedule says for it; switched off, that schedule holds again;
+        * NO DATA makes every DUT input NaN: one ``dropout_nan`` fault per input for each time the switch was on,
+          after the scenario's own faults, so that it has the last word (the Python engine composes the faults of an
+          input in the order of the list).
 
     Every breakpoint of a change lies half a tick before its tick (source_breakpoint_s), so that it falls on that tick
-    in a run of any length. The result is the scenario whose run in one piece gives the logs of the run that was
-    changed by hand; its title and its notes say that it was. The scenario itself for no change.
+    in a run of any length; a fault is given in ticks, which is exact. The result is the scenario whose run in one
+    piece gives the logs of the run that was changed by hand; its title and its notes say that it was. The scenario
+    itself for no change.
 
-    ValueError for a scenario without a requested current (the synthetic mode), a change that is no source, and
-    changes that are not in the order of their ticks."""
+    ValueError for a scenario without a requested current when its source is changed (the synthetic mode), a change
+    that is neither, a switch that goes on when it is on or off when it is off, and changes that are not in the order
+    of their ticks."""
     out = ScenarioSpec.from_dict(spec.to_dict())
     stim = dict(out.stimulus or {})
     ts_s = _finite("ts_s", ts_s)
@@ -595,45 +668,80 @@ def with_source_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpe
         raise ValueError("ts_s must be positive")
     if not changes:
         return out
-    if str(stim.get("mode", "plant")) != "plant" or not isinstance(stim.get("request"), dict):
-        raise ValueError("the source of a run can be changed only where the scenario asks the pack for a current "
-                         "(stimulus.request in the mode plant)")
-    points = list(zip([float(x) for x in stim["request"].get("t") or []], [float(x) for x in stim["request"].get("i_a") or []]))
-    if not points:
-        raise ValueError("stimulus.request needs as many times as currents, and at least one")
+    plant = str(stim.get("mode", "plant")) == "plant" and isinstance(stim.get("request"), dict)
+    points = (list(zip([float(x) for x in stim["request"].get("t") or []], [float(x) for x in stim["request"].get("i_a") or []]))
+              if plant else [])
     windows = charger_windows(stim.get("charger"))
     commands = stim.get("commands") or None
-    said, last = [], 0
+    on_since: dict = {}                             # switch -> the tick it went on at
+    switched: dict = {name: [] for name in SWITCHES}   # switch -> [(on tick, off tick or None)]
+    said, last, sources = [], 0, 0
     for change in changes:
         tick = change.get("tick") if isinstance(change, dict) else None
         if isinstance(tick, bool) or not isinstance(tick, int) or tick <= last:
-            raise ValueError(f"a change names the tick from which its source holds, a whole number above that of the "
-                             f"change before it (above 0 for the first), not {tick!r}")
-        source = source_change(change.get("source"))
+            raise ValueError(f"a change names the tick from which it holds, a whole number above that of the change "
+                             f"before it (above 0 for the first), not {tick!r}")
         last, at = tick, source_breakpoint_s(tick, ts_s)
+        when = f"{round(tick * ts_s, 9):.10g} s"
+        if change.get("switch") is not None and change.get("source") is None:
+            switch = switch_change(change["switch"])
+            name = switch["name"]
+            if switch["on"] == (name in on_since):
+                raise ValueError(f"{SWITCHES[name][0]} is {'on already' if switch['on'] else 'not on'} at tick {tick}")
+            if switch["on"]:
+                on_since[name] = tick
+            else:
+                switched[name].append((on_since.pop(name), tick))
+            said.append(f"{when}: {switch_words(switch)}")
+            continue
+        if not plant or not points:
+            raise ValueError("the source of a run can be changed only where the scenario asks the pack for a current "
+                             "(stimulus.request in the mode plant)")
+        source = source_change(change.get("source"))
+        sources += 1
         kept = [(tk, v) for tk, v in points if tk < at - 1e-9] or [(0.0, points[0][1])]    # the first value holds before
         points = kept + [(at, source_request_a(source))]
         windows = [(a, at if b is None or b > at else b, s) for a, b, s in windows if a < at - 1e-9]
         if source["kind"] == "charger":
             windows.append((at, None, {k: source[k] for k in ("group_voltage_v", "cutoff_a") if k in source}))
         commands = _set_command(commands, SOURCE_COMMAND, at, source_command(source))
-        said.append(f"{round(tick * ts_s, 9):.10g} s: {source_words(source)}")
-    stim["request"] = {"t": [tk for tk, _ in points], "i_a": [v for _, v in points]}
-    declared = _charger_form(windows)
-    if declared is None:
-        stim.pop("charger", None)
-    else:
-        stim["charger"] = declared
+        said.append(f"{when}: {source_words(source)}")
+    for name, tick in on_since.items():             # still on when the run ended
+        switched[name].append((tick, None))
+    if sources:
+        stim["request"] = {"t": [tk for tk, _ in points], "i_a": [v for _, v in points]}
+        declared = _charger_form(windows)
+        if declared is None:
+            stim.pop("charger", None)
+        else:
+            stim["charger"] = declared
+    for name, (_, command, value) in SWITCHES.items():
+        if command is not None and switched[name]:
+            commands = _forced_command(commands, command, value, [
+                (source_breakpoint_s(a, ts_s), None if b is None else source_breakpoint_s(b, ts_s)) for a, b in sorted(switched[name])])
     if commands:
         stim["commands"] = commands
     else:
         stim.pop("commands", None)
+    if switched["no_data"]:
+        end = int(round(_finite("stop_time_s", stim.get("stop_time_s")) / ts_s)) + 1     # the tick after the last one
+        for a, b in sorted(switched["no_data"]):
+            out.faults += [Fault("dropout_nan", signal, int(a), int(end if b is None else b)) for signal in NO_DATA_SIGNALS]
     out.stimulus = stim
-    if not out.title.endswith(SOURCE_CHANGED_TITLE.lstrip(", ")):
-        out.title = (out.title + SOURCE_CHANGED_TITLE) if out.title else SOURCE_CHANGED_TITLE.lstrip(", ")
+    switches = len(said) - sources
+    note = ("source changed and faults switched by hand" if sources and switches else
+            "source changed by hand" if sources else "faults switched by hand")
+    if not out.title.endswith(note):
+        out.title = f"{out.title}, {note}" if out.title else note
     out.notes = ((out.notes.rstrip() + " ") if out.notes.strip() else "") + \
-        "The source was changed by hand while the run went on: " + "; ".join(said) + "."
+        ("The source was changed by hand while the run went on: " if not switches else
+         "The run was changed by hand while it went on: ") + "; ".join(said) + "."
     return out
+
+
+def with_source_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
+    """with_changes, under the name it had while a change was a change of the source only."""
+    return with_changes(spec, changes, ts_s)
 
 
 def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:

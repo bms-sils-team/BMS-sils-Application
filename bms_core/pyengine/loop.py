@@ -18,8 +18,10 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
 The run writes the files of bms_engine.run_job: signals.csv (the tick log), telemetry.csv, commands.csv and report.csv
 (for the entries the job names), plant.csv (the group voltages and the pack current on a grid of ts / 2, i.e. 0.05 s
 for the 0.1 s tick; with ``pack.thermal`` also every cell temperature and the air), live.csv for a run in pieces, and
-result.json, with the facts of this engine in ``kernel`` and ``solver``. A run in pieces also takes a change of its
-source between two pieces (``_Live``): what asks the pack for current from the next tick on, with every state kept.
+result.json, with the facts of this engine in ``kernel`` and ``solver``. A run in pieces also takes a change between
+two pieces (``_Live``), with every state kept: what asks the pack for current from the next tick on, or a fault
+switch that goes on or off (NO DATA: every DUT input is NaN; HOST LOST, BUTTON, SHUTDOWN REQ: their command is forced
+whatever the schedule of the job says, and the schedule holds again when the switch goes off).
 The heat model (bms_core/pyengine/thermal.py)
 advances with the losses the group solver counts; the firmware's temperature then comes from it. A job that wants
 coverage (``sim.coverage``) gets the ``coverage`` block of bms_core/pyengine/coverage.py: LLVM coverage when the DLL
@@ -154,9 +156,10 @@ class _Live:
 
     Between two pieces this engine also looks for a change of the run (``change.request`` in the run folder, written
     by the page that shows the run; bms_core/adapters/live.py): ``{"seq": N, "source": {...}}``, the source that asks
-    the pack for current from the next tick on (bms_core/scenarios.py:source_change). Every request is answered with
-    one line of ``change.applied``: the tick from which it holds, or the sentence that says why it changed nothing.
-    The changes that were applied are in result.json (``live.changes``)."""
+    the pack for current from the next tick on (bms_core/scenarios.py:source_change), or ``{"seq": N, "switch":
+    {"name": ..., "on": true | false}}``, a fault switch (switch_change). Every request is answered with one line of
+    ``change.applied``: the tick from which it holds, or the sentence that says why it changed nothing. The changes
+    that were applied are in result.json (``live.changes``)."""
 
     def __init__(self, out_dir: Path, live: dict, ts: float, ns: int, has_cells: bool = False):
         self.path = out_dir / "live.csv"
@@ -364,11 +367,11 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             """A run in pieces, at the end of the piece that ends with tick k: a change the page asks for is applied
             from tick k + 1 on and answered with that tick. A request that cannot be applied changes nothing and is
             answered with the reason."""
-            nonlocal chargers
+            nonlocal chargers, no_data
             asked = live_run.change_request()
             if asked is None:
                 return
-            from bms_core.scenarios import source_change, source_command, source_request_a
+            from bms_core.scenarios import SWITCHES, source_change, source_command, source_request_a, switch_change
 
             seq, first = asked.get("seq"), k + 1
             try:
@@ -377,9 +380,31 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                     raise ValueError(f"the request needs a whole number seq above {live_run.change_seq} (the requests of "
                                      f"a run are numbered upwards), not {seq_given!r}")
                 live_run.change_seq = seq
-                unknown = sorted(str(key) for key in asked if key not in ("seq", "source"))
+                unknown = sorted(str(key) for key in asked if key not in ("seq", "source", "switch"))
                 if unknown:
-                    raise ValueError(f"the request names {', '.join(unknown)}; it holds seq and source")
+                    raise ValueError(f"the request names {', '.join(unknown)}; it holds seq and one of source and switch")
+                if "switch" in asked:
+                    if "source" in asked:
+                        raise ValueError("the request holds a source and a switch; a request is one change")
+                    switch = switch_change(asked["switch"])
+                    label, command, value = SWITCHES[switch["name"]]
+                    if switch["on"] == (switch["name"] in switches_on):
+                        raise ValueError(f"{label} is {'on already' if switch['on'] else 'not on'}")
+                    if command is None:              # NO DATA: the measurement is not valid while it is on
+                        if no_data is None:
+                            no_data = np.zeros(n, dtype=bool)
+                        no_data[first:] = switch["on"]
+                    else:
+                        if cmd is None:
+                            raise ValueError(f"the firmware of this run has no command entry, so {label} (the command "
+                                             f"{command}) cannot reach it")
+                        column = COMMAND_NAMES.index(command)
+                        if column not in cmd_plan:   # what the schedule of the job says for this command
+                            cmd_plan[column] = cmd[:, column].copy()
+                        cmd[first:, column] = value if switch["on"] else cmd_plan[column][first:]
+                    (switches_on.add if switch["on"] else switches_on.discard)(switch["name"])
+                    live_run.answer(seq, first, {"switch": switch})
+                    return
                 if mode != "plant":
                     raise ValueError("this run is in the mode synthetic: it asks the pack for no current, so it has no "
                                      "source to change")
@@ -404,6 +429,9 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                 cmd[first:, COMMAND_NAMES.index("charger_present")] = source_command(source)
             live_run.answer(seq, first, {"source": source})
 
+        no_data = None                           # by tick: NO DATA is switched on (a run in pieces, take_change)
+        switches_on: set = set()
+        cmd_plan: dict = {}                      # the schedule of the job for a command a switch has forced
         t_sim = time.perf_counter()
         last = n - 1
         for k in range(n):
@@ -426,6 +454,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             else:
                 raw = (float(syn["vmax"][k]), float(syn["vmin"][k]), float(syn["i"][k]), float(syn["temp"][k]))
             x = [inj[s](raw[j], t, k) for j, s in enumerate(("vmax", "vmin", "i", "temp"))]
+            if no_data is not None and no_data[k]:
+                x = [float("nan")] * 4          # NO DATA is on: it has the last word over every fault of the job
             f32 = [float(np.float32(v)) for v in x]
             commands = None
             if has_command:

@@ -294,7 +294,7 @@
     },
     "fault": {
       "type": "object",
-      "description": "One sensor fault in the engine form, active while t0_s <= t < t1_s. The writer translates a scenario Fault: signal names to vmax | vmin | i | temp, ticks to seconds, dropout_nan to nan_dropout; noise gets sigma and seed, quantize gets step, every other type gets value; intermittent is refused.",
+      "description": "One sensor fault in the engine form, active while t0_s <= t < t1_s. Several entries for one signal (fifth addition of 2026-11-24): the Python engine composes them in the order of the list, each inside its own time; run_job.m applies the last one, so such a job is refused for the MATLAB engine (bms_core/tier_b.py:engine_refusal). The writer translates a scenario Fault: signal names to vmax | vmin | i | temp, ticks to seconds, dropout_nan to nan_dropout; noise gets sigma and seed, quantize gets step, every other type gets value; intermittent is refused.",
       "required": ["signal", "type", "t0_s", "t1_s"],
       "additionalProperties": false,
       "properties": {

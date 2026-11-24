@@ -67,7 +67,9 @@ Only for a run in pieces of the Python engine that was changed while it went on 
 `live.changes`, the list of the changes that were applied, each {`seq` (the number of the request), `tick` (the
 first tick of the change), `t_s` (its time), `source` (what asks the pack for current from there on: `kind` `load`,
 `charger` or `none`, with `current_a`, and for a charger `group_voltage_v`, optional `cutoff_a` and
-`tell_firmware`)}. The logs of such a run are those of the scenario that holds these changes, run in one piece;
+`tell_firmware`) or, third addition of 2026-11-24, `switch` (a fault switch that went on or off: `name` `no_data`,
+`host_lost`, `button` or `shutdown_request`, and `on`)}. The logs of such a run are those of the scenario that holds
+these changes, run in one piece;
 `run_tier_b` records the run as that scenario. A request that was refused changed nothing and is not listed
 (`docs/live_run.md`, "Changing the source while the run goes on").
 

@@ -53,6 +53,11 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 적기 위해서입니다. 충전기가 없는 구간의 충전 요청은 전처럼 전류원입니다. 실행 전체에 있는 충전기는 전과 같은 한 개의
 객체로 쓰이므로, 지금 유효한 job은 모두 그대로 유효하고 바이트도 같습니다.
 
+같은 날 `faults`에 한 입력에 대한 결함이 여러 개 있을 때의 뜻을 정했습니다. Python 엔진은 목록 순서대로 겹쳐 적용합니다
+(각 결함은 자기 구간에서만, 겹치면 뒤의 것이 이김). 실행 중에 켰다 껐다 다시 켠 NO DATA 스위치를 시나리오로 적기
+위해서입니다. MATLAB 엔진은 입력당 하나만 적용하므로, 한 입력에 결함이 둘 이상인 job은 MATLAB 엔진에는 시작되지
+않습니다. 입력당 결함이 하나 이하인 job은 두 엔진 모두 전과 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -403,6 +408,17 @@ Each entry is one sensor fault in the engine form, active while `t0_s <= t < t1_
 signal names to the short names, ticks to seconds, `dropout_nan` to `nan_dropout`; it refuses `intermittent`.
 `run_job.m` applies one fault per signal; a later entry for the same signal wins (Tier A composes faults in list order:
 a known tier difference, FLT).
+
+**Several faults for one input (fifth addition of 2026-11-24).** The Python engine composes the entries of one input
+in the order of the list, as Tier A does: each acts on what the one before it gives, inside its own time
+(`t0_s <= t < t1_s`), so outside its time an earlier entry shows through, and where two are active the later one has
+the last word (a `nan_dropout` that comes last gives NaN whatever stands before it;
+`bms_core/pyengine/faults.py`). The reason is a fault switch of a run that goes on (`docs/live_run.md`, "Fault
+switches"): NO DATA that goes on, off and on again is one `nan_dropout` entry per input for each time it was on,
+after the scenario's own faults. `run_job.m` still applies one fault per input, so **a job with more than one entry
+for an input is refused for the MATLAB engine** on the Python side, as a job with a charger is
+(`bms_core/tier_b.py:engine_refusal`; CHK-ENGINE SIMULATION_ERROR with a sentence that names `--adapter python`).
+A job with at most one entry per input, which is every job until then, is run as before by both engines.
 
 Several entries are untested in MATLAB. No recorded job (109 files) and no committed or baseline Tier B scenario (23
 files) holds more than one fault, so `run_job.m` (l.196-201) has never read such a list. MATLAB's `jsondecode` returns

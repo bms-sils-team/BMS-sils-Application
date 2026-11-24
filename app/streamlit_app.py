@@ -4017,11 +4017,22 @@ SOURCE_SAVED_NOTE = ("The run is saved with these changes as its scenario: it ca
                      "after a change and has no requirement among them (over-voltage after a load became a charger) is "
                      "reported as a trace mismatch, also when the firmware did what the requirement set asks.")
 SOURCE_ENGINE_NOTE = "**Python engine first.** The MATLAB engine keeps its fixed schedule until the same reader is built there."
-SOURCE_NOT_MATLAB = ("The source of this run cannot be changed while it goes on: it runs on the MATLAB engine, which keeps "
-                     "its fixed schedule until the same reader is built there. Queue the run with the Python engine to "
-                     "change its source.")
+SOURCE_NOT_MATLAB = ("The source of this run cannot be changed and no fault can be switched while it goes on: it runs on "
+                     "the MATLAB engine, which keeps its fixed schedule until the same reader is built there. Queue the run "
+                     "with the Python engine to change its source or to switch a fault.")
 SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off when it was queued), so its source cannot be "
-                        "changed while it goes on: the engine looks for a change only between the pieces of a live run.")
+                        "changed and no fault can be switched while it goes on: the engine looks for a change only between "
+                        "the pieces of a live run.")
+SWITCH_STRIP_TITLE = "Switch a fault on or off"
+#: what a switch of the strip means, under its name while it is off (the names and the commands: bms_core.scenarios.SWITCHES)
+SWITCH_TEXTS = {"no_data": "the measurement is not valid", "host_lost": "the system controller is not heard",
+                "button": "the button of the pack is pressed", "shutdown_request": "the system asks the pack to shut down"}
+SWITCH_NOTE = ("NO DATA: the measurement is not valid, every input of the firmware is NaN. Behind a gauge IC the gauge stops "
+               "answering and the bus calls of the firmware fail. The other three are the commands of the status board, "
+               "switched by hand. Each switch is one or zero: no values to type. While a switch is on it has the last word "
+               "over what the scenario says for that command or input; switched off, the scenario holds again.")
+SWITCH_SAVED_NOTE = ("The run is saved with its switches: after the firmware is changed, the same run comes again with the "
+                     "fault at the same tick.")
 
 
 def _piece_s(pace: float) -> float:
@@ -4082,6 +4093,64 @@ def _scenario_source_text(spec: ScenarioSpec) -> str:
     return "Nothing connected"
 
 
+def _change_text(change: dict) -> str:
+    """A change a person made while a run went on, as the table of changes names it: a source, or a fault switch that
+    went on or off ("NO DATA on")."""
+    switch = change.get("switch")
+    if isinstance(switch, dict):
+        from bms_core.scenarios import SWITCHES
+
+        return f"{SWITCHES.get(switch.get('name'), (str(switch.get('name')),))[0]} {'on' if switch.get('on') else 'off'}"
+    return _source_text(change.get("source") or {})
+
+
+def _switch_states(job: dict) -> dict:
+    """The fault switches of a running job as the engine has them: for each the time since which it is on, None while
+    it is off (from the answers of the engine, in the order of their ticks)."""
+    from bms_core.scenarios import SWITCHES
+
+    states = {name: None for name in SWITCHES}
+    for answer in sorted((a for a in _change_answers(job).values() if a.get("accepted") and isinstance(a.get("switch"), dict)),
+                         key=lambda a: a.get("tick") or 0):
+        if answer["switch"].get("name") in states:
+            states[answer["switch"]["name"]] = float(answer.get("t_s") or 0.0) if answer["switch"].get("on") else None
+    return states
+
+
+def _fault_switches(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, right under the live picture of a run in pieces of the Python engine: four fault switches, each with its
+    state and a button that switches it (decision of the lead of 2026-11-24: on or off, nothing to type). A switch is
+    a change of the run like a change of its source: the engine applies it from the next tick it reaches, answers with
+    that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes)."""
+    from bms_core.scenarios import SWITCHES
+
+    jid = job["id"]
+    answers = _change_answers(job)
+    waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+    states = _switch_states(job)
+    takes = _job_takes_commands(job)
+    chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
+    ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+    with st.container(border=True):
+        st.markdown(f"**{SWITCH_STRIP_TITLE}** · it takes effect at the next tick the engine reaches (at most {chunk:g} s)")
+        for col, (name, (label, command, _value)) in zip(st.columns(len(SWITCHES)), SWITCHES.items()):
+            since = states[name]
+            no_entry = command is not None and takes is False
+            with col:
+                st.markdown(f"**{label}**")
+                if any((c.get("switch") or {}).get("name") == name for c in waiting):
+                    st.caption("waits for the engine")
+                elif since is not None:
+                    st.caption(f"ON since {since:.1f} s")
+                else:
+                    st.caption("no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
+                             type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
+                    if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
+                        st.error("Not asked for: the run has ended.")
+        st.caption(SWITCH_NOTE)
+
+
 def _job_ts_s(job: dict) -> float:
     """The tick period of a queued job: that of its scenario when it pins one, else that of its requirement set (the
     rule of bms_core.tier_b.scenario_to_job)."""
@@ -4113,16 +4182,16 @@ def _change_answers(job: dict) -> dict:
 
 
 def _stimulus_now(job: dict) -> dict:
-    """The stimulus of a running job as it is now: that of its scenario with the changes of its source the engine has
-    applied so far (bms_core.scenarios.with_source_changes), for the live picture."""
+    """The stimulus of a running job as it is now: that of its scenario with the changes the engine has applied so far
+    (its source, its fault switches; bms_core.scenarios.with_changes), for the live picture."""
     spec = job["spec"]
     applied = [a for a in _change_answers(job).values() if a.get("accepted")]
     if not applied:
         return spec.stimulus or {}
-    from bms_core.scenarios import with_source_changes
+    from bms_core.scenarios import with_changes
 
     try:
-        return with_source_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job)).stimulus or {}
+        return with_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job)).stimulus or {}
     except (ValueError, KeyError, TypeError):
         return spec.stimulus or {}
 
@@ -4209,9 +4278,9 @@ def _source_changes_table(job: dict) -> None:
     for c in asked:
         answer = answers.get(c["seq"])
         if answer is None:
-            rows.append({"t [s]": "…", "source": _source_text(c["source"]) + " (waiting for the engine)", "set by": "you"})
+            rows.append({"t [s]": "…", "source": _change_text(c) + " (waiting for the engine)", "set by": "you"})
         elif answer.get("accepted"):
-            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _source_text(answer.get("source") or c["source"]),
+            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _change_text(answer if "source" in answer or "switch" in answer else c),
                          "set by": "you"})
     made = sum(1 for r in rows if r["set by"] == "you" and r["t [s]"] != "…")
     st.markdown(f"**Changes of this run** · {made} made by hand")
@@ -4220,6 +4289,7 @@ def _source_changes_table(job: dict) -> None:
     if last is not None and not last.get("accepted"):
         st.error(f"Not applied, and nothing was changed: {last.get('reason')}.")
     st.caption(SOURCE_SAVED_NOTE)
+    st.caption(SWITCH_SAVED_NOTE)
 
 
 def _diode_caption(view: dict | None) -> None:
@@ -4248,6 +4318,7 @@ def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: 
     with left:
         st.image(picture, width="stretch")
         _diode_caption(view)
+        _fault_switches(runner, job)
         _source_changes_table(job)
 
 
@@ -4256,8 +4327,8 @@ def _changes_by_hand_caption(rec: dict) -> None:
     live = (rec.get("engine") or {}).get("live")
     changes = [c for c in (live.get("changes") or []) if isinstance(c, dict)] if isinstance(live, dict) else []
     if changes:
-        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_source_text(c.get('source') or {})}" for c in changes)
-        st.caption(f"The source of this run was changed by hand while it went on ({said}). It is recorded and judged as the "
+        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_change_text(c)}" for c in changes)
+        st.caption(f"This run was changed by hand while it went on ({said}). It is recorded and judged as the "
                    "scenario that holds these changes: job.json in the run folder gives these logs again in one piece.")
 
 

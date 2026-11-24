@@ -159,6 +159,14 @@ source was changed while it went on is written down: `bms_core/scenarios.py:with
 that holds the changes (the request, the chargers and the command `charger_present` from each change on), with a
 title and notes that say it was changed by hand. Its run in one piece gives the logs of the changed run.
 
+Third addition of 2026-11-24: the same function (`with_changes`) also writes down the fault switches of a run that
+went on: HOST LOST, BUTTON and SHUTDOWN REQ as breakpoints of `stimulus.commands` (the forced value while the switch
+was on, the scenario's own value again from the tick it went off), NO DATA as one `dropout_nan` fault per input
+(`max_group_voltage_v`, `min_group_voltage_v`, `pack_current_a`, `temperature_c`) for each time it was on, after
+the scenario's own faults. A Tier B scenario can therefore hold several faults for one input; the Python engine
+composes them in the order of the list (job/1, fifth addition of 2026-11-24), and the MATLAB engine is not given
+such a job.
+
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys

@@ -65,7 +65,7 @@ from bms_core.oracle.refused_charge import refused_charge_check, regeneration_li
 from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec, stopped_at, with_source_changes
+from bms_core.scenarios import ScenarioSpec, stopped_at, with_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -91,6 +91,12 @@ SCENARIO_INVALID = "SCENARIO_INVALID"
 CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimulus.charger, CC-CV), which only the Python "
                   "engine models; the MATLAB engine would give the requested current without the voltage limit, so the "
                   "run was not started. Run it with --adapter python (in the app: the Python engine on page 5)")
+# a job with more than one sensor fault for one DUT input (job/1, fifth addition of 2026-11-24) and an engine that
+# applies one fault per input
+SEVERAL_FAULTS_ENGINE = ("the scenario has more than one sensor fault for a DUT input ({inputs}), which only the Python "
+                         "engine composes (each in its own time, in the order of the list); the MATLAB engine applies one "
+                         "fault per input, the last one, so the run was not started. Run it with --adapter python (in the "
+                         "app: the Python engine on page 5)")
 # the hazard-limit rows (kind outcome) a run with a settings record always judges on plant.csv (critique C5, D-20(5))
 HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
@@ -240,15 +246,25 @@ def job_commands(scenario_id: str, commands) -> dict:
 
 
 def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
-    """The engine result of a job that the named engine does not model, or None when it can be given the job. Today
-    there is one such case: a charger with a voltage setting (``stimulus.charger``) and an adapter other than
-    ``python``. The Python engine is chosen by name only (bms_core.adapters.choose_adapter), so every other name means
-    MATLAB, which would run the job as a plain current source. The answer is found before an adapter is chosen, so
-    MATLAB is not started and no session is looked for."""
+    """The engine result of a job that the named engine does not model, or None when it can be given the job. There
+    are two such cases, both with an adapter other than ``python``: a charger with a voltage setting
+    (``stimulus.charger``), and more than one sensor fault for one DUT input (``faults``; the Python engine composes
+    them, the MATLAB engine applies the last one). The Python engine is chosen by name only
+    (bms_core.adapters.choose_adapter), so every other name means MATLAB, which would run the job as something else.
+    The answer is found before an adapter is chosen, so MATLAB is not started and no session is looked for."""
+    if str(adapter) == "python":
+        return None
     stim = (job or {}).get("stimulus")
-    if isinstance(stim, dict) and stim.get("charger") is not None and str(adapter) != "python":
+    if isinstance(stim, dict) and stim.get("charger") is not None:
         return {"engine_status": "error", "error": CHARGER_ENGINE, "error_class": "engine_error",
                 "error_reason": CHARGER_ENGINE, "error_identifier": "bms_core:chargerNeedsPythonEngine"}
+    from bms_core.pyengine.faults import inputs_with_several_faults
+
+    several = inputs_with_several_faults((job or {}).get("faults"))
+    if several:
+        why = SEVERAL_FAULTS_ENGINE.format(inputs=", ".join(several))
+        return {"engine_status": "error", "error": why, "error_class": "engine_error", "error_reason": why,
+                "error_identifier": "bms_core:severalFaultsNeedPythonEngine"}
     return None
 
 
@@ -859,7 +875,8 @@ def ended_on_request(engine: Optional[dict]) -> Optional[float]:
 
 def changed_by_hand(engine: Optional[dict]) -> list:
     """The changes that were applied to a run in pieces while it went on (result.json: live.changes), in their order:
-    each ``{"seq", "tick", "t_s", "source"}``. [] for every other run."""
+    each ``{"seq", "tick", "t_s"}`` with ``"source"`` (what asks the pack for current) or ``"switch"`` (a fault switch
+    that went on or off). [] for every other run."""
     live = (engine or {}).get("live")
     changes = live.get("changes") if isinstance(live, dict) else None
     return [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
@@ -882,11 +899,11 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     again gives these logs, and the record's engine.live says what the stop time was before and that the run was
     ended on request. Without ``live`` nothing changes.
 
-    The source of a run in pieces of the Python engine can be changed while it goes on (bms_core/adapters/live.py,
-    request_change). Such a run is recorded and judged as the scenario that holds these changes
-    (bms_core.scenarios.with_source_changes): job.json and the scenario of the record are that scenario, its title says
-    that it was changed by hand, and the record's engine.live.changes lists every change with the tick from which it
-    held.
+    A run in pieces of the Python engine can be changed while it goes on (bms_core/adapters/live.py,
+    request_change): its source, and fault switches. Such a run is recorded and judged as the scenario that holds
+    these changes (bms_core.scenarios.with_changes): job.json and the scenario of the record are that scenario, its
+    title says that it was changed by hand, and the record's engine.live.changes lists every change with the tick from
+    which it held.
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
     CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
@@ -980,7 +997,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
             # the run is the one of this scenario with the sources that were set by hand and with its stop time where
             # it ended: record, job file and conditions follow
             try:
-                as_it_ran = with_source_changes(spec, by_hand, float(job["stimulus"]["ts_s"])) if by_hand else spec
+                as_it_ran = with_changes(spec, by_hand, float(job["stimulus"]["ts_s"])) if by_hand else spec
                 if ended is not None:
                     as_it_ran = stopped_at(as_it_ran, ended)
                 new_job = scenario_to_job(as_it_ran, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)

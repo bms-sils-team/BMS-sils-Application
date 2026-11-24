@@ -6,6 +6,13 @@ the input on every tick the fault is not active); nan_dropout gives NaN; quantiz
 zero (MATLAB ``round``) and scales back; noise adds the value of a precomputed sequence (``sigma`` times standard normal
 numbers over the tick grid, from ``seed``).
 
+Several faults for one input (fifth addition to job/1 of 2026-11-24) are composed in the order of the list, as Tier A
+composes them: each acts on what the one before it gives, inside its own time, so outside its time an earlier fault
+shows through, and where two are active the later one has the last word (a ``nan_dropout`` that comes last gives
+NaN whatever stands before it). The MATLAB engine applies one fault per input, the last entry, so a job with more
+than one entry for an input is a job of this engine only (bms_core/tier_b.py:engine_refusal). With at most one entry
+per input, which is every job until then, nothing changes.
+
 The noise sequence of the MATLAB engine comes from MATLAB's ``rng(seed, "twister")`` and ``randn``, which numpy does not
 reproduce; this engine draws its own from numpy's MT19937 with the same seed and says so in result.json
 (``kernel.noise``). A test can hand the injector the sequence of a MATLAB run instead (``noise_override``).
@@ -59,10 +66,22 @@ class Injector:
         return x
 
 
+class Chain:
+    """The faults of one DUT input, composed in the order of the job's list (module text)."""
+
+    def __init__(self):
+        self.parts: list[Injector] = []
+
+    def __call__(self, x: float, t: float, k: int) -> float:
+        for part in self.parts:
+            x = part(x, t, k)
+        return x
+
+
 def injectors(faults, ngrid: int, noise_override: Optional[dict] = None) -> tuple[dict, list]:
-    """The injector of every DUT input for the job's ``faults`` (later entries for a signal win) and the notes on the
-    noise of the run: [{signal, seed, sigma, source}]."""
-    inj = {s: Injector() for s in SIGNALS}
+    """The injector of every DUT input for the job's ``faults`` (several entries for an input are composed in the
+    order of the list) and the notes on the noise of the run: [{signal, seed, sigma, source}]."""
+    inj = {s: Chain() for s in SIGNALS}
     notes = []
     for fl in faults or []:
         sig = str(fl.get("signal"))
@@ -84,6 +103,13 @@ def injectors(faults, ngrid: int, noise_override: Optional[dict] = None) -> tupl
                 noise = sigma * np.random.RandomState(seed).standard_normal(ngrid)
                 source = NOISE_SOURCE
             notes.append({"signal": sig, "seed": seed, "sigma": sigma, "source": source})
-        inj[sig] = Injector(TYPES[ftype], float(fl.get("t0_s") or 0.0), float(fl.get("t1_s") or 0.0),
-                            0.0 if value is None else float(value), 1.0 if step is None else float(step), noise)
+        inj[sig].parts.append(Injector(TYPES[ftype], float(fl.get("t0_s") or 0.0), float(fl.get("t1_s") or 0.0),
+                                       0.0 if value is None else float(value), 1.0 if step is None else float(step), noise))
     return inj, notes
+
+
+def inputs_with_several_faults(faults) -> list:
+    """The DUT inputs that the job's ``faults`` name more than once, in the order of SIGNALS: what only this engine
+    composes ([] for every job with at most one fault per input)."""
+    named = [str(fl.get("signal")) for fl in faults or [] if isinstance(fl, dict)]
+    return [s for s in SIGNALS if named.count(s) > 1]
