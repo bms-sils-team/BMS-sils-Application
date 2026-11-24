@@ -266,8 +266,9 @@ where it was.
 ### Fault switches (2026-11-24)
 
 Decision of the lead of 2026-11-24: right under the picture of a run that goes on, a person switches a fault on or
-off. A switch is one or zero; nothing is typed, and offset, frozen, noise and quantize stay on the fault tab of
-page ④.
+off. A switch is one or zero; nothing is typed. Offset, frozen, noise and quantize are faults of a scenario: they
+are written into its file (`faults`). The form of page ④ that added such faults to every queued run was removed
+on 2026-11-24 at the lead's request.
 
 | switch | while it is on |
 |---|---|
@@ -299,6 +300,15 @@ page ④.
   `heartbeat` to 1 at a time at which HOST LOST is on still gives 0, and the switch NaN makes an input NaN whatever fault the
   scenario has on an input. Switched off, the scenario's own schedule holds again from that tick, with the value it
   has there, and the scenario's own faults show again.
+- **NaN only where it is well defined** (agreed with the lead on 2026-11-24). The strip offers NaN for a DUT that
+  reads its measurements itself (the native examples, team firmware without a platform part). For a DUT with a gauge
+  IC or an AFE between the cells and its host MCU (the two shipped examples of those structures, team firmware that
+  builds with such a platform part; `bms_core/report/circuit.py:dut_ic` reads it from the sources of the job) NaN is
+  shown switched off, with the sentence "not for a DUT with a gauge IC or an AFE" and a note under the strip. The
+  reason: NaN does not say which measurement of the IC fails or why, and what a gauge IC or an AFE does then would be
+  an assumption of the platform, not a function read from the documents of the chip. The fault of such a DUT in the
+  strip is COM BUS LOST. This is the page only: a scenario file with a `dropout_nan` fault still loads and runs for
+  every DUT, the generated Tier A family with a NaN dropout is unchanged, and the engine still takes the request.
 - **Refused, with nothing changed:** a switch that is on already or is not on, a name that is no switch, and one of
   the three commands for a firmware without the command entry.
 - **The record.** The scenario of the run as it ran holds the switches (`bms_core.scenarios.with_changes`): the
@@ -316,9 +326,20 @@ page ④.
   entry"). The page reads both from the job file of the run folder: the command entry by its name, the bus fault
   entry from the sources (`bms_core.dut_build.fault_entries_defined`). Before that file is there every switch is
   offered, and the engine answers. A run of the MATLAB engine and a run in one piece have no strip and say why.
-- **The picture.** While the bus is lost the firmware box carries the tag "COM BUS LOST" with "no transfer reaches
-  the IC", in the live picture and in the picture of a saved run (the times come from `stimulus.bus_lost` of the
-  scenario of the run). Nothing else of the picture changes.
+- **The picture.** A DUT with a gauge IC or an AFE has two boxes where a DUT that reads its measurements itself
+  has the one box "BMS firmware (DUT)" (2026-11-24; `bms_core/report/circuit.py:dut_ic` reads the kind of IC from the
+  sources of the DUT: the virtual gauge or the virtual AFE). The upper box is the IC: its name and what it measures,
+  the largest and the smallest group voltage, the current and the temperature, which are the inputs the simulation
+  gives the DUT; the control lines of the FETs end at it, because it drives them. The lower box is the host MCU
+  firmware: its status word and the same four values as the firmware holds them, from its telemetry. Between the two
+  runs the bus with its name (SMBus, I2C). While the bus is lost (the switch, or `stimulus.bus_lost` of the scenario)
+  the bus carries the tag "ERR" with "no transfer is answered", and every value of the host box reads "No data",
+  whatever the firmware still reports from before; the IC box goes on with what it measures. That is the difference
+  the picture has to show: the IC measures and protects, and the firmware has nothing of it. A firmware without a
+  telemetry entry has a sentence in the host box in place of the values, and so has a run that goes on, whose log
+  holds no telemetry yet (its values come with the picture of the saved run); nothing is made up from the inputs.
+  (Until this change the one box carried a tag "COM BUS LOST", and its values, which are those of the IC, went on
+  changing under it.)
 - Not in this stage: the lost bus for a DUT with an AFE (the AFE structure has no bus fault entry yet).
 
 ### What the firmware did about it (2026-11-24)
@@ -402,7 +423,11 @@ cells (MCU, regulator, gauge), a fixed current that a person types, and the pict
 - **The picture:** a tap leaves the + rail between the meter and the charge FET, runs down into the firmware box and
   from its foot to the - rail, with "board", the value in mA and small arrowheads. When the firmware has let go of
   its supply the tap is grey with "0 mA" and "MCU off". The meter and "I pack" show what leaves the cells; the way
-  through the FETs carries the current of the FET path. A run without a board current has no tap.
+  through the FETs carries the current of the FET path. The tap is part of every picture (since 2026-11-24; a run
+  without a board current had no tap before): a run that declares no board current, also an older run and a run of
+  the MATLAB engine, drew none in the simulation, and its tap says exactly that, a grey line without a flow and
+  "0 mA". It does not say that a current was declared: the note about the board under the picture is only for a run
+  that declares one, and the current through the FETs of the other runs is their pack current, as before.
 - **Engines:** the Python engine draws it. The MATLAB engine does not and is not given such a run (the run ends as
   CHK-ENGINE SIMULATION_ERROR with a sentence that names the Python engine); page ⑤ says so before a run is queued.
 

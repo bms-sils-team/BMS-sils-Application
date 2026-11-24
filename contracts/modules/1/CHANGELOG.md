@@ -21,7 +21,26 @@ CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang �
 `bms_core/recovery.py`(실행 폴더의 복귀 조언과 바디 다이오드 사용, 복귀 전압을 바꿔 다시 돌리는 시험의 입력)를 RUN
 모듈의 파일로 등록했습니다. 같은 날 결함 스위치를 켠 뒤 로그에 무엇이 바뀌었는지를 읽는
 `bms_core/report/reaction.py`(⑤·⑥ 화면의 "펌웨어가 한 일" 칸의 계산, 순수 함수)를 RPT 모듈의 파일로 등록했습니다.
+같은 날 앱 ④ 화면의 결함 주입 양식을 없애면서, 그 양식의 이름 일곱 개(FLT 담당)와 `_closed_loop_spec`의 나눔 항목을 지도에서
+뺐습니다(추가가 아니라 없어진 코드의 이름을 빼는 변경입니다).
 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, change of 2026-11-24: the names of the removed fault form leave the map
+
+- `app/streamlit_app.py` no longer has the form of page 4 that added sensor faults to the closed-loop runs it queued
+  (the tab "Fault injection", removed on 2026-11-24 at the lead's request). The names of that form were the FLT names
+  of the app, and they leave `names` together with their code: `FAULT_SIGNALS`, `FAULT_TYPES`, `FAULT_VALUE`,
+  `FAULT_LIMIT`, `_fault_problems`, `_fault_text`, `_effective_faults`. The boundary test fails on a listed name
+  without code (rule R-A2), so the entry cannot stay.
+- The `split` entry `app/streamlit_app.py:_closed_loop_spec` (owner RUN, part FLT: the fault merge) is removed. The
+  function no longer merges faults, so no part of it belongs to another module. Its owner stays RUN.
+- `today` of FLT no longer names the app.
+- Not changed: every allowance (the one of the UI for `FAULT_TYPES` and `problems` of FLT included), every layer, the
+  owner of every file, and all twenty debts. DEBT-07 stays, because the app still holds RUN, PHOST, INIT, DCFG and DUT
+  names; its text still names FLT and the fault rules, and is left for the lead to change (a debt changes only on the
+  lead's decision).
+- This entry is not an addition. The scenario contract, the fault field of a scenario and the faults of a job are not
+  touched: a scenario carries its sensor faults in its file as before.
 
 ## 1, addition of 2026-11-24 (additive)
 

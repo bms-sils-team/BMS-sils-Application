@@ -110,6 +110,7 @@ def recorder(tmp_path, monkeypatch):
 
 def _start() -> AppTest:
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     assert not at.exception, at.exception
     return _page(at, "④ Scenarios")
@@ -310,6 +311,7 @@ def test_the_results_page_draws_a_finished_closed_loop_run_at_a_moment(ui_dir, r
               "harness": {"ts_s": 0.1}, "results": {"verdict": "PASS", "basis": ["assumed"], "checks": []}}
     (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
@@ -368,6 +370,7 @@ def test_the_typed_circuit_values_of_the_results_page_show_in_the_picture_and_ch
     (run / "run_record.json").write_text(json.dumps(record), encoding="utf-8")
     before = {p.name: p.read_bytes() for p in run.iterdir()}
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()

@@ -1,13 +1,14 @@
 """The picture of the closed loop while the bus between the host MCU and its IC is lost
-(bms_core/report/circuit.py): a tag at the firmware box, and nothing else of the picture changes.
+(bms_core/report/circuit.py): a tag on the bus between the IC box and the host box.
 
 Expectations:
 
 * a view knows the times without the bus of its scenario (``stimulus.bus_lost``): a state of a tick in one of them
   says so, a state outside says no; an entry that cannot be read is left out;
-* the picture of such a state has one tag "COM BUS LOST" inside the firmware box, under its head and above its
-  values, with the sentence that no transfer reaches the IC; the picture of a state outside has none and is, element
-  for element, the picture it was without the key;
+* a view with such a time has an IC and a host: its picture has the two boxes (tests/python/test_circuit_ic_host.py),
+  and in a tick of the time one tag "ERR" on the bus between them, with the words that no transfer is answered (until
+  2026-11-24 the tag was "COM BUS LOST" inside the one firmware box); the picture of a tick outside has no tag, and
+  the picture of a view without such a time is the one box it was;
 * a saved run folder gives the same view from its job file.
 """
 
@@ -21,9 +22,8 @@ import numpy as np
 from bms_core.report.circuit import BLUE, BUS_LOST_TAG, circuit_svg, live_view, load_run_view, state_at
 from test_circuit_source import SVG, _rows, _texts
 
-FIRMWARE_BOX = (316, 290, 336, 120)          # x, y, width, height of the box "BMS firmware (DUT)"
-HEAD = 26                                    # the height of its head strip
-FIRST_VALUE_Y = 290 + 56                     # the base line of its first row of values
+IC_BOTTOM, HOST_TOP = 290 + 74, 392          # the bus runs between the IC box and the host box
+BUS_X = 346                                  # the x of the bus line
 
 
 def _tags(svg: str) -> list:
@@ -47,23 +47,14 @@ def test_a_state_knows_whether_the_bus_is_lost_and_the_picture_tags_the_firmware
     (tag,) = _tags(on)
     assert tag.get("data-bus") == "lost" and tag.get("fill") == BLUE
     x, y, w, h = (float(tag.get(a)) for a in ("x", "y", "width", "height"))
-    fx, fy, fw, fh = FIRMWARE_BOX
-    assert fx < x and x + w < fx + fw / 2                                # in the left half of the box
-    assert fy + HEAD < y and y + h < FIRST_VALUE_Y - 10                  # under the head, clear of the first row of values
-    assert BUS_LOST_TAG == "COM BUS LOST" and _texts(on).count("COM BUS LOST") == 1
-    assert "no transfer reaches the IC" in _texts(on)
-    assert _tags(off) == [] and "COM BUS LOST" not in _texts(off) and "no transfer reaches the IC" not in _texts(off)
-    # nothing else of the picture changes: without the tag and its two texts it is the picture of the plain view
+    assert x < BUS_X < x + w and IC_BOTTOM < y and y + h < HOST_TOP      # on the bus, between the two boxes
+    assert BUS_LOST_TAG == "ERR" and _texts(on).count("ERR") == 1
+    assert "bus: no transfer is answered" in _texts(on) and "COM BUS LOST" not in _texts(on)
+    assert _tags(off) == [] and "ERR" not in _texts(off) and "bus: no transfer is answered" not in _texts(off)
+    assert "bus" in _texts(off) and "Host MCU firmware (DUT)" in _texts(off)     # the bus is there, without a mark
+    # a view without a time without the bus has the one box it had
     same_tick = circuit_svg(state_at(plain, 50))
-    assert _tags(same_tick) == []
-    def rest(svg: str) -> list:
-        out = []
-        for el in ET.fromstring(svg).iter():
-            if el.get("data-bus") or (el.text or "") in ("COM BUS LOST", "no transfer reaches the IC"):
-                continue
-            out.append((el.tag, sorted(el.attrib.items()), el.text))
-        return out
-    assert rest(on) == rest(same_tick)
+    assert _tags(same_tick) == [] and "BMS firmware (DUT)" in _texts(same_tick) and "Host MCU firmware (DUT)" not in _texts(same_tick)
 
 
 def test_a_saved_run_gives_the_same_view_from_its_job_file(tmp_path):

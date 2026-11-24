@@ -77,6 +77,7 @@ def _start() -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     assert not at.exception, at.exception
@@ -212,6 +213,7 @@ def test_a_pack_of_an_older_session_keeps_its_values(ui_dir, recorder):
     """A session that was made before the table has a list of values and no values of the groups' own: the page takes
     the list (cycled over Ns, as it was) as the groups' values."""
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     pack = dict(at.session_state["pack"])
     for key in ("soc_set", "soc_base", "soc_spread_mv", "soc_seed"):

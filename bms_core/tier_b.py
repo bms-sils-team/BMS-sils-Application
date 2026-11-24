@@ -54,10 +54,10 @@ from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSIN
 from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, given_commands
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, board_current_of,
-                                           body_diode_of,
+                                           body_diode_of, fets_in_parallel,
                                            judged_until_tick, not_applicable_check, regeneration_of, responses_of,
                                            startup_condition, startup_of, tier_b_conditions)
-from bms_core.oracle.body_diode import body_diode_check, body_diode_limit
+from bms_core.oracle.body_diode import body_diode_check, body_diode_limit, fet_arrangement
 from bms_core.oracle.board import board_current
 from bms_core.oracle.charger import charger_setting
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
@@ -159,6 +159,19 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: pack.{e}") from None
     if diode:
         pack["body_diode"] = diode
+    # how the two FETs are arranged: a pack with separate charge and discharge paths has no body diode in the path of
+    # the pack current, so nothing about one is drawn, said or judged. The job carries the key, checked, only when the
+    # scenario declares it; a scenario without it gives the job it gave before
+    try:
+        arrangement = fet_arrangement(pack.pop("fet_arrangement", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if arrangement:
+        if arrangement == "parallel" and diode:
+            raise ValueError(f"{spec.id}: pack.fet_arrangement is 'parallel' and pack.body_diode is declared. With separate "
+                             f"charge and discharge paths no body diode carries the pack current, so there is no limit to "
+                             f"check. Declare the one this pack has")
+        pack["fet_arrangement"] = arrangement
     # a source of charge current that does not stop by itself (a load that regenerates): for the judge too, and the
     # job carries it, checked and in one form, only when the scenario declares it
     try:
@@ -1121,7 +1134,7 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         # logs (recovery_advice.json, bms_core/recovery.py). Information for a person who chooses a recovery level: the
         # record below does not name it, and its results stay the DUT's.
         from bms_core.recovery import run_advice
-        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id)
+        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id, parallel=fets_in_parallel(cond))
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

@@ -23,6 +23,7 @@ PAGES = ["① Pack & cell", "② Firmware (DUT)", "③ Requirements & thresholds
 @pytest.mark.parametrize("page", PAGES)
 def test_every_page_renders(page):
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     assert not at.exception, at.exception
     at.sidebar.radio[0].set_value(page).run()
@@ -31,6 +32,7 @@ def test_every_page_renders(page):
 
 def test_requirements_page_shows_recommended_dut_config():
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
     assert not at.exception
@@ -48,6 +50,7 @@ def test_pack_page_shows_and_sets_the_initial_hysteresis_state_on_s6():
     file's h0 = +1 without the page saying so. The pack page now states the state and lets it be chosen; a stage without
     hysteresis offers no such choice and writes no such field."""
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     assert not at.exception
     _selectbox(at, "Cell parameter stage").set_value("S6").run()
@@ -67,6 +70,7 @@ def test_pack_page_shows_and_sets_the_initial_hysteresis_state_on_s6():
 
 def test_scenarios_page_generates_selection():
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.sidebar.radio[0].set_value("④ Scenarios").run()
     assert not at.exception
@@ -108,6 +112,7 @@ def test_dut_config_follows_np_and_temperature(ui_dir):
     thresholds (derived_from.np 4, OCD -26.19 A) under the caption 'DUT config recommended'. Now a change of Np or of the
     temperature re-derives the configuration, or clears it and says why."""
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     assert not at.exception
     p = at.session_state["dut_params"]
@@ -134,6 +139,7 @@ def test_edited_dut_config_is_replaced_when_np_changes(ui_dir):
     """Edited thresholds belong to the conditions they were edited for: kept while the pack stays, re-derived (with a
     note naming the edit) when Np changes; the run page caption says which one is in use."""
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     p = dict(at.session_state["dut_params"])
     p["thresholds"] = list(p["thresholds"])
@@ -161,6 +167,7 @@ def test_run_is_blocked_with_a_clear_message_when_no_over_current_requirement_ap
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     _number_input(at, "Np (parallel cells)").set_value(3).run()
@@ -178,6 +185,7 @@ def test_run_is_blocked_with_a_clear_message_when_no_over_current_requirement_ap
 def test_sidebar_shows_the_pack_of_this_run(ui_dir):
     """K1: the sidebar showed the previous topology until the next rerun ('16S4P' right after setting Np 8 on 16S)."""
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _number_input(at, "Ns (series groups)").set_value(16).run()
     assert "**Pack:** 16S4P @ 25 °C" in _texts(at.sidebar.markdown)
@@ -340,6 +348,7 @@ def test_results_page_and_report_show_the_derived_soc(tmp_path, ui_dir, figures)
 
     run = _write_run(tmp_path / "RUN-PAGE6")
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
@@ -366,6 +375,7 @@ def _with_scenarios(*ids: str) -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / f"{s}.yaml") for s in ids]
     at.run()
     assert not at.exception, at.exception
@@ -378,6 +388,7 @@ def test_tier_a_result_message_follows_the_verdicts(ui_dir):
     demo step 7 (the v1 DUT's 14 FAILs). Now a FAIL is an error box that says how many scenarios FAIL, the counts read
     '46 PASS, 14 FAIL', and only an all-PASS suite is a success."""
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "④ Scenarios")
     at.multiselect[0].set_value(["THR", "TIM"]).run()
@@ -391,7 +402,8 @@ def test_tier_a_result_message_follows_the_verdicts(ui_dir):
     assert f"All {n} scenarios PASS" in _texts(at.success) and not _texts(at.error)
 
     _page(at, "② Firmware (DUT)")
-    at.radio(key="dut_radio").set_value("v1 example behind the v2 adapter (dut/Core)").run()
+    at.radio(key="dut_radio").set_value("a shipped example (for a first try, and as a reference)").run()          # the examples stand behind one choice since 2026-11-24
+    at.radio(key="dut_example").set_value("v1 example behind the v2 adapter (dut/Core)").run()
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Run Tier A selection").click().run()
     assert not at.exception, at.exception
@@ -492,6 +504,7 @@ def test_builtin_dll_without_a_build_record_says_what_is_known(ui_dir, tmp_path,
     shutil.copy2(DLL_V2, dll)
     monkeypatch.setattr(dll_runner, "DEFAULT_DLL_V2", dll)
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "② Firmware (DUT)")
     text = _texts(at.caption) + "\n" + _texts(at.warning)
@@ -515,6 +528,7 @@ def test_results_page_shortens_a_long_basis(tmp_path, ui_dir):
     rec["results"]["basis"] = ["assumed", long_basis]
     (run / "run_record.json").write_text(json.dumps(rec), encoding="utf-8")
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
@@ -539,6 +553,7 @@ def test_report_page_takes_the_suites_of_one_dut_by_default(tmp_path, ui_dir):
         return {"path": p, "counts": counts, "dut": dut, "rows": [], "by_family": {}}
 
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.session_state["suite_results"] = [suite("SUITE-ui-1", "native v2 example", {"PASS": 60}),
                                          suite("SUITE-ui-2", "team firmware 0123456789ab (bad)", {"PASS": 52, "FAIL": 8}),

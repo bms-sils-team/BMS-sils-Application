@@ -62,6 +62,7 @@ def _steps(at) -> dict:
 
 def test_team_firmware_names_its_four_parts_before_a_folder_is_attached(ui):
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
     at.radio(key="dut_radio").set_value(TEAM).run()

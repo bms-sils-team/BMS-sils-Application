@@ -52,8 +52,24 @@ import numpy as np
 from .checks import FAIL, INCONCLUSIVE, PASS, CheckResult, SignalLog
 
 KEYS = ("forward_voltage_v", "max_power_w", "for_s")
+#: how the charge FET and the discharge FET of a pack are arranged (``pack.fet_arrangement`` of a job): "series", the
+#: two back to back in one path, where the body diode of the FET that is off carries the current the other one lets
+#: through; "parallel", a charge path and a discharge path of their own, where no body diode carries the pack current.
+#: A run that says nothing is read as it was before the key existed: its diodes are named, and judged when it declares
+#: their limit
+FET_ARRANGEMENTS = ("series", "parallel")
 FORWARD_VOLTAGE_MAX_V = 5.0          # a larger number is not the forward voltage of a silicon body diode: a typing slip
 RESIDUAL_A = 0.005                   # a current below this is no current (the picture of the run uses the same level)
+
+
+def fet_arrangement(raw) -> Optional[str]:
+    """The FET arrangement a run declares (``pack.fet_arrangement``), checked: "series" or "parallel"; None for a run
+    that declares none. Raises ValueError that says what is wrong."""
+    if raw is None:
+        return None
+    if not isinstance(raw, str) or raw not in FET_ARRANGEMENTS:
+        raise ValueError(f"fet_arrangement must be one of {', '.join(FET_ARRANGEMENTS)}, not {raw!r}")
+    return raw
 
 
 def _number(x) -> Optional[float]:

@@ -69,7 +69,7 @@ from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
 from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
-from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, Fault, ScenarioSpec, load_commands, load_request,  # noqa: E402
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, ScenarioSpec, load_commands, load_request,  # noqa: E402
                                 load_scenario)
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
@@ -210,7 +210,11 @@ DUT_CHOICES = {
         "dll": _example_dll(ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll")},
 }
 TEAM_DUT = "team firmware (your C sources and headers)"
-DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
+#: the second option of the choice of page ②: it opens the list of the shipped examples (DUT_CHOICES). The examples are
+#: for a first try and as a reference; the DUT a person brings is team firmware, which is the choice a session starts
+#: with (asked for by the lead on 2026-11-24)
+SHIPPED_DUT = "a shipped example (for a first try, and as a reference)"
+DUT_OPTIONS = [TEAM_DUT] + list(DUT_CHOICES)       # every value the DUT choice of a session can have; the first is its start
 BADGE = {"PASS": "🟢 PASS", "FAIL": "🔴 FAIL", "INCONCLUSIVE": "🟡 INCONCLUSIVE"}
 ENTRY = "bms_dut_step_v2"
 INTERFACE_HEADER = "dut/interface/bms_dut_v2.h"
@@ -270,22 +274,6 @@ def _build_failure(b: dict) -> tuple[str, str, str, str]:
     if lead and reason.lower().startswith(lead):
         reason = reason[len(lead):].strip()
     return title, reason or "no reason given", advice, tier_b
-
-# sensor faults of the closed loop (page 4); the harness injects at most one fault per signal
-FAULT_SIGNALS = {"max_group_voltage_v": "V", "min_group_voltage_v": "V", "pack_current_a": "A", "temperature_c": "°C"}
-FAULT_TYPES = {
-    "offset": "adds the value to what the DUT sees",
-    "frozen": "what the DUT sees stays at its value at 'from' until 'to'",
-    "dropout_nan": "the DUT sees NaN, an invalid input: it must go fail-safe",
-    "quantize": "what the DUT sees is rounded to multiples of the step",
-    "noise": "adds Gaussian noise of the given sigma; the seed makes it repeatable",
-}
-FAULT_VALUE = {   # type -> (input label, default per unit)
-    "offset": ("offset", {"V": 0.05, "A": 10.0, "°C": 10.0}),
-    "quantize": ("quantisation step (> 0)", {"V": 0.1, "A": 25.0, "°C": 5.0}),
-    "noise": ("noise sigma (> 0)", {"V": 0.02, "A": 3.0, "°C": 2.0}),
-}
-FAULT_LIMIT = {"V": 10.0, "A": 1000.0, "°C": 300.0}
 
 
 # ----------------------------------------------------------------------------- background Tier B worker
@@ -394,6 +382,28 @@ def get_runner() -> JobRunner:
 
 
 # ----------------------------------------------------------------------------- helpers
+#: pages ④ and ⑤ of a session that had faults applied with the form page ④ had until 2026-11-24 ({what}: their names)
+FORM_FAULTS_NOTE = ("This session had sensor faults applied with the form that page ④ had until 2026-11-24 ({what}). The "
+                    "form is removed, and those faults are in no run that is queued from now on. A scenario carries its "
+                    "sensor faults in its file (`faults`).")
+
+
+def _drop_form_faults(s) -> None:
+    """A session that still holds faults of the form page ④ had until 2026-11-24 lets them go, because no page could
+    show or remove them any more, and keeps their names for the note of pages ④ and ⑤ (_form_faults_note). The
+    values of the fields of the form that such a session may hold are left alone: nothing reads them."""
+    gone = s.pop("ui_faults", None)
+    if isinstance(gone, dict) and gone:
+        s["form_faults_gone"] = sorted(f"{f.get('type')}@{f.get('signal')}" if isinstance(f, dict) else str(key)
+                                       for key, f in gone.items())
+
+
+def _form_faults_note() -> None:
+    gone = st.session_state.get("form_faults_gone")
+    if gone:
+        st.warning(FORM_FAULTS_NOTE.format(what=", ".join(str(g) for g in gone)))
+
+
 def _init_state() -> None:
     s = st.session_state
     s.setdefault("reqset_path", ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
@@ -414,7 +424,7 @@ def _init_state() -> None:
     s.setdefault("dut_params_note", "")        # why the configuration was last re-derived or cleared
     s.setdefault("selected_specs", [])
     s.setdefault("suite_results", [])
-    s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
+    _drop_form_faults(s)                       # what a session still holds of the fault form page ④ had until 2026-11-24
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
     s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
@@ -451,11 +461,12 @@ def _init_state() -> None:
 # not stop the page for good. The kept values of the other pages are not touched by that.
 KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
               "dut_editor_", "ex_editor",                                                                       # table editors
-              "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
+              "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_")                                                               # buttons
-KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_", "run_board_ma")
+KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
+                 "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
 RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
@@ -708,6 +719,9 @@ def _pack_section(pack: dict) -> dict:
     # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
     if _body_diode(pack):
         sec["body_diode"] = _body_diode(pack)
+    # separate charge and discharge paths (page ①): the section says so, and the run then names no body diode
+    if _fet_arrangement(pack) == "parallel":
+        sec["fet_arrangement"] = "parallel"
     # a load that regenerates and does not stop by itself (page ①): in the section only when it is declared
     if _regeneration(pack):
         sec["regeneration"] = _regeneration(pack)
@@ -772,26 +786,66 @@ def _start_state_input(p: dict) -> None:
 BODY_DIODE_DEFAULTS = {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
 
 
+#: the two arrangements of the charge FET and the discharge FET a person chooses between on page ① (the value of
+#: pack.fet_arrangement of a job, bms_core/oracle/body_diode.py), with the words of the choice. A pack starts with
+#: neither chosen: nothing is declared and nothing is checked until a person chooses
+FET_ARRANGEMENT_LABELS = {
+    "series": "In series, back to back: one path with both FETs (their body diodes are checked)",
+    "parallel": "In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)"}
+
+
+def _fet_arrangement(pack: dict) -> str | None:
+    """How the two FETs of the pack of page ① are arranged: "series", "parallel", or None while nobody has chosen. A
+    pack that was kept before the choice existed had a box "back to back": ticked is "series", not ticked is not
+    chosen (it never said that the paths are parallel)."""
+    chosen = pack.get("fet_arrangement")
+    if chosen in FET_ARRANGEMENT_LABELS:
+        return chosen
+    return "series" if pack.get("back_to_back") else None
+
+
 def _body_diode(pack: dict) -> dict:
     """The body diode limit as page ① holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
-    pack that does not declare that its FETs are back to back."""
-    if not pack.get("back_to_back"):
+    pack whose arrangement is not chosen, and for one with separate charge and discharge paths, which has no body
+    diode in the path of its current."""
+    if _fet_arrangement(pack) != "series":
         return {}
     return {key: float(pack.get(f"body_diode_{key}", default)) for key, default in BODY_DIODE_DEFAULTS.items()}
 
 
+def _body_diode_check_text(pack: dict) -> str:
+    """Whether the closed-loop runs of this pack get the body diode check, in a few words: for the box of page ⑤."""
+    limit = _body_diode(pack)
+    if _fet_arrangement(pack) == "parallel":
+        return "off (separate charge and discharge paths in parallel, page ①: no body diode carries the pack current)"
+    if not limit:
+        return "not chosen on page ① (nothing is checked)"
+    return (f"on, limit {limit['max_power_w']:g} W at {limit['forward_voltage_v']:g} V"
+            + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
+            + " (FETs in series, back to back, page ①)")
+
+
 def _body_diode_input(p: dict) -> None:
-    """Page ①: whether the charge FET and the discharge FET of the pack are back to back, and if so what a body diode
-    takes, typed by the person from the data sheet of the FET. It goes to every closed-loop run of the app through the
-    pack section (_body_diode); the judge then adds CHK-BODY-DIODE."""
+    """Page ①: how the charge FET and the discharge FET of the pack are arranged, a choice of two, and for FETs in
+    series what a body diode takes, typed by the person from the data sheet of the FET. It goes to every closed-loop
+    run of the app through the pack section: FETs in series declare the limit (_body_diode) and the judge adds
+    CHK-BODY-DIODE; separate paths declare pack.fet_arrangement "parallel", and the run names no body diode."""
     st.subheader("Body diodes of the FETs")
-    p["back_to_back"] = st.checkbox("Back to back: the charge FET and the discharge FET are in series, check their body diodes",
-                                    value=bool(p.get("back_to_back", False)), key="pack_back_to_back",
-                                    help="With one FET off and the other one on, the current in the direction the open FET "
-                                         "does not block passes that FET through its body diode: a discharge after an "
-                                         "over-voltage trip, a charge after an under-voltage trip. Leave the box empty for a "
-                                         "pack that is not built this way: then nothing is checked.")
-    on = p["back_to_back"]
+    st.caption("Choose how the charge FET and the discharge FET of the pack are arranged. In series, back to back: their "
+               "body diodes are checked against the limit below. In parallel: no body diode carries the pack current, "
+               "nothing is checked and the picture of a run shows none. Until one is chosen nothing is checked.")
+    labels = list(FET_ARRANGEMENT_LABELS.values())
+    before = _fet_arrangement(p)
+    chosen = st.radio("How the charge FET and the discharge FET are arranged", labels,
+                      index=None if before is None else list(FET_ARRANGEMENT_LABELS).index(before), key="pack_fet_arrangement",
+                      help="In series, back to back: with one FET off and the other one on, the current in the direction "
+                           "the open FET does not block passes that FET through its body diode (a discharge after an "
+                           "over-voltage trip, a charge after an under-voltage trip), and a run FAILs when that takes more "
+                           "than the limit below. In parallel: each direction has a path of its own, no body diode "
+                           "carries the pack current, and nothing about one is drawn, said or checked.")
+    p["fet_arrangement"] = next((key for key, label in FET_ARRANGEMENT_LABELS.items() if label == chosen), None)
+    p.pop("back_to_back", None)                 # the box of before the choice: read once (_fet_arrangement), then gone
+    on = p["fet_arrangement"] == "series"
     c1, c2, c3 = st.columns(3)
     p["body_diode_forward_voltage_v"] = c1.number_input(
         "Forward voltage of the body diode [V]", 0.05, 5.0, float(p.get("body_diode_forward_voltage_v", BODY_DIODE_DEFAULTS["forward_voltage_v"])),
@@ -814,9 +868,13 @@ def _body_diode_input(p: dict) -> None:
                    "start with placeholders, not with data of a FET. The pack model has no diode, so the forward voltage is the "
                    "number typed here and no heat of a FET is simulated. Tier A runs have no pack current of their own and are "
                    "not checked.")
+    elif p["fet_arrangement"] == "parallel":
+        st.caption("Not checked: with a charge path and a discharge path of their own no body diode carries the pack "
+                   "current. The pictures and the results of a run then name no body diode, and no run gets "
+                   "CHK-BODY-DIODE.")
     else:
-        st.caption("Not checked. Tick the box for a pack whose charge FET and discharge FET are in series back to back, and "
-                   "type what its FET takes.")
+        st.caption("Not chosen: nothing is checked. A run still names a current that passes a body diode, without its "
+                   "heat.")
 
 
 # what the two inputs of a load that regenerates hold before a person has typed the values: placeholders, no data of
@@ -1024,7 +1082,7 @@ def _thermal_inputs(p: dict) -> None:
         now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
         t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
             "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
-            help="The sensor faults of page ④ act on this signal either way.")]
+            help="The sensor faults of a scenario act on this signal either way.")]
         c1, c2 = st.columns([1, 3])
         varying = c1.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
                               key="pack_ambient_profile_on")
@@ -1849,96 +1907,15 @@ def _short_basis(text: str) -> str:
     return f"{head} (full text below)"
 
 
-# ----------------------------------------------------------------------------- closed-loop sensor faults
-def _fault_problems(ftype: str, t0: float, t1: float, value: float, ts: float) -> list[str]:
-    """Why a fault cannot be applied (empty when it can)."""
-    probs = []
-    k0, k1 = round(t0 / ts), round(t1 / ts)
-    if not t1 > t0:
-        probs.append(f"'to' ({t1:g} s) must be later than 'from' ({t0:g} s)")
-    elif k1 <= k0:
-        probs.append(f"the window {t0:g}..{t1:g} s is shorter than one tick of {ts:g} s (ticks {k0}..{k1})")
-    if ftype == "quantize" and not value > 0:
-        probs.append("the quantisation step must be greater than 0 (a step of 0 turns every sample into NaN, another fault)")
-    if ftype == "noise" and not value > 0:
-        probs.append("the noise sigma must be greater than 0")
-    if ftype == "offset" and value == 0:
-        probs.append("an offset of 0 changes nothing")
-    return probs
-
-
-def _fault_text(f: dict) -> str:
-    unit = FAULT_SIGNALS[f["signal"]]
-    val = {"offset": f" {f['value']:+g} {unit}", "quantize": f" step {f['value']:g} {unit}",
-           "noise": f" sigma {f['value']:g} {unit}, seed {f['seed']}"}.get(f["type"], "")
-    return (f"{f['type']}{val} on {f['signal']} from {f['t0_s']:g} s to {f['t1_s']:g} s "
-            f"(ticks {f['t0_tick']}..{f['t1_tick']})")
-
-
-def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
-    """A closed-loop scenario's faults with the applied UI faults: one per signal, a UI fault replaces the scenario's own
-    fault on that signal. Tier A scenarios keep their own faults."""
-    ui = st.session_state.ui_faults
-    if spec.tier != "B" or not ui:
-        return list(spec.faults)
-    own = [f for f in spec.faults if f.signal not in ui]
-    return own + [Fault(f["type"], f["signal"], int(f["t0_tick"]), int(f["t1_tick"]), value=float(f["value"]),
-                        seed=int(f["seed"])) for f in ui.values()]
-
-
+# ----------------------------------------------------------------------------- the scenario of a queued run
 def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
+    """The scenario a closed-loop run of the app is queued with: the scenario with the pack of page ① and the board
+    current of page ⑤. Its sensor faults are the ones the scenario itself has (the ``faults`` of its file). The form
+    of page ④ that added faults to every queued run was removed on 2026-11-24 at the lead's request."""
     out = ScenarioSpec.from_dict(spec.to_dict())
     out.pack = _pack_section(st.session_state.pack)
     _declare_board_current(out)
-    out.faults = _effective_faults(out)
     return out
-
-
-def _fault_tab(rs) -> None:
-    ts = rs.ts_s
-    faults: dict = st.session_state.ui_faults
-    st.caption("Sensor faults for the selected closed-loop (Tier B) scenarios. The harness injects at most one fault per "
-               "signal, so each signal holds one fault (applying another one replaces it) and several signals can be faulted at "
-               "once; a fault here replaces a scenario's own fault on that signal. Applied faults stay until you remove them and "
-               "go into every closed-loop run queued on page ⑤. Tier A sensor faults are generated by the SENS family.")
-    c1, c2, c3, c4 = st.columns(4)
-    ftype = c1.selectbox("Fault type", list(FAULT_TYPES), key="fault_type")
-    fsig = c2.selectbox("Signal", list(FAULT_SIGNALS), key="fault_signal")
-    t0 = c3.number_input("From [s]", 0.0, 600.0, 2.0, step=ts, format="%.2f", key="fault_from")
-    t1 = c4.number_input("To [s]", 0.0, 600.0, 10.0, step=ts, format="%.2f", key="fault_to")
-    unit = FAULT_SIGNALS[fsig]
-    value, seed = 0.0, 0
-    if ftype in FAULT_VALUE:
-        label, defaults = FAULT_VALUE[ftype]
-        lo = -FAULT_LIMIT[unit] if ftype == "offset" else 0.0
-        value = st.number_input(f"{label} [{unit}]", lo, FAULT_LIMIT[unit], defaults[unit], key=f"fault_value_{ftype}_{unit}")
-    if ftype == "noise":
-        seed = int(st.number_input("Noise seed", 0, 2 ** 32 - 1, 1, step=1, key="fault_seed"))
-    st.caption(f"{ftype}: {FAULT_TYPES[ftype]}. Seconds become ticks of {ts:g} s by rounding: "
-               f"{t0:g} s -> tick {round(t0 / ts)}, {t1:g} s -> tick {round(t1 / ts)}.")
-    if st.button("Apply fault"):
-        probs = _fault_problems(ftype, float(t0), float(t1), float(value), ts)
-        if probs:
-            st.error("Fault not applied: " + "; ".join(probs) + ".")
-        else:
-            entry = {"type": ftype, "signal": fsig, "t0_s": float(t0), "t1_s": float(t1), "t0_tick": int(round(t0 / ts)),
-                     "t1_tick": int(round(t1 / ts)), "value": float(value) if ftype in FAULT_VALUE else 0.0, "seed": seed}
-            old = faults.get(fsig)
-            faults[fsig] = entry
-            st.success(f"Applied: {_fault_text(entry)}" + (f" (replaces {old['type']} on {fsig})" if old else ""))
-    if not faults:
-        st.caption("No sensor fault applied.")
-        return
-    st.markdown(f"**Applied sensor faults ({len(faults)})**")
-    for sig in list(faults):
-        ca, cb = st.columns([6, 1])
-        ca.write(_fault_text(faults[sig]))
-        if cb.button("Remove", key=f"remove_fault_{sig}"):
-            del faults[sig]
-            st.rerun()
-    if st.button("Remove all faults"):
-        faults.clear()
-        st.rerun()
 
 
 # ----------------------------------------------------------------------------- pages
@@ -3315,7 +3292,14 @@ def page_firmware() -> None:
             st.markdown(f"**{title}**")
             st.caption(text)
     cur = st.session_state.dut_choice
-    choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
+    # team firmware first; the shipped examples behind one option that opens their list. Both widgets are drawn from
+    # the DUT choice of the session, so a session that was kept with an example comes back with that example
+    kind = st.radio("DUT under test", [TEAM_DUT, SHIPPED_DUT], index=1 if cur in DUT_CHOICES else 0, key="dut_radio")
+    if kind == SHIPPED_DUT:
+        examples = list(DUT_CHOICES)
+        choice = st.radio("Shipped example", examples, index=examples.index(cur) if cur in DUT_CHOICES else 0, key="dut_example")
+    else:
+        choice = TEAM_DUT
     st.session_state.dut_choice = choice
     if choice == TEAM_DUT:
         _team_firmware()
@@ -3781,10 +3765,10 @@ def _gauge_draft_section(rs, params: dict) -> None:
 
 def page_scenarios() -> None:
     st.header("④ Scenarios")
+    _form_faults_note()
     rs = _reqset()
     p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection",
-                    "Load settings (your own closed-loop run)"])
+    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Load settings (your own closed-loop run)"])
     with tabs[0]:
         ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
         specs = [ScenarioSpec.load(f) for f in ex]
@@ -3806,15 +3790,13 @@ def page_scenarios() -> None:
             st.session_state.selected_specs = others + gen
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
-        _fault_tab(rs)
-    with tabs[3]:
         _load_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
         rows = []
         for s in sel:
-            faults = _effective_faults(s)
+            faults = list(s.faults)             # the faults of the scenario itself (its file, or its generated family)
             notes = []
             stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
             for f in faults:
@@ -4320,6 +4302,8 @@ def _pack_text(pack: dict, sec: dict) -> str:
     diode = sec.get("body_diode")
     diode = (f", body diode limit {diode['max_power_w']:g} W at {diode['forward_voltage_v']:g} V"
              + (f" for longer than {diode['for_s']:g} s" if diode["for_s"] > 0 else "")) if diode else ""
+    if sec.get("fet_arrangement") == "parallel":
+        diode = ", charge and discharge paths in parallel (no body diode)"
     regen = sec.get("regeneration")
     regen = (f", regenerating load ({regen['bus_capacitance_f'] * 1e6:g} µF at the terminals, {regen['max_fet_voltage_v']:g} V "
              "across the open charge FET)") if regen else ""
@@ -4521,6 +4505,7 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
         st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
                     f"- DUT: {dut['label']}: {built}\n"
                     f"- Engine: {engine_text}\n"
+                    f"- Body diode check: {_body_diode_check_text(pack)}\n"
                     + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
                        "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
         notes = []
@@ -4604,8 +4589,7 @@ def page_run() -> None:
             if diffs:
                 st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
                            "scenario's notes and expected numbers describe its own pack.")
-        if st.session_state.ui_faults:
-            st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        _form_faults_note()
         _charger_engine_note(tier_b, engine)
         _board_current_input(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
@@ -4788,6 +4772,14 @@ SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "bus_lost":
                 "shutdown_request": "the system asks the pack to shut down"}
 #: under COM BUS LOST for a DUT without the bus fault entry (dut/interface/bms_dut_v2_bus.h): the switch is off
 SWITCH_NO_BUS = "not for this DUT: it has no bus fault entry"
+#: under NaN for a DUT with a gauge IC or an AFE between the cells and its host MCU: the switch is off (agreed with the
+#: lead on 2026-11-24). NaN does not say which measurement fails or why, and what such an IC does then would be an
+#: assumption of the platform, not a function read from the documents of the chip
+SWITCH_NO_NAN = "not for a DUT with a gauge IC or an AFE"
+SWITCH_NO_NAN_NOTE = ("NaN is offered only for a DUT that reads its measurements itself. For a DUT with a gauge IC or an AFE "
+                      "it is switched off: NaN does not say which measurement of the IC fails or why, and what the IC does "
+                      "then would be an assumption of the platform, not a function read from the documents of the chip. The "
+                      "fault of such a DUT in this strip is COM BUS LOST.")
 SWITCH_NOTE = ("NaN: the measurement is not valid (sensing), every input of the firmware is NaN. Behind a gauge IC the gauge stops "
                "answering and the bus calls of the firmware fail. COM BUS LOST: the host MCU does not reach its IC. Every bus "
                "transfer of the firmware fails, so no FET command of the firmware arrives, and the IC itself goes on "
@@ -4895,7 +4887,10 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
     answers = _change_answers(job)
     waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
     states = _switch_states(job)
+    from bms_core.report.circuit import dut_ic
+
     takes, has_bus = _job_takes_commands(job), _job_has_bus(job)
+    has_ic = dut_ic(_job_dut(job)) is not None          # False while the job file is not there: the engine answers then
     chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
     ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
     with st.container(border=True):
@@ -4904,7 +4899,8 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
             command = SWITCHES[name][1] if name in SWITCHES else None
             since = states[name]
             no_bus = name == BUS_SWITCH and has_bus is False
-            no_entry = no_bus or (command is not None and takes is False)
+            no_nan = name == "no_data" and has_ic and since is None      # a NaN that is on can still be switched off
+            no_entry = no_bus or no_nan or (command is not None and takes is False)
             with col:
                 st.markdown(f"**{label}**")
                 if any((c.get("switch") or {}).get("name") == name for c in waiting):
@@ -4912,12 +4908,15 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
                 elif since is not None:
                     st.caption(f"ON since {since:.1f} s")
                 else:
-                    st.caption(SWITCH_NO_BUS if no_bus else "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                    st.caption(SWITCH_NO_BUS if no_bus else SWITCH_NO_NAN if no_nan else
+                               "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
                 if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
                              type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
                     if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
                         st.error("Not asked for: the run has ended.")
         st.caption(SWITCH_NOTE)
+        if has_ic:
+            st.caption(SWITCH_NO_NAN_NOTE)
 
 
 def _job_ts_s(job: dict) -> float:
@@ -4939,6 +4938,19 @@ def _job_takes_commands(job: dict) -> bool | None:
             return None
         job["takes_commands"] = bool(dut.get("command_entry"))
     return job.get("takes_commands")
+
+
+def _job_dut(job: dict) -> dict | None:
+    """The DUT section of the job file of a running job (its sources and the entries it names), for the live picture:
+    it says whether the DUT has an IC between the cells and its host MCU and whether its firmware reports what it
+    holds (bms_core.report.circuit.live_view). None while that file is not there."""
+    if job.get("dut_section") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut")
+        except (OSError, ValueError):
+            return None
+        job["dut_section"] = dut if isinstance(dut, dict) else {}
+    return job.get("dut_section")
 
 
 def _job_has_bus(job: dict) -> bool | None:
@@ -5159,12 +5171,14 @@ def _switch_windows_now(job: dict) -> list:
 
 def _diode_caption(view: dict | None) -> None:
     """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
-    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice)."""
-    from bms_core.report.circuit import diode_advice
+    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice);
+    a run whose pack has separate charge and discharge paths says why its picture names no body diode
+    (bms_core.report.circuit.paths_note)."""
+    from bms_core.report.circuit import diode_advice, paths_note
 
-    advice = diode_advice(view)
-    if advice:
-        st.caption(advice)
+    said = diode_advice(view) or paths_note(view)
+    if said:
+        st.caption(said)
 
 
 def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:
@@ -5217,7 +5231,7 @@ def _live_panel() -> None:
     now = _spec_now(job)
     pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
-                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"))
+                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"), dut=_job_dut(job))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
@@ -5924,9 +5938,6 @@ def _sidebar_summary() -> None:
     if s.get("gauge_flash"):
         st.write(f"**Gauge settings:** {s.gauge_flash['name']}")
     st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
-    if s.ui_faults:
-        applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())
-        st.write(f"**Sensor faults:** {applied}")
 
 
 def _sidebar_network() -> None:

@@ -73,6 +73,7 @@ def _start() -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     assert not at.exception, at.exception
@@ -117,7 +118,7 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
     _page(at, "① Pack & cell")
     at.number_input(key="pack_regeneration_bus_capacitance_uf").set_value(470.0).run()
     at.number_input(key="pack_regeneration_max_fet_voltage_v").set_value(60.0).run()
-    at.checkbox(key="pack_back_to_back").set_value(True).run()                          # and the body diode limit next to it
+    at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()                    # and the body diode limit next to it
     assert not at.exception, at.exception
     assert "at 470 µF a refused 10 A is 60 V above the pack after 2.82 ms" in _texts(at.caption)
     second = _queued_pack(at, recorder)
@@ -127,6 +128,7 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
 
     _page(at, "① Pack & cell")
     at.checkbox(key="pack_regenerates").set_value(False).run()
-    at.checkbox(key="pack_back_to_back").set_value(False).run()
+    at.radio(key="pack_fet_arrangement").set_value("In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)").run()                  # a choice cannot be emptied again
     again = _queued_pack(at, recorder)
-    assert "regeneration" not in again and again == {k: v for k, v in first.items() if k != "regeneration"}
+    assert "regeneration" not in again and "body_diode" not in again
+    assert again == {**{k: v for k, v in first.items() if k != "regeneration"}, "fet_arrangement": "parallel"}

@@ -143,12 +143,13 @@ def _open(at, run: Path):
 
 def _first_run(writer) -> tuple:
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [_scenario()]
     at.run()
     assert not at.exception, at.exception
     # the pack of page ① is the pack of a queued run: its FETs are back to back, with the placeholder diode of that page
     _page(at, "① Pack & cell")
-    at.checkbox(key="pack_back_to_back").set_value(True).run()
+    at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     assert not at.exception, at.exception
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Queue closed-loop selection").click().run()
@@ -203,6 +204,7 @@ def test_a_run_without_a_trip_and_without_diode_current_shows_none_of_it(ui_dir,
     quiet = _dut(_inputs(60, current=np.full(60, -3.0)), [oracle_view(rs.by_id(REQ))])
     run = _write_run(tmp_path / "RUN-QUIET", quiet, np.full(60, -3.0), rs_path=M50T, verifies=[REQ])
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _open(at, run)
     assert "SCN-MADE-01" in _texts(at.subheader)
@@ -221,6 +223,7 @@ def test_a_run_of_another_session_shows_the_card_without_the_button(ui_dir, tmp_
     log = _dut(_inputs(N, vmin=vmin, current=current), [oracle_view(rs.by_id(REQ))])
     run = _write_run(tmp_path / "RUN-ELSEWHERE", log, current, rs_path=M50T, verifies=[REQ])
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _open(at, run)
     assert f"**CUV did not recover in this run** · `{REQ}`" in _texts(at.markdown)

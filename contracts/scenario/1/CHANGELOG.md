@@ -17,6 +17,15 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 키는 없습니다. 같은 날 Tier B `pack`의 선택 키 `board_current_a`(보드 자가 소모 전류)를 더했습니다. 이 키가 없는
 시나리오는 전과 같고 증거 키도 그대로입니다. 같은 날 Tier B `stimulus`의 선택 키 `bus_lost`(호스트 MCU와 IC 사이 버스가
 끊긴 시간 구간)를 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
+같은 날 Tier B `pack`의 선택 키 `fet_arrangement`(충전 FET과 방전 FET의 배치)를 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
+
+## 1, sixth addition of 2026-11-24 (additive)
+
+- One optional key in the `pack` of a Tier B scenario: `fet_arrangement`, `"series"` or `"parallel"`
+  ([`../../job/1/README.md`](../../job/1/README.md), key `fet_arrangement`). A pack with separate charge and discharge
+  paths (`"parallel"`) has no body diode in the path of its current: its run names none and gets no CHK-BODY-DIODE.
+  `scenario_to_job` checks the value and refuses `"parallel"` together with `pack.body_diode`.
+- A scenario without the key is unchanged, and so is its evidence key.
 
 ## 1, fifth addition of 2026-11-24 (additive)
 

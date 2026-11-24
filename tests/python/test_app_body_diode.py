@@ -30,6 +30,9 @@ AppTest = st_testing.AppTest
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "streamlit_app.py"
 FIELDS = ("pack_body_diode_forward_voltage_v", "pack_body_diode_max_power_w", "pack_body_diode_for_s")
+# the two options of the choice that took the place of the box "Back to back" on 2026-11-24
+SERIES = "In series, back to back: one path with both FETs (their body diodes are checked)"
+PARALLEL = "In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)"
 
 
 def _texts(elements) -> str:
@@ -71,6 +74,7 @@ def _start() -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     assert not at.exception, at.exception
@@ -92,10 +96,10 @@ def _queued_pack(at, calls) -> dict:
 def test_the_first_pack_declares_no_body_diode_limit_and_its_runs_are_the_ones_they_were(ui_dir, recorder):
     at = _start()
     assert "Body diodes of the FETs" in _texts(at.subheader)
-    assert at.checkbox(key="pack_back_to_back").value is False
+    assert at.radio(key="pack_fet_arrangement").value is None                          # nothing is chosen for a new pack
     assert [at.number_input(key=k).disabled for k in FIELDS] == [True, True, True]
     assert [at.number_input(key=k).value for k in FIELDS] == [1.0, 2.5, 0.0]           # placeholders, no data of a FET
-    assert "Not checked. Tick the box" in _texts(at.caption)
+    assert "Not chosen: nothing is checked." in _texts(at.caption)
     pack = _queued_pack(at, recorder)
     assert sorted(pack) == ["cell_stage", "deviation", "initial_soc", "np", "ns", "temperature_c"]
     assert "body diode limit" not in _texts(at.caption)
@@ -103,7 +107,7 @@ def test_the_first_pack_declares_no_body_diode_limit_and_its_runs_are_the_ones_t
 
 def test_a_pack_that_is_back_to_back_goes_to_the_closed_loop_with_what_its_body_diode_takes(ui_dir, recorder):
     at = _start()
-    at.checkbox(key="pack_back_to_back").set_value(True).run()
+    at.radio(key="pack_fet_arrangement").set_value(SERIES).run()
     assert not at.exception, at.exception
     assert [at.number_input(key=k).disabled for k in FIELDS] == [False, False, False]
     assert "at 1 V the limit of 2.5 W is 2.50 A" in _texts(at.caption) and "CHK-BODY-DIODE" in _texts(at.caption)
@@ -122,6 +126,7 @@ def test_a_pack_that_is_back_to_back_goes_to_the_closed_loop_with_what_its_body_
     assert "body diode limit 4 W at 0.8 V for longer than 2 s" in _texts(at.caption)
 
     _page(at, "① Pack & cell")
-    at.checkbox(key="pack_back_to_back").set_value(False).run()
+    at.radio(key="pack_fet_arrangement").set_value(PARALLEL).run()     # a choice cannot be emptied again: the other option
     again = _queued_pack(at, recorder)
-    assert "body_diode" not in again and again == {k: v for k, v in first.items() if k != "body_diode"}
+    assert "body_diode" not in again
+    assert again == {**{k: v for k, v in first.items() if k != "body_diode"}, "fet_arrangement": "parallel"}

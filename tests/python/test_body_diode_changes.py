@@ -177,6 +177,7 @@ def test_page_6_shows_the_block_under_the_body_diodes_of_a_run_over_its_limit(tm
     within = _folder(tmp_path, "RUN-WITHIN", {"forward_voltage_v": 1.0, "max_power_w": 20.0})
     (over / "recovery_advice.json").unlink()              # a folder of before the file: the page works it out from the logs
     at = st_testing.AppTest.from_file(str(ROOT / "app" / "streamlit_app.py"), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.sidebar.radio[0].set_value("⑥ Results").run()
     at.text_input(key="results_path").set_value(str(over)).run()

@@ -136,6 +136,10 @@
             "for_s": {"type": "number", "minimum": 0, "description": "For how long the power may be above the limit, in s. The writer writes 0 when the scenario names no time."}
           }
         },
+        "fet_arrangement": {
+          "enum": ["series", "parallel"],
+          "description": "Optional (eighth addition of 2026-11-24): how the charge FET and the discharge FET of the pack are arranged. series: back to back in one path, where the body diode of the FET that is off carries the current the other one lets through. parallel: a charge path and a discharge path of their own, where no body diode carries the pack current; such a run names no body diode and gets no CHK-BODY-DIODE, and the writer refuses it together with body_diode. Absent: as before the key existed. run_job.m does not read it; the judge and the picture do."
+        },
         "regeneration": {
           "type": "object",
           "additionalProperties": false,
