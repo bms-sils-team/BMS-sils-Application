@@ -544,6 +544,15 @@ On page ② of the app, with "team firmware" chosen, the page has four numbered 
    "Approve and build with the adapter". The run page then names the adapter. The tabs "Build as it is" and "Copied
    files" are there as before.
 
+   The draft runs beside the page. While it runs, the tab shows the step it is in, in the words of the command line
+   (the files of the copy are got ready, the firmware alone is built, attempt k of n asks the model, the firmware is
+   built with the draft, an attempt was not accepted, with the reason), the time since the start and since the step
+   began, and the steps before. It shows no percentage: how long the model takes is not known beforehand. The other
+   pages can be used meanwhile, and the tab shows the draft again when you come back. No second draft of the same
+   copy can be started while one runs, and the runs of a build approved before are blocked from the moment the new
+   draft starts, because it empties the folder the closed loop compiles from. A draft that has started cannot be
+   stopped from the page.
+
 What parts 2 and 3 are, and what they are not (`bms_core/adapter_intake.py`):
 
 - The table of part 2 is a scan by name of the copied sources, made without a language model: the names that are

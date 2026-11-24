@@ -2252,7 +2252,9 @@ def _team_firmware() -> None:
         _adapter_section(fw, ic=ic_place, form_lines=form_lines)
     record = (fw.get("adapter") or {}).get("record") or {}
     build = fw.get("build") or {}
-    if record.get("status") == "approved":
+    if str(_adapter_work(fw)) in st.session_state.get("adapter_drafts", {}):
+        states["4"] = "a draft is being made"
+    elif record.get("status") == "approved":
         states["4"] = (f"approved by {record['approval']['by']}"
                        + ("" if build.get("adapter") else "; not built in this session yet"))
     elif record.get("status") == "draft_built":
@@ -2271,21 +2273,170 @@ def _adapter_work(fw: dict) -> Path:
     return Path(fw["folder"]) / "adapter_ai"
 
 
-def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None) -> dict:
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None,
+                   progress=None) -> dict:
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
     (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
     {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
     encoding (_source_flags). With APP_TOOLCHAIN "clang" (the standalone build) every build of the adapter is made
-    with the bundled clang; else with MSVC, called as before."""
+    with the bundled clang; else with MSVC, called as before. ``progress`` is called with every step the draft says
+    (one line of text, as the command line prints it)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
                                   control_period_ms=period_ms, notes=notes or None, documents=documents or None,
-                                  flags=_source_flags(fw), **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
+                                  flags=_source_flags(fw), progress=progress,
+                                  **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
     return {"record": record, "error": ""}
+
+
+# A draft takes minutes: every attempt asks the model once and builds its answer, and there are up to DEFAULT_ATTEMPTS
+# attempts. So it runs in a thread of this server, beside the page, and the page shows the step it is in and the time
+# that has passed. It shows no percentage: how long the model takes is not known. The steps are the ones
+# bms_core.adapter_ai.draft_adapter says through its ``progress`` (the lines the command line prints).
+DRAFT_WAIT_ENV = "BMS_SILS_DRAFT_WAIT"
+DRAFT_FIRST_STEP = "getting the files of the copy ready"
+DRAFT_STEP_WORDS = {"building the firmware alone": "building the firmware alone (what it lacks on a PC goes into the request)"}
+
+
+@st.cache_resource
+def _draft_registry() -> dict:
+    """The drafts that run on this server, by the work folder they write: {"lock", "jobs"}. One at a time for a
+    folder, whichever session asks: a second one would write the same files."""
+    return {"lock": threading.Lock(), "jobs": {}}
+
+
+def _draft_waits() -> bool:
+    """True when a page run that finds a draft running waits for its end instead of drawing its steps. Without a
+    browser connection (AppTest, a script that runs inside a process) nothing draws a fragment again, so that run is
+    the only one that can show the end. BMS_SILS_DRAFT_WAIT=0 or 1 says it outright (the tests of the steps)."""
+    said = os.environ.get(DRAFT_WAIT_ENV, "").strip()
+    return said == "1" if said in ("0", "1") else CLIENT["where"] == "none"
+
+
+def _elapsed(seconds: float) -> str:
+    """A time that has passed, in words: '42 s', '3 min 05 s', '1 h 02 min'."""
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def _attempt_reason(work: Path, number: int) -> str:
+    """Why attempt ``number`` of a draft was not accepted, from <work>/attempt_NN.json, which draft_adapter writes
+    before it says so: what the check of the answer lacked, or how the build with the draft ended. One line of at most
+    300 characters; "" when the file cannot be read or says nothing."""
+    try:
+        attempt = json.loads((work / f"attempt_{number:02d}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    build = attempt.get("build") or {}
+    text = str(attempt.get("check") or "")
+    if not text and build:
+        text = f"the build with the draft ended with status {build.get('status')}: {build.get('reason')}"
+    line = " ".join(text.split())
+    return line if len(line) <= 300 else line[:297] + "..."
+
+
+def _draft_event(job: dict, text: str) -> None:
+    """One step of a draft as draft_adapter says it, kept with its time. It is called in the thread of the draft and
+    touches nothing of Streamlit. An attempt that was not accepted gets its reason."""
+    event = {"t": time.time(), "text": str(text), "reason": ""}
+    refused = re.match(r"attempt (\d+): not accepted$", event["text"])
+    if refused:
+        event["reason"] = _attempt_reason(Path(job["work"]), int(refused.group(1)))
+    job["events"].append(event)
+
+
+def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, documents: list | None) -> dict:
+    """Start the draft of an adapter for the copy in a thread and return its job; when a draft of this copy already
+    runs (started in another session of this server), that job, and nothing is started. A job is a plain dict that the
+    thread fills and the pages read: {"work", "started", "attempts", "documents", "events", "done", "ended", "result",
+    "thread"}; "result" is what _draft_adapter returns."""
+    from bms_core import adapter_ai as aa
+    registry = _draft_registry()
+    work = str(_adapter_work(fw))
+    _source_flags(fw)                               # worked out here: the thread reads the copy and writes nothing into it
+    with registry["lock"]:
+        job = registry["jobs"].get(work)
+        if job is not None:
+            return job
+        job = {"work": work, "started": time.time(), "attempts": int(aa.DEFAULT_ATTEMPTS), "documents": len(documents or []),
+               "events": [], "done": False, "ended": None, "result": None, "thread": None}
+
+        def run() -> None:
+            try:
+                job["result"] = _draft_adapter(fw, backend_name, period_ms, notes, documents,
+                                               progress=lambda text: _draft_event(job, text))
+            finally:
+                job["ended"] = time.time()
+                with registry["lock"]:
+                    registry["jobs"].pop(work, None)
+                job["done"] = True
+
+        job["thread"] = threading.Thread(target=run, name="adapter-draft", daemon=True)
+        registry["jobs"][work] = job
+        job["thread"].start()
+    return job
+
+
+def _draft_job(fw: dict) -> dict | None:
+    """The draft that runs for the copy, or that has ended and whose result this session has not taken yet; None when
+    there is none. A session keeps the jobs it watches by work folder, so the draft is found again after another page
+    was shown; a draft that another session of this server started for the same copy is taken up too."""
+    watched = st.session_state.setdefault("adapter_drafts", {})
+    work = str(_adapter_work(fw))
+    job = watched.get(work) or _draft_registry()["jobs"].get(work)
+    if job is not None:
+        watched[work] = job
+    return job
+
+
+def _draft_steps(job: dict, now: float) -> list[dict]:
+    """The steps of a draft so far, oldest first: {"step", "seconds", "reason"}; the last one is the step it is in. The
+    first step is what draft_adapter does before it says anything (it reads the copy, empties the work folder and
+    writes the documents); the others are what it says, an attempt k as "attempt k of n"."""
+    def words(text: str) -> str:
+        attempt = re.match(r"attempt (\d+): (.*)$", text)
+        if attempt:
+            return f"attempt {attempt.group(1)} of {job['attempts']}: {attempt.group(2)}"
+        return DRAFT_STEP_WORDS.get(text, text)
+
+    first = DRAFT_FIRST_STEP + (f" (with {job['documents']} document(s))" if job["documents"] else "")
+    marks = [(job["started"], first, "")] + [(e["t"], words(e["text"]), e["reason"]) for e in list(job["events"])]
+    end = job["ended"] or now
+    return [{"step": text, "reason": reason, "seconds": max(0.0, (marks[k + 1][0] if k + 1 < len(marks) else end) - t)}
+            for k, (t, text, reason) in enumerate(marks)]
+
+
+@st.fragment(run_every=1)
+def _draft_progress(work: str) -> None:
+    """Page ②, part 4: the draft that runs for this copy, as it is now: the step in words, the attempt, the time since
+    the start and since the step began, and the steps before it. Drawn again every second while the page is shown; when
+    the draft has ended the whole page is drawn again, with the draft or with the reason there is none."""
+    job = (st.session_state.get("adapter_drafts") or {}).get(work)
+    if job is None:
+        return
+    if job["done"]:
+        st.rerun()
+    now = time.time()
+    steps = _draft_steps(job, now)
+    started = datetime.fromtimestamp(job["started"]).strftime("%H:%M:%S")
+    st.info(f"**A draft is being made.** Started at {started}, {_elapsed(now - job['started'])} ago.  \n"
+            f"Now: {steps[-1]['step']} (for {_elapsed(steps[-1]['seconds'])}).")
+    if len(steps) > 1:
+        st.dataframe(pd.DataFrame([{"step before": s["step"] + (f": {s['reason']}" if s["reason"] else ""),
+                                    "took": "" if s["reason"] else _elapsed(s["seconds"])} for s in steps[:-1]]),
+                     hide_index=True, width="stretch")
+    st.caption("No percentage is shown: how long the model takes is not known beforehand. An attempt takes minutes, "
+               "sometimes more than ten, and a draft has up to "
+               f"{job['attempts']} attempts. The draft goes on while you use the other pages, and this tab shows it when "
+               "you come back; a draft that has started cannot be stopped from here.")
 
 
 def _approve_adapter(fw: dict, by: str) -> dict:
@@ -2389,6 +2540,9 @@ def _adapter_changes(build: dict) -> list[str]:
         from bms_core.adapter_ai import AdapterError, changes_since_draft, read_record
     except ImportError as e:
         return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
+    if str(Path(build["adapter"]["work"])) in _draft_registry()["jobs"]:
+        # a draft that runs has emptied the folder and fills it again: the record of the folder comes at its end
+        return ["the adapter is being drafted again at this moment, and nobody approved what its folder will hold,"]
     try:
         record = read_record(build["adapter"]["work"])
         if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
@@ -2637,7 +2791,19 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     sha12 = fw["content_sha256"][:12]
     work = _adapter_work(fw)
     state = fw.setdefault("adapter", {"record": None, "error": ""})
-    if state["record"] is None and (work / aa.RECORD_NAME).is_file():
+    job = _draft_job(fw)
+    if job is not None:
+        if not job["done"] and _draft_waits():
+            job["thread"].join()                        # nothing draws the steps again here: this run shows the end
+        if job["done"]:
+            state.update(job["result"] or {"record": None, "error": "the drafting stopped without a result"})
+            fw.pop("approved_build", None)              # the approval was of the draft before this one
+            st.session_state["adapter_drafts"].pop(str(work), None)
+            job = None
+        else:
+            state.update(record=None, error="")         # the draft before this one is gone from the folder
+            fw.pop("approved_build", None)
+    if job is None and state["record"] is None and (work / aa.RECORD_NAME).is_file():
         try:
             state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
         except aa.AdapterError:
@@ -2695,10 +2861,16 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     else:
         consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
                               "are sent to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
-    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems)):
-        with st.spinner("asking the model and building its draft (one to three minutes; longer with documents)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes_all, documents))
-        fw.pop("approved_build", None)          # the approval was of the draft before this one
+    # The draft runs beside the page (_start_draft). While one runs for this copy the button is greyed, and a click that
+    # still arrives starts nothing; the steps are drawn in place of the draft, which is no longer in the folder.
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems) or job is not None) \
+            and job is None:
+        st.session_state["adapter_drafts"][str(work)] = _start_draft(fw, ADAPTER_BACKENDS[label],
+                                                                     1000.0 * float(_reqset().ts_s), notes_all, documents)
+        st.rerun()                              # the page again: it finds the draft, greys the button and draws the steps
+    if job is not None:
+        _draft_progress(str(work))
+        return
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")
