@@ -1,0 +1,189 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "bms-sils/recovery-advice/1",
+  "title": "Recovery advice and body diode use of a closed-loop run (recovery_advice.json)",
+  "description": "Information for a person who chooses a recovery level or a FET. It is no check and carries no verdict. Written by bms_core/recovery.py next to the logs of a judged closed-loop run; numbers from bms_core/oracle/recovery_advice.py and bms_core/oracle/body_diode.py (body_diode_use).",
+  "type": "object",
+  "required": ["schema", "run_id", "what_it_is", "advice"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "bms-sils/recovery-advice/1"},
+    "run_id": {"type": "string"},
+    "scenario_id": {"type": "string"},
+    "reqset": {
+      "type": "object",
+      "required": ["id", "sha256", "trial"],
+      "additionalProperties": false,
+      "properties": {
+        "id": {"type": "string"},
+        "version": {"type": "string"},
+        "sha256": {"type": "string"},
+        "trial": {"type": "boolean", "description": "true for a trial copy of a requirement set (bms_core.recovery.trial_inputs)"}
+      }
+    },
+    "body_diode": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/declared_diode"}]},
+    "what_it_is": {"type": "string"},
+    "error": {"type": "string", "description": "why nothing could be worked out; the list of advice is then empty"},
+    "advice": {"type": "array", "items": {"$ref": "#/$defs/entry"}},
+    "body_diode_use": {"$ref": "#/$defs/diode_use"}
+  },
+  "$defs": {
+    "tick": {"type": "integer", "minimum": 0},
+    "seconds": {"type": "number", "minimum": 0},
+    "declared_diode": {
+      "type": "object",
+      "required": ["forward_voltage_v", "max_power_w"],
+      "additionalProperties": false,
+      "properties": {
+        "forward_voltage_v": {"type": "number", "exclusiveMinimum": 0},
+        "max_power_w": {"type": "number", "exclusiveMinimum": 0},
+        "for_s": {"type": "number", "minimum": 0}
+      }
+    },
+    "entry": {
+      "type": "object",
+      "required": ["req_id", "channel", "signal", "unit", "ts_s", "trip", "trips_in_run", "recovery", "read", "closest", "held_off",
+                   "diode", "levels", "highest_level_recovering", "highest_level_shown", "return", "text", "table"],
+      "additionalProperties": false,
+      "properties": {
+        "req_id": {"type": "string"},
+        "channel": {"enum": ["COV", "CUV"]},
+        "signal": {"type": "string"},
+        "unit": {"type": "string"},
+        "ts_s": {"type": "number", "exclusiveMinimum": 0},
+        "trip": {
+          "type": "object",
+          "required": ["level", "operator", "tick", "time_s"],
+          "additionalProperties": false,
+          "properties": {"level": {"type": "number"}, "operator": {"enum": [">=", "<="]}, "tick": {"$ref": "#/$defs/tick"},
+                         "time_s": {"$ref": "#/$defs/seconds"}}
+        },
+        "trips_in_run": {"type": "integer", "minimum": 1},
+        "recovery": {
+          "type": "object",
+          "required": ["level", "operator", "time_s", "ticks", "recovered", "tick", "at_s", "after_trip_s"],
+          "additionalProperties": false,
+          "properties": {
+            "level": {"type": "number"}, "operator": {"enum": [">=", "<="]},
+            "time_s": {"$ref": "#/$defs/seconds"}, "ticks": {"type": "integer", "minimum": 1},
+            "recovered": {"type": "boolean"},
+            "tick": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/tick"}]},
+            "at_s": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seconds"}]},
+            "after_trip_s": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seconds"}]}
+          }
+        },
+        "read": {
+          "type": "object",
+          "required": ["first_tick", "last_tick", "last_time_s", "ends_with"],
+          "additionalProperties": false,
+          "properties": {"first_tick": {"$ref": "#/$defs/tick"}, "last_tick": {"$ref": "#/$defs/tick"},
+                         "last_time_s": {"$ref": "#/$defs/seconds"},
+                         "ends_with": {"enum": ["the recovery", "an invalid input", "the end of the run"]}}
+        },
+        "closest": {
+          "type": "object",
+          "required": ["name", "value", "tick", "time_s", "short_by", "level_held_for_s"],
+          "additionalProperties": false,
+          "properties": {"name": {"type": "string"}, "value": {"type": "number"}, "tick": {"$ref": "#/$defs/tick"},
+                         "time_s": {"$ref": "#/$defs/seconds"}, "short_by": {"type": "number", "minimum": 0},
+                         "level_held_for_s": {"$ref": "#/$defs/seconds"}}
+        },
+        "held_off": {
+          "oneOf": [{"type": "null"},
+                    {"type": "object", "required": ["enable", "fet"], "additionalProperties": false,
+                     "properties": {"enable": {"enum": ["charge_enable", "discharge_enable"]}, "fet": {"enum": ["charge", "discharge"]}}}]
+        },
+        "diode": {
+          "oneOf": [{"type": "null"},
+                    {"type": "object",
+                     "required": ["direction", "current_from", "declared", "conducting_s"],
+                     "additionalProperties": false,
+                     "properties": {
+                       "direction": {"enum": ["charge", "discharge"], "description": "the current that passes the diode"},
+                       "current_from": {"type": "string"},
+                       "declared": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/declared_diode"}]},
+                       "conducting_s": {"$ref": "#/$defs/seconds"},
+                       "heat_j": {"type": "number", "minimum": 0},
+                       "first_time_s": {"$ref": "#/$defs/seconds"}, "last_time_s": {"$ref": "#/$defs/seconds"},
+                       "mean_current_a": {"type": "number", "minimum": 0}, "peak_current_a": {"type": "number", "minimum": 0},
+                       "mean_power_w": {"type": "number", "minimum": 0}, "peak_power_w": {"type": "number", "minimum": 0},
+                       "over_limit_s": {"$ref": "#/$defs/seconds"}
+                     }}]
+        },
+        "levels": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["level", "reached", "recovery_tick", "recovery_time_s", "after_trip_s"],
+            "additionalProperties": false,
+            "properties": {
+              "level": {"type": "number"}, "reached": {"type": "boolean"},
+              "recovery_tick": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/tick"}]},
+              "recovery_time_s": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seconds"}]},
+              "after_trip_s": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/seconds"}]},
+              "diode": {"type": "object", "required": ["conducting_s"], "additionalProperties": false,
+                        "properties": {"conducting_s": {"$ref": "#/$defs/seconds"}, "heat_j": {"type": "number", "minimum": 0}}},
+              "present": {"const": true}, "highest": {"const": true}
+            }
+          }
+        },
+        "highest_level_recovering": {"type": ["number", "null"]},
+        "highest_level_shown": {"type": ["number", "null"]},
+        "return": {
+          "oneOf": [{"type": "null"},
+                    {"type": "object",
+                     "required": ["cut_current_a", "value", "after_s", "stretch_s", "still_moving", "past_the_level"],
+                     "additionalProperties": false,
+                     "properties": {"cut_current_a": {"type": "number"}, "value": {"type": "number"},
+                                    "after_s": {"$ref": "#/$defs/seconds"}, "stretch_s": {"$ref": "#/$defs/seconds"},
+                                    "still_moving": {"type": "boolean"}, "past_the_level": {"type": "boolean"}}}]
+        },
+        "text": {
+          "type": "object",
+          "required": ["title", "figures", "diode", "levels", "other_side", "trips"],
+          "additionalProperties": false,
+          "properties": {
+            "title": {"type": "string"},
+            "figures": {"type": "array", "items": {"type": "object", "required": ["name", "value"], "additionalProperties": false,
+                                                   "properties": {"name": {"type": "string"}, "value": {"type": "string"}}}},
+            "diode": {"type": "array", "items": {"type": "string"}},
+            "levels": {"type": "string"}, "other_side": {"type": "string"}, "trips": {"type": "string"}
+          }
+        },
+        "table": {"type": "array", "items": {"type": "object", "additionalProperties": {"type": "string"}}}
+      }
+    },
+    "diode_use": {
+      "type": "object",
+      "required": ["current_from", "declared", "by_fet", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "current_from": {"type": "string"},
+        "declared": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/declared_diode"}]},
+        "by_fet": {
+          "type": "object",
+          "minProperties": 1,
+          "additionalProperties": false,
+          "properties": {"charge": {"$ref": "#/$defs/fet_use"}, "discharge": {"$ref": "#/$defs/fet_use"}}
+        },
+        "text": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+      }
+    },
+    "fet_use": {
+      "type": "object",
+      "required": ["conducting_s", "stretches", "longest_stretch_s", "longest_stretch_from_s", "first_time_s", "peak_current_a",
+                   "peak_tick", "mean_current_a"],
+      "additionalProperties": false,
+      "properties": {
+        "conducting_s": {"$ref": "#/$defs/seconds"}, "stretches": {"type": "integer", "minimum": 1},
+        "longest_stretch_s": {"$ref": "#/$defs/seconds"}, "longest_stretch_from_s": {"$ref": "#/$defs/seconds"},
+        "first_time_s": {"$ref": "#/$defs/seconds"},
+        "peak_current_a": {"type": "number", "minimum": 0}, "peak_tick": {"$ref": "#/$defs/tick"},
+        "mean_current_a": {"type": "number", "minimum": 0},
+        "peak_power_w": {"type": "number", "minimum": 0}, "heat_j": {"type": "number", "minimum": 0},
+        "over_limit_s": {"$ref": "#/$defs/seconds"}
+      }
+    }
+  }
+}

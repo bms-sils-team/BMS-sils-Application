@@ -36,6 +36,10 @@ over current and temperature; no heat of a FET is simulated, so the limit is a p
 voltage at the load is not lowered by the diode. The check says how much current passed a body diode and for how
 long. That is what a person needs to choose a recovery level or a FET.
 
+A run that declares no limit is not judged, and a current passes its body diodes all the same. ``body_diode_use``
+gives the same reading as information for every run, with or without a declaration (which FET, for how long in all
+and without a break, how much current); bms_core/recovery.py writes it next to the logs of a run. It is no check.
+
 Independence: this module reads logs and a declared limit. It reads nothing of the DUT side of the platform.
 """
 
@@ -98,6 +102,54 @@ def _stretches(mask: np.ndarray) -> list:
     """The runs of true values of ``mask`` as (first tick, last tick)."""
     edges = np.flatnonzero(np.diff(np.concatenate([[0], mask.astype(np.int8), [0]])))
     return [(int(a), int(b) - 1) for a, b in zip(edges[0::2], edges[1::2])]
+
+
+def body_diode_use(log: SignalLog, plant: Optional[dict], limit: Optional[dict] = None) -> Optional[dict]:
+    """What passed the body diodes of a run, as information for a person: no verdict, no check, also for a run that
+    declares no diode (2026-11-24).
+
+    The reading is the one of body_diode_check (module docstring): tick k counts when exactly one enable of tick k - 1
+    was on and the current of tick k has the direction the other FET would block; the current is that of the plant log,
+    else the pack current the DUT got; a current below RESIDUAL_A is none. Returns ``{"current_from", "declared",
+    "by_fet": {fet: entry}}`` with an entry only for a FET whose diode carried a current, or None when none did (or
+    the logs hold no pack current, or the run has one tick). An entry: ``conducting_s`` (in all), ``stretches``,
+    ``longest_stretch_s`` and ``longest_stretch_from_s`` (when the longest time without a break began),
+    ``first_time_s``, ``peak_current_a`` with ``peak_tick``, ``mean_current_a``; with ``limit`` (body_diode_limit) also
+    ``peak_power_w``, ``heat_j`` (forward voltage times current, summed over the ticks) and ``over_limit_s``. The
+    values it shares with the check are worked out the same way and equal those of CHK-BODY-DIODE."""
+    current, source = _current_at_ticks(log, plant)
+    n = len(log.t)
+    if current is None or n < 2:
+        return None
+    ts = float(log.ts_s)
+    charge = np.asarray(log.charge_enable, float)[:-1] > 0.5
+    discharge = np.asarray(log.discharge_enable, float)[:-1] > 0.5
+    i = current[1:]
+    through = {"charge": ~charge & discharge & (i < -RESIDUAL_A), "discharge": charge & ~discharge & (i > RESIDUAL_A)}
+    forward = None if limit is None else float(limit["forward_voltage_v"])
+    by_fet = {}
+    for fet, mask in through.items():
+        if not mask.any():
+            continue
+        spans = _stretches(mask)
+        longest = max(spans, key=lambda s: (s[1] - s[0], -s[0]))              # the first of the longest
+        peak = int(np.flatnonzero(mask)[np.argmax(np.abs(i[mask]))])
+        entry = {"conducting_s": round(float(mask.sum()) * ts, 9), "stretches": len(spans),
+                 "longest_stretch_s": round((longest[1] - longest[0] + 1) * ts, 9),
+                 "longest_stretch_from_s": round(float(log.t[longest[0] + 1]), 9),
+                 "first_time_s": round(float(log.t[spans[0][0] + 1]), 9),
+                 "peak_current_a": round(float(abs(i[peak])), 6), "peak_tick": peak + 1,
+                 "mean_current_a": round(float(np.mean(np.abs(i[mask]))), 6)}
+        if forward is not None:
+            power = forward * np.abs(i)
+            entry.update(peak_power_w=round(float(power[peak]), 6), heat_j=round(float(np.sum(power[mask])) * ts, 6),
+                         over_limit_s=round(float((mask & (power > float(limit["max_power_w"]))).sum()) * ts, 9))
+        by_fet[fet] = entry
+    if not by_fet:
+        return None
+    return {"current_from": source,
+            "declared": None if limit is None else {k: float(limit[k]) for k in KEYS if limit.get(k) is not None},
+            "by_fet": by_fet}
 
 
 def body_diode_check(log: SignalLog, plant: Optional[dict], limit: dict, rid: str) -> CheckResult:

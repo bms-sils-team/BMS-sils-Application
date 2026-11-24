@@ -15,8 +15,24 @@ PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22�
 같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
 MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
 CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
-`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
+`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 2026-11-24에 새 파일 `bms_core/recovery.py`(실행
+폴더의 복귀 조언과 바디 다이오드 사용, 복귀 전압을 바꿔 다시 돌리는 시험의 입력)를 RUN 모듈의 파일로 등록했습니다. 허용 목록,
 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-24 (additive): recovery advice
+
+- New file `bms_core/recovery.py` with the owner RUN (`files`, and the `today` list of RUN): it works the recovery
+  advice and the body diode use of a judged closed-loop run folder out, writes them as recovery_advice.json
+  (`contracts/recovery_advice/1/`), gives the sentences every reader shows, and makes the inputs of a second run with
+  another recovery level (a copy of a requirement set with one level changed, the DUT configuration with that level
+  in its slot). It imports ORC (`bms_core.oracle.recovery_advice`, `body_diode`, `checks`, `physical`), REQ and, for
+  a run that was ended on request, SCN and `bms_core.tier_b`, all of which RUN may.
+- New file `bms_core/oracle/recovery_advice.py` under the glob `bms_core/oracle/**` (ORC): it imports only names of
+  its own package. The allow-list of ORC is unchanged.
+- `bms_core/tier_b.py:run_tier_b` (RUN) calls it after a run was judged, `bms_core/cli.py:cmd_run_b` (RUN) prints its
+  lines, `app/streamlit_app.py` (UI) shows it on page ⑥ and calls RUN for the trial; `bms_core/report/render.py` (RPT)
+  reads the file and imports nothing for it.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-23 (additive)
 

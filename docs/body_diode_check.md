@@ -12,6 +12,8 @@
 - **무엇을 하지 않나**: 팩 모델에는 다이오드가 없습니다. 순방향 전압은 적은 숫자 그대로이고(전류·온도에 따라 바뀌지 않음),
   FET의 발열과 온도는 계산하지 않으며, 부하 쪽 전압이 다이오드만큼 낮아지지도 않습니다. 검사는 "얼마의 전류가 얼마 동안
   바디 다이오드로 흘렀는가"를 말합니다. 복귀 임계값이나 FET을 고를 때 쓰는 숫자입니다.
+- **선언하지 않은 실행**: 검사는 없습니다. 다만 바디 다이오드로 전류가 흐른 실행의 폴더에는 어느 FET에 얼마 동안 얼마의
+  전류가 흘렀는지가 판정 없이 정보로 남습니다([`recovery_advice.md`](recovery_advice.md)).
 
 ## What is judged
 
@@ -53,6 +55,9 @@ the mean current, the largest power, and the first tick of the stretch that brok
   use (CHK-SCENARIO SCENARIO_INVALID before the engine starts).
 
 A run that declares nothing gets no CHK-BODY-DIODE, its job has no key of it and its record is the one it was.
+Its run folder still says which body diode carried a current, for how long and how much, as information and without a
+verdict ([`recovery_advice.md`](recovery_advice.md), "Body diode use"); with a declared limit the numbers there are the
+ones this check measures.
 
 ## An example (2026-11-24)
 

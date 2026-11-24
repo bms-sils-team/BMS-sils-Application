@@ -806,6 +806,9 @@ def cmd_run_b(args) -> int:
     if env:
         print(f"  plant envelope: {env.get('summary', env.get('status'))}")
     _print_engine_notes(eng)                       # run information, not verdicts (absent in older engine results)
+    from bms_core.recovery import advice_lines, read_advice
+    for line in advice_lines(read_advice(out_dir)):       # what a tripped protection and the body diodes did: information
+        print(line)
     print(f"  -> {out_dir / 'run_record.json'}")
     if _is_matlab_missing(record):
         err = f"{eng.get('error')}"

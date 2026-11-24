@@ -3948,6 +3948,218 @@ def _show_heat(run_dir: Path, heat: dict) -> None:
                                   f"({max(max(r) for r in temperatures):.2f} °C)")
 
 
+# ----------------------------------------------------------------------------- page ⑥: recovery advice and body diode use
+RECOVERY_SIGNAL_LABEL = {"min_group_voltage_v": "lowest cell voltage [V]", "max_group_voltage_v": "highest cell voltage [V]"}
+RECOVERY_CHART_POINTS = 1500        # the most points of the chart of a card (a long run is thinned for it)
+RECOVERY_TRIAL_NOTE = ("The value is used for that one run only: the DUT configuration of the run gets it in the slot of the "
+                       "channel, and judging uses a copy of the run's requirement set with this one level changed, marked "
+                       "as a trial. No file is changed: not the requirement set, not a gauge settings file. If the second "
+                       "run shows no change, the firmware may not take this level from the DUT configuration (a constant "
+                       "of its own code).")
+
+
+def _run_key(run_dir) -> str:
+    """A run folder as one text to tell it from another: its full path (two folders of the same name are two runs)."""
+    try:
+        return str(Path(run_dir).resolve())
+    except OSError:
+        return str(run_dir)
+
+
+def _job_of_run(run_dir: Path) -> dict | None:
+    """The finished job of this session that wrote ``run_dir`` (the runner keeps its scenario, its DUT and its
+    requirement set), or None for a run of another session or of the command line."""
+    here = _run_key(run_dir)
+    for j in get_runner().jobs:
+        out = j.get("out_dir")
+        if out is not None and j.get("status") == "DONE" and _run_key(out) == here:
+            return j
+    return None
+
+
+def _session_return(req_id: str, up: bool, shown: tuple) -> dict | None:
+    """What the signal of ``req_id`` returned to by itself after a trip cut a current, over the closed-loop runs of this
+    session and the run on the page (``shown``: (run folder, scenario id, advice entry)): the one furthest on the
+    recovery side, as {"value", "cut_current_a", "run", "scenario"}; None when no run shows one."""
+    from bms_core import recovery
+    found = []
+    seen = {_run_key(shown[0])}
+    candidates = [(Path(shown[0]).name, shown[1], shown[2])]
+    for j in get_runner().jobs:
+        out = j.get("out_dir")
+        if out is None or j.get("status") != "DONE" or _run_key(out) in seen:
+            continue
+        seen.add(_run_key(out))
+        doc = recovery.read_advice(out)
+        candidates.append((Path(out).name, str((doc or {}).get("scenario_id") or ""), recovery.entry_of(doc, req_id)))
+    for run, scenario, entry in candidates:
+        back = (entry or {}).get("return")
+        if back:
+            found.append({"value": float(back["value"]), "cut_current_a": float(back["cut_current_a"]), "run": run,
+                          "scenario": scenario})
+    if not found:
+        return None
+    return max(found, key=lambda f: f["value"]) if up else min(found, key=lambda f: f["value"])
+
+
+def _recovery_chart(run_dir: Path, entry: dict, tried: float | None) -> None:
+    """The signal of one advice entry over the run with its trip level, its recovery level and the level that is tried."""
+    try:
+        log = pd.read_csv(run_dir / "signals.csv", usecols=["t", entry["signal"]])
+    except (OSError, ValueError):
+        return
+    step = max(1, len(log) // RECOVERY_CHART_POINTS)
+    log = log.iloc[::step]
+    name = RECOVERY_SIGNAL_LABEL.get(entry["signal"], entry["signal"])
+    unit = entry.get("unit") or ""
+    frame = pd.DataFrame({"t [s]": log["t"].to_numpy(), name: log[entry["signal"]].to_numpy(),
+                          f"recovery level {entry['recovery']['level']:g} {unit}": entry["recovery"]["level"],
+                          f"trip level {entry['trip']['level']:g} {unit}": entry["trip"]["level"]})
+    if tried is not None:
+        frame[f"tried level {tried:g} {unit}"] = tried
+    import altair as alt
+
+    # the y axis on the range of the curves, as the live charts of page ⑤ (a chart that starts at 0 shows them flat)
+    long = frame.rename(columns={"t [s]": "t"}).melt(id_vars="t", var_name="curve", value_name="value")
+    chart = (alt.Chart(long, height=280).mark_line(clip=True)
+             .encode(x=alt.X("t:Q", title="t [s]", scale=alt.Scale(zero=False, nice=False)),
+                     y=alt.Y("value:Q", title=None, scale=alt.Scale(domain=_live_domain(frame, 0.02), zero=False, nice=False)),
+                     color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=2))))
+    st.altair_chart(chart, width="stretch")
+
+
+def _recovery_card(run_dir: Path, rec: dict, entry: dict) -> None:
+    """One protection that tripped in the run: what it did, the other recovery levels, and a trial of one of them."""
+    from bms_core import recovery
+    text = entry.get("text") or recovery.sentences(entry)
+    req_id, unit = entry["req_id"], entry.get("unit") or ""
+    up = entry["recovery"]["operator"] == ">="
+    st.markdown(f"**{text['title']}** · `{req_id}`")
+    for col, figure in zip(st.columns(3), text["figures"]):
+        col.metric(figure["name"], figure["value"])
+    for line in text["diode"]:
+        st.write(line)
+    key = f"{run_dir.name}_{req_id}"
+    tried = st.session_state.get(f"recovery_trial_level_{key}", _recovery_trial_start(entry))
+    left, right = st.columns([3, 2])
+    with left:
+        st.dataframe(pd.DataFrame(entry.get("table") or recovery.level_rows(entry)), hide_index=True, width="stretch")
+        if text["levels"]:
+            st.write(text["levels"])
+    with right:
+        _recovery_chart(run_dir, entry, float(tried) if tried is not None else None)
+    side = "below" if up else "above"
+    seen = _session_return(req_id, up, (run_dir, str(rec["scenario"].get("id") or ""), entry))
+    if seen:
+        st.warning(f"The other side. A recovery level {side} the value the cell returns to after its current is cut makes "
+                   f"the pack switch on and off by itself. The {'highest' if up else 'lowest'} such return seen in the runs of "
+                   f"this session: {seen['value']:.3f} {unit} after {abs(seen['cut_current_a']):.2f} A was cut by "
+                   f"{entry['channel']} ({seen['scenario'] or 'scenario not recorded'}, {seen['run']}). Keep the recovery "
+                   f"level {'above' if up else 'below'} it.")
+    else:
+        st.caption(f"The other side: a recovery level too near the trip level is reached again as soon as the trip has cut "
+                   f"the current, and the pack switches on and off by itself. No run of this session shows what the cell "
+                   f"returns to after {entry['channel']} cut a current; run such a scenario before choosing a level near the "
+                   "trip level.")
+    if text["other_side"]:
+        st.caption(text["other_side"])
+    if text["trips"]:
+        st.caption(text["trips"])
+    _recovery_trial(run_dir, rec, entry, key)
+
+
+def _recovery_trial_start(entry: dict) -> float:
+    """The level a trial starts with: the level furthest from the trip level at which the run would have recovered
+    (the highest one for CUV, the lowest one for COV), else the nearest level of the table that was reached, else the
+    present level."""
+    reached = [r["level"] for r in entry.get("levels") or [] if r.get("reached") and not r.get("present")]
+    start = entry.get("highest_level_shown")
+    return float(start if start is not None else (reached[0] if reached else entry["recovery"]["level"]))
+
+
+def _recovery_trial(run_dir: Path, rec: dict, entry: dict, key: str) -> None:
+    """The trial of another recovery level for one card: the level, the button that queues the same scenario with it,
+    and the runs of such trials next to the run on the page."""
+    from bms_core import recovery
+    req_id, unit = entry["req_id"], entry.get("unit") or ""
+    runner = get_runner()
+    job, here = _job_of_run(run_dir), _run_key(run_dir)
+    trials = [j for j in runner.jobs if (j.get("trial") or {}).get("of") == here and j["trial"].get("req_id") == req_id]
+    c1, c2 = st.columns([1, 2])
+    level = c1.number_input(f"Try a recovery level of [{unit}]", value=_recovery_trial_start(entry), step=0.01, format="%.3f",
+                            key=f"recovery_trial_level_{key}")
+    if job is None:
+        c2.caption("A trial needs the scenario, the DUT and the requirement set of this run, which the app keeps for the "
+                   "runs it started in this session: queue the scenario on page ⑤ and open that run here.")
+    elif c2.button("Run this scenario again with it", key=f"recovery_trial_run_{key}"):
+        try:
+            trial = recovery.trial_inputs(job["reqset"], job["dut_params"], req_id, float(level),
+                                          UI_DIR / "trial" / run_dir.name, of_run=run_dir.name)
+        except ValueError as e:
+            st.error(f"No trial was queued: {e}.")
+        else:
+            new = runner.submit(recovery.trial_spec(job["spec"], rec), trial["reqset_path"], job["dut_desc"], trial["dut_params"],
+                                job["out_root"], live=None, engine=job.get("engine_kw") or None)
+            new["trial"] = {"of": here, "run": run_dir.name, "req_id": req_id, "level": float(level),
+                            "reqset_id": trial["reqset_id"]}
+            trials.append(new)
+            st.success(f"Queued: the same scenario with a recovery level of {float(level):g} {unit} for {req_id} "
+                       f"(requirement set {trial['reqset_id']}, a trial copy). Page ⑤ lists the job; this page shows the two "
+                       "runs next to each other when it is done.")
+    st.caption(RECOVERY_TRIAL_NOTE)
+    pairs, waiting, ended = [(f"{run_dir.name} (this run)", entry)], [], []
+    for j in trials:
+        what, status = f"the trial with {j['trial']['level']:g} {unit}", str(j.get("status"))
+        if status == "DONE" and j.get("out_dir") is not None:
+            other = recovery.entry_of(recovery.read_advice(j["out_dir"]), req_id)
+            if other is None:
+                ended.append(f"{what} ({Path(j['out_dir']).name}) has no advice for {req_id}: open that run to see what it did")
+            else:
+                pairs.append((f"{Path(j['out_dir']).name} (trial)", other))
+        elif status in ("QUEUED", "RUNNING"):
+            waiting.append(f"{what} is {status.lower()}")
+        else:
+            why = f": {j['error']}" if j.get("error") else ""
+            ended.append(f"{what} did not run to its end ({status.lower()}{why}); page ⑤ lists the job")
+    if len(pairs) > 1:
+        st.markdown("**This run and its trials**")
+        st.dataframe(pd.DataFrame(recovery.comparison_rows(pairs)), hide_index=True, width="stretch")
+    if waiting:
+        st.caption("; ".join(waiting) + ". Open this page again to see it when it is done.")
+    if ended:
+        st.caption("; ".join(ended) + ".")
+
+
+def _show_recovery(run_dir: Path, rec: dict) -> None:
+    """Page ⑥: the recovery advice and the body diode use of a closed-loop run (bms_core/recovery.py; the file
+    recovery_advice.json of its folder, or worked out from its logs for a run of before 2026-11-24). Information for a
+    person who chooses a recovery level or a FET: it is no check and changes no verdict."""
+    from bms_core import recovery
+    doc = recovery.advice_of_folder(run_dir, rec)
+    if not doc:
+        return
+    entries, use = doc.get("advice") or [], doc.get("body_diode_use") or {}
+    if doc.get("error"):
+        st.caption(f"Recovery advice: not worked out for this run ({doc['error']}).")
+    if entries:
+        st.subheader("Recovery advice")
+        st.caption("Information, not a verdict: one card for every verified voltage protection that tripped in the run. "
+                   "The times of the other levels are read from this run and are exact for it up to that recovery; what "
+                   "follows a recovery would have been another run.")
+        if (doc.get("reqset") or {}).get("trial"):
+            st.caption(f"This run is a trial: it was judged with {doc['reqset'].get('id')}, a copy of a requirement set with "
+                       "one recovery level changed. Nothing of it was saved to the set of the session.")
+        for entry in entries:
+            _recovery_card(run_dir, rec, entry)
+    lines = use.get("text") or recovery.diode_use_lines(use)
+    if lines:
+        st.subheader("Body diodes in this run")
+        st.caption("Information, not a verdict: a current that passed the body diode of a FET that was off, also in a run "
+                   "that declares no diode.")
+        for line in lines:
+            st.write(line)
+
+
 def _show_run() -> None:
     """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance."""
     runs = _run_dirs()
@@ -4008,6 +4220,8 @@ def _show_run() -> None:
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
                  hide_index=True, width="stretch")
+    if rec.get("tier") == "B":
+        _show_recovery(run_dir, rec)              # what a tripped protection and the body diodes did: information
     # engine run information (result.json from 2026-11-02 on; absent in older records), never a verdict
     from bms_core.adapters import engine_notes
     notes = engine_notes(rec.get("engine"))

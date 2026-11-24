@@ -195,7 +195,16 @@
 <td>{{ c.reason_code }}{% if c.reason %} <span class="muted">{{ c.reason }}</span>{% endif %}</td><td class="muted">{{ c.expected }}</td><td class="muted">{{ c.measured }}</td></tr>
 {% endfor %}
 </table>
-<div class="muted">artifacts: <code>{{ r.path }}</code></div>
+{% if r.recovery %}<div class="muted"><strong>Recovery advice and body diode use (information, not a verdict).</strong> {{ r.recovery.what_it_is }}</div>
+{% if r.recovery.error %}<div class="muted">It could not be worked out for this run: {{ r.recovery.error }}</div>
+{% endif %}{% for a in r.recovery.advice %}<div class="muted"><strong>{{ a.req_id }}: {{ a.title }}</strong> · {% for f in a.figures %}{{ f.name }} {{ f.value }}{% if not loop.last %}; {% endif %}{% endfor %}</div>
+{% for l in a.lines %}<div class="muted">{{ l }}</div>
+{% endfor %}{% if a.table %}<table>
+<tr>{% for c in a.columns %}<th>{{ c }}</th>{% endfor %}</tr>
+{% for row in a.table %}<tr>{% for c in a.columns %}<td>{{ row.get(c, '') }}</td>{% endfor %}</tr>
+{% endfor %}</table>
+{% endif %}{% endfor %}{% for l in r.recovery.diode_use %}<div class="muted">{{ l }}</div>
+{% endfor %}{% endif %}<div class="muted">artifacts: <code>{{ r.path }}</code></div>
 {% endfor %}
 {% endif %}
 
