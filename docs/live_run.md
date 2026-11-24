@@ -99,8 +99,11 @@ its charge FET takes (`docs/refused_charge_check.md`).
 | Tell the firmware that a charger is connected | on at first: the command `charger_present` is 1 from the start of the charge |
 
 The chart shows the current setting. Where the pack reaches the voltage of the charger is found by the run, not
-typed. When the voltage per group is at or above an over-voltage level of the requirement set of page ③, the page says
-that the protection is due in the constant-voltage part (`docs/charger_model.md`). The Python engine models the
+typed. When the voltage per group is at or above the over-voltage (COV) trip level of the requirement set of the
+session, the page warns that a charge that reaches this voltage will end in a COV trip, and what to change: the
+voltage, or the requirement set. With REQSET-M50T-3S4P-V0 the default of 4.20 V per group is such a voltage (the
+trip comes 4.9 s after the voltage limit begins; with 4.19 V it does not). It is a warning and no refusal: a person
+may want exactly that run (`docs/charger_model.md`). The Python engine models the
 charger; the MATLAB engine refuses such a run, and page ⑤ says so before a run with the MATLAB engine is queued.
 
 A load whose direction is "charge" is still made by the choice "Load": a current source without a voltage limit, as

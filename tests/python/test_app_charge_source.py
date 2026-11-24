@@ -86,8 +86,11 @@ def test_a_charger_makes_a_charge_scenario_with_its_voltage_its_cut_off_and_the_
     assert "until the pack reaches 12.60 V at its terminals" in captions and "found by the run, not typed" in captions
     assert "With the charge FET open the charger gives 0 A." in captions
     assert "The MATLAB engine does not model the charger yet" in _texts(at.warning)
-    # the set of page ③ trips over-voltage at 4.2 V per group: a charger that holds 4.2 V sits on that level, and the page says so
-    assert "asks for an over-voltage trip at 4.2 V per group" in _texts(at.info)
+    # the set of page ③ trips over-voltage at 4.2 V per group: a charger that holds 4.2 V sits on that level, and the page
+    # warns that such a charge ends in a COV trip (decision of 2026-11-24: a warning, never a refusal)
+    assert ("The charger's voltage (4.20 V per group) is at or above the COV level of the requirement set (4.20 V): a charge "
+            "that reaches this voltage will end in a COV trip. Lower the voltage, or use a requirement set whose COV level "
+            "is above it.") in _texts(at.warning)
     at.checkbox(key="charge_until_stop").uncheck().run()
     at.number_input(key="charge_duration").set_value(600.0).run()
     _button(at, ADD).click().run()
@@ -109,7 +112,7 @@ def test_a_charger_makes_a_charge_scenario_with_its_voltage_its_cut_off_and_the_
     at.checkbox(key="charge_tell").uncheck().run()
     at.text_input(key="charge_id").set_value("scn-charge-quiet-02").run()
     assert "**12.30 V** at the terminals of the 3S pack of page ①" in _texts(at.caption)
-    assert "over-voltage trip" not in _texts(at.info)                   # 4.1 V lies below the level of the set
+    assert "COV level" not in _texts(at.warning)                        # 4.1 V lies below the level of the set
     _button(at, ADD).click().run()
     (quiet,) = [s for s in at.session_state["selected_specs"] if s.id == "SCN-CHARGE-QUIET-02"]
     assert quiet.stimulus == {"mode": "plant", "stop_time_s": 600.0, "request": {"t": [0.0], "i_a": [4.0]},

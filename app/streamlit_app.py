@@ -3272,10 +3272,11 @@ def _load_braking(direction: str, amount: float) -> tuple[bool, float]:
 
 
 def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
-    """Page ④: what the over-voltage requirement of the set of page ③ means for a charger of this voltage per series
-    group; "" when the voltage lies below every over-voltage level of the set. A charger holds equal groups exactly on
-    its voltage, so a level at or below it is met for as long as the constant-voltage part lasts
-    (docs/charger_model.md)."""
+    """Page ④: the warning for a charger whose voltage per series group is at or above the over-voltage (COV) trip level
+    of the requirement set of the session; "" when the voltage lies below every such level. A charger holds equal
+    groups exactly on its voltage, so the trip condition lasts for as long as the constant-voltage part does, and the
+    charge ends in a COV trip (docs/charger_model.md; with REQSET-M50T-3S4P-V0 and 4.20 V the trip comes 4.9 s after
+    the voltage limit begins, with 4.19 V it does not). A warning, not a refusal: a person may want exactly that run."""
     levels = []
     for r in rs.requirements:
         if r.usable and r.kind == "trip" and str(r.channel) == "COV":
@@ -3285,10 +3286,9 @@ def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
                 pass
     if not levels or group_voltage_v < min(levels) - 1e-9:
         return ""
-    return (f"The requirement set of page ③ asks for an over-voltage trip at {min(levels):g} V per group. A charger that "
-            f"holds {group_voltage_v:g} V per group keeps equal groups on or above that level in its constant-voltage "
-            "part, so the protection is due there and opens the charge FET. A voltage below the level leaves the charge "
-            "to the charger.")
+    return (f"The charger's voltage ({group_voltage_v:.2f} V per group) is at or above the COV level of the requirement "
+            f"set ({min(levels):.2f} V): a charge that reaches this voltage will end in a COV trip. Lower the voltage, or "
+            "use a requirement set whose COV level is above it.")
 
 
 def _charger_form(rs, ts: float) -> None:
@@ -3315,7 +3315,7 @@ def _charger_form(rs, ts: float) -> None:
     start = c3.number_input("The charge starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="charge_start")
     over = _charger_over_voltage_note(rs, volts)
     if over:
-        st.info(over)
+        st.warning(over)
     c1, c2, c3 = st.columns(3)
     cutoff = c1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
                              help="Optional. Once the current of the charger in its constant-voltage part is at or below "
