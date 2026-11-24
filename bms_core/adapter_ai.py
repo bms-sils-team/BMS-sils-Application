@@ -1544,6 +1544,25 @@ def approve(work_dir, by: str, *, out_dir=None) -> dict:
     return approve_build(work_dir, by, out_dir=out_dir)[0]
 
 
+def approved_build_of(work_dir) -> tuple:
+    """(record, sources, include_dirs, DLL) of the approval a work folder holds, for a reader that did not give it (a
+    new session of the app, for example). Nothing is approved and nothing is built here. AdapterError when the record
+    is not approved, when a firmware file, a drafted file or a platform part is not the one of the approval
+    (:func:`approval_inputs`), or when the DLL of the approval is gone or is not the file the record names (its
+    SHA-256): the approval has to be given again then."""
+    work = Path(os.path.abspath(work_dir))
+    record, srcs, incs = approval_inputs(work)
+    if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
+        raise AdapterError("this adapter is not approved")
+    build = record.get("build") or {}
+    dll = Path(str(build.get("dll_path") or ""))
+    if not build.get("dll_path") or not dll.is_file():
+        raise AdapterError("the DLL of the approval is not there any more; approve the adapter again to build it")
+    if _sha256(dll.read_bytes()) != build.get("dll_sha256"):
+        raise AdapterError("the DLL in the folder of the approval is not the file that was approved; approve the adapter again")
+    return record, srcs, incs, dll
+
+
 def uses_virtual_gauge(record: Optional[dict]) -> bool:
     """Whether the draft of this record builds with the platform's virtual gauge (platform part ``virtual_gauge``)."""
     parts = ((record or {}).get("draft") or {}).get("platform_parts") or []

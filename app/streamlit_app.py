@@ -454,7 +454,7 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
-              "switch_")                                                                                        # buttons
+              "switch_", "adapter_use_approved_")                                                               # buttons
 KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_", "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
@@ -2747,6 +2747,35 @@ def _approve_adapter(fw: dict, by: str) -> dict:
                     "model": record["backend"]["model"], "note": note}}}
 
 
+def _approved_adapter_again(fw: dict) -> dict:
+    """The build of an adapter that a person approved in an earlier session, for this session
+    (bms_core.adapter_ai.approved_build_of), in the form of _build_team: {"build", "error"} (never raises). Nothing is
+    approved and nothing is built: the record must say approved, nothing may have changed since, and the DLL must be
+    the file the record names."""
+    try:
+        from bms_core import adapter_ai as aa
+        work = _adapter_work(fw)
+        record, srcs, incs, dll = aa.approved_build_of(work)
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter", "entry": ENTRY,
+                "sources": [_rel(s) for s in srcs], "include_dirs": [_rel(i) for i in incs] + [INTERFACE_DIR]}
+        if record.get("flags"):
+            desc["flags"] = [str(f) for f in record["flags"]]
+        dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
+        rec_path = dll.parent / "build_record.json"
+        build_record = json.loads(rec_path.read_text(encoding="utf-8")) if rec_path.is_file() else {}
+        note = aa.adapter_note(dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ == "AdapterError"
+        return {"build": None, "error": str(e) if known else f"reading the approval stopped with {type(e).__name__}: {e}"}
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(dll.parent), "dll": str(dll),
+        "record_path": str(rec_path), "record": dict(build_record), "log_tail": "",
+        "status": "ok", "reason": "", "reason_code": None,
+        "built_local": datetime.fromtimestamp(dll.stat().st_mtime).isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note}}}
+
+
 def _gauge_flash_build(fw: dict, flash: dict) -> dict:
     """Build the approved adapter of a copy again with the data flash of a gauge export
     (bms_core.adapter_ai.gauge_build) and return its build in the form of _build_team: {"build", "error"} (never
@@ -3213,6 +3242,21 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
             st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and "
                        "the data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
                        "(.gg.csv)\".")
+    if record.get("status") == "approved" and not fw.get("approved_build"):
+        # an approval of an earlier session: this session can take its build as it is, without a new approval
+        a = record.get("approval") or {}
+        st.info(f"This adapter was approved by {a.get('by')} on {str(a.get('utc'))[:10]}, and this session has not taken its "
+                "build yet. Using it again approves nothing: the firmware, the drafted files and the platform parts must be "
+                "the ones of that approval, and the DLL must be the file that was built then.")
+        if st.button("Use the approved adapter again (no new approval)", key=f"adapter_use_approved_{sha12}"):
+            res = _approved_adapter_again(fw)
+            if res["error"]:
+                st.error(f"Not taken: {res['error']}.")
+            else:
+                fw["build"] = fw["approved_build"] = res["build"]
+                with st.spinner("building with the data flash of the gauge..."):
+                    _sync_gauge_flash(fw)       # a gauge export in use on page ③: the runs use the adapter built with it
+                st.rerun()
     by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
     if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
         with st.spinner("building with clang..." if built_with == "clang" else "building with MSVC..."):
