@@ -9,19 +9,29 @@
   3. The clang toolchain that tools\standalone\toolchain.json names, copied to dist\bms_sils\toolchain\<folder>
      without the folders of the other targets (aarch64, armv7, i686), its Python, busybox and documents; its
      LICENSE.TXT is copied with it.
-  4. dist\bms_sils\licenses: the licence of llvm-mingw and the notes of the bundled Python packages.
+  4. dist\bms_sils\licenses: the licence of llvm-mingw, the licence files of Python and of every package of the
+     virtual environment, and an index of them (THIRD_PARTY.md, third_party.json). The build stops when a package has
+     no licence text (tools\standalone\collect_licenses.py).
+  5. dist\bms_sils\NOTICE.md: whose work is in the bundle and under which terms (tools\standalone\NOTICE.md).
+  6. With -Zip: dist\bms_sils-<version>-<date>.zip with the folder bms_sils in it, and next to it a .sha256 file with
+     the SHA-256 of the zip, for passing the bundle on.
 
-  Then tools\standalone\smoke_standalone.py checks the bundle (run it with the same virtual environment).
+  Then tools\standalone\smoke_standalone.py checks the bundle (with --zip <file> it checks the zip: the hash, and the
+  bundle as it comes out of the zip).
 
 .PARAMETER Venv
   The virtual environment.
 
 .PARAMETER Toolchain
   The folder of the llvm-mingw release (default: <parent of the repository>\_toolchains\<folder of toolchain.json>).
+
+.PARAMETER Zip
+  Also write the zip of the bundle and its SHA-256.
 #>
 param(
     [string]$Venv = "",
-    [string]$Toolchain = ""
+    [string]$Toolchain = "",
+    [switch]$Zip
 )
 $ErrorActionPreference = "Stop"
 $repo = (Resolve-Path (Join-Path $PSScriptRoot "..\..")).Path
@@ -58,7 +68,24 @@ $lic = Join-Path $bundle "licenses"
 New-Item -ItemType Directory -Force $lic | Out-Null
 Copy-Item (Join-Path $Toolchain "LICENSE.TXT") (Join-Path $lic "llvm-mingw-LICENSE.TXT")
 & $py (Join-Path $PSScriptRoot "collect_licenses.py") $lic
-if ($LASTEXITCODE -ne 0) { throw "collecting the licence files failed" }
+if ($LASTEXITCODE -ne 0) { throw "collecting the licence files failed: a package has no licence text (see the lines above)" }
+
+# the notices of the bundle
+Copy-Item (Join-Path $PSScriptRoot "NOTICE.md") (Join-Path $bundle "NOTICE.md")
 
 $size = (Get-ChildItem -Recurse -File $bundle | Measure-Object -Sum Length).Sum
 Write-Host ("bundle: {0} ({1:N0} MB)" -f $bundle, ($size / 1MB))
+
+if ($Zip) {
+    # one file to pass on, with the folder bms_sils in it, and its SHA-256
+    $env:PYTHONPATH = $repo
+    $version = (& $py -P -c "import bms_core; print(bms_core.__version__)").Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $version) { throw "the version of bms_core could not be read" }
+    $zipPath = Join-Path $dist ("bms_sils-{0}-{1}.zip" -f $version, (Get-Date -Format "yyyyMMdd"))
+    foreach ($old in @($zipPath, ($zipPath + ".sha256"))) { if (Test-Path $old) { Remove-Item -Force $old } }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    [System.IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+    $hash = (Get-FileHash -Algorithm SHA256 $zipPath).Hash.ToLower()
+    [System.IO.File]::WriteAllText($zipPath + ".sha256", ("{0}  {1}`n" -f $hash, (Split-Path $zipPath -Leaf)), (New-Object System.Text.ASCIIEncoding))
+    Write-Host ("zip: {0} ({1:N0} MB), sha256 {2}" -f $zipPath, ((Get-Item $zipPath).Length / 1MB), $hash)
+}
