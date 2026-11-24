@@ -19,7 +19,40 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 더했습니다. Python 엔진만 모델링하고, MATLAB 엔진은 이런 job에 시작되지 않습니다. 이 키가 없는 job도 전과 같습니다.
 같은 날 `stimulus.charger`가 실행의 일부 구간에만 있는 충전기(`from_s`, `until_s`)와 그런 충전기의 목록도 받게 했습니다.
 실행 중에 전원을 손으로 바꾼 실행을 시나리오로 적기 위해서입니다. 지금 유효한 job은 모두 그대로 유효하고 바이트도
-같습니다.
+같습니다. 같은 날 `faults`에서 한 입력에 대한 결함이 여러 개일 때의 뜻을 정했습니다(Python 엔진은 목록 순서대로 겹쳐
+적용, MATLAB 엔진에는 그런 job을 시작하지 않음). 입력당 결함이 하나 이하인 job은 전과 같습니다. 같은 날 `pack`의 선택 키
+`board_current_a`(보드가 셀에서 끌어 쓰는 자가 소모 전류: 펌웨어가 전원을 잡고 있는 동안 흐르고 FET을 지나지 않음)를
+더했습니다. Python 엔진만 모델링합니다. 이 키가 없는 job은 전과 같습니다.
+
+## 1, sixth addition of 2026-11-24 (additive)
+
+- `pack` takes the optional key `board_current_a`: the current the board of the pack draws from its own cells, one
+  number (A, >= 0) or a schedule `{t, i_a}`. It is drawn while the firmware holds its supply (the supply hold of its
+  telemetry in the tick before) and does not pass the FETs: the pack current is the current of the FET path less
+  the board current, and the firmware is given the pack current. The rule is that of `board_current_a` of a long
+  run.
+- `plant.csv` keeps its columns: `i_pack_a` is what leaves the cells, `i_cmd_a` the current of the FET path. Without
+  the key both hold the same number, as before.
+- Readers: the Python engine (`bms_core/pyengine/board.py`, `loop.py`); `run_job.m` does not model it, and
+  `run_tier_b` does not start the MATLAB engine for a job with the key (CHK-ENGINE SIMULATION_ERROR with a sentence
+  that names `--adapter python`).
+- The judge records the declaration with the conditions of the run. With it the checks about a FET read the FET
+  path and the checks about the cells the pack current; without it every check reads what it read. No new check.
+- A job without the key keeps its bytes, and a run without it is simulated and judged as before.
+
+## 1, fifth addition of 2026-11-24 (additive)
+
+- `faults`: several entries for one DUT input now have a defined meaning. The Python engine composes them in the
+  order of the list, each inside its own time, as Tier A composes faults; where two are active the later one has the
+  last word. No key is added.
+- Why: a fault switch of a run that goes on (NO DATA on, off and on again, `docs/live_run.md`) is recorded as one
+  `nan_dropout` entry per input for each time it was on, after the scenario's own faults
+  (`bms_core/scenarios.py:with_changes`), and the run of that scenario in one piece must give the same logs.
+- `run_job.m` applies one fault per input (the last entry). A job with more than one entry for an input is refused
+  for the MATLAB engine on the Python side (`bms_core/tier_b.py:engine_refusal`, CHK-ENGINE SIMULATION_ERROR with a
+  sentence that names `--adapter python`). Until now such a job was given to MATLAB, which used the last entry; no
+  recorded job and no committed scenario has one.
+- A job with at most one entry per input keeps its bytes and is run as before by both engines.
 
 ## 1, fourth addition of 2026-11-24 (additive)
 

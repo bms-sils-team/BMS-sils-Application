@@ -1888,6 +1888,7 @@ def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
 def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
     out = ScenarioSpec.from_dict(spec.to_dict())
     out.pack = _pack_section(st.session_state.pack)
+    _declare_board_current(out)
     out.faults = _effective_faults(out)
     return out
 
@@ -3988,6 +3989,35 @@ def _charger_form(rs, ts: float) -> None:
         st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
 
 
+BOARD_CURRENT_KEY = "run_board_ma"          # the field of page ⑤; its value is kept for the session under BOARD_CURRENT_KEPT
+BOARD_CURRENT_KEPT = "board_current_ma"
+
+
+def _board_current_input(specs: list, engine: str) -> None:
+    """Page ⑤, before a closed-loop run is queued: the current the board of the pack draws from its own cells (MCU,
+    regulator, gauge), in mA. It is drawn from the cells while the firmware holds its supply and does not pass the
+    FETs (job/1 ``pack.board_current_a``; the rule of a long run). 0, the value it starts with, declares nothing and
+    queues the run it was."""
+    ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(st.session_state.setdefault(BOARD_CURRENT_KEPT, 0.0)), step=5.0,
+                         key=BOARD_CURRENT_KEY,
+                         help="What the electronics of the pack draw from its own cells. Drawn while the firmware holds its "
+                              "supply, whatever the FETs do; it ends when the firmware lets go of its supply. 0: not declared.")
+    st.session_state[BOARD_CURRENT_KEPT] = float(ma)        # a field that is not drawn loses its value: this one is kept
+    if ma > 0:
+        st.caption(f"The board draws {ma:g} mA from the cells while the firmware holds its supply. It does not pass the FETs: "
+                   "the picture shows it as a tap into the firmware box, and it can be changed while a live run goes on.")
+        if engine != "python" and specs:
+            st.warning("A board current is typed. The MATLAB engine does not draw it and refuses such a run, so it would end "
+                       "without a simulation. Choose the Python engine above, or set the board current to 0.")
+
+
+def _declare_board_current(spec: ScenarioSpec) -> None:
+    """The board current of page ⑤ in the pack of a scenario that is queued (A); nothing for 0."""
+    ma = float(st.session_state.get(BOARD_CURRENT_KEPT) or 0.0)
+    if ma > 0:
+        spec.pack = {**(spec.pack or {}), "board_current_a": round(ma / 1000.0, 9)}
+
+
 def _charger_engine_note(specs: list, engine: str) -> None:
     """Page ⑤, before a run is queued: the MATLAB engine refuses a scenario that declares a charger."""
     named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
@@ -4525,6 +4555,7 @@ def page_run() -> None:
         if st.session_state.ui_faults:
             st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
         _charger_engine_note(tier_b, engine)
+        _board_current_input(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -4691,11 +4722,22 @@ SOURCE_SAVED_NOTE = ("The run is saved with these changes as its scenario: it ca
                      "after a change and has no requirement among them (over-voltage after a load became a charger) is "
                      "reported as a trace mismatch, also when the firmware did what the requirement set asks.")
 SOURCE_ENGINE_NOTE = "**Python engine first.** The MATLAB engine keeps its fixed schedule until the same reader is built there."
-SOURCE_NOT_MATLAB = ("The source of this run cannot be changed while it goes on: it runs on the MATLAB engine, which keeps "
-                     "its fixed schedule until the same reader is built there. Queue the run with the Python engine to "
-                     "change its source.")
+SOURCE_NOT_MATLAB = ("The source of this run cannot be changed and no fault can be switched while it goes on: it runs on "
+                     "the MATLAB engine, which keeps its fixed schedule until the same reader is built there. Queue the run "
+                     "with the Python engine to change its source or to switch a fault.")
 SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off when it was queued), so its source cannot be "
-                        "changed while it goes on: the engine looks for a change only between the pieces of a live run.")
+                        "changed and no fault can be switched while it goes on: the engine looks for a change only between "
+                        "the pieces of a live run.")
+SWITCH_STRIP_TITLE = "Switch a fault on or off"
+#: what a switch of the strip means, under its name while it is off (the names and the commands: bms_core.scenarios.SWITCHES)
+SWITCH_TEXTS = {"no_data": "the measurement is not valid", "host_lost": "the system controller is not heard",
+                "button": "the button of the pack is pressed", "shutdown_request": "the system asks the pack to shut down"}
+SWITCH_NOTE = ("NO DATA: the measurement is not valid, every input of the firmware is NaN. Behind a gauge IC the gauge stops "
+               "answering and the bus calls of the firmware fail. The other three are the commands of the status board, "
+               "switched by hand. Each switch is one or zero: no values to type. While a switch is on it has the last word "
+               "over what the scenario says for that command or input; switched off, the scenario holds again.")
+SWITCH_SAVED_NOTE = ("The run is saved with its switches: after the firmware is changed, the same run comes again with the "
+                     "fault at the same tick.")
 
 
 def _piece_s(pace: float) -> float:
@@ -4756,6 +4798,66 @@ def _scenario_source_text(spec: ScenarioSpec) -> str:
     return "Nothing connected"
 
 
+def _change_text(change: dict) -> str:
+    """A change a person made while a run went on, as the table of changes names it: a source, or a fault switch that
+    went on or off ("NO DATA on")."""
+    if change.get("board_current_a") is not None and "source" not in change and "switch" not in change:
+        return f"Board current · {float(change['board_current_a']) * 1000.0:g} mA"
+    switch = change.get("switch")
+    if isinstance(switch, dict):
+        from bms_core.scenarios import SWITCHES
+
+        return f"{SWITCHES.get(switch.get('name'), (str(switch.get('name')),))[0]} {'on' if switch.get('on') else 'off'}"
+    return _source_text(change.get("source") or {})
+
+
+def _switch_states(job: dict) -> dict:
+    """The fault switches of a running job as the engine has them: for each the time since which it is on, None while
+    it is off (from the answers of the engine, in the order of their ticks)."""
+    from bms_core.scenarios import SWITCHES
+
+    states = {name: None for name in SWITCHES}
+    for answer in sorted((a for a in _change_answers(job).values() if a.get("accepted") and isinstance(a.get("switch"), dict)),
+                         key=lambda a: a.get("tick") or 0):
+        if answer["switch"].get("name") in states:
+            states[answer["switch"]["name"]] = float(answer.get("t_s") or 0.0) if answer["switch"].get("on") else None
+    return states
+
+
+def _fault_switches(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, right under the live picture of a run in pieces of the Python engine: four fault switches, each with its
+    state and a button that switches it (decision of the lead of 2026-11-24: on or off, nothing to type). A switch is
+    a change of the run like a change of its source: the engine applies it from the next tick it reaches, answers with
+    that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes)."""
+    from bms_core.scenarios import SWITCHES
+
+    jid = job["id"]
+    answers = _change_answers(job)
+    waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+    states = _switch_states(job)
+    takes = _job_takes_commands(job)
+    chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
+    ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+    with st.container(border=True):
+        st.markdown(f"**{SWITCH_STRIP_TITLE}** · it takes effect at the next tick the engine reaches (at most {chunk:g} s)")
+        for col, (name, (label, command, _value)) in zip(st.columns(len(SWITCHES)), SWITCHES.items()):
+            since = states[name]
+            no_entry = command is not None and takes is False
+            with col:
+                st.markdown(f"**{label}**")
+                if any((c.get("switch") or {}).get("name") == name for c in waiting):
+                    st.caption("waits for the engine")
+                elif since is not None:
+                    st.caption(f"ON since {since:.1f} s")
+                else:
+                    st.caption("no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
+                             type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
+                    if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
+                        st.error("Not asked for: the run has ended.")
+        st.caption(SWITCH_NOTE)
+
+
 def _job_ts_s(job: dict) -> float:
     """The tick period of a queued job: that of its scenario when it pins one, else that of its requirement set (the
     rule of bms_core.tier_b.scenario_to_job)."""
@@ -4786,19 +4888,27 @@ def _change_answers(job: dict) -> dict:
     return {a.get("seq"): a for a in read_change_answers(job["out_dir"])}
 
 
-def _stimulus_now(job: dict) -> dict:
-    """The stimulus of a running job as it is now: that of its scenario with the changes of its source the engine has
-    applied so far (bms_core.scenarios.with_source_changes), for the live picture."""
+def _spec_now(job: dict) -> ScenarioSpec:
+    """The scenario of a running job as it is now: its scenario with the changes the engine has applied so far (its
+    source, its fault switches, its board current; bms_core.scenarios.with_changes), for the live picture."""
     spec = job["spec"]
     applied = [a for a in _change_answers(job).values() if a.get("accepted")]
     if not applied:
-        return spec.stimulus or {}
-    from bms_core.scenarios import with_source_changes
+        return spec
+    from bms_core.scenarios import with_changes
 
     try:
-        return with_source_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job)).stimulus or {}
+        return with_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job))
     except (ValueError, KeyError, TypeError):
-        return spec.stimulus or {}
+        return spec
+
+
+def _board_now_ma(job: dict) -> float:
+    """What the board of a running job draws now, mA: the last value a person set while the run went on, else the one
+    the run was queued with (0 for none)."""
+    from bms_core.scenarios import board_points
+
+    return 1000.0 * board_points((_spec_now(job).pack or {}).get("board_current_a"))[-1][1]
 
 
 def _source_panel_absent(runner: JobRunner) -> None:
@@ -4870,6 +4980,14 @@ def _source_panel(runner: JobRunner, job: dict) -> None:
                 if seq is None:
                     st.error("Not asked for: the run has ended.")
         st.caption(_source_hint(job.get("live") or {}))
+        st.divider()
+        ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(round(_board_now_ma(job), 6)), step=5.0,
+                             key=f"source_board_ma_{jid}",
+                             help="What the board of the pack draws from the cells while the firmware holds its supply; it "
+                                  "does not pass the FETs. Applied from the next tick the engine reaches.")
+        if st.button("Set the board current", key=f"source_board_apply_{jid}", disabled=not ready, width="stretch"):
+            if runner.change(jid, {"board_current_a": round(float(ma) / 1000.0, 9)}) is None:
+                st.error("Not asked for: the run has ended.")
         st.caption(SOURCE_ENGINE_NOTE)
 
 
@@ -4880,12 +4998,17 @@ def _source_changes_table(job: dict) -> None:
     asked = job.get("changes") or []
     answers = _change_answers(job)
     rows = [{"t [s]": "0.0", "source": _scenario_source_text(job["spec"]), "set by": "scenario"}]
+    if (job["spec"].pack or {}).get("board_current_a") is not None:
+        from bms_core.scenarios import board_points
+
+        rows.append({"t [s]": "0.0", "source": f"Board current · {1000.0 * board_points(job['spec'].pack['board_current_a'])[0][1]:g} mA",
+                     "set by": "scenario"})
     for c in asked:
         answer = answers.get(c["seq"])
         if answer is None:
-            rows.append({"t [s]": "…", "source": _source_text(c["source"]) + " (waiting for the engine)", "set by": "you"})
+            rows.append({"t [s]": "…", "source": _change_text(c) + " (waiting for the engine)", "set by": "you"})
         elif answer.get("accepted"):
-            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _source_text(answer.get("source") or c["source"]),
+            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _change_text({**c, **answer}),
                          "set by": "you"})
     made = sum(1 for r in rows if r["set by"] == "you" and r["t [s]"] != "…")
     st.markdown(f"**Changes of this run** · {made} made by hand")
@@ -4894,14 +5017,27 @@ def _source_changes_table(job: dict) -> None:
     if last is not None and not last.get("accepted"):
         st.error(f"Not applied, and nothing was changed: {last.get('reason')}.")
     st.caption(SOURCE_SAVED_NOTE)
+    st.caption(SWITCH_SAVED_NOTE)
 
 
-def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str) -> None:
+def _diode_caption(view: dict | None) -> None:
+    """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
+    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice)."""
+    from bms_core.report.circuit import diode_advice
+
+    advice = diode_advice(view)
+    if advice:
+        st.caption(advice)
+
+
+def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:
     """Page ⑤: the live picture with the table of the changes of the run under it and, at their right, the panel that
     changes the source. Both are for a run in pieces of the Python engine; a run of the MATLAB engine gets the picture
-    over the whole width and the sentence that says why it has no panel."""
+    over the whole width and the sentence that says why it has no panel. ``view`` is the view the picture was drawn
+    from, for the sentence about a body diode that is not declared."""
     if (job.get("engine_kw") or {}).get("adapter") != "python":
         st.image(picture, width="stretch")
+        _diode_caption(view)
         st.caption(SOURCE_NOT_MATLAB)
         return
     left, right = st.columns([5, 2])
@@ -4909,6 +5045,8 @@ def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str) -> Non
         _source_panel(runner, job)
     with left:
         st.image(picture, width="stretch")
+        _diode_caption(view)
+        _fault_switches(runner, job)
         _source_changes_table(job)
 
 
@@ -4917,8 +5055,8 @@ def _changes_by_hand_caption(rec: dict) -> None:
     live = (rec.get("engine") or {}).get("live")
     changes = [c for c in (live.get("changes") or []) if isinstance(c, dict)] if isinstance(live, dict) else []
     if changes:
-        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_source_text(c.get('source') or {})}" for c in changes)
-        st.caption(f"The source of this run was changed by hand while it went on ({said}). It is recorded and judged as the "
+        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_change_text(c)}" for c in changes)
+        st.caption(f"This run was changed by hand while it went on ({said}). It is recorded and judged as the "
                    "scenario that holds these changes: job.json in the run folder gives these logs again in one piece.")
 
 
@@ -4937,8 +5075,8 @@ def _live_panel() -> None:
     if out_dir is not None:
         from bms_core.adapters import read_live
         rows = read_live(out_dir)
-    pack = job["spec"].pack or {}
-    stimulus = _stimulus_now(job)
+    now = _spec_now(job)
+    pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
                      charger=stimulus.get("charger"))
     stopping = job["stop"].is_set()
@@ -4956,7 +5094,7 @@ def _live_panel() -> None:
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
     typed = _picture_values("live")
-    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed))
+    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), view)
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
@@ -4995,6 +5133,7 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
     state = state_at(view, int(round(moment / ts)))
     typed = _picture_values("result")
     st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}", **typed), width="stretch")
+    _diode_caption(view)
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
                "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
                "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "

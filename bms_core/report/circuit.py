@@ -14,7 +14,8 @@ FET that is off through its body diode, and inside the pack as one smaller strea
 stand where the time of the state puts them, so pictures of consecutive ticks show them moving, and a page that shows
 one picture for a while lets them run (a style rule inside the SVG; a reader that asks for reduced motion gets them
 standing). On the right a status board names every state the logs can show and lights the ones that are SET, red for
-a protection, amber for a state of the pack, blue for a command from outside:
+a protection, amber for a state of the pack, blue for a command from outside, and orange with a "!" for a hazard (what
+the platform works out from the FET states and the current, and the firmware does not report):
 
 * protection: the six trip flags of the firmware. While the firmware gives no valid data (the fail-safe output of the
   contract: a status below 0 or the INVALID bit of the fault mask, with which every trip flag is set) the lamps hold
@@ -37,8 +38,22 @@ reason to read the checks of the run, not a verdict. Three things in it are not 
   the job, the rule the plant validity gate uses (bms_core/oracle/plant_validity.py);
 * the voltage at the terminals is the pack voltage (the pack model has no wire and no FET resistance), for a load
   and for a charge alike;
-* the precharge and predischarge paths are drawn in grey: the pack model and the DUT contract do not have them. A
-  FET that is off while the other one is on carries the current through its body diode, and the picture says so;
+* the precharge and predischarge paths are drawn in grey: the pack model and the DUT contract do not have them;
+* a run that declares a board current (``pack.board_current_a`` of the job) has one more way: a tap that leaves the
+  + rail between the meter and the charge FET, runs down into the firmware box and from its foot to the - rail. It
+  carries what the board of the pack draws from the cells while the firmware holds its supply ("board", the value in
+  mA, small arrowheads); when the firmware has let go of its supply the tap is grey with "0 mA" and "MCU off". The
+  meter and "I pack" then show what leaves the cells, and the way through the FETs to the source carries the current
+  of the FET path only (the two columns of the plant log, ``i_pack_a`` and ``i_cmd_a``). A run without the
+  declaration has no tap and is drawn as before;
+* a FET that is off while the other one is on carries the current through its body diode. The picture frames that FET
+  and tags it with the current and the time it has flowed without a break, and the lamp BODY DIODE of the status
+  board is on. With a declared diode (``pack.body_diode`` of the job: forward voltage, largest power) the lamp names
+  the power against the limit and is in the hazard colour while the power is above it; without one it says that the
+  heat is not known. Which ticks count is the rule of the judge (bms_core/oracle/body_diode.py, CHK-BODY-DIODE): the
+  current of a tick flowed with the enables of the tick before, so a tick counts when exactly one of those enables
+  was on and its pack current has the direction the open FET blocks. This module may not import the oracle, so the
+  rule is written out in ``_diode_at`` and tests/python/test_circuit_diode.py holds the two together;
 * a charge current that the open charge FET refuses simply does not flow in the pack model, which has no bus. The
   picture says that the request is refused and that a source that cannot stop (a regenerating load) would raise the
   bus voltage in a real system. Nothing of that voltage is simulated;
@@ -97,6 +112,10 @@ SOFT = "#9aa1ab"
 HAIR = "#c8ccd2"
 PANEL, STRIP, DARK = "#f6f7f9", "#e6e9ee", "#dfe3e8"         # the ground of a panel, its title strip, a lamp that is dark
 GOOD, WARN, CRIT = "#0ca30c", "#fab219", "#d03b3b"            # lamps: green, amber, red
+HAZARD, HAZARD_DARK = "#e8590c", "#a33c00"                    # a hazard the platform works out: orange, with a "!"
+DIODE_LAMP = "BODY DIODE"
+TAP_X = 391                                                   # the tap of the board current: between the meter and the charge FET
+DIODE_ADVICE = "Declare the diode on page ① (forward voltage, the power it takes) to see its heat and have it judged."
 GOOD_TEXT = "#006300"                                         # the green of a word (the lamp green is too light for text)
 BLUE = "#0b4ea2"                                              # the lamp of a command from outside
 CHARGE, DISCHARGE = "#d42a2a", "#1763c7"                      # the current into the pack (red) and out of it (blue)
@@ -241,8 +260,93 @@ def _source_at(view: dict, k: int) -> Optional[dict]:
     return {"kind": "none"}
 
 
+def _diode_limit(pack) -> Optional[dict]:
+    """The body diode a run declares (``pack.body_diode`` of its job), for the picture: its forward voltage and the
+    largest power it takes; None when the run declares none or the declaration cannot be read (the writer of the job
+    and the judge read and check it)."""
+    raw = (pack or {}).get("body_diode") if isinstance(pack, dict) else None
+    if not isinstance(raw, dict):
+        return None
+    try:
+        forward, power = float(raw["forward_voltage_v"]), float(raw["max_power_w"])
+    except (KeyError, TypeError, ValueError):
+        return None
+    if not (np.isfinite(forward) and np.isfinite(power) and forward > 0 and power > 0):
+        return None
+    return {"forward_voltage_v": forward, "max_power_w": power}
+
+
+def _fet_current(view: dict) -> np.ndarray:
+    """The current through the FETs at every tick of a view: the pack current, or with a declared board current (the
+    cells then give the board its current too) the current of the FET path."""
+    return np.asarray(view["i_cmd_a" if view.get("board_declared") else "i_pack_a"], float)
+
+
+def _board_at(view: dict, k: int) -> Optional[dict]:
+    """What the board of the pack draws at tick k of a run that declares a board current: ``current_a`` (the pack
+    current less the current of the FET path, never below 0) and ``hold`` (whether the firmware holds its supply:
+    its telemetry, None when the view does not have it). None for a run without the declaration."""
+    if not view.get("board_declared"):
+        return None
+    drawn = max(0.0, float(view["i_cmd_a"][k]) - float(view["i_pack_a"][k]))
+    hold = (view.get("extra") or {}).get("supply_hold")
+    known = hold is not None and len(hold) == len(view["t"]) and np.isfinite(hold[k])
+    return {"current_a": drawn, "hold": bool(hold[k] != 0.0) if known else None}
+
+
+def _declares_board(pack) -> bool:
+    """Whether the pack of a run declares a board current (``pack.board_current_a`` of its job)."""
+    return isinstance(pack, dict) and pack.get("board_current_a") is not None
+
+
+def _diode_masks(view: dict, k: int) -> dict:
+    """For the ticks 1..k of a view: whether the current of the tick passed the body diode of the charge FET or of the
+    discharge FET (the rule of the module text; entry j is tick j + 1). The current is the one through the FETs
+    (_fet_current), as the judge reads it."""
+    charge = np.asarray(view["charge_enable"], float)[:k] > 0.5       # the enables in force for the current of the tick after
+    discharge = np.asarray(view["discharge_enable"], float)[:k] > 0.5
+    i = _fet_current(view)[1:k + 1]
+    return {"charge": ~charge & discharge & (i < -RESIDUAL_A),        # the pack discharges through the diode of the charge FET
+            "discharge": charge & ~discharge & (i > RESIDUAL_A)}      # it is charged through the diode of the discharge FET
+
+
+def _diode_at(view: dict, k: int) -> Optional[dict]:
+    """The current through a body diode at tick k: None when no diode carries one (and for the first tick, which has
+    no tick before it), else ``fet`` ("charge" or "discharge": the FET that is off), ``current_a`` (its size),
+    ``for_s`` (for how long that diode has carried a current without a break, this tick included) and, with a declared
+    diode, ``power_w`` (forward voltage times the current), ``limit_w`` and ``hazard`` (the power is above the
+    limit)."""
+    if k < 1 or len(view["t"]) < 2:
+        return None
+    masks = _diode_masks(view, k)
+    fet = next((name for name, mask in masks.items() if mask[-1]), None)
+    if fet is None:
+        return None
+    mask = masks[fet]
+    off = np.flatnonzero(~mask)
+    ticks = len(mask) - (int(off[-1]) + 1 if len(off) else 0)
+    t = np.asarray(view["t"], float)
+    current = abs(float(_fet_current(view)[k]))
+    out = {"fet": fet, "current_a": current, "for_s": ticks * float(t[k] - t[k - 1])}
+    limit = view.get("body_diode")
+    if limit:
+        power = limit["forward_voltage_v"] * current
+        out.update(power_w=power, limit_w=limit["max_power_w"], hazard=bool(power > limit["max_power_w"]))
+    return out
+
+
+def diode_advice(view: Optional[dict]) -> Optional[str]:
+    """The sentence a page shows under the picture of a run in which a current passed a body diode and no diode is
+    declared (DIODE_ADVICE); None for every other run."""
+    if not view or view.get("body_diode") or len(view["t"]) < 2:
+        return None
+    masks = _diode_masks(view, len(view["t"]) - 1)
+    return DIODE_ADVICE if any(mask.any() for mask in masks.values()) else None
+
+
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
-          invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None) -> dict:
+          invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None, body_diode=None,
+          board_declared=False) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
@@ -250,7 +354,7 @@ def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, t
             "temp_max_c": temp_max, "temp_min_c": temp_min, "soc": soc, "ns": int(ns), "np": int(np_cells),
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
             "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f,
-            "source": source}
+            "source": source, "body_diode": body_diode, "board_declared": bool(board_declared)}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -308,6 +412,7 @@ def load_run_view(run_dir) -> Optional[dict]:
                  sig.get("discharge_enable", zeros), trips, seen, temp_max, temp_min, soc, ns, np_cells,
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
                  request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack),
+                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
                  source=_source(stimulus.get("request"), stimulus.get("charger")))
 
 
@@ -355,6 +460,7 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
                  rows.get("discharge_enable", zeros), trips, seen, rows.get("temp_cell_max_c"), rows.get("temp_cell_min_c"),
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
                  request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack),
+                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
                  source=_source(request, charger))
 
 
@@ -432,6 +538,8 @@ def state_at(view: dict, k: int) -> dict:
         "board": _board(view, k),
         "bus_capacitance_f": view.get("bus_capacitance_f"),
         "source": _source_at(view, k),
+        "diode": _diode_at(view, k),
+        "board_current": _board_at(view, k),
     }
 
 
@@ -508,12 +616,33 @@ def _led(x, y, on: bool, colour: str, name: str = "") -> str:
             f'<circle cx="{x - 2}" cy="{y - 2}" r="2" fill="#ffffff" opacity="0.55"/>')
 
 
-def _fet(cx, name, on: bool, diode_to_right: bool, diode_current=None, flow_colour=None) -> str:
+def _text_width(said: str, size: float) -> float:
+    """About the width of a bold text of the picture, px: narrow glyphs (a space, a point, "i", "l", "!") a third of
+    the size, every other one six tenths. Enough to size a tag around a text; nothing is measured."""
+    narrow = sum(1 for c in said if c in " .·!:il")
+    return size * (0.30 * narrow + 0.58 * (len(said) - narrow))
+
+
+def _diode_colours(diode: dict) -> tuple:
+    """(fill, text on it, text next to it) of the marks of a diode current: the hazard colour while the power is above
+    the declared limit, the colour of a pack state otherwise (no diode declared, or within its limit)."""
+    return (HAZARD, "#ffffff", HAZARD_DARK) if diode.get("hazard") else (WARN, INK, MID)
+
+
+def _diode_words(diode: dict, joint: str) -> str:
+    """The current through a diode and for how long: "9.82 A for 14.0 s" (``joint`` " for "), or the current alone
+    for a state that does not know the time."""
+    said = f"{diode['current_a']:.2f} A"
+    return said if diode.get("for_s") is None else f"{said}{joint}{diode['for_s']:.1f} s"
+
+
+def _fet(cx, name, on: bool, diode_to_right: bool, diode: Optional[dict] = None, flow_colour=None) -> str:
     """A series FET of the + rail with its body diode. Its state is the lamp and the word under it and the weight of
     its channel. With a current (``flow_colour``) the part that carries it has its colour: the channel of a FET that
-    is on, or the body diode of a FET that is off (``diode_current`` is then the pack current)."""
+    is on, or the body diode of a FET that is off. ``diode`` (_diode_at) is given for the FET whose diode carries the
+    pack current: it gets a dashed frame and, under its name, a tag with the current and the time."""
     y = RAIL
-    via = diode_current is not None
+    via = diode is not None
     dc, dw = (flow_colour, 2.6) if via and flow_colour else (INK, 1.5)
     channel = flow_colour if on and flow_colour and not via else INK
     p = [_line(cx - 40, y, cx - 16, y), _line(cx + 16, y, cx + 40, y),
@@ -529,7 +658,13 @@ def _fet(cx, name, on: bool, diode_to_right: bool, diode_current=None, flow_colo
     p += [_led(cx - 34, y + 48, on, GOOD, name), _text(cx - 22, y + 53, name, size=12.5, weight="600"),
           _text(cx + 34, y + 53, "ON" if on else "OFF", size=12.5, fill=GOOD_TEXT if on else CRIT, weight="700")]
     if via:
-        p.append(_text(cx - 8, y + 72, f"body diode: {_num(diode_current, 2)} A", size=11, fill=flow_colour or INK, anchor="end", weight="600"))
+        fill, on_fill, _ = _diode_colours(diode)
+        said = "! body diode " + _diode_words(diode, " · ")
+        width = max(152.0, 12.0 + _text_width(said, 11.5))        # the tag of the sample, wider for more digits
+        p += [f'<rect x="{cx - 47}" y="{y - 50}" width="96" height="96" rx="7" fill="none" stroke="{fill}" stroke-width="2.2" '
+              f'stroke-dasharray="6 4" data-diode="frame" data-fet="{escape(name)}"/>',
+              f'<rect x="{cx - 47}" y="{y + 61}" width="{width:g}" height="18" rx="4" fill="{fill}" data-diode="tag"/>',
+              _text(cx - 47 + width / 2.0, y + 74, said, size=11.5, fill=on_fill, anchor="middle", weight="700")]
     return "".join(p)
 
 
@@ -737,8 +872,26 @@ def _source_box(source: dict, request: float, i_pack: float, charge_on: bool, co
     return "".join(p)
 
 
-def _status(board: dict) -> str:
-    """The status board: every state the logs can show, and which of them is set."""
+def _diode_lamp(x, y, diode: Optional[dict]) -> str:
+    """The lamp BODY DIODE of the status board, in the free place of "Pack state": dark while no body diode carries a
+    current; else lit with a "!", the current and the time, and the power against the declared limit or the words
+    that the heat is not known (_diode_colours)."""
+    if diode is None:
+        return _led(x, y - 4, False, WARN, DIODE_LAMP) + _text(x + 14, y, DIODE_LAMP, size=12, fill=MID)
+    fill, on_fill, beside = _diode_colours(diode)
+    heat = (f"{diode['power_w']:.1f} W · limit {diode['limit_w']:g} W" if diode.get("limit_w") is not None else "heat not known")
+    return "".join([
+        f'<circle cx="{x}" cy="{y - 4}" r="8" fill="{fill}" stroke="{HAZARD_DARK if diode.get("hazard") else fill}" stroke-width="1" '
+        f'data-lamp="{DIODE_LAMP}" data-hazard="{1 if diode.get("hazard") else 0}"/>',
+        _text(x, y, "!", size=11, fill=on_fill, anchor="middle", weight="700"),
+        _text(x + 14, y, DIODE_LAMP, size=12, weight="700"),
+        _text(x + 14, y + 15, _diode_words(diode, " for "), size=10.5, fill=beside, weight="600"),
+        _text(x + 14, y + 28, heat, size=10.5, fill=beside, weight="600")])
+
+
+def _status(board: dict, diode: Optional[dict] = None) -> str:
+    """The status board: every state the logs can show, and which of them is set. ``diode`` (_diode_at) is the current
+    through a body diode at this tick, None when there is none."""
     x0, y0, w = STATUS_X, CANVAS_Y, STATUS_W
     no_data, since_no_data = board["no_data"]
     protection = board["protection"]
@@ -756,10 +909,14 @@ def _status(board: dict) -> str:
         p.append(_text(x0 + 14, y0 + dy, name, size=12, fill=MID))
         for k, (lamp, on, since) in enumerate(lamps):
             p.append(_lamp(x0 + 24 + (k % 2) * 124, y0 + dy + 26 + (k // 2) * 40, lamp, on, since, missing, colour))
+    p.append(_diode_lamp(x0 + 24 + 124, y0 + 214 + 26 + 2 * 40, diode))       # the sixth place of "Pack state"
     for dy in (190, 352, 474):
         p.append(_line(x0 + 12, y0 + dy, x0 + w - 12, y0 + dy, stroke=HAIR, width=1))
     for k, (colour, said) in enumerate(((CRIT, "a protection"), (WARN, "a state of the pack"), (BLUE, "a command from outside"))):
         p += [_led(x0 + 24, y0 + 496 + 22 * k, True, colour), _text(x0 + 38, y0 + 500 + 22 * k, said, size=11, fill=MID)]
+    p += [f'<circle cx="{x0 + 148}" cy="{y0 + 496}" r="7" fill="{HAZARD}" stroke="{HAZARD_DARK}" stroke-width="1" data-legend="hazard"/>',
+          _text(x0 + 148, y0 + 500, "!", size=10, fill="#ffffff", anchor="middle", weight="700"),
+          _text(x0 + 162, y0 + 500, "a hazard", size=11, fill=MID)]
     return "".join(p)
 
 
@@ -787,8 +944,14 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
                                     "protection": {c: (bool(trips.get(c)), None) for c in CHANNELS},
                                     "pack_state": [(name, None, None) for name, _, _ in PACK_STATES],
                                     "outside": [(name, None, None) for name, _, _ in OUTSIDE], "status_word": None, "live": False}
-    flow = flow_of(i_pack, state.get("t_s"))
+    # with a declared board current the cells give more than passes the FETs: the meter and "I pack" show the pack
+    # current, the way through the FETs to the source the current of the FET path. Without one they are one current
+    tap = state.get("board_current")
+    i_fet = i_cmd if tap is not None else i_pack
+    flow = flow_of(i_fet, state.get("t_s"))
     colour = flow["colour"] if flow else None
+    flow_pack = flow if tap is None else flow_of(i_pack, state.get("t_s"))
+    colour_pack = flow_pack["colour"] if flow_pack else None
     p = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" width="{WIDTH}" height="{HEIGHT}" '
          f'font-family="Segoe UI, system-ui, sans-serif">', _STYLE,
          f'<rect width="{WIDTH}" height="{HEIGHT}" fill="#ffffff"/>',
@@ -811,7 +974,7 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
     else:
         temp_text, temp_note, temp_label = _num(seen.get("temperature_c"), 1), "as the firmware gets it", "T [°C]"
     y = 192
-    p += [_field(30, y, 104, "V pack [V]", _num(v_pack, 3)), _field(30, y + 54, 104, "I pack [A]", _num(i_pack, 2), fill=colour or INK),
+    p += [_field(30, y, 104, "V pack [V]", _num(v_pack, 3)), _field(30, y + 54, 104, "I pack [A]", _num(i_pack, 2), fill=colour_pack or INK),
           _field(30, y + 108, 104, "SOC [%]", soc_text)]
     y += 108 + 46
     if soc_note:
@@ -826,12 +989,20 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
 
     # ---- the pack, the + rail with the two FETs and the paths around them, the wire, the terminals, the load, the - rail
     p.append(_pack(ns, np_cells, level_of(soc)))
-    via_charge = flow is not None and i_pack < 0 and not charge_on        # a discharge through the diode of the charge FET
-    via_discharge = flow is not None and i_pack > 0 and not discharge_on
+    # a current through a body diode: state_at reads it from the logs with the enables of the tick before; a state made
+    # by hand has its own enables alone and knows no time
+    if "diode" in state:
+        diode = state["diode"]
+    elif flow is not None and charge_on != discharge_on and (i_fet < 0) == discharge_on:
+        diode = {"fet": "discharge" if charge_on else "charge", "current_a": abs(i_fet), "for_s": None}
+    else:
+        diode = None
+    via_charge = diode is not None and diode["fet"] == "charge"          # a discharge through the diode of the charge FET
+    via_discharge = diode is not None and diode["fet"] == "discharge"
     rail_end = WIRE_X - 22 if wire else LOAD_X
     p += [_line(a, RAIL, b, RAIL) for a, b in ((PACK_X, METER_X - 52), (METER_X + 52, CHG_X - 40), (CHG_X + 40, DSG_X - 40), (DSG_X + 40, rail_end))]
     if wire:
-        drop = i_pack * wire / 1000.0                  # a discharge (a negative current) lowers the terminals, a charge raises them
+        drop = i_fet * wire / 1000.0                   # a discharge (a negative current) lowers the terminals, a charge raises them
         p += [_line(WIRE_X + 22, RAIL, LOAD_X, RAIL),
               f'<rect x="{WIRE_X - 22}" y="{RAIL - 9}" width="44" height="18" fill="#ffffff" stroke="{INK}" stroke-width="1.8"/>',
               _text(WIRE_X, RAIL - 18, "R wire", size=11.5, anchor="middle", weight="600"),
@@ -842,15 +1013,17 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
         drop = 0.0
     p += [_line(LOAD_X, RAIL, LOAD_X, LOAD_TOP), _line(LOAD_X, LOAD_FOOT, LOAD_X, FOOT), _line(PACK_X, FOOT, LOAD_X, FOOT),
           _bypass(CHG_X, "PCHG", pchg_ohm), _bypass(DSG_X, "PDSG", pdsg_ohm),
-          _fet(CHG_X, "CHG FET", charge_on, True, i_pack if via_charge else None, colour),
-          _fet(DSG_X, "DSG FET", discharge_on, False, i_pack if via_discharge else None, colour)]
+          _fet(CHG_X, "CHG FET", charge_on, True, diode if via_charge else None, colour),
+          _fet(DSG_X, "DSG FET", discharge_on, False, diode if via_discharge else None, colour)]
     # the current at the + end of the pack: a meter on the rail, and over it the same value with its direction
     direction = "discharge" if i_pack < 0 else "charge"
+    flow, colour, flow_fet, colour_fet = flow_pack, colour_pack, flow, colour        # the meter is at the + end of the pack
     p += [f'<rect x="{METER_X - 52}" y="{RAIL - 15}" width="104" height="30" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
           _text(METER_X + 26, RAIL + 5, _num(i_pack, 2), size=15, fill=colour or INK, anchor="end", weight="600", mono=True),
           _text(METER_X + 44, RAIL + 5, "A", size=13, fill=MID, anchor="end"),
           _text(METER_X, RAIL - 24, f"{_num(i_pack, 2)} A" + (f" ({direction})" if flow else " (no current)"), size=12,
                 fill=colour or MID, anchor="middle", weight="600")]
+    flow, colour = flow_fet, colour_fet
     for yy, name, dy in ((RAIL, "PACK+", -16), (FOOT, "PACK−", 28)):
         p += [f'<rect x="{TERM_X - 8}" y="{yy - 8}" width="16" height="16" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
               _text(TERM_X - 6, yy + dy, name, size=11.5, weight="700")]
@@ -871,7 +1044,7 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
                   {"kind": "charge_source"} if request > REQUEST_A else {"kind": "none"})
     asks_charge, asks_discharge = request > REQUEST_A, request < -REQUEST_A
     stopped = (asks_discharge and not discharge_on) or (asks_charge and not charge_on)
-    p.append(_source_box(source, request, i_pack, charge_on, colour))
+    p.append(_source_box(source, request, i_fet, charge_on, colour))
     # the voltage at the terminals: the pack voltage, less what a typed wire resistance drops
     v_term = None if v_pack is None else v_pack + drop
     if asks_discharge:
@@ -929,9 +1102,35 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
             p.append(_stream(f"s{k}", x1, y1, x2, y2, flow, size=size, width=width, halo=True, kind="cell") if len(piece) == 5
                      else _stream(f"s{k}", x1, y1, x2, y2, flow))
 
+    # ---- the board of the pack: its tap, and what it draws from the cells
+    if tap is not None:
+        drawn = float(tap.get("current_a") or 0.0)
+        on = drawn > RESIDUAL_A
+        ink = INK if on else SOFT
+        p += [_line(TAP_X, RAIL, TAP_X, fy, stroke=ink, width=1.6), _line(TAP_X, fy + fh, TAP_X, FOOT, stroke=ink, width=1.6),
+              f'<circle cx="{TAP_X}" cy="{RAIL}" r="3.2" fill="{ink}"/>', f'<circle cx="{TAP_X}" cy="{FOOT}" r="3.2" fill="{ink}"/>',
+              _text(TAP_X + 8, 246, "board", size=11, fill=MID)]
+        if on:
+            board_flow = flow_of(-drawn, state.get("t_s"))
+            way = [(PACK_X, CAN_TOP - 28, PACK_X, RAIL), (PACK_X, RAIL, METER_X - 52, RAIL), (METER_X + 52, RAIL, TAP_X, RAIL),
+                   (TAP_X, RAIL, TAP_X, fy), (TAP_X, fy + fh, TAP_X, FOOT), (TAP_X, FOOT, PACK_X, FOOT),
+                   (PACK_X, FOOT, PACK_X, CAN_FOOT + 14)]
+            lit = " ".join(f"M{x1} {y1} L{x2} {y2}" for x1, y1, x2, y2 in way)
+            p.append(f'<path d="{lit}" fill="none" stroke="{board_flow["colour"]}" stroke-width="7" stroke-linecap="round" '
+                     f'opacity="0.22" filter="url(#soft)" data-through="board"/>')
+            p += [_stream(f"b{j}", *piece, board_flow, size=3.8, width=2.0) for j, piece in enumerate(way)]
+            p.append(_text(TAP_X + 8, 261, f"{drawn * 1000:.0f} mA", size=12.5, fill=board_flow["colour"], weight="700", mono=True))
+        else:
+            p.append(_text(TAP_X + 8, 261, "0 mA", size=12.5, fill=SOFT, weight="700", mono=True))
+            if tap.get("hold") is False:
+                p.append(_text(TAP_X + 8, 275, "MCU off", size=10.5, fill=SOFT))
+
     # ---- the status board and the notes under the picture
-    p.append(_status(board))
+    p.append(_status(board, diode))
     notes = []
+    if tap is not None:
+        notes.append("The board draws its current from the cells while the firmware holds its supply. It does not pass the "
+                     "FETs: I pack is what leaves the cells.")
     if board["no_data"][0]:
         held = (f" the protection lamps hold their state of t = {_num(board['last_valid_t'], 1)} s."
                 if board.get("last_valid_t") is not None else "")

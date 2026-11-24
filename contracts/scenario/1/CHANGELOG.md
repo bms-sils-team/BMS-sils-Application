@@ -12,7 +12,30 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다. 2026-11-24에 Tier B `stimulus`의 선택 키
 `charger`(전압 설정이 있는 충전기, CC-CV)를 더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다.
 같은 날 `charger`가 실행의 일부 구간에만 있는 충전기(`from_s`, `until_s`)와 그 목록도 받게 했습니다. 실행 중에 전원을
-손으로 바꾼 실행을 시나리오로 적는 데 씁니다. 기존 시나리오는 그대로입니다.
+손으로 바꾼 실행을 시나리오로 적는 데 씁니다. 기존 시나리오는 그대로입니다. 같은 날 실행 중에 켜고 끈 결함 스위치도
+시나리오로 적게 했습니다(명령은 `stimulus.commands`의 변화점으로, NO DATA는 입력마다 `dropout_nan` 결함으로). 새
+키는 없습니다. 같은 날 Tier B `pack`의 선택 키 `board_current_a`(보드 자가 소모 전류)를 더했습니다. 이 키가 없는
+시나리오는 전과 같고 증거 키도 그대로입니다.
+
+## 1, fourth addition of 2026-11-24 (additive)
+
+- One optional key in the `pack` of a Tier B scenario: `board_current_a`, one number (A, >= 0) or a schedule
+  `{t, i_a}` ([`../../job/1/README.md`](../../job/1/README.md), section `pack.board_current_a`). `scenario_to_job`
+  checks it and writes it into the job; a value it cannot use ends the run as CHK-SCENARIO SCENARIO_INVALID before an
+  engine is started.
+- `with_changes` writes a board current that was set while a run went on into the scenario as a schedule.
+- The key is part of the scenario record, so a scenario with it has an evidence key of its own. A scenario without it
+  keeps its bytes and its key; no committed scenario file changes.
+
+## 1, third addition of 2026-11-24 (additive)
+
+- No new key. `bms_core/scenarios.py:with_changes` (the function of the second addition under its general name)
+  writes the fault switches of a run that went on into the scenario: the commands of HOST LOST, BUTTON and SHUTDOWN
+  REQ as breakpoints of `stimulus.commands`, NO DATA as `dropout_nan` faults, one per input for each time the
+  switch was on, after the scenario's own faults.
+- A Tier B scenario with several faults for one input is composed in list order by the Python engine and is not
+  given to the MATLAB engine (job/1, fifth addition of 2026-11-24). A scenario with at most one fault per input
+  keeps its bytes, its evidence key and its engines.
 
 ## 1, second addition of 2026-11-24 (additive)
 

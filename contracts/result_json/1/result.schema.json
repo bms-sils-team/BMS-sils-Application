@@ -64,12 +64,21 @@
           "description": "Only for a run of the Python engine that was changed while it went on (second addition of 2026-11-24): the changes that were applied between two pieces, in their order. The logs of such a run are those of the scenario that holds these changes, run in one piece (bms_core/scenarios.py:with_source_changes); bms_core/tier_b.py:run_tier_b records the run as that scenario. A request that was refused changed nothing and is not listed.",
           "items": {
             "type": "object",
-            "required": ["seq", "tick", "t_s", "source"],
+            "required": ["seq", "tick", "t_s"],
             "additionalProperties": false,
+            "oneOf": [{"required": ["source"]}, {"required": ["switch"]}, {"required": ["board_current_a"]}],
             "properties": {
               "seq": {"type": "integer", "minimum": 1, "description": "The number of the request (change.request in the run folder)."},
               "tick": {"type": "integer", "minimum": 1, "description": "The first tick of the change: the tick after the piece at whose end the engine read the request."},
               "t_s": {"type": "number", "minimum": 0, "description": "The time of that tick."},
+              "board_current_a": {"type": "number", "minimum": 0, "description": "Fourth addition of 2026-11-24: what the board of the pack draws from the cells from that tick on, in A (job/1 pack.board_current_a)."},
+              "switch": {
+                "type": "object",
+                "description": "Third addition of 2026-11-24: a fault switch that went on or off at that tick. no_data: every DUT input is NaN while it is on. host_lost, button, shutdown_request: the command heartbeat 0, button 1, shutdown_request 1 is forced while it is on, whatever the schedule of the job says, and the schedule holds again when it goes off.",
+                "required": ["name", "on"],
+                "additionalProperties": false,
+                "properties": {"name": {"enum": ["no_data", "host_lost", "button", "shutdown_request"]}, "on": {"type": "boolean"}}
+              },
               "source": {
                 "type": "object",
                 "description": "What asks the pack for current from that tick on: a load (a current source of current_a), a CC-CV charger (current_a its current setting, group_voltage_v, optional cutoff_a; tell_firmware: the command charger_present is 1 while it is connected), or nothing.",
@@ -113,6 +122,17 @@
         "noise": {"type": "array", "items": {"type": "object", "required": ["signal", "seed", "sigma", "source"], "additionalProperties": false,
                   "properties": {"signal": {"type": "string"}, "seed": {"type": "integer"}, "sigma": {"type": "number"}, "source": {"type": "string"}}},
                   "description": "One entry per noise fault: where its sequence came from (numpy, which does not reproduce MATLAB randn, or a replayed sequence)."},
+        "board": {
+          "type": "object",
+          "description": "Only for a job with pack.board_current_a, or a run in which it was set while the run went on (fourth addition of 2026-11-24): what the board of the pack drew from the cells. Run information, never a verdict.",
+          "required": ["ticks", "charge_ah", "until_s"],
+          "additionalProperties": false,
+          "properties": {
+            "ticks": {"type": "integer", "minimum": 0, "description": "The ticks in which the board drew a current (the firmware held its supply and the current was above 0)."},
+            "charge_ah": {"type": "number", "minimum": 0, "description": "The charge it took from the cells in those ticks, in Ah."},
+            "until_s": {"type": ["number", "null"], "minimum": 0, "description": "The time of the last tick in which it drew; null when it never did."}
+          }
+        },
         "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."},
         "charger": {
           "description": "Only for a run in which a charger was there (addition of 2026-11-24): how the charge current of the run was made. Run information, never a verdict. One charger from the first to the last tick: its facts. Second addition of 2026-11-24, chargers that were there for a part of the run (job/1 stimulus.charger with from_s / until_s, or a run whose source was changed while it went on): model and the list chargers, each with the facts of one charger and its time.",

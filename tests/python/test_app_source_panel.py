@@ -214,7 +214,8 @@ def test_a_matlab_run_and_a_run_in_one_piece_say_why_they_have_no_panel(ui_dir, 
     call = _queued(at, held, engine=MATLAB)
     assert "adapter" not in call["kw"] and call["kw"]["live"]
     assert "Live: SCN-LOAD-CONSTANT-01" in _texts(at.subheader) and len(_svg_pictures(at)) == 1
-    assert NOT_MATLAB in _texts(at.caption) and "Queue the run with the Python engine to change its source." in _texts(at.caption)
+    assert NOT_MATLAB in _texts(at.caption)
+    assert "Queue the run with the Python engine to change its source or to switch a fault." in _texts(at.caption)
     assert f"**{PANEL}**" not in _texts(at.markdown) and not _has(at.radio, "source_kind_") and not _has(at.button, "source_apply_")
     next(b for b in at.button if b.label == "Stop").click().run()
     _wait(lambda: call.get("returned") is True)

@@ -36,6 +36,15 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   이어지고 아무것도 다시 시작하지 않습니다. 적용된 변경은 표에 남고, 실행은 "이 변경들을 담은 시나리오"로 저장·판정됩니다.
   그 시나리오를 한 번에 돌리면 로그가 바이트까지 같습니다. MATLAB 엔진 실행과 Live를 끈 실행에는 이 칸이 없고 이유를
   화면에 적습니다.
+- **결함 스위치(⑤ 화면, 2026-11-24 추가)**: 그림 바로 아래에 스위치 네 개가 있습니다. **NO DATA**(측정이 무효: DUT 입력이
+  모두 NaN), **HOST LOST**(heartbeat 0), **BUTTON**(button 1), **SHUTDOWN REQ**(shutdown_request 1). 켜짐·꺼짐뿐이고
+  값 입력은 없습니다. 전원 바꾸기와 같은 방식으로 다음 구간의 첫 틱부터 적용되고 표에 남습니다. 켜져 있는 동안에는
+  시나리오의 자체 일정보다 스위치가 우선하고, 끄면 시나리오의 일정으로 돌아갑니다. 실행은 스위치를 담은 시나리오로
+  저장되어(명령은 일정으로, NO DATA는 입력마다 `dropout_nan` 결함으로) 같은 로그로 다시 돌릴 수 있습니다.
+- **보드 자가 소모 전류(⑤ 화면, 2026-11-24 추가)**: 실행 전에 "Board current [mA]"를 넣으면(기본 0) 팩의 전자회로가 셀에서
+  그만큼을 끌어 씁니다. 펌웨어가 전원을 잡고 있는 동안 흐르고 FET을 지나지 않으므로, CUV로 방전 FET이 꺼진 뒤에도 셀
+  전압이 계속 내려가다가 펌웨어가 전원을 놓으면 멈춥니다(장기 실행과 같은 규칙). 그림에는 + 레일에서 펌웨어 칸으로
+  내려가는 갈래로 표시되고, 실행 중에는 전원 바꾸기 칸에서 값을 바꿀 수 있습니다. Python 엔진만 지원합니다.
 - **결과는 한 번에 돌린 것과 같습니다**: 구간으로 나눠 돌린 실행의 `signals.csv`와 `plant.csv`는 같은 작업을 한 번에
   돌린 것과 바이트까지 같습니다. Stop으로 끝난 실행은 "정지 시간이 그 시각인 같은 시나리오"의 실행과 바이트까지
   같고, 실행 폴더의 `job.json`도 그 시나리오로 다시 쓰이므로 `job.json`을 다시 돌리면 같은 로그가 나옵니다
@@ -44,7 +53,10 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   장에 그립니다. ⑥에서는 끝난 실행을 시간 슬라이더로 되돌려 봅니다. 슬라이더는 FET나 트립이 처음 바뀌는 시각에서
   시작합니다. 오른쪽 칸은 그 순간 팩에 전류를 요구하는 것을 적습니다(2026-11-24): 선언된 충전기는 CC·CV 램프와 설정
   전류·전압 한계, 부하는 요청 전류(회생하는 시나리오면 DRIVE·BRAKE 램프), 충전기 선언이 없는 충전은 "Charge current
-  source"와 "no voltage limit". 예전의 "16.8 V set (4.2 V × Ns)"는 실제 제한이 아니어서 뺐습니다.
+  source"와 "no voltage limit". 예전의 "16.8 V set (4.2 V × Ns)"는 실제 제한이 아니어서 뺐습니다. 꺼진 FET의 바디
+  다이오드로 전류가 흐르면(2026-11-24) 상태판의 BODY DIODE 램프가 켜지고(전류와 끊김 없이 흐른 시간, ①에서 다이오드를
+  선언했으면 전력과 한계), 그 FET에 점선 테두리와 "! body diode 9.82 A · 14.0 s" 표지가 붙습니다. 전력이 선언한 한계를
+  넘을 때만 주황색(위험)이고, 선언이 없거나 한계 이내면 팩 상태 색입니다.
 - **한계**
   - 실행은 MATLAB이 계산하는 대로 진행됩니다. MATLAB이 뜨고 모델이 준비되는 약 1분 동안은 값이 없습니다(공유
     MATLAB 세션을 쓰면 짧아집니다). MATLAB 엔진의 실행은 도는 중에 부하를 바꿀 수 없습니다(Python 엔진만 가능).
@@ -246,6 +258,69 @@ where it was.
   for a run in pieces of the Python engine. A run of the MATLAB engine and a run in one piece say why they have
   none: `run_job.m` does not read the request, and a run in one piece has no place between two pieces.
 
+### Fault switches (2026-11-24)
+
+Decision of the lead of 2026-11-24: right under the picture of a run that goes on, a person switches a fault on or
+off. A switch is one or zero; nothing is typed, and offset, frozen, noise and quantize stay on the fault tab of
+page ④.
+
+| switch | while it is on |
+|---|---|
+| NO DATA | the measurement is not valid: every DUT input (largest and smallest group voltage, pack current, temperature) is NaN. Behind a virtual gauge IC the gauge then stops answering and the bus calls of the firmware fail |
+| HOST LOST | the command `heartbeat` is 0: the system controller is not heard |
+| BUTTON | the command `button` is 1: the button of the pack is pressed |
+| SHUTDOWN REQ | the command `shutdown_request` is 1: the system asks the pack to shut down |
+
+- **The same mechanism as a change of the source.** The page writes `change.request` with
+  `{"seq": N, "switch": {"name": "no_data" | "host_lost" | "button" | "shutdown_request", "on": true | false}}`; the
+  engine applies it from the first tick of the next piece, answers with that tick in `change.applied`, and lists it
+  in `live.changes` of the result. A request holds one change: a source or a switch.
+- **Priority.** While a switch is on it has the last word over what the scenario says for that command or input,
+  and it is applied at the start of the tick, before the firmware runs in it: a scenario whose schedule sets
+  `heartbeat` to 1 at a time at which HOST LOST is on still gives 0, and NO DATA gives NaN whatever fault the
+  scenario has on an input. Switched off, the scenario's own schedule holds again from that tick, with the value it
+  has there, and the scenario's own faults show again.
+- **Refused, with nothing changed:** a switch that is on already or is not on, a name that is no switch, and one of
+  the three commands for a firmware without the command entry.
+- **The record.** The scenario of the run as it ran holds the switches (`bms_core.scenarios.with_changes`): the
+  commands as breakpoints of `stimulus.commands`, NO DATA as one `dropout_nan` fault per input for each time it was
+  on, after the scenario's own faults. The Python engine composes several faults of one input in the order of the
+  list (job/1, fifth addition of 2026-11-24), so the run of that scenario in one piece gives the logs of the
+  switched run, byte for byte (`tests/python/test_pyengine_fault_switches.py`). The MATLAB engine applies one fault
+  per input and is not given a scenario with more.
+- **Page ⑤.** The strip "Switch a fault on or off" under the live picture of a run in pieces of the Python engine:
+  four switches, each with its state and the time since which it is on, and a button that switches it. A switch
+  that waits for the engine says so; a refused one shows its reason. The changes are rows of "Changes of this run".
+  A run of the MATLAB engine and a run in one piece have no strip and say why.
+- Not in this stage: a switch for an error of the bus between the MCU and its IC with the IC itself going on.
+
+### The board current (2026-11-24)
+
+Decision of the lead of 2026-11-24: a closed-loop run can draw the current the board of the pack takes from its own
+cells (MCU, regulator, gauge), a fixed current that a person types, and the picture shows its way.
+
+- **Before a run:** "Board current [mA]" on page ⑤ (0 at first, which declares nothing). The queued scenario gets
+  `pack.board_current_a` (job/1, sixth addition of 2026-11-24).
+- **The rule** is that of a long run (`docs/long_run.md`): the board draws from the cells while the firmware holds
+  its supply (the supply hold of its telemetry in the tick before; a firmware that reports none holds it always),
+  and the current does not pass the FETs. So after an under-voltage trip has opened the discharge FET the cells go on
+  falling, until the firmware lets go of its supply; from then on the board draws nothing.
+- **The logs:** `plant.csv` has what leaves the cells in `i_pack_a` and the current of the FET path in `i_cmd_a`;
+  the firmware is given the pack current. Without a board current the two columns hold the same number, as before.
+- **While a run goes on:** the field "Board current [mA]" of the change panel with "Set the board current". It is a
+  change like a change of the source (`change.request` with `{"seq": N, "board_current_a": A}`): applied from the
+  first tick of the next piece, answered with that tick, a row of "Changes of this run", and part of the scenario of
+  the run as it ran (`pack.board_current_a` as a schedule), whose run in one piece gives the same logs.
+- **Judging:** with a board current the checks about a FET (the cut-off after a trip, the resume, the reaction
+  budget, the body diode) read the FET path, so a board that goes on drawing after a trip is no current that was not
+  cut; the checks about the cells read the pack current. Nothing is added to the verdict.
+- **The picture:** a tap leaves the + rail between the meter and the charge FET, runs down into the firmware box and
+  from its foot to the - rail, with "board", the value in mA and small arrowheads. When the firmware has let go of
+  its supply the tap is grey with "0 mA" and "MCU off". The meter and "I pack" show what leaves the cells; the way
+  through the FETs carries the current of the FET path. A run without a board current has no tap.
+- **Engines:** the Python engine draws it. The MATLAB engine does not and is not given such a run (the run ends as
+  CHK-ENGINE SIMULATION_ERROR with a sentence that names the Python engine); page ⑤ says so before a run is queued.
+
 ### What was checked on 2026-11-16
 
 `engine/tests/test_live_run.m` (MATLAB R2026a, 3S4P charge job of the smoke test in which COV trips and the charge
@@ -330,7 +405,9 @@ moment of a slider, which starts at the first tick at which a FET permission or 
 
 On the right a status board names every state the logs can show and lights the ones that are set, each with the
 time since which it is set (2026-11-24). A lit lamp is red for a protection, amber for a state of the pack and blue
-for a command from outside; the name beside it is written heavier, so the colour is never the only sign:
+for a command from outside; the name beside it is written heavier, so the colour is never the only sign. Orange
+with a "!" is a hazard: something the platform works out from the FET states and the current, and the firmware does
+not report (the legend names all four):
 
 | row | lamps | from |
 |---|---|---|
@@ -339,6 +416,7 @@ for a command from outside; the name beside it is written heavier, so the colour
 | | SHUT DOWN, SLEEP | the report of the firmware, power mode 2 and 1 |
 | | MCU OFF | the telemetry of the firmware, supply hold 0 |
 | | FAULT PIN | the report of the firmware |
+| | BODY DIODE | worked out by the picture: a current passes the body diode of a FET that is off (below) |
 | from outside | CHARGER, SHUTDOWN REQ, HOST LOST, BUTTON | the commands of the scenario (host lost: heartbeat 0) |
 
 - The fail-safe output sets every trip flag. The board does not show six trips for it: the protection lamps hold the
@@ -353,8 +431,17 @@ for a command from outside; the name beside it is written heavier, so the colour
   terminals is the pack voltage, for a load and for a charge alike (the pack model has no wire and no FET
   resistance). Until 2026-11-24 a charge read "16.8 V set (4.2 V × Ns)" there, a voltage that limited nothing: the
   limit of a declared charger is now in its box, and a charge without one says "no voltage limit".
-- A FET that is off while the other one is on carries the current through its body diode, and the picture names that
-  current. The picture judges nothing: the pack model has no diode voltage and no heat of a FET.
+- A FET that is off while the other one is on carries the current through its body diode (2026-11-24, sample
+  approved by the lead). The lamp BODY DIODE is then on with the current and the time it has flowed without a break
+  ("9.82 A for 14.0 s"), the FET has a dashed frame, and under its name stands the tag "! body diode 9.82 A ·
+  14.0 s". With a diode declared on page ① (`pack.body_diode`: forward voltage, largest power) the lamp also names
+  the power against the limit ("9.8 W · limit 2.5 W"), and lamp, frame and tag are in the hazard colour while the
+  power is above the limit; within the limit, and without a declaration, they are in the colour of a pack state,
+  and without a declaration the lamp says "heat not known" and the page says once: "Declare the diode on page ①
+  (forward voltage, the power it takes) to see its heat and have it judged." Which ticks count is the rule of
+  CHK-BODY-DIODE (`docs/body_diode_check.md`): the current of a tick flowed with the enables of the tick before, so
+  the tick at which a FET goes off is not yet one, and the tick at which it comes on again still is. The picture
+  judges nothing: the pack model has no diode voltage and no heat of a FET; the verdict is that check's.
 - A charge request that the open charge FET refuses (after an overvoltage trip) gets no current in the pack model,
   which has no bus. The picture says "refused by the CHG FET" and, under the board, that a source that cannot stop (a
   regenerating load) would raise the bus voltage in a real system. That voltage is not simulated and nothing judges it.

@@ -53,6 +53,16 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 적기 위해서입니다. 충전기가 없는 구간의 충전 요청은 전처럼 전류원입니다. 실행 전체에 있는 충전기는 전과 같은 한 개의
 객체로 쓰이므로, 지금 유효한 job은 모두 그대로 유효하고 바이트도 같습니다.
 
+같은 날 `faults`에 한 입력에 대한 결함이 여러 개 있을 때의 뜻을 정했습니다. Python 엔진은 목록 순서대로 겹쳐 적용합니다
+(각 결함은 자기 구간에서만, 겹치면 뒤의 것이 이김). 실행 중에 켰다 껐다 다시 켠 NO DATA 스위치를 시나리오로 적기
+위해서입니다. MATLAB 엔진은 입력당 하나만 적용하므로, 한 입력에 결함이 둘 이상인 job은 MATLAB 엔진에는 시작되지
+않습니다. 입력당 결함이 하나 이하인 job은 두 엔진 모두 전과 같습니다.
+
+같은 날 `pack`에 선택 키 `board_current_a`(보드 자가 소모 전류)도 생겼습니다. 팩의 전자회로(MCU, 레귤레이터, 게이지)가
+셀에서 직접 끌어 쓰는 전류로, 펌웨어가 전원 유지(supply hold)를 잡고 있는 동안 흐르고 FET을 지나지 않습니다. 장기
+실행(long run)의 `board_current_a`와 같은 규칙입니다. 숫자 하나 또는 일정(`{t, i_a}`)으로 적습니다. Python 엔진만
+모델링하고 MATLAB 엔진에는 이런 job이 시작되지 않습니다. 이 키가 없는 job은 전과 바이트가 같습니다.
+
 ## Status and identity
 
 | item | value |
@@ -106,6 +116,7 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `responses` | addition of 2026-11-18 | list of response rules (below) | the scenario's rules, checked; not written when it has none | not read by `run_job.m`; the judge reads it (below) |
 | `body_diode` | addition of 2026-11-24 | object (below) | the scenario's limit, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
 | `regeneration` | addition of 2026-11-24 | object (below) | the scenario's declaration, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
+| `board_current_a` | sixth addition of 2026-11-24 | number >= 0, or `{t[], i_a[]}` | the scenario's declaration, checked; not written when it declares none | read by the Python engine, not by `run_job.m` (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
 `temperature_c` has four roles today: the plant temperature (`sim_temperature_k`), the default DUT temperature (when the
@@ -320,6 +331,41 @@ These rules hold for every job that reaches MATLAB. `run_tier_b` writes `job.jso
 pre-flight, so the folder of a run refused before MATLAB starts (CHK-DUT) may hold a `job.json` with an empty entry or
 source list; no recorded job has one.
 
+### `pack.board_current_a`: what the board of the pack draws from its cells (sixth addition of 2026-11-24)
+
+The electronics of a pack (the MCU, its regulator, the gauge) are supplied by the cells and draw a small current
+whatever the FETs do. That current empties a pack nobody uses, and the low-voltage cut of a firmware is there for it:
+after an under-voltage trip has opened the discharge FET the board still draws, the cells fall on, and the firmware
+lets go of its supply. A long run has had this current from the start (`board_current_a` of a long-run profile,
+`docs/long_run.md`); with the key a closed-loop run has it too, **by the same rule**:
+
+- it is drawn from the cells while the firmware holds its supply: the supply hold the firmware reported in the tick
+  before (telemetry `fw_supply_hold`; a firmware without the telemetry entry, or one that does not report the value,
+  holds its supply always). It holds in the first tick;
+- it does not pass the FETs: the current of the FET path of a tick is what the request and the enables of the tick
+  before give, as without the key, and the **pack current**, what leaves the cells, is that current less the board
+  current;
+- the firmware is given the pack current.
+
+`plant.csv` keeps its columns: `i_pack_a` is the pack current and `i_cmd_a` the current of the FET path. Without
+the key the two hold the same number, as before.
+
+The value is one number (A, at or above 0) or a schedule `{t[], i_a[]}`, held from each breakpoint as every profile
+of a job. The schedule is there because the board current of a run that goes on can be changed by hand
+(`docs/live_run.md`, "The board current"), and such a run is recorded with it.
+
+The writer (`scenario_to_job`, with `bms_core/oracle/board.py:board_current`) checks the value and writes the key
+only when the scenario declares it. **An engine that does not draw it refuses the job:** the Python engine draws it
+(`bms_core/pyengine/board.py`), `run_job.m` does not, and `run_tier_b` does not start MATLAB for a job with the key
+(`engine_refusal`; CHK-ENGINE SIMULATION_ERROR with a sentence that names `--adapter python`).
+
+Judging: the declaration is recorded with the conditions of the run (`board_current_a`). With it the pack current
+is no longer the current through the FETs, so the checks that ask about a FET (CHK-PHYS-CUTOFF and CHK-PHYS-RESUME,
+CHK-REACTION-BUDGET, CHK-BODY-DIODE) read the FET path `i_cmd_a`, and the checks about the cells (the validity of
+the cell model, an outcome bound) read the pack current `i_pack_a` (`bms_core/tier_b.py:judge_tier_b_full`). No
+check is added. With a charger (`stimulus.charger`) the voltage limit is worked out for the current of the FET path;
+the cells get the board current less, so the terminals sit a little under the setting.
+
 ## `stimulus` (C08)
 
 The writer copies the scenario's `stimulus` and sets `ts_s` (the requirement set's tick) and `mode` `plant` when they are
@@ -403,6 +449,17 @@ Each entry is one sensor fault in the engine form, active while `t0_s <= t < t1_
 signal names to the short names, ticks to seconds, `dropout_nan` to `nan_dropout`; it refuses `intermittent`.
 `run_job.m` applies one fault per signal; a later entry for the same signal wins (Tier A composes faults in list order:
 a known tier difference, FLT).
+
+**Several faults for one input (fifth addition of 2026-11-24).** The Python engine composes the entries of one input
+in the order of the list, as Tier A does: each acts on what the one before it gives, inside its own time
+(`t0_s <= t < t1_s`), so outside its time an earlier entry shows through, and where two are active the later one has
+the last word (a `nan_dropout` that comes last gives NaN whatever stands before it;
+`bms_core/pyengine/faults.py`). The reason is a fault switch of a run that goes on (`docs/live_run.md`, "Fault
+switches"): NO DATA that goes on, off and on again is one `nan_dropout` entry per input for each time it was on,
+after the scenario's own faults. `run_job.m` still applies one fault per input, so **a job with more than one entry
+for an input is refused for the MATLAB engine** on the Python side, as a job with a charger is
+(`bms_core/tier_b.py:engine_refusal`; CHK-ENGINE SIMULATION_ERROR with a sentence that names `--adapter python`).
+A job with at most one entry per input, which is every job until then, is run as before by both engines.
 
 Several entries are untested in MATLAB. No recorded job (109 files) and no committed or baseline Tier B scenario (23
 files) holds more than one fault, so `run_job.m` (l.196-201) has never read such a list. MATLAB's `jsondecode` returns
