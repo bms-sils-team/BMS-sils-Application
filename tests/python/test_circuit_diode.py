@@ -137,7 +137,8 @@ def test_a_state_made_by_hand_has_the_marks_without_a_time():
 def test_the_hazard_colour_is_only_for_a_power_above_a_declared_limit():
     over = circuit_svg(state_at(_after_an_overvoltage_trip(pack={"body_diode": DIODE}), 150))        # 9.82 W against 2.5 W
     assert _marks(over)["lamp"] == (HAZARD, "1") and _marks(over)["frame"][1] == HAZARD and _marks(over)["tag"][0] == HAZARD
-    assert "9.8 W · limit 2.5 W" in _texts(over) and "heat not known" not in _texts(over)
+    # above the declared limit the lamp says FAIL with the time the limit was exceeded (the first tick through the diode)
+    assert "FAIL at 1.1 s" in _texts(over) and "9.8 W > limit 2.5 W" in _texts(over) and "heat not known" not in _texts(over)
     within = circuit_svg(state_at(_after_an_overvoltage_trip(pack={"body_diode": {**DIODE, "max_power_w": 20.0}}), 150))
     assert _marks(within)["lamp"] == (WARN, "0") and _marks(within)["frame"][1] == WARN and _marks(within)["tag"][0] == WARN
     assert "9.8 W · limit 20 W" in _texts(within) and "! body diode 9.82 A · 14.0 s" in _texts(within)
@@ -259,7 +260,7 @@ def test_a_finished_run_reads_the_declared_diode_and_says_where_to_declare_one(t
     assert state["diode"] == {"fet": "charge", "current_a": 5.0, "for_s": pytest.approx(4.0), "power_w": 5.0, "limit_w": 2.5,
                               "hazard": True}
     texts = _texts(circuit_svg(state))
-    assert "! body diode 5.00 A · 4.0 s" in texts and "5.0 W · limit 2.5 W" in texts
+    assert "! body diode 5.00 A · 4.0 s" in texts and "FAIL at 1.1 s" in texts and "5.0 W > limit 2.5 W" in texts
     assert diode_advice(declared) is None                                          # it is declared: nothing to say
     plain = load_run_view(_run_folder(tmp_path / "plain", {}))
     assert "limit_w" not in state_at(plain, 50)["diode"] and "heat not known" in _texts(circuit_svg(state_at(plain, 50)))

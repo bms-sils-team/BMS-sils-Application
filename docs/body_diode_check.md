@@ -70,6 +70,26 @@ tick before; `bms_core/report/circuit.py:_diode_at`, held together with this mod
 `tests/python/test_circuit_diode.py`). The picture judges nothing: the verdict is CHK-BODY-DIODE
 (`docs/live_run.md`, "The picture of the closed loop").
 
+**A limit that was exceeded stays in the picture (2026-11-24).** A pulsed load passes the diode only in a part of
+every period, so marks that show only while a current flows go out in every rest half, and the pack looks fine
+again although the limit was exceeded long before. From the tick in which the declared limit is exceeded by the rule
+of this check (the power above `max_power_w` on consecutive ticks that span more than `for_s`; with the default time
+of 0 the first tick above the limit) the picture keeps saying so to the end of the run, in the live picture, the
+picture of a saved run and a replay alike:
+
+- the lamp BODY DIODE stays lit in the hazard colour and says "FAIL at 1.1 s" (the time of that tick) and
+  "6.0 W > limit 2.5 W" (the largest power a diode has carried so far, against the limit), also while no current
+  flows;
+- the FET whose diode exceeded the limit keeps its frame in the hazard colour. While a current passes its diode the
+  tag is the one it was (the current and the time without a break); while none passes it says "! limit exceeded at
+  1.1 s";
+- before that tick, within the limit and without a declaration nothing changes.
+
+It is the rule and the numbers of the check (`bms_core/report/circuit.py:_diode_exceeded`): a run is FAIL
+BODY_DIODE_OVER_LIMIT exactly when the picture of its last tick has the limit as exceeded, and with the time 0 the
+tick is the one the check names (`tests/python/test_circuit_diode_latch.py`, on made and on random logs). The
+picture still judges nothing; it shows what the check will say.
+
 ## An example (2026-11-24)
 
 A full pack (4S4P, every group at 99 %) is charged and discharged in turn by a sine of 10 A around 0 A, the firmware

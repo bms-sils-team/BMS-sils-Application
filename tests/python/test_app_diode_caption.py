@@ -55,7 +55,9 @@ def test_a_live_run_says_where_to_declare_the_diode_and_stops_saying_it_once_it_
     at.run()
     assert not at.exception, at.exception
     (picture,) = _svg_pictures(at)
-    assert ">25.0 W · limit 2.5 W<" in picture and ">heat not known<" not in picture and _lamp_fill(picture) == HAZARD
+    # above the declared limit the lamp says FAIL with the time the limit was exceeded (the first tick through the diode)
+    assert ">FAIL at 0.3 s<" in picture and ">25.0 W &gt; limit 2.5 W<" in picture
+    assert ">heat not known<" not in picture and _lamp_fill(picture) == HAZARD
     assert DIODE_ADVICE not in _texts(at.caption)
     held.release()
     _wait(lambda: call.get("returned") is True)
@@ -112,7 +114,8 @@ def test_the_results_page_says_it_for_a_finished_run_without_a_declared_diode(ui
     at.text_input(key="results_path").set_value(str(declared)).run()
     at.slider(key=f"circuit_t_{declared.name}").set_value(5.0).run()
     assert not at.exception, at.exception
-    assert ">5.0 W · limit 2.5 W<" in _svg_pictures(at)[0] and DIODE_ADVICE not in _texts(at.caption)
+    assert ">FAIL at 2.1 s<" in _svg_pictures(at)[0] and ">5.0 W &gt; limit 2.5 W<" in _svg_pictures(at)[0]
+    assert DIODE_ADVICE not in _texts(at.caption)
     quiet = _finished_run(tmp_path / "RUN-20261110-0003", diode_current=False, pack={})
     at.text_input(key="results_path").set_value(str(quiet)).run()
     assert not at.exception, at.exception
