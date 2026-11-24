@@ -25,6 +25,19 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 더했습니다. Python 엔진만 모델링합니다. 이 키가 없는 job은 전과 같습니다. 같은 날 `stimulus`의 선택 키
 `bus_lost`(호스트 MCU와 IC 사이 버스가 끊긴 시간 구간)를 더했습니다. 버스 결함 진입점이 있는 DUT에서 Python 엔진만
 실행하고, MATLAB 엔진에는 그런 job을 시작하지 않습니다. 이 키가 없는 job은 전과 같습니다.
+같은 날 `pack`의 선택 키 `fet_arrangement`(충전 FET과 방전 FET의 배치: `series` 또는 `parallel`)를 더했습니다. `parallel`이면 바디 다이오드가 팩 전류를 나르지 않으므로 그 실행은 바디 다이오드를 그리지도 말하지도 검사하지도 않습니다. 이 키가 없는 job은 전과 같습니다.
+
+## 1, eighth addition of 2026-11-24 (additive)
+
+- `pack` takes the optional key `fet_arrangement`: `"series"` or `"parallel"`, how the charge FET and the discharge FET
+  of the pack are arranged. `"parallel"` says that the pack has a charge path and a discharge path of their own: no
+  body diode carries the pack current, so the run names no body diode (not in its picture, not in its advice file,
+  not in a report) and gets no CHK-BODY-DIODE. `scenario_to_job` refuses `"parallel"` together with `pack.body_diode`
+  (CHK-SCENARIO SCENARIO_INVALID before an engine is started): there is no limit to check.
+- `"series"` states the arrangement and changes nothing by itself: the body diodes are named as before, and they are
+  judged when the run declares their limit (`pack.body_diode`), because the check needs the limit.
+- No engine reads the key: the plant gates each direction of the current by the enable of its own FET, as before.
+- A job without the key keeps its bytes and is read as before; every recorded job is unchanged.
 
 ## 1, seventh addition of 2026-11-24 (additive)
 

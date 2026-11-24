@@ -280,13 +280,26 @@ def _source_at(view: dict, k: int) -> Optional[dict]:
     return {"kind": "none"}
 
 
+#: under the picture of a run whose pack has separate charge and discharge paths: why a current can pass a FET that
+#: is drawn off, and why no body diode is named
+PARALLEL_NOTE = ("This pack has separate charge and discharge paths in parallel (page ①). The picture draws its two FETs "
+                 "in one line: a current flows while the FET of its own direction is on, and no body diode carries it, so "
+                 "none is drawn or checked.")
+
+
+def _fets_parallel(pack) -> bool:
+    """Whether the pack of a run declares separate charge and discharge paths (``pack.fet_arrangement`` "parallel" of
+    its job, job/1): then no body diode carries the pack current, and the picture names none."""
+    return isinstance(pack, dict) and pack.get("fet_arrangement") == "parallel"
+
+
 def _diode_limit(pack) -> Optional[dict]:
     """The body diode a run declares (``pack.body_diode`` of its job), for the picture: its forward voltage, the
     largest power it takes and for how long the power may be above that (``for_s``, 0 when the declaration names no
     time: the numbers CHK-BODY-DIODE judges with, bms_core/oracle/body_diode.py); None when the run declares none or
     the declaration cannot be read (the writer of the job and the judge read and check it)."""
     raw = (pack or {}).get("body_diode") if isinstance(pack, dict) else None
-    if not isinstance(raw, dict):
+    if not isinstance(raw, dict) or _fets_parallel(pack):
         return None
     try:
         forward, power = float(raw["forward_voltage_v"]), float(raw["max_power_w"])
@@ -338,7 +351,7 @@ def _diode_at(view: dict, k: int) -> Optional[dict]:
     ``for_s`` (for how long that diode has carried a current without a break, this tick included) and, with a declared
     diode, ``power_w`` (forward voltage times the current), ``limit_w`` and ``hazard`` (the power is above the
     limit)."""
-    if k < 1 or len(view["t"]) < 2:
+    if k < 1 or len(view["t"]) < 2 or view.get("fets_parallel"):
         return None
     masks = _diode_masks(view, k)
     fet = next((name for name, mask in masks.items() if mask[-1]), None)
@@ -398,15 +411,21 @@ def _diode_exceeded(view: dict, k: int) -> Optional[dict]:
 def diode_advice(view: Optional[dict]) -> Optional[str]:
     """The sentence a page shows under the picture of a run in which a current passed a body diode and no diode is
     declared (DIODE_ADVICE); None for every other run."""
-    if not view or view.get("body_diode") or len(view["t"]) < 2:
+    if not view or view.get("body_diode") or view.get("fets_parallel") or len(view["t"]) < 2:
         return None
     masks = _diode_masks(view, len(view["t"]) - 1)
     return DIODE_ADVICE if any(mask.any() for mask in masks.values()) else None
 
 
+def paths_note(view: Optional[dict]) -> Optional[str]:
+    """The sentence a page shows under the picture of a run whose pack has separate charge and discharge paths
+    (PARALLEL_NOTE); None for every other run."""
+    return PARALLEL_NOTE if view and view.get("fets_parallel") else None
+
+
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
           invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None, body_diode=None,
-          board_declared=False, bus_lost=None) -> dict:
+          board_declared=False, bus_lost=None, fets_parallel=False) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
@@ -415,7 +434,7 @@ def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, t
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
             "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f,
             "source": source, "body_diode": body_diode, "board_declared": bool(board_declared),
-            "bus_lost": list(bus_lost or [])}
+            "bus_lost": list(bus_lost or []), "fets_parallel": bool(fets_parallel)}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -473,7 +492,7 @@ def load_run_view(run_dir) -> Optional[dict]:
                  sig.get("discharge_enable", zeros), trips, seen, temp_max, temp_min, soc, ns, np_cells,
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
                  request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack),
-                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
+                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack), fets_parallel=_fets_parallel(pack),
                  source=_source(stimulus.get("request"), stimulus.get("charger")), bus_lost=_bus_lost(stimulus.get("bus_lost")))
 
 
@@ -524,7 +543,7 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
                  rows.get("discharge_enable", zeros), trips, seen, rows.get("temp_cell_max_c"), rows.get("temp_cell_min_c"),
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
                  request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack),
-                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
+                 body_diode=_diode_limit(pack), board_declared=_declares_board(pack), fets_parallel=_fets_parallel(pack),
                  source=_source(request, charger), bus_lost=_bus_lost(bus_lost))
 
 
@@ -604,6 +623,7 @@ def state_at(view: dict, k: int) -> dict:
         "source": _source_at(view, k),
         "diode": _diode_at(view, k),
         "diode_exceeded": _diode_exceeded(view, k),
+        "fets_parallel": bool(view.get("fets_parallel")),
         "board_current": _board_at(view, k),
         "bus_lost": _bus_lost_at(view, k),
     }
@@ -703,14 +723,15 @@ def _diode_words(diode: dict, joint: str) -> str:
 
 
 def _fet(cx, name, on: bool, diode_to_right: bool, diode: Optional[dict] = None, flow_colour=None,
-         exceeded: Optional[dict] = None) -> str:
+         exceeded: Optional[dict] = None, body_diode: bool = True) -> str:
     """A series FET of the + rail with its body diode. Its state is the lamp and the word under it and the weight of
     its channel. With a current (``flow_colour``) the part that carries it has its colour: the channel of a FET that
     is on, or the body diode of a FET that is off. ``diode`` (_diode_at) is given for the FET whose diode carries the
     pack current: it gets a dashed frame and, under its name, a tag with the current and the time. ``exceeded``
     (_diode_exceeded) is given for the FET whose diode exceeded the declared limit: it keeps the frame in the colour
     of a hazard to the end of the run, and while no current passes its diode a tag says when the limit was
-    exceeded."""
+    exceeded. ``body_diode`` False draws the FET without its diode: a pack with separate charge and discharge paths,
+    where no body diode is in the path of the pack current."""
     y = RAIL
     via = diode is not None
     dc, dw = (flow_colour, 2.6) if via and flow_colour else (INK, 1.5)
@@ -718,13 +739,14 @@ def _fet(cx, name, on: bool, diode_to_right: bool, diode: Optional[dict] = None,
     p = [_line(cx - 40, y, cx - 16, y), _line(cx + 16, y, cx + 40, y),
          _line(cx - 16, y, cx - 16, y + 13), _line(cx + 16, y, cx + 16, y + 13),
          _line(cx - 16, y + 13, cx + 16, y + 13, stroke=channel if on else SOFT, width=3.5 if on else 2, dash=None if on else "5 5"),
-         _line(cx - 13, y + 21, cx + 13, y + 21), _line(cx, y + 21, cx, y + 34),
-         _line(cx - 16, y, cx - 16, y - 16, stroke=dc, width=dw), _line(cx + 16, y, cx + 16, y - 16, stroke=dc, width=dw),
-         _line(cx - 16, y - 16, cx - 6, y - 16, stroke=dc, width=dw), _line(cx + 6, y - 16, cx + 16, y - 16, stroke=dc, width=dw)]
-    if diode_to_right:
-        p += [f'<path d="M{cx - 6} {y - 22} L{cx + 5} {y - 16} L{cx - 6} {y - 10} Z" fill="{dc}"/>', _line(cx + 6, y - 22, cx + 6, y - 10, stroke=dc, width=dw)]
-    else:
-        p += [f'<path d="M{cx + 6} {y - 22} L{cx - 5} {y - 16} L{cx + 6} {y - 10} Z" fill="{dc}"/>', _line(cx - 6, y - 22, cx - 6, y - 10, stroke=dc, width=dw)]
+         _line(cx - 13, y + 21, cx + 13, y + 21), _line(cx, y + 21, cx, y + 34)]
+    if body_diode:
+        p += [_line(cx - 16, y, cx - 16, y - 16, stroke=dc, width=dw), _line(cx + 16, y, cx + 16, y - 16, stroke=dc, width=dw),
+              _line(cx - 16, y - 16, cx - 6, y - 16, stroke=dc, width=dw), _line(cx + 6, y - 16, cx + 16, y - 16, stroke=dc, width=dw)]
+        if diode_to_right:
+            p += [f'<path d="M{cx - 6} {y - 22} L{cx + 5} {y - 16} L{cx - 6} {y - 10} Z" fill="{dc}"/>', _line(cx + 6, y - 22, cx + 6, y - 10, stroke=dc, width=dw)]
+        else:
+            p += [f'<path d="M{cx + 6} {y - 22} L{cx - 5} {y - 16} L{cx + 6} {y - 10} Z" fill="{dc}"/>', _line(cx - 6, y - 22, cx - 6, y - 10, stroke=dc, width=dw)]
     p += [_led(cx - 34, y + 48, on, GOOD, name), _text(cx - 22, y + 53, name, size=12.5, weight="600"),
           _text(cx + 34, y + 53, "ON" if on else "OFF", size=12.5, fill=GOOD_TEXT if on else CRIT, weight="700")]
     if via or exceeded:
@@ -971,10 +993,11 @@ def _diode_lamp(x, y, diode: Optional[dict], exceeded: Optional[dict] = None) ->
         _text(x + 14, y + 28, heat, size=10.5, fill=beside, weight="600")])
 
 
-def _status(board: dict, diode: Optional[dict] = None, exceeded: Optional[dict] = None) -> str:
+def _status(board: dict, diode: Optional[dict] = None, exceeded: Optional[dict] = None, diode_lamp: bool = True) -> str:
     """The status board: every state the logs can show, and which of them is set. ``diode`` (_diode_at) is the current
     through a body diode at this tick, None when there is none; ``exceeded`` (_diode_exceeded) the declared limit of
-    a body diode as exceeded up to this tick, None when it is not."""
+    a body diode as exceeded up to this tick, None when it is not. ``diode_lamp`` False leaves the lamp BODY DIODE out:
+    a pack with separate charge and discharge paths has no body diode in the path of the pack current."""
     x0, y0, w = STATUS_X, CANVAS_Y, STATUS_W
     no_data, since_no_data = board["no_data"]
     protection = board["protection"]
@@ -992,7 +1015,8 @@ def _status(board: dict, diode: Optional[dict] = None, exceeded: Optional[dict] 
         p.append(_text(x0 + 14, y0 + dy, name, size=12, fill=MID))
         for k, (lamp, on, since) in enumerate(lamps):
             p.append(_lamp(x0 + 24 + (k % 2) * 124, y0 + dy + 26 + (k // 2) * 40, lamp, on, since, missing, colour))
-    p.append(_diode_lamp(x0 + 24 + 124, y0 + 214 + 26 + 2 * 40, diode, exceeded))       # the sixth place of "Pack state"
+    if diode_lamp:
+        p.append(_diode_lamp(x0 + 24 + 124, y0 + 214 + 26 + 2 * 40, diode, exceeded))   # the sixth place of "Pack state"
     for dy in (190, 352, 474):
         p.append(_line(x0 + 12, y0 + dy, x0 + w - 12, y0 + dy, stroke=HAIR, width=1))
     for k, (colour, said) in enumerate(((CRIT, "a protection"), (WARN, "a state of the pack"), (BLUE, "a command from outside"))):
@@ -1083,6 +1107,9 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
     via_charge = diode is not None and diode["fet"] == "charge"          # a discharge through the diode of the charge FET
     via_discharge = diode is not None and diode["fet"] == "discharge"
     exceeded = state.get("diode_exceeded")           # the declared limit of a body diode, once exceeded: to the end of the run
+    parallel = bool(state.get("fets_parallel"))      # separate charge and discharge paths: no body diode is drawn or named
+    if parallel:
+        diode, via_charge, via_discharge, exceeded = None, False, False, None
     rail_end = WIRE_X - 22 if wire else LOAD_X
     p += [_line(a, RAIL, b, RAIL) for a, b in ((PACK_X, METER_X - 52), (METER_X + 52, CHG_X - 40), (CHG_X + 40, DSG_X - 40), (DSG_X + 40, rail_end))]
     if wire:
@@ -1098,9 +1125,9 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
     p += [_line(LOAD_X, RAIL, LOAD_X, LOAD_TOP), _line(LOAD_X, LOAD_FOOT, LOAD_X, FOOT), _line(PACK_X, FOOT, LOAD_X, FOOT),
           _bypass(CHG_X, "PCHG", pchg_ohm), _bypass(DSG_X, "PDSG", pdsg_ohm),
           _fet(CHG_X, "CHG FET", charge_on, True, diode if via_charge else None, colour,
-               exceeded if exceeded and exceeded["fet"] == "charge" else None),
+               exceeded if exceeded and exceeded["fet"] == "charge" else None, not parallel),
           _fet(DSG_X, "DSG FET", discharge_on, False, diode if via_discharge else None, colour,
-               exceeded if exceeded and exceeded["fet"] == "discharge" else None)]
+               exceeded if exceeded and exceeded["fet"] == "discharge" else None, not parallel)]
     # the current at the + end of the pack: a meter on the rail, and over it the same value with its direction
     direction = "discharge" if i_pack < 0 else "charge"
     flow, colour, flow_fet, colour_fet = flow_pack, colour_pack, flow, colour        # the meter is at the + end of the pack
@@ -1217,7 +1244,7 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
                 p.append(_text(TAP_X + 8, 275, "MCU off", size=10.5, fill=SOFT))
 
     # ---- the status board and the notes under the picture
-    p.append(_status(board, diode, exceeded))
+    p.append(_status(board, diode, exceeded, not parallel))
     notes = []
     if tap is not None:
         notes.append("The board draws its current from the cells while the firmware holds its supply. It does not pass the "

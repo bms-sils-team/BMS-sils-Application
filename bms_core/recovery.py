@@ -193,7 +193,8 @@ def advice_lines(doc: Optional[dict]) -> list:
 
 
 # ----------------------------------------------------------------------------------------------- the document of a run
-def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "") -> Optional[dict]:
+def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "",
+                    parallel: bool = False) -> Optional[dict]:
     """The document of a judged closed-loop run folder (signals.csv, plant.csv): the recovery advice for the trip
     requirements of ``verifies`` (requirement ids) and the body diode use of the run. None when no voltage protection
     among them tripped and no current passed a body diode. ``diode``: the body diode the run declares
@@ -211,8 +212,13 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
             continue
         if lr.usable and lr.kind == "trip":
             reqs.append(oracle_view(lr))
-    entries = advice_of_run(reqs, log, plant, diode)
-    use = None if log.check_grid() else body_diode_use(log, plant, diode)
+    entries = advice_of_run(reqs, log, plant, None if parallel else diode)
+    if parallel:                # separate charge and discharge paths (pack.fet_arrangement): no body diode carries the
+        for e in entries:       # pack current, so the document says nothing of one: no sentence, no column, no use
+            e.pop("diode", None)
+            for level in e.get("levels") or []:
+                level.pop("diode", None)
+    use = None if parallel or log.check_grid() else body_diode_use(log, plant, diode)
     if not entries and not use:
         return None
     for e in entries:
@@ -220,7 +226,9 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
         e["table"] = level_rows(e)
     doc = {"schema": SCHEMA, "run_id": run_dir.name, "scenario_id": str(scenario_id),
            "reqset": {"id": rs.id, "version": rs.version, "sha256": rs.sha256, "trial": TRIAL_MARK in str(rs.id)},
-           "body_diode": None if diode is None else dict(diode), "what_it_is": WHAT_IT_IS, "advice": entries}
+           "body_diode": None if diode is None or parallel else dict(diode), "what_it_is": WHAT_IT_IS, "advice": entries}
+    if parallel:
+        doc["fet_arrangement"] = "parallel"
     if use:
         doc["body_diode_use"] = {**use, "text": diode_use_lines(use)}
         changes = diode_change_lines(use, entries)
@@ -235,12 +243,13 @@ def write_advice(run_dir, doc: dict) -> str:
     return FILE_NAME
 
 
-def run_advice(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "") -> Optional[str]:
+def run_advice(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "",
+               parallel: bool = False) -> Optional[str]:
     """Works the document of a run folder out and writes it; the file name, or None for a run that has none (no file
     is written). It is information: when it cannot be worked out, the run keeps its record, and the file says why
     instead (``error``)."""
     try:
-        doc = advice_document(verifies, rs, run_dir, diode=diode, scenario_id=scenario_id)
+        doc = advice_document(verifies, rs, run_dir, diode=diode, scenario_id=scenario_id, parallel=parallel)
     except Exception as e:  # noqa: BLE001 - never at the cost of the run's record
         doc = {"schema": SCHEMA, "run_id": Path(run_dir).name, "scenario_id": str(scenario_id), "what_it_is": WHAT_IT_IS,
                "advice": [], "error": f"{type(e).__name__}: {e}"}
@@ -276,7 +285,9 @@ def advice_of_folder(run_dir, record: Optional[dict] = None) -> Optional[dict]:
         if rs.sha256 != (record.get("reqset") or {}).get("sha256"):
             return None                                    # the set has changed since the run: its levels are not the run's
         diode = body_diode_limit((scenario.get("pack") or {}).get("body_diode"))
-        return advice_document(scenario.get("verifies") or [], rs, run_dir, diode=diode, scenario_id=str(scenario.get("id") or ""))
+        parallel = (scenario.get("pack") or {}).get("fet_arrangement") == "parallel"
+        return advice_document(scenario.get("verifies") or [], rs, run_dir, diode=diode, scenario_id=str(scenario.get("id") or ""),
+                               parallel=parallel)
     except Exception:  # noqa: BLE001 - an old or foreign folder: nothing rather than an error on a results page
         return None
 

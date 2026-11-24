@@ -148,7 +148,7 @@ def _first_run(writer) -> tuple:
     assert not at.exception, at.exception
     # the pack of page ① is the pack of a queued run: its FETs are back to back, with the placeholder diode of that page
     _page(at, "① Pack & cell")
-    at.checkbox(key="pack_back_to_back").set_value(True).run()
+    at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     assert not at.exception, at.exception
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Queue closed-loop selection").click().run()

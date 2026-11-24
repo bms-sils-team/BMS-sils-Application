@@ -48,7 +48,7 @@ def test_a_live_run_says_where_to_declare_the_diode_and_stops_saying_it_once_it_
     _wait(lambda: "Live: SCN-LOAD-CONSTANT-01" not in _texts(at.run().subheader), 30)
     # the same run with the diode declared on page ①: 25 W against the 2.5 W of the page, and nothing to say
     _page(at, "① Pack & cell")
-    at.checkbox(key="pack_back_to_back").set_value(True).run()
+    at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     call = _queued(at, held, engine=MATLAB)
     with (call["out_dir"] / LIVE_CSV).open("a", encoding="utf-8") as fh:
         fh.write(DIODE_ROWS)

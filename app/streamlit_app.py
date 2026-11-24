@@ -708,6 +708,9 @@ def _pack_section(pack: dict) -> dict:
     # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
     if _body_diode(pack):
         sec["body_diode"] = _body_diode(pack)
+    # separate charge and discharge paths (page ①): the section says so, and the run then names no body diode
+    if _fet_arrangement(pack) == "parallel":
+        sec["fet_arrangement"] = "parallel"
     # a load that regenerates and does not stop by itself (page ①): in the section only when it is declared
     if _regeneration(pack):
         sec["regeneration"] = _regeneration(pack)
@@ -772,26 +775,66 @@ def _start_state_input(p: dict) -> None:
 BODY_DIODE_DEFAULTS = {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
 
 
+#: the two arrangements of the charge FET and the discharge FET a person chooses between on page ① (the value of
+#: pack.fet_arrangement of a job, bms_core/oracle/body_diode.py), with the words of the choice. A pack starts with
+#: neither chosen: nothing is declared and nothing is checked until a person chooses
+FET_ARRANGEMENT_LABELS = {
+    "series": "In series, back to back: one path with both FETs (their body diodes are checked)",
+    "parallel": "In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)"}
+
+
+def _fet_arrangement(pack: dict) -> str | None:
+    """How the two FETs of the pack of page ① are arranged: "series", "parallel", or None while nobody has chosen. A
+    pack that was kept before the choice existed had a box "back to back": ticked is "series", not ticked is not
+    chosen (it never said that the paths are parallel)."""
+    chosen = pack.get("fet_arrangement")
+    if chosen in FET_ARRANGEMENT_LABELS:
+        return chosen
+    return "series" if pack.get("back_to_back") else None
+
+
 def _body_diode(pack: dict) -> dict:
     """The body diode limit as page ① holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
-    pack that does not declare that its FETs are back to back."""
-    if not pack.get("back_to_back"):
+    pack whose arrangement is not chosen, and for one with separate charge and discharge paths, which has no body
+    diode in the path of its current."""
+    if _fet_arrangement(pack) != "series":
         return {}
     return {key: float(pack.get(f"body_diode_{key}", default)) for key, default in BODY_DIODE_DEFAULTS.items()}
 
 
+def _body_diode_check_text(pack: dict) -> str:
+    """Whether the closed-loop runs of this pack get the body diode check, in a few words: for the box of page ⑤."""
+    limit = _body_diode(pack)
+    if _fet_arrangement(pack) == "parallel":
+        return "off (separate charge and discharge paths in parallel, page ①: no body diode carries the pack current)"
+    if not limit:
+        return "not chosen on page ① (nothing is checked)"
+    return (f"on, limit {limit['max_power_w']:g} W at {limit['forward_voltage_v']:g} V"
+            + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
+            + " (FETs in series, back to back, page ①)")
+
+
 def _body_diode_input(p: dict) -> None:
-    """Page ①: whether the charge FET and the discharge FET of the pack are back to back, and if so what a body diode
-    takes, typed by the person from the data sheet of the FET. It goes to every closed-loop run of the app through the
-    pack section (_body_diode); the judge then adds CHK-BODY-DIODE."""
+    """Page ①: how the charge FET and the discharge FET of the pack are arranged, a choice of two, and for FETs in
+    series what a body diode takes, typed by the person from the data sheet of the FET. It goes to every closed-loop
+    run of the app through the pack section: FETs in series declare the limit (_body_diode) and the judge adds
+    CHK-BODY-DIODE; separate paths declare pack.fet_arrangement "parallel", and the run names no body diode."""
     st.subheader("Body diodes of the FETs")
-    p["back_to_back"] = st.checkbox("Back to back: the charge FET and the discharge FET are in series, check their body diodes",
-                                    value=bool(p.get("back_to_back", False)), key="pack_back_to_back",
-                                    help="With one FET off and the other one on, the current in the direction the open FET "
-                                         "does not block passes that FET through its body diode: a discharge after an "
-                                         "over-voltage trip, a charge after an under-voltage trip. Leave the box empty for a "
-                                         "pack that is not built this way: then nothing is checked.")
-    on = p["back_to_back"]
+    st.caption("Choose how the charge FET and the discharge FET of the pack are arranged. In series, back to back: their "
+               "body diodes are checked against the limit below. In parallel: no body diode carries the pack current, "
+               "nothing is checked and the picture of a run shows none. Until one is chosen nothing is checked.")
+    labels = list(FET_ARRANGEMENT_LABELS.values())
+    before = _fet_arrangement(p)
+    chosen = st.radio("How the charge FET and the discharge FET are arranged", labels,
+                      index=None if before is None else list(FET_ARRANGEMENT_LABELS).index(before), key="pack_fet_arrangement",
+                      help="In series, back to back: with one FET off and the other one on, the current in the direction "
+                           "the open FET does not block passes that FET through its body diode (a discharge after an "
+                           "over-voltage trip, a charge after an under-voltage trip), and a run FAILs when that takes more "
+                           "than the limit below. In parallel: each direction has a path of its own, no body diode "
+                           "carries the pack current, and nothing about one is drawn, said or checked.")
+    p["fet_arrangement"] = next((key for key, label in FET_ARRANGEMENT_LABELS.items() if label == chosen), None)
+    p.pop("back_to_back", None)                 # the box of before the choice: read once (_fet_arrangement), then gone
+    on = p["fet_arrangement"] == "series"
     c1, c2, c3 = st.columns(3)
     p["body_diode_forward_voltage_v"] = c1.number_input(
         "Forward voltage of the body diode [V]", 0.05, 5.0, float(p.get("body_diode_forward_voltage_v", BODY_DIODE_DEFAULTS["forward_voltage_v"])),
@@ -814,9 +857,13 @@ def _body_diode_input(p: dict) -> None:
                    "start with placeholders, not with data of a FET. The pack model has no diode, so the forward voltage is the "
                    "number typed here and no heat of a FET is simulated. Tier A runs have no pack current of their own and are "
                    "not checked.")
+    elif p["fet_arrangement"] == "parallel":
+        st.caption("Not checked: with a charge path and a discharge path of their own no body diode carries the pack "
+                   "current. The pictures and the results of a run then name no body diode, and no run gets "
+                   "CHK-BODY-DIODE.")
     else:
-        st.caption("Not checked. Tick the box for a pack whose charge FET and discharge FET are in series back to back, and "
-                   "type what its FET takes.")
+        st.caption("Not chosen: nothing is checked. A run still names a current that passes a body diode, without its "
+                   "heat.")
 
 
 # what the two inputs of a load that regenerates hold before a person has typed the values: placeholders, no data of
@@ -4320,6 +4367,8 @@ def _pack_text(pack: dict, sec: dict) -> str:
     diode = sec.get("body_diode")
     diode = (f", body diode limit {diode['max_power_w']:g} W at {diode['forward_voltage_v']:g} V"
              + (f" for longer than {diode['for_s']:g} s" if diode["for_s"] > 0 else "")) if diode else ""
+    if sec.get("fet_arrangement") == "parallel":
+        diode = ", charge and discharge paths in parallel (no body diode)"
     regen = sec.get("regeneration")
     regen = (f", regenerating load ({regen['bus_capacitance_f'] * 1e6:g} µF at the terminals, {regen['max_fet_voltage_v']:g} V "
              "across the open charge FET)") if regen else ""
@@ -4521,6 +4570,7 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
         st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
                     f"- DUT: {dut['label']}: {built}\n"
                     f"- Engine: {engine_text}\n"
+                    f"- Body diode check: {_body_diode_check_text(pack)}\n"
                     + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
                        "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
         notes = []
@@ -5159,12 +5209,14 @@ def _switch_windows_now(job: dict) -> list:
 
 def _diode_caption(view: dict | None) -> None:
     """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
-    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice)."""
-    from bms_core.report.circuit import diode_advice
+    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice);
+    a run whose pack has separate charge and discharge paths says why its picture names no body diode
+    (bms_core.report.circuit.paths_note)."""
+    from bms_core.report.circuit import diode_advice, paths_note
 
-    advice = diode_advice(view)
-    if advice:
-        st.caption(advice)
+    said = diode_advice(view) or paths_note(view)
+    if said:
+        st.caption(said)
 
 
 def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:

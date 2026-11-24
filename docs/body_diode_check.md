@@ -49,8 +49,17 @@ the mean current, the largest power, and the first tick of the stretch that brok
 
 ## How to declare it
 
-- App: page ① "Body diodes of the FETs": tick "Back to back", then type the forward voltage, the largest power and,
-  if a short peak is acceptable, the time. Page ⑤ names the limit of the pack it uses.
+- App: page ① "Body diodes of the FETs" asks how the charge FET and the discharge FET are arranged (2026-11-24; it
+  was a box "Back to back" before). "In series, back to back": type the forward voltage, the largest power (2.5 W to
+  start with: a placeholder, not data of a FET) and, if a short peak is acceptable, the time; the runs then get this
+  check. "In parallel": the pack has a charge path and a discharge path of their own, no body diode carries the pack
+  current, and a run names none: no mark in its picture, no lines about a body diode in its results, no check. Until
+  a person chooses, neither is declared and nothing is checked: a run then names a current that passes a body diode
+  without its heat, as a scenario file that says nothing does. Page ⑤ says in the box "What the queue will run"
+  which of the three holds: the check on with its limit, off because the paths are parallel, or not chosen.
+- A scenario file that declares the arrangement: `pack.fet_arrangement`, `"series"` or `"parallel"` (job/1, eighth
+  addition of 2026-11-24). `"parallel"` together with `pack.body_diode` is refused before a run; `"series"` states
+  the arrangement only, and the check needs the limit.
 - A scenario file: `pack.body_diode` with the three keys. `scenario_to_job` checks them and refuses a limit it cannot
   use (CHK-SCENARIO SCENARIO_INVALID before the engine starts).
 

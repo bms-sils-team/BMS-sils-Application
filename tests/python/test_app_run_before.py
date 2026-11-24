@@ -63,7 +63,8 @@ def test_the_list_names_the_pack_the_dut_the_engine_and_every_scenario_with_its_
     assert "- 2 scenarios are selected: the button queues 2 runs, one after the other." in said
     assert ("- `SCN-LOAD-FIRST-01` has no end of its own: it runs until Stop is pressed on this page, or for 3600 s (60 min) "
             "at the longest.") in said
-    assert said.count("\n- ") == 6 and "5S4P" not in said and "MATLAB fails" not in said
+    assert "- Body diode check: not chosen on page ① (nothing is checked)" in said     # the line of 2026-11-24: the seventh
+    assert said.count("\n- ") == 7 and "5S4P" not in said and "MATLAB fails" not in said
     assert [b.key for b in at.button if b.label == "Take out"] == ["run_take_out_SCN-LOAD-FIRST-01",
                                                                   "run_take_out_SCN-LOAD-SECOND-01"]
 

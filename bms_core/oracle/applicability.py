@@ -85,7 +85,7 @@ from bms_core.requirements import in_range
 
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
-from .body_diode import body_diode_limit
+from .body_diode import body_diode_limit, fet_arrangement
 from .board import board_current
 from .charger import charger_setting, regeneration_note
 from .refused_charge import regeneration_limit
@@ -111,7 +111,8 @@ INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
 # the keys a run record holds only when the run declares them
-DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration", "charger", "board_current_a", "notes")
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "fet_arrangement", "regeneration", "charger", "board_current_a",
+                                "notes")
 
 
 @dataclass
@@ -141,6 +142,10 @@ class RunConditions:
     # the body diode limit a closed-loop run declares for a pack whose FETs are back to back
     # (bms_core/oracle/body_diode.py): pack.body_diode of the job
     body_diode: Optional[dict] = None
+    # how the charge FET and the discharge FET of the pack are arranged, "series" or "parallel"
+    # (bms_core/oracle/body_diode.py): pack.fet_arrangement of the job. With "parallel" no body diode carries the pack
+    # current: nothing about a body diode is judged or said for the run
+    fet_arrangement: Optional[str] = None
     # what a closed-loop run declares about a source of charge current that does not stop by itself (a load that
     # regenerates): the capacitance at the pack terminals and the voltage the open charge FET takes
     # (bms_core/oracle/refused_charge.py): pack.regeneration of the job
@@ -272,8 +277,32 @@ def _declare_body_diode(c: RunConditions, holder: dict, where: str) -> None:
 
 
 def body_diode_of(cond: Optional[RunConditions]) -> Optional[dict]:
-    """The body diode limit a run declares (bms_core/oracle/body_diode.py); None for a run that declares none."""
+    """The body diode limit a run declares (bms_core/oracle/body_diode.py); None for a run that declares none, and for
+    a run whose pack has separate charge and discharge paths (fets_in_parallel): it has no diode to judge."""
+    if fets_in_parallel(cond):
+        return None
     return dict(cond.body_diode) if cond is not None and cond.body_diode else None
+
+
+def _declare_fet_arrangement(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the FET arrangement of ``c`` from ``holder`` (the pack of a job). A run that gives none is left as it
+    is. A value that cannot be read is recorded as not declared with the reason, never raised: the writer of a job
+    refuses it before a run."""
+    raw = holder.get("fet_arrangement")
+    if raw is None:
+        return
+    try:
+        c.fet_arrangement = fet_arrangement(raw)
+    except ValueError as e:
+        c.not_declared["fet_arrangement"] = f"not read: {e}"
+        return
+    c.source["fet_arrangement"] = where
+
+
+def fets_in_parallel(cond: Optional[RunConditions]) -> bool:
+    """Whether a run declares separate charge and discharge paths in parallel (``pack.fet_arrangement`` "parallel"):
+    then no body diode carries the pack current."""
+    return cond is not None and cond.fet_arrangement == "parallel"
 
 
 def _declare_regeneration(c: RunConditions, holder: dict, where: str) -> None:
@@ -475,6 +504,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
     _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
     _declare_responses(c, pack, f"{source} pack.responses")
     _declare_body_diode(c, pack, f"{source} pack.body_diode")
+    _declare_fet_arrangement(c, pack, f"{source} pack.fet_arrangement")
     _declare_regeneration(c, pack, f"{source} pack.regeneration")
     _declare_board_current(c, pack, f"{source} pack.board_current_a")
     return c
