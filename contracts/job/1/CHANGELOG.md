@@ -22,7 +22,22 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 같습니다. 같은 날 `faults`에서 한 입력에 대한 결함이 여러 개일 때의 뜻을 정했습니다(Python 엔진은 목록 순서대로 겹쳐
 적용, MATLAB 엔진에는 그런 job을 시작하지 않음). 입력당 결함이 하나 이하인 job은 전과 같습니다. 같은 날 `pack`의 선택 키
 `board_current_a`(보드가 셀에서 끌어 쓰는 자가 소모 전류: 펌웨어가 전원을 잡고 있는 동안 흐르고 FET을 지나지 않음)를
-더했습니다. Python 엔진만 모델링합니다. 이 키가 없는 job은 전과 같습니다.
+더했습니다. Python 엔진만 모델링합니다. 이 키가 없는 job은 전과 같습니다. 같은 날 `stimulus`의 선택 키
+`bus_lost`(호스트 MCU와 IC 사이 버스가 끊긴 시간 구간)를 더했습니다. 버스 결함 진입점이 있는 DUT에서 Python 엔진만
+실행하고, MATLAB 엔진에는 그런 job을 시작하지 않습니다. 이 키가 없는 job은 전과 같습니다.
+
+## 1, seventh addition of 2026-11-24 (additive)
+
+- `stimulus` takes the optional key `bus_lost`: a list of `{from_s, until_s}` objects, the times in which the bus
+  between the host MCU and its IC is lost (`until_s` left out: to the end of the run; the times may overlap). In such
+  a time every bus transfer of the firmware fails, and the model of the IC goes on. `scenario_to_job` checks the
+  scenario's declaration and writes it in this form; a declaration it cannot use ends the run as CHK-SCENARIO
+  SCENARIO_INVALID before an engine is started.
+- The Python engine takes the bus away through the optional fault entry of the DUT, `bms_dut_bus_lost_v2`
+  (`dut/interface/bms_dut_v2_bus.h`), which it looks for in the DLL: the job names no entry for it, and `dut` has
+  the keys it had. For a DUT without the entry the run ends with an engine error that says so
+  (`bms_pyengine:busLost`). The MATLAB engine is not given such a job (`bms_core:busLostNeedsPythonEngine`).
+- A job without the key keeps its bytes; every recorded job is unchanged.
 
 ## 1, sixth addition of 2026-11-24 (additive)
 

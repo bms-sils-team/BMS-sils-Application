@@ -331,6 +331,27 @@ These rules hold for every job that reaches MATLAB. `run_tier_b` writes `job.jso
 pre-flight, so the folder of a run refused before MATLAB starts (CHK-DUT) may hold a `job.json` with an empty entry or
 source list; no recorded job has one.
 
+### `stimulus.bus_lost`: the host MCU does not reach its IC (seventh addition of 2026-11-24)
+
+A pack with a host MCU and an IC that measures and protects (a gauge IC) has a bus between the two. `bus_lost` lists
+the times in which that bus is lost: `[{"from_s": 8.0, "until_s": 12.0}, {"from_s": 20.0}]`. A time holds from the
+first tick at or after `from_s` to the last tick before `until_s`, and to the end of the run when `until_s` is left
+out, as a breakpoint of a profile does. The times may be in any order and may overlap: the bus is lost in a tick that
+lies in one of them.
+
+In such a tick every bus transfer of the firmware fails (no acknowledge), a read and a write alike, so no command of
+the firmware reaches the IC. The model of the IC goes on: its measurement stays valid, it protects and its FET pins
+follow its own decisions. That is the difference to a measurement that is not valid (a `nan_dropout` fault on every
+input), where the IC cannot protect.
+
+The Python engine does it through the optional fault entry of the DUT, `void bms_dut_bus_lost_v2(int32_t lost)`
+(`dut/interface/bms_dut_v2_bus.h`): it calls the entry before the entries of the first tick of a time and of the
+first tick after it. The job names no entry for it; the engine looks for the entry in the DLL. The platform's virtual
+gauge defines it, so the shipped gauge IC + host MCU example and team firmware behind an adapter that builds with the
+virtual gauge have it. For a DUT without the entry the run ends with an engine error that says so. The MATLAB engine
+is not given a job with this key. The result names the entry and the number of ticks with the bus lost
+(`kernel.bus_lost`). No requirement of the requirement set covers a lost bus, so no check judges the reaction.
+
 ### `pack.board_current_a`: what the board of the pack draws from its cells (sixth addition of 2026-11-24)
 
 The electronics of a pack (the MCU, its regulator, the gauge) are supplied by the cells and draw a small current
@@ -380,6 +401,7 @@ absent; it refuses a scenario without `stop_time_s` and a `temperature` without 
 | `synthetic` | `{t[], vmax[], vmin[], i[], temp[]}` | synthetic mode: the four DUT inputs, zero-order hold; the pack is still simulated with a zero request |
 | `temperature` | `{t[], c[]}` | optional: what the DUT's temperature sensor reports (zero-order hold); the plant stays at `pack.temperature_c` |
 | `charger` | `{group_voltage_v, cutoff_a}`, or with `from_s` / `until_s`, or a list of such objects | optional, third addition of 2026-11-24: a charger with a voltage setting (below); fourth addition: a charger for a part of the run, and several one after the other. Plant mode only; read by the Python engine, not by `run_job.m` |
+| `bus_lost` | `[{from_s, until_s}]` | optional, seventh addition of 2026-11-24: the times in which the bus between the host MCU and its IC is lost (below). `until_s` left out: to the end of the run. Only the Python engine, and only for a DUT with the bus fault entry |
 
 | `commands` | `{t[], values{<name>[]}}` | optional, addition of 2026-11-14: what reaches the pack from outside (zero-order hold, as `request`). `<name>` is one of the sixteen values of the command entry (`bms_core.dut_build.COMMAND_NAMES`), with one number per breakpoint of `t`. A command the job does not name has its default. Read only for a DUT with the command entry (`dut.command_entry`); `scenario_to_job` refuses an unknown name, lists of unequal length and a `t` that is not ascending |
 

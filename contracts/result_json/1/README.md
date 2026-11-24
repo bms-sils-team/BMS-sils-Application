@@ -90,6 +90,11 @@ addition of 2026-11-24): `kernel.board` {`ticks` (the ticks in which the board d
 none)}. Run information; no check reads it. In `plant.csv` of such a run `i_pack_a` is what leaves the cells and
 `i_cmd_a` the current of the FET path.
 
+Only for a run in which the bus between the host MCU and its IC was lost (`stimulus.bus_lost` of the job, or the
+switch COM BUS LOST while the run went on; fifth addition of 2026-11-24): `kernel.bus_lost` {`entry` (the fault entry
+of the DUT the engine called, `bms_dut_bus_lost_v2`), `ticks` (the ticks that ran with the bus lost)}. Run
+information; no check reads it.
+
 Only for a job with `pack.thermal` (addition of 2026-11-16): `pack_thermal` {`model` lumped, `temperature_source`,
 `ambient_c`, `initial_temperature_c`, `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths` (their
 number)}, and `pack_library` then names `bms_thermal_pack_<np>p_rc2h`. They are engine facts of a heat model that was

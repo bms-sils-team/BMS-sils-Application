@@ -35,6 +35,12 @@
  * settings or no valid protection state, and while it is in SHUTDOWN, it acknowledges nothing and holds
  * both FETs off.
  *
+ * A lost bus (a fault of the simulation, VGauge_SetBusLost): the host does not reach the gauge. While the bus
+ * is lost no transfer is acknowledged, a read or a write, so nothing the host writes arrives. The gauge
+ * itself goes on: it measures, protects and gauges as before, and its FET pins follow its own decisions.
+ * That is the difference to a tick without a valid measurement, in which the gauge cannot protect and
+ * holds both FETs off.
+ *
  * Registers:
  *  - cell voltages: cell 1 is the highest cell voltage and cell 2 the lowest; cells 3 and 4 are the mean
  *    of the two, rounded; a cell the gauge does not have (VGauge_SetSeriesCells) reads 0;
@@ -457,5 +463,20 @@ void VGauge_SetBusVoltage(float volts);
 void VGauge_InjectPermanentFail(uint32_t pf_status_bits);
 uint32_t VGauge_OperationStatus(void);
 int VGauge_IsShutDown(void);
+
+/*
+ * The bus between the host and the gauge, a fault of the simulation. Neither call is a bus transfer.
+ *
+ * VGauge_SetBusLost: 1 = the host does not reach the gauge. From this call on VGauge_ReadWord,
+ * VGauge_WriteWord and VGauge_ReadBlock give VGAUGE_NO_ACKNOWLEDGE and change nothing in the gauge, until
+ * the call with 0. A level: VGauge_PowerOn puts it back to 0, the reset of a wake-up from SHUTDOWN does
+ * not. Nothing else changes: VGauge_Step, the FET pins and what a board model reads go on as before.
+ *
+ * bms_dut_bus_lost_v2: the optional entry of the platform for this fault (dut/interface/bms_dut_v2_bus.h).
+ * The virtual gauge defines it itself, so a build with the virtual gauge has it and no other file of such
+ * a build defines it. It calls VGauge_SetBusLost.
+ */
+void VGauge_SetBusLost(int lost);
+void bms_dut_bus_lost_v2(int32_t lost);
 
 #endif

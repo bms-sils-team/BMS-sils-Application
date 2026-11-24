@@ -55,6 +55,11 @@ Rules
   controller, a button, a charger, a heartbeat), ``bms_dut_telemetry_v2`` (what the firmware has measured or read)
   and ``bms_dut_report_v2`` (what the firmware sends out). The record names each in a block of its own
   (``command``, ``telemetry``, ``report``); a definition in another form is ``interface_failed``.
+* A simulation part with a bus between a host MCU and its IC can define the optional fault entry
+  ``bms_dut_bus_lost_v2`` (``dut/interface/bms_dut_v2_bus.h``, :data:`FAULT_ENTRIES`), with which the platform takes
+  the bus away during a run. It is no entry of the firmware, so it has a table of its own. An export file written
+  for the build lists it after the optional entries, and the record names it in the block ``bus``, which only the
+  record of a DLL that exports it has.
 * A DUT with an optional entry is linked with an export file written for that build (``<name>.def`` in the output
   folder: the step entry and the optional entries the sources define); a DUT without one keeps the platform's
   ``tools/bms_dut_v2.def``.
@@ -133,6 +138,10 @@ BUILDER_VERSION = "1.6.0"           # 1.1.0 (2026-11-09): pragma-proof interface
 #                                     1.6.0 (2026-11-24): the firmware's own files of an adapter build are compiled
 #                                     without /WX and their warnings are counted, record "warn_only"; every other
 #                                     build is what it was (same flags, same bytes, same record keys)
+#                                     (lead/demo-next: two branches both named their builder 1.6.0, the lines above and
+#                                     below; the one that reaches main second has to take the next number)
+#                                     1.6.0 (2026-11-24): the optional fault entry bms_dut_bus_lost_v2 of a simulation
+#                                     part (FAULT_ENTRIES), exported like an optional entry, record "bus"
 RESET_ENTRY = "bms_dut_reset_v2"    # optional: firmware with internal state defines it (dut/interface/bms_dut_v2_reset.h)
 RESET_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_reset.h"
 TELEMETRY_ENTRY = "bms_dut_telemetry_v2"    # optional: what the firmware has (dut/interface/bms_dut_v2_telemetry.h)
@@ -170,6 +179,16 @@ OPTIONAL_ENTRIES = {
     "report": {"symbol": REPORT_ENTRY, "header": REPORT_HEADER,
                "form": f"void {REPORT_ENTRY}(float values[{len(REPORT_NAMES)}])",
                "pattern": r"void\s+%s\s*\(\s*float" + _ARRAY_OF + r"\)\s*\{", "values": REPORT_NAMES},
+}
+BUS_ENTRY = "bms_dut_bus_lost_v2"           # optional, of a simulation part with a bus (bms_dut_v2_bus.h)
+BUS_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_bus.h"
+#: the optional fault entries of the v2 interface: a fault of the simulation that the platform switches during a run.
+#: A simulation part defines one (the platform's virtual gauge defines the bus entry), never the firmware under test,
+#: so they are not among OPTIONAL_ENTRIES. An export file lists them after the optional entries, and the record names
+#: an exported one in the block of its key ("bus": {"entry": ...})
+FAULT_ENTRIES = {
+    "bus": {"symbol": BUS_ENTRY, "header": BUS_HEADER, "form": f"void {BUS_ENTRY}(int32_t lost)",
+            "pattern": r"void\s+%s\s*\(\s*int32_t\s+[A-Za-z_]\w*\s*\)\s*\{"},
 }
 ENV_VCVARS = "BMS_VCVARS64"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
@@ -561,6 +580,37 @@ def _blank(s: str) -> str:
 
 def _normalise_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _texts_with_included_sources(sources, include_dirs) -> list:
+    """The text of every source without its comments, and of every .c file a source includes by name (the data flash
+    file of a virtual gauge includes virtual_gauge.c, bms_core.gauge_gg): looked for next to the source and then in
+    the include folders. A file that cannot be read is left out."""
+    texts = []
+    for src in sources:
+        try:
+            raw = Path(src).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        texts.append(strip_c_comments(raw))
+        named = re.findall(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+\.[cC])"', strip_c_comments(raw, keep_literals=True), flags=re.M)
+        for name in named:
+            for folder in (Path(src).parent, *[Path(d) for d in include_dirs]):
+                try:
+                    texts.append(strip_c_comments((folder / name).read_text(encoding="utf-8", errors="replace")))
+                except OSError:
+                    continue
+                break
+    return texts
+
+
+def fault_entries_defined(sources, include_dirs=()) -> list:
+    """The keys of FAULT_ENTRIES whose entry the sources define in the form of its header, read from their text and
+    from the .c files they include by name. It is what a caller without a built DLL can know (the page of a run that
+    offers a fault switch); a build says it in its record, in the block of the key, once the DLL exports the entry."""
+    texts = _texts_with_included_sources(sources, include_dirs)
+    return [key for key, entry in FAULT_ENTRIES.items()
+            if any(re.search(r"(?<![A-Za-z0-9_])" + entry["pattern"] % entry["symbol"], text) for text in texts)]
 
 
 def strip_c_comments(text: str, *, keep_literals: bool = False) -> str:
@@ -1098,6 +1148,7 @@ class _Builder:
         self.machine = 0
         self.symbols: Optional[tuple] = None
         self.optional: list[str] = []                # keys of OPTIONAL_ENTRIES the sources define
+        self.fault_entries: list[str] = []           # keys of FAULT_ENTRIES the sources define
         descriptor = {"name": name, "entry": entry, "sources": [_posix(s) for s in self.sources],
                       "include_dirs": [_posix(d) for d in self.user_includes]}
         self.compile_flags = ["/nologo", *PLATFORM_FLAGS, *self.opt] + ([f"/FI{self.ih}"] if self.ih else [])
@@ -1446,8 +1497,10 @@ class _Builder:
     def check_optional_entries(self) -> Optional[tuple]:
         """The optional entries the sources define (OPTIONAL_ENTRIES): each must have external linkage and the form of
         its header. Sets self.optional and the record blocks "command", "telemetry" and "report" (the reset entry is
-        named in "internal_state")."""
+        named in "internal_state"). The fault entries of a simulation part (FAULT_ENTRIES) are checked the same way
+        and set self.fault_entries; their definition may be in a .c file that a source includes by name."""
         self.optional = []
+        self.fault_entries = []
         if self.symbols is None:
             return None
         defined, static, _ = self.symbols
@@ -1468,18 +1521,44 @@ class _Builder:
             self.optional.append(key)
             if entry["values"] is not None:
                 self.rec[key] = {"entry": symbol, "values": list(entry["values"])}
+        with_included = None
+        for key, entry in FAULT_ENTRIES.items():
+            symbol = entry["symbol"]
+            if symbol in static and symbol not in defined:
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: {symbol} is defined static (file scope "
+                        f"only), so the platform cannot call it", DUT_INTERFACE)
+            if symbol not in defined:
+                continue
+            if with_included is None:
+                with_included = _texts_with_included_sources(self.sources, self.includes)
+            form = re.compile(r"(?<![A-Za-z0-9_])" + entry["pattern"] % symbol)
+            if not any(form.search(text) for text in with_included):
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: the {key} fault entry must be defined as "
+                        f"'{entry['form']}' ({entry['header'].name})", DUT_INTERFACE)
+            self.fault_entries.append(key)
         return None
 
+    def record_fault_entries(self) -> None:
+        """After the link: the record names every fault entry the DLL exports, in the block of its key. A caller's own
+        export file may leave one out; the platform then does not offer that fault for this DLL, and the record has
+        no such block."""
+        for key in self.fault_entries:
+            symbol = FAULT_ENTRIES[key]["symbol"]
+            if symbol in self.exports:
+                self.rec[key] = {"entry": symbol}
+
     def write_export_file(self) -> Optional[tuple]:
-        """A DUT with an optional entry is linked with an export file written for this build: the step entry and the
-        optional entries the sources define. Only when the build uses the platform's own export file."""
-        if not self.optional or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
+        """A DUT with an optional entry or a fault entry is linked with an export file written for this build: the
+        step entry, the optional entries and the fault entries the sources define. Only when the build uses the
+        platform's own export file."""
+        if not (self.optional or self.fault_entries) or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
             return None
         path = self.out_dir / f"{self.name}.def"
         lines = ["; Export list written by bms_core/dut_build.py for this build: the step entry of the v2 interface",
                  "; and the optional entries the sources define (dut/interface/bms_dut_v2_*.h).",
                  f"LIBRARY {self.name}", "EXPORTS", f"    {self.entry}",
-                 *[f"    {OPTIONAL_ENTRIES[key]['symbol']}" for key in self.optional]]
+                 *[f"    {OPTIONAL_ENTRIES[key]['symbol']}" for key in self.optional],
+                 *[f"    {FAULT_ENTRIES[key]['symbol']}" for key in self.fault_entries]]
         try:
             path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
         except OSError as e:
@@ -1663,6 +1742,7 @@ class _Builder:
                     return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
                                        f"{key} entry {symbol} (exports: {', '.join(self.exports) or 'none'}){hint}",
                                        DUT_INTERFACE)
+            self.record_fault_entries()
             note = internal_state_note(state, where="build")
             if note:
                 self.notes.append(note)

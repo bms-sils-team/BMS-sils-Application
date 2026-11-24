@@ -1,11 +1,12 @@
 """What the firmware did after a fault was switched on: the facts of the logs, for the panel of pages ⑤ and ⑥.
 
-A run can carry fault switches (docs/live_run.md, "Fault switches"): NaN (a DUT input is NaN), HOST LOST, BUTTON,
-SHUTDOWN REQ (a command is forced). They are switched by hand while a run goes on, or written into a scenario; either
-way the scenario of the run holds them, as ``nan_dropout`` faults and as breakpoints of ``stimulus.commands``. This
-module reads both the same way:
+A run can carry fault switches (docs/live_run.md, "Fault switches"): NaN (a DUT input is NaN), COM BUS LOST (the
+host MCU does not reach its IC), HOST LOST, BUTTON, SHUTDOWN REQ (a command is forced). They are switched by hand while
+a run goes on, or written into a scenario; either way the scenario of the run holds them, as ``nan_dropout`` faults,
+as times of ``stimulus.bus_lost`` and as breakpoints of ``stimulus.commands``. This module reads them the same way:
 
-``switch_windows``   the times a scenario has a switch on, from its faults and its command schedule;
+``switch_windows``   the times a scenario has a switch on, from its faults, its times without the bus and its
+                     command schedule;
 ``reaction``         for one such time and the logs of the run (a view of bms_core/report/circuit.py): the head line
                      (which switch, since when, what the pack was doing), every change after the switch went on with
                      the time after it, and one summary line;
@@ -35,7 +36,18 @@ import numpy as np
 from .circuit import CHANNELS, PACK_STATES, RESIDUAL_A
 
 #: the switches: the name of the status board, the command a switch forces and the value it forces (None: NaN)
-SWITCH_LABELS = {"no_data": "NaN", "host_lost": "HOST LOST", "button": "BUTTON", "shutdown_request": "SHUTDOWN REQ"}
+SWITCH_LABELS = {"no_data": "NaN", "bus_lost": "COM BUS LOST", "host_lost": "HOST LOST", "button": "BUTTON",
+                 "shutdown_request": "SHUTDOWN REQ"}
+#: what a lost bus is, said once under the facts of its panel: it is the fault itself, not something a log shows
+BUS_LOST_NOTE = ("With the bus lost no transfer of the firmware reaches its IC, a read or a write: the firmware cannot "
+                 "read the IC and cannot switch its FETs. The FET permissions above are those the IC holds by its own "
+                 "protections.")
+#: NO DATA that ends while the bus is still lost cannot be valid data: the firmware cannot read its IC. What the
+#: row says then depends on what the log knows of the MCU: off, on, or not logged (a run that goes on has no such lamp)
+MCU_OFF_NO_REPORT = "the firmware runs no more (MCU OFF), so it reports NO DATA no more; the status is that of the IC"
+BUS_LOST_NO_REPORT = "the firmware reports NO DATA no more, while the bus is still lost"
+BUS_LOST_NO_REPORT_YET = (BUS_LOST_NO_REPORT + " (whether it still runs is not logged while the run goes on: the lamp MCU "
+                          "OFF says it after the run)")
 SWITCH_COMMANDS = {"host_lost": ("heartbeat", 0.0), "button": ("button", 1.0), "shutdown_request": ("shutdown_request", 1.0)}
 #: a DUT input as a fault names it (the job form and the scenario form), and as the head line names it
 INPUTS = {"vmax": "the largest group voltage", "vmin": "the smallest group voltage", "i": "the pack current",
@@ -51,17 +63,27 @@ def _get(item, key, default=None):
     return item.get(key, default) if isinstance(item, dict) else getattr(item, key, default)
 
 
-def switch_windows(faults, commands, *, ts_s: Optional[float] = None) -> list:
+def switch_windows(faults, commands, *, ts_s: Optional[float] = None, bus_lost=None) -> list:
     """The times a scenario has a fault switch on, in the order of time: ``[{"name", "from_s", "until_s", "inputs"}]``.
 
     * NaN: every time window of a NaN fault (``nan_dropout`` in a job, ``dropout_nan`` in a scenario; a scenario
       fault gives ticks, which need ``ts_s``). ``inputs`` names the DUT inputs that are NaN in it, [] when all four
       are (the switch of page ⑤);
+    * COM BUS LOST: every time of ``bus_lost`` (``stimulus.bus_lost`` of the scenario or the job: ``{"from_s",
+      "until_s"}`` objects; an entry that is no such object is left out);
     * HOST LOST, BUTTON, SHUTDOWN REQ: every stretch of ``stimulus.commands`` in which the command has the value the
       switch forces (heartbeat 0, button 1, shutdown_request 1).
 
-    ``until_s`` is None for a command that keeps that value to its last breakpoint."""
+    ``until_s`` is None for a command that keeps that value to its last breakpoint, and for a time without the bus
+    that lasts to the end of the run."""
     out = []
+    for window in bus_lost or []:
+        try:
+            start = float(_get(window, "from_s"))
+            end = None if _get(window, "until_s") is None else float(_get(window, "until_s"))
+        except (TypeError, ValueError):
+            continue
+        out.append({"name": "bus_lost", "from_s": start, "until_s": end, "inputs": []})
     by_window: dict = {}
     for fault in faults or []:
         if str(_get(fault, "type")) not in NAN_FAULTS:
@@ -161,7 +183,9 @@ def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[
     ``summary``   {"kind": "opened" | "no_reaction" | "still_flows" | "no_current", "text"} (module text)
     and ``name``, ``label``, ``from_s``, ``until_s`` (the time it went off, None while it is on), ``after_s`` (how
     long after the switch went on the logs were read) and ``current_a`` (the current through the FETs when it went on,
-    + charge)."""
+    + charge). A time without the bus also has ``note`` (BUS_LOST_NOTE): what that fault is. NO DATA that goes off
+    while the bus is still lost is not said as valid data: the row says that the firmware runs no more when the log
+    has MCU OFF in that tick, and otherwise that it reports NO DATA no more while the bus is still lost."""
     t = np.asarray(view["t"], float)
     n = len(t)
     if n == 0:
@@ -192,7 +216,11 @@ def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[
             before = states[k - 1] if k > 0 else None
             if k == 0 or states[k] is None or before is None or states[k] == before:
                 continue
-            rows.append({"after_s": after, "what": _said(name, states[k])})
+            said = _said(name, states[k])
+            if window["name"] == "bus_lost" and name == "NO DATA" and not states[k] and not (off and k == k_off):
+                mcu_off = (lamps.get("MCU OFF") or [None] * n)[k]
+                said = MCU_OFF_NO_REPORT if mcu_off else BUS_LOST_NO_REPORT if mcu_off is False else BUS_LOST_NO_REPORT_YET
+            rows.append({"after_s": after, "what": said})
             if name in ("CHG FET", "DSG FET"):
                 fet_changed = True
                 if not states[k] and name not in went_off:
@@ -233,8 +261,11 @@ def reaction(view: dict, window: dict, k_now: Optional[int] = None) -> Optional[
         text = (f"The pack still {'gives' if current[k_end] < 0 else 'takes'} {_amps(float(current[k_end]))} {since}; "
                 + (" and ".join(f"the {name} went off {_seconds(when)} after it" for name, when in went_off.items())
                    or "a FET permission came on"))
-    return {"name": window["name"], "label": label, "from_s": float(t[k_on]), "until_s": float(t[k_off]) if off else None,
-            "after_s": after_now, "current_a": at_fault, "head": head, "rows": rows, "summary": {"kind": kind, "text": text + "."}}
+    out = {"name": window["name"], "label": label, "from_s": float(t[k_on]), "until_s": float(t[k_off]) if off else None,
+           "after_s": after_now, "current_a": at_fault, "head": head, "rows": rows, "summary": {"kind": kind, "text": text + "."}}
+    if window["name"] == "bus_lost":
+        out["note"] = BUS_LOST_NOTE
+    return out
 
 
 def asked_for(name: str, *, fail_safe: Optional[list] = None, responses: Optional[list] = None, finished: bool = False) -> str:
@@ -242,7 +273,8 @@ def asked_for(name: str, *, fail_safe: Optional[list] = None, responses: Optiona
     ended (its verdict exists) instead of one that goes on.
 
     NaN: ``fail_safe`` is the list of (id, title) of the fail-safe requirements of the requirement set; without
-    one the set says nothing about an input that is not valid. A command switch: ``responses`` is the list of the
+    one the set says nothing about an input that is not valid. COM BUS LOST: no requirement of a requirement set
+    covers a lost bus between the host MCU and its IC, and the sentence says so. A command switch: ``responses`` is the list of the
     response rules of the pack ({"id", "when", "then", "within_s"}, bms_core/oracle/responses.py); the rules whose
     ``when`` names the command of the switch are quoted with their deadline, and without one nothing asks for a
     reaction and nothing judges it."""
@@ -252,6 +284,9 @@ def asked_for(name: str, *, fail_safe: Optional[list] = None, responses: Optiona
             said = "; ".join(f"{rid} ({title})" if title else str(rid) for rid, title in fail_safe)
             return f"Asked for: {said}. {verdict}"
         return f"Asked for: this requirement set says nothing about an input that is not valid. {verdict}"
+    if name == "bus_lost":
+        return ("Asked for: nothing. No requirement of this requirement set covers a lost bus between the host MCU and "
+                f"its IC. {verdict}")
     command, forced = SWITCH_COMMANDS[name]
     rules = [r for r in responses or [] if isinstance(r, dict) and isinstance(r.get("when"), dict)
              and r["when"].get("command") == command and float(r["when"].get("value", 1)) == forced]

@@ -77,7 +77,7 @@
                 "description": "Third addition of 2026-11-24: a fault switch that went on or off at that tick. no_data: every DUT input is NaN while it is on. host_lost, button, shutdown_request: the command heartbeat 0, button 1, shutdown_request 1 is forced while it is on, whatever the schedule of the job says, and the schedule holds again when it goes off.",
                 "required": ["name", "on"],
                 "additionalProperties": false,
-                "properties": {"name": {"enum": ["no_data", "host_lost", "button", "shutdown_request"]}, "on": {"type": "boolean"}}
+                "properties": {"name": {"enum": ["no_data", "bus_lost", "host_lost", "button", "shutdown_request"]}, "on": {"type": "boolean"}}
               },
               "source": {
                 "type": "object",
@@ -131,6 +131,16 @@
             "ticks": {"type": "integer", "minimum": 0, "description": "The ticks in which the board drew a current (the firmware held its supply and the current was above 0)."},
             "charge_ah": {"type": "number", "minimum": 0, "description": "The charge it took from the cells in those ticks, in Ah."},
             "until_s": {"type": ["number", "null"], "minimum": 0, "description": "The time of the last tick in which it drew; null when it never did."}
+          }
+        },
+        "bus_lost": {
+          "type": "object",
+          "description": "Only for a run in which the bus between the host MCU and its IC was lost (job/1 stimulus.bus_lost, or the switch COM BUS LOST while the run went on; fifth addition of 2026-11-24). Run information, never a verdict.",
+          "required": ["entry", "ticks"],
+          "additionalProperties": false,
+          "properties": {
+            "entry": {"type": "string", "description": "The fault entry of the DUT the engine called (dut/interface/bms_dut_v2_bus.h)."},
+            "ticks": {"type": "integer", "minimum": 1, "description": "The ticks that ran with the bus lost."}
           }
         },
         "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."},

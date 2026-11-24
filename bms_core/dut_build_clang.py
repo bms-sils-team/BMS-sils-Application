@@ -553,6 +553,7 @@ class _ClangBuilder(db._Builder):
                     return self.finish(db.STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
                                        f"{key} entry {symbol} (exports: {', '.join(self.exports) or 'none'})",
                                        db.DUT_INTERFACE)
+            self.record_fault_entries()
             note = db.internal_state_note(self.rec["internal_state"] or {}, where="build")
             if note:
                 self.notes.append(note)

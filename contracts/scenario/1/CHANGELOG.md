@@ -15,7 +15,18 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 손으로 바꾼 실행을 시나리오로 적는 데 씁니다. 기존 시나리오는 그대로입니다. 같은 날 실행 중에 켜고 끈 결함 스위치도
 시나리오로 적게 했습니다(명령은 `stimulus.commands`의 변화점으로, NaN는 입력마다 `dropout_nan` 결함으로). 새
 키는 없습니다. 같은 날 Tier B `pack`의 선택 키 `board_current_a`(보드 자가 소모 전류)를 더했습니다. 이 키가 없는
-시나리오는 전과 같고 증거 키도 그대로입니다.
+시나리오는 전과 같고 증거 키도 그대로입니다. 같은 날 Tier B `stimulus`의 선택 키 `bus_lost`(호스트 MCU와 IC 사이 버스가
+끊긴 시간 구간)를 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
+
+## 1, fifth addition of 2026-11-24 (additive)
+
+- One optional key in the `stimulus` of a Tier B scenario: `bus_lost`, a list of `{from_s, until_s}` objects, the
+  times in which the bus between the host MCU and its IC is lost ([`../../job/1/README.md`](../../job/1/README.md),
+  section `stimulus.bus_lost`). `scenario_to_job` checks it and writes it into the job; a value it cannot use ends the
+  run as CHK-SCENARIO SCENARIO_INVALID before an engine is started.
+- `with_changes` writes the times the switch COM BUS LOST was on while a run went on into this key, next to the times
+  the scenario itself has; `stopped_at` keeps the times that begin up to the stop.
+- A scenario without the key is unchanged, and so is its evidence key.
 
 ## 1, fourth addition of 2026-11-24 (additive)
 

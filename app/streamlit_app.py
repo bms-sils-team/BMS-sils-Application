@@ -4781,11 +4781,17 @@ SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off whe
                         "changed and no fault can be switched while it goes on: the engine looks for a change only between "
                         "the pieces of a live run.")
 SWITCH_STRIP_TITLE = "Switch a fault on or off"
-#: what a switch of the strip means, under its name while it is off (the names and the commands: bms_core.scenarios.SWITCHES)
-SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "host_lost": "the system controller is not heard",
-                "button": "the button of the pack is pressed", "shutdown_request": "the system asks the pack to shut down"}
+#: what a switch of the strip means, under its name while it is off (the names in the order of the strip:
+#: bms_core.scenarios.STRIP_SWITCHES; the commands: bms_core.scenarios.SWITCHES)
+SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "bus_lost": "the host MCU does not reach its IC (bus)",
+                "host_lost": "the system controller is not heard", "button": "the button of the pack is pressed",
+                "shutdown_request": "the system asks the pack to shut down"}
+#: under COM BUS LOST for a DUT without the bus fault entry (dut/interface/bms_dut_v2_bus.h): the switch is off
+SWITCH_NO_BUS = "not for this DUT: it has no bus fault entry"
 SWITCH_NOTE = ("NaN: the measurement is not valid (sensing), every input of the firmware is NaN. Behind a gauge IC the gauge stops "
-               "answering and the bus calls of the firmware fail. The other three are the commands of the status board, "
+               "answering and the bus calls of the firmware fail. COM BUS LOST: the host MCU does not reach its IC. Every bus "
+               "transfer of the firmware fails, so no FET command of the firmware arrives, and the IC itself goes on "
+               "measuring and protecting. The other three are the commands of the status board, "
                "switched by hand. Each switch is one or zero: no values to type. While a switch is on it has the last word "
                "over what the scenario says for that command or input; switched off, the scenario holds again.")
 SWITCH_SAVED_NOTE = ("The run is saved with its switches: after the firmware is changed, the same run comes again with the "
@@ -4857,18 +4863,18 @@ def _change_text(change: dict) -> str:
         return f"Board current · {float(change['board_current_a']) * 1000.0:g} mA"
     switch = change.get("switch")
     if isinstance(switch, dict):
-        from bms_core.scenarios import SWITCHES
+        from bms_core.scenarios import STRIP_SWITCHES
 
-        return f"{SWITCHES.get(switch.get('name'), (str(switch.get('name')),))[0]} {'on' if switch.get('on') else 'off'}"
+        return f"{STRIP_SWITCHES.get(switch.get('name'), str(switch.get('name')))} {'on' if switch.get('on') else 'off'}"
     return _source_text(change.get("source") or {})
 
 
 def _switch_states(job: dict) -> dict:
     """The fault switches of a running job as the engine has them: for each the time since which it is on, None while
     it is off (from the answers of the engine, in the order of their ticks)."""
-    from bms_core.scenarios import SWITCHES
+    from bms_core.scenarios import STRIP_SWITCHES
 
-    states = {name: None for name in SWITCHES}
+    states = {name: None for name in STRIP_SWITCHES}
     for answer in sorted((a for a in _change_answers(job).values() if a.get("accepted") and isinstance(a.get("switch"), dict)),
                          key=lambda a: a.get("tick") or 0):
         if answer["switch"].get("name") in states:
@@ -4877,24 +4883,28 @@ def _switch_states(job: dict) -> dict:
 
 
 def _fault_switches(runner: JobRunner, job: dict) -> None:
-    """Page ⑤, right under the live picture of a run in pieces of the Python engine: four fault switches, each with its
+    """Page ⑤, right under the live picture of a run in pieces of the Python engine: five fault switches, each with its
     state and a button that switches it (decision of the lead of 2026-11-24: on or off, nothing to type). A switch is
     a change of the run like a change of its source: the engine applies it from the next tick it reaches, answers with
-    that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes)."""
-    from bms_core.scenarios import SWITCHES
+    that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes). A command
+    switch of a firmware without the command entry, and COM BUS LOST of a DUT without the bus fault entry, are shown
+    switched off with the sentence that says why."""
+    from bms_core.scenarios import BUS_SWITCH, STRIP_SWITCHES, SWITCHES
 
     jid = job["id"]
     answers = _change_answers(job)
     waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
     states = _switch_states(job)
-    takes = _job_takes_commands(job)
+    takes, has_bus = _job_takes_commands(job), _job_has_bus(job)
     chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
     ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
     with st.container(border=True):
         st.markdown(f"**{SWITCH_STRIP_TITLE}** · it takes effect at the next tick the engine reaches (at most {chunk:g} s)")
-        for col, (name, (label, command, _value)) in zip(st.columns(len(SWITCHES)), SWITCHES.items()):
+        for col, (name, label) in zip(st.columns(len(STRIP_SWITCHES)), STRIP_SWITCHES.items()):
+            command = SWITCHES[name][1] if name in SWITCHES else None
             since = states[name]
-            no_entry = command is not None and takes is False
+            no_bus = name == BUS_SWITCH and has_bus is False
+            no_entry = no_bus or (command is not None and takes is False)
             with col:
                 st.markdown(f"**{label}**")
                 if any((c.get("switch") or {}).get("name") == name for c in waiting):
@@ -4902,7 +4912,7 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
                 elif since is not None:
                     st.caption(f"ON since {since:.1f} s")
                 else:
-                    st.caption("no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                    st.caption(SWITCH_NO_BUS if no_bus else "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
                 if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
                              type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
                     if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
@@ -4929,6 +4939,24 @@ def _job_takes_commands(job: dict) -> bool | None:
             return None
         job["takes_commands"] = bool(dut.get("command_entry"))
     return job.get("takes_commands")
+
+
+def _job_has_bus(job: dict) -> bool | None:
+    """Whether the DUT of a running job has a bus between a host MCU and its IC that the platform can take away: the
+    bus fault entry of dut/interface/bms_dut_v2_bus.h, looked for in the sources the job file of its run folder names
+    (the job names no entry for it; the engine looks for it in the DLL). None while that file is not there."""
+    if job.get("has_bus") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut") or {}
+        except (OSError, ValueError):
+            return None
+        from bms_core.dut_build import fault_entries_defined
+
+        def there(paths) -> list:
+            return [p if p.is_absolute() else ROOT / p for p in (Path(str(x)) for x in paths or [])]
+
+        job["has_bus"] = "bus" in fault_entries_defined(there(dut.get("sources")), there(dut.get("include_dirs")))
+    return job.get("has_bus")
 
 
 def _change_answers(job: dict) -> dict:
@@ -5096,6 +5124,8 @@ def _reaction_panel(view: dict | None, windows: list, pack: dict, *, finished: b
                 st.table(pd.DataFrame([{"after": f"{row['after_s']:.1f} s", "what happened": row["what"]} for row in r["rows"]])
                          .set_index("after"))
             (st.warning if r["summary"]["kind"] == "no_reaction" else st.info)(r["summary"]["text"])
+            if r.get("note"):                   # what the fault itself is, where the facts of the log need it
+                st.caption(r["note"])
             st.caption(asked_for(r["name"], fail_safe=fail_safe, responses=(pack or {}).get("responses"), finished=finished))
 
 
@@ -5105,7 +5135,8 @@ def _reaction_of_a_finished_run(view: dict | None, rec: dict) -> None:
 
     scenario = rec.get("scenario") or {}
     windows = switch_windows(scenario.get("faults"), (scenario.get("stimulus") or {}).get("commands"),
-                             ts_s=(rec.get("harness") or {}).get("ts_s"))
+                             ts_s=(rec.get("harness") or {}).get("ts_s"),
+                             bus_lost=(scenario.get("stimulus") or {}).get("bus_lost"))
     _reaction_panel(view, windows, scenario.get("pack") or {}, finished=True)
 
 
@@ -5114,7 +5145,8 @@ def _switch_windows_now(job: dict) -> list:
     from bms_core.report.reaction import switch_windows
 
     now = _spec_now(job)
-    return switch_windows(now.faults, (now.stimulus or {}).get("commands"), ts_s=_job_ts_s(job))
+    return switch_windows(now.faults, (now.stimulus or {}).get("commands"), ts_s=_job_ts_s(job),
+                          bus_lost=(now.stimulus or {}).get("bus_lost"))
 
 
 def _diode_caption(view: dict | None) -> None:
@@ -5177,7 +5209,7 @@ def _live_panel() -> None:
     now = _spec_now(job)
     pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
-                     charger=stimulus.get("charger"))
+                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,

@@ -118,6 +118,7 @@ TAP_X = 391                                                   # the tap of the b
 DIODE_ADVICE = "Declare the diode on page ① (forward voltage, the power it takes) to see its heat and have it judged."
 GOOD_TEXT = "#006300"                                         # the green of a word (the lamp green is too light for text)
 BLUE = "#0b4ea2"                                              # the lamp of a command from outside
+BUS_LOST_TAG = "COM BUS LOST"                                 # the tag at the firmware box while its bus to the IC is lost
 CHARGE, DISCHARGE = "#d42a2a", "#1763c7"                      # the current into the pack (red) and out of it (blue)
 WIDTH, HEIGHT = 1180, 680
 
@@ -175,6 +176,25 @@ def _held_request(request, t: np.ndarray) -> Optional[np.ndarray]:
     if rt.ndim != 1 or not len(rt) or len(rt) != len(ri):
         return None
     return ri[_last_at(rt, t)]
+
+
+def _bus_lost(declared) -> list:
+    """The times in which the bus between the host MCU and its IC is lost (``stimulus.bus_lost`` of a job, job/1) as
+    (from_s, until_s or None) pairs; an entry that cannot be read is left out."""
+    out = []
+    for window in declared if isinstance(declared, (list, tuple)) else []:
+        try:
+            out.append((float(window["from_s"]), None if window.get("until_s") is None else float(window["until_s"])))
+        except (TypeError, ValueError, KeyError, AttributeError):
+            continue
+    return out
+
+
+def _bus_lost_at(view: dict, k: int) -> bool:
+    """Whether the bus is lost in tick k of a view: the tick lies in one of its times (from the first tick at or after
+    from_s to the last tick before until_s)."""
+    t = float(view["t"][k])
+    return any(a <= t and (b is None or t < b) for a, b in view.get("bus_lost") or [])
 
 
 def _bus_capacitance(pack) -> Optional[float]:
@@ -346,7 +366,7 @@ def diode_advice(view: Optional[dict]) -> Optional[str]:
 
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
           invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None, body_diode=None,
-          board_declared=False) -> dict:
+          board_declared=False, bus_lost=None) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
@@ -354,7 +374,8 @@ def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, t
             "temp_max_c": temp_max, "temp_min_c": temp_min, "soc": soc, "ns": int(ns), "np": int(np_cells),
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
             "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f,
-            "source": source, "body_diode": body_diode, "board_declared": bool(board_declared)}
+            "source": source, "body_diode": body_diode, "board_declared": bool(board_declared),
+            "bus_lost": list(bus_lost or [])}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -413,11 +434,12 @@ def load_run_view(run_dir) -> Optional[dict]:
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
                  request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack),
                  body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
-                 source=_source(stimulus.get("request"), stimulus.get("charger")))
+                 source=_source(stimulus.get("request"), stimulus.get("charger")), bus_lost=_bus_lost(stimulus.get("bus_lost")))
 
 
 def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Optional[float] = None, *,
-              request: Optional[dict] = None, commands: Optional[dict] = None, charger=None) -> Optional[dict]:
+              request: Optional[dict] = None, commands: Optional[dict] = None, charger=None,
+              bus_lost=None) -> Optional[dict]:
     """The same view from the rows of live.csv (bms_core.adapters.read_live). ``pack`` (the pack section of the job)
     and ``capacity_ah`` (of one cell) give the counted state of charge; without them the view has none.
 
@@ -426,7 +448,9 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
     ``commands`` (the command schedule of the scenario, ``{"t", "values"}``; {} for a scenario without one, whose
     commands keep their defaults) and ``charger`` (the charger the scenario declares, ``stimulus.charger``) are what
     the caller knows of the scenario: with them the picture names the request of a load that is cut off, the commands
-    from outside, and whether a charger or a current source gives a charge."""
+    from outside, and whether a charger or a current source gives a charge. ``bus_lost`` (``stimulus.bus_lost``: the
+    times in which the bus between the host MCU and its IC is lost) puts the tag COM BUS LOST at the firmware box in
+    the ticks of those times."""
     if not rows or "t" not in rows or not len(rows["t"]):
         return None
     groups = sorted((n for n in rows if n.startswith("v_group_")), key=lambda n: int(n.rsplit("_", 1)[1]))
@@ -461,7 +485,7 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
                  request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack),
                  body_diode=_diode_limit(pack), board_declared=_declares_board(pack),
-                 source=_source(request, charger))
+                 source=_source(request, charger), bus_lost=_bus_lost(bus_lost))
 
 
 # ------------------------------------------------------------------------------------------------- the status board
@@ -540,6 +564,7 @@ def state_at(view: dict, k: int) -> dict:
         "source": _source_at(view, k),
         "diode": _diode_at(view, k),
         "board_current": _board_at(view, k),
+        "bus_lost": _bus_lost_at(view, k),
     }
 
 
@@ -1071,6 +1096,11 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
           _line(CHG_X, RAIL + 62, CHG_X, fy, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 62, DSG_X, fy, stroke=MID, width=1.2, dash="4 4"),
           _line(PACK_X + CAN_RX + 2, fy + 60, fx, fy + 60, stroke=MID, width=1.2, dash="4 4"),
           _text((PACK_X + CAN_RX + 2 + fx) / 2, fy + 52, "V, I, T", size=10.5, fill=MID, anchor="middle")]
+    if state.get("bus_lost"):                # the host MCU does not reach its IC: a tag under the head of the box
+        tag_w = _text_width(BUS_LOST_TAG, 10.0) + 14
+        p += [f'<rect data-bus="lost" x="{fx + 10}" y="{fy + 29}" width="{tag_w:.1f}" height="14" rx="3" fill="{BLUE}"/>',
+              _text(fx + 10 + tag_w / 2, fy + 39.5, BUS_LOST_TAG, size=10, fill="#ffffff", anchor="middle", weight="700"),
+              _text(fx + 10 + tag_w + 8, fy + 39.5, "no transfer reaches the IC", size=10, fill=MID)]
     cells = (("V max seen", seen.get("max_group_voltage_v"), 3, "V"), ("I seen", seen.get("pack_current_a"), 2, "A"),
              ("V min seen", seen.get("min_group_voltage_v"), 3, "V"), ("T seen", seen.get("temperature_c"), 1, "°C"))
     for k, (label, value, digits, unit) in enumerate(cells):
