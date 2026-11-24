@@ -1868,6 +1868,10 @@ def _show_build(b: dict) -> None:
         note = _internal_state_note(b.get("record"), "build")
         if note:
             st.warning(note)
+        from bms_core.dut_build import warn_only_note
+        note = warn_only_note(b.get("record"))      # firmware with a drafted adapter: its own files as they are
+        if note:
+            st.info(note)
     else:
         title, reason, advice, _tier_b = _build_failure(b)
         st.error(f"{title}: {reason}. Runs of this firmware are INCONCLUSIVE ({code}), never PASS or FAIL, until it builds: "
@@ -2237,10 +2241,15 @@ def _show_adapter(record: dict, work: Path) -> None:
     parts = draft.get("platform_parts") or []
     if parts:
         names = ", ".join(p["name"] for p in parts)
-        st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
-                "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
-                "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
-                "platform's (docs/ai_adapter.md, 'Platform parts').")
+        from bms_core.adapter_ai import parts_note, uses_virtual_afe
+        if uses_virtual_afe(record):
+            # the virtual AFE decides nothing: what it does and what it leaves out, in the words of the record's module
+            st.info(parts_note(record))
+        else:
+            st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
+                    "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
+                    "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
+                    "platform's (docs/ai_adapter.md, 'Platform parts').")
         st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
                                    for p in parts for f in p["files"]]), hide_index=True, width="stretch")
         from bms_core.adapter_ai import platform_parts_note
@@ -2248,7 +2257,17 @@ def _show_adapter(record: dict, work: Path) -> None:
         if behind:
             st.warning(behind)
     registers = m.get("gauge_registers") or []
-    if registers:
+    from bms_core.adapter_ai import firmware_warnings_note, uses_virtual_afe as _afe_part
+    if registers and _afe_part(record):
+        st.markdown(f"**Register front of the AFE: {len(registers)} register(s)**")
+        st.caption("The platform's virtual AFE has no register map. The adapter translates the registers of the firmware's "
+                   "IC onto it and decides nothing: a measurement register is a value of the part as the raw count of the "
+                   "document, a FET bit is handed to the part, a data-ready bit is its flag, and a bit that reports a "
+                   "protection of the IC itself reads as inactive, because no protection of the IC is modelled. Read every "
+                   "row against the document it names. An address, a bit position or a scale that is wrong here reaches the "
+                   "firmware as a wrong value, and a run cannot tell that from a fault of the firmware "
+                   "(docs/ai_adapter.md, 'Reference documents').")
+    elif registers:
         st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
         st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The adapter "
                    "translates these registers onto the virtual gauge and decides nothing: a status bit is a piece of the "
@@ -2277,6 +2296,8 @@ def _show_adapter(record: dict, work: Path) -> None:
                 "nothing either way.)")
     if items:
         st.dataframe(pd.DataFrame(items)[["path", "line", "text"]], hide_index=True, width="stretch")
+    if firmware_warnings_note(record):
+        st.info(firmware_warnings_note(record))
     for f in draft.get("files") or []:
         p = work / "adapter" / f["path"]
         with st.expander(f"{f['path']} ({f['bytes']} bytes): {f['purpose']}"):

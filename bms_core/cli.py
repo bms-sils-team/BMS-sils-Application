@@ -285,9 +285,14 @@ def _print_dut_problem(problem: dict | None, indent: str = "  ") -> None:
 
 
 def _print_internal_state_note(build_record: dict | None, where: str, indent: str = "  ") -> None:
-    """The note for firmware that keeps state in static or global variables (run information, never a verdict)."""
-    from bms_core.dut_build import internal_state_note
+    """The note for firmware that keeps state in static or global variables, and for firmware with a drafted adapter
+    the note about the compiler warnings in the firmware's own files, which that build counts instead of refusing
+    (bms_core.dut_build.warn_only_note). Run information, never a verdict."""
+    from bms_core.dut_build import internal_state_note, warn_only_note
     note = internal_state_note((build_record or {}).get("internal_state"), where=where)
+    if note:
+        print(f"{indent}{note}", flush=True)
+    note = warn_only_note(build_record)
     if note:
         print(f"{indent}{note}", flush=True)
 
@@ -996,9 +1001,13 @@ def _print_adapter_record(record: dict, work: Path) -> None:
         print(f"    stand-in {s['header']}: {s['provides']} ({s['why']})")
     for e in m.get("excluded_sources") or []:
         print(f"    left out of the build: {e['path']} ({e['why']})")
+    from bms_core.adapter_ai import firmware_warnings_note, parts_note, register_front_of
+    if parts_note(record):
+        print(f"  {parts_note(record)}")
     registers = m.get("gauge_registers") or []
     if registers:
-        print(f"  register front of a gauge IC (rule 14): {len(registers)} register(s); read each against the document it names")
+        print(f"  register front of {register_front_of(record)} (rule 14): {len(registers)} register(s); read each against "
+              "the document it names")
         for r in registers:
             print(f"    {r['register']} {r['name']} [{r['kind']}, {r['access']}]: {r['answered_from']} ({r['source']})")
     settings = m.get("gauge_settings") or []
@@ -1016,6 +1025,8 @@ def _print_adapter_record(record: dict, work: Path) -> None:
     print(f"  lines to read first (a comparison that names a contract input, the thresholds or the delays): {len(items)}")
     for it in items[:20]:
         print(f"    {it['path']}:{it['line']}: {it['text']}")
+    if firmware_warnings_note(record):
+        print(f"  {firmware_warnings_note(record)}")
 
 
 def cmd_adapter_draft(args) -> int:

@@ -565,8 +565,21 @@ def descriptor_flags(dut_desc: dict) -> tuple:
     return None, "the DUT descriptor names compiler flags that are no list of words"
 
 
+def adapter_firmware_folder(sources) -> Optional[str]:
+    """The folder of the firmware's own files when ``sources`` are those of firmware with a drafted adapter, else
+    None (bms_core.adapter_ai.warn_only_folder: the adapter record of the work folder vouches for it). The host build
+    of such sources counts the warnings of the firmware's own files instead of refusing them, as every build of that
+    adapter does; the sources of any other DUT are compiled with warnings as errors, and no descriptor can ask for
+    anything else. Never raises."""
+    try:
+        from bms_core.adapter_ai import warn_only_folder
+        return warn_only_folder(sources)
+    except Exception:  # noqa: BLE001 - no record that can be read: the build rules of every other DUT
+        return None
+
+
 def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None,
-                       flags: Optional[list] = None, toolchain: str = "msvc") -> dict:
+                       flags: Optional[list] = None, toolchain: str = "msvc", warn_only: Optional[str] = None) -> dict:
     """Compile and export check of the DUT on the host with the platform flags (bms_core.dut_build.build_dut: /W4 /WX,
     /FI dut/interface/bms_dut_v2.h, the pragma-proof interface probe, export check after linking) into a temporary
     folder that is removed afterwards; with ``params`` (the job's 12 thresholds and delays) an ok build is also run once
@@ -577,10 +590,13 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
     "cached"}. ``skipped`` when bms_core.dut_build is not available or the check itself could not run; a result for
     the same sources, headers, params and flags (by content) is reused within the process. ``toolchain`` "clang"
     (2026-11-22) builds with bms_core.dut_build_clang (the bundled clang of llvm-mingw) instead of MSVC; the default
-    "msvc" is the check as before."""
+    "msvc" is the check as before. ``warn_only`` (2026-11-24) is the folder of the firmware's own files of firmware
+    with a drafted adapter (adapter_firmware_folder): the builder then counts their warnings instead of refusing
+    them; None is the check as before."""
     key = (_content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
            + (f"|flags={_json_sha(list(flags))}" if flags is not None else "")
-           + (f"|toolchain={toolchain}" if toolchain != "msvc" else ""))
+           + (f"|toolchain={toolchain}" if toolchain != "msvc" else "")
+           + (f"|warn_only={str(warn_only).lower()}" if warn_only is not None else ""))
     if key in _HOST_CHECKS:
         return {**_HOST_CHECKS[key], "cached": True}
     try:
@@ -594,6 +610,8 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
     tmp = Path(tempfile.mkdtemp(prefix="bms_dut_hostcheck_"))
     try:
         with_flags = {} if flags is None else {"flags": list(flags)}
+        if warn_only is not None:
+            with_flags["warn_only"] = warn_only
         try:
             res = build_dut(list(sources), list(include_dirs), tmp, entry=entry, **with_flags)
         except ValueError as e:
@@ -695,6 +713,9 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
         with_flags = {} if flags is None else {"flags": flags}
         if toolchain != "msvc":
             with_flags["toolchain"] = toolchain
+        own = adapter_firmware_folder(resolved)         # firmware with a drafted adapter: its own files as they are
+        if own is not None:
+            with_flags["warn_only"] = own
         hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params, **with_flags)
         pf.host_build = hb
         status = hb.get("status")
@@ -868,9 +889,11 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                 # sources itself, with the compiler flags of the descriptor as the pre-flight does
                 from bms_core.pyengine.adapter import run_job_python
                 py_flags = descriptor_flags(desc)[0]
+                py_own = adapter_firmware_folder([s["resolved"] for s in pf.sources])
+                py_own = {} if py_own is None else {"warn_only": py_own}
 
                 def run(job_file, run_dir, **kw):
-                    return run_job_python(job_file, run_dir, flags=py_flags, toolchain=toolchain, **kw)
+                    return run_job_python(job_file, run_dir, flags=py_flags, toolchain=toolchain, **py_own, **kw)
             else:
                 run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
