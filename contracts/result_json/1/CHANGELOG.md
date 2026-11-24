@@ -17,7 +17,17 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다. 같은 날 `live.changes`(실행
 중에 손으로 바꾼 전원의 기록)와, 일부 구간에만 있던 충전기들의 `kernel.charger` 형식(`chargers` 목록)을 더했습니다.
 실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다. 같은 날 `live.changes`의 항목이
-결함 스위치(`switch`: NO DATA, HOST LOST, BUTTON, SHUTDOWN REQ의 켜짐·꺼짐)도 담게 했습니다.
+결함 스위치(`switch`: NO DATA, HOST LOST, BUTTON, SHUTDOWN REQ의 켜짐·꺼짐)도 담게 했습니다. 같은 날 보드 자가 소모
+전류가 있는 실행의 엔진 사실 `kernel.board`와, `live.changes`의 `board_current_a` 항목을 더했습니다.
+
+## 1, fourth addition of 2026-11-24 (additive)
+
+- `kernel.board` (optional), written by the Python engine for a run with a board current (job/1
+  `pack.board_current_a`, sixth addition of 2026-11-24, or a board current set while the run went on): `ticks` in
+  which the board drew, the `charge_ah` it took from the cells and `until_s`, the time of the last such tick (null:
+  it never drew). Run information.
+- An entry of `live.changes` can hold `board_current_a`: what the board draws from that tick on.
+- A run without a board current is unchanged; every result of the MATLAB engine is unchanged.
 
 ## 1, third addition of 2026-11-24 (additive)
 

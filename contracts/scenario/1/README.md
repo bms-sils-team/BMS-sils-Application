@@ -167,6 +167,11 @@ the scenario's own faults. A Tier B scenario can therefore hold several faults f
 composes them in the order of the list (job/1, fifth addition of 2026-11-24), and the MATLAB engine is not given
 such a job.
 
+Fourth addition of 2026-11-24: `pack.board_current_a` (one number, A, or a schedule `{t, i_a}`) declares what the
+board of the pack draws from its own cells while the firmware holds its supply (job/1, section
+`pack.board_current_a`). A scenario without it is run as before. `with_changes` writes a board current that was
+changed while a run went on into the scenario as a schedule. Only the Python engine runs such a scenario.
+
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys

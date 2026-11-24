@@ -86,6 +86,7 @@ from bms_core.requirements import in_range
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
 from .body_diode import body_diode_limit
+from .board import board_current
 from .charger import charger_setting, regeneration_note
 from .refused_charge import regeneration_limit
 from .responses import response_rules
@@ -110,7 +111,7 @@ INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
 # the keys a run record holds only when the run declares them
-DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration", "charger", "notes")
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration", "charger", "board_current_a", "notes")
 
 
 @dataclass
@@ -148,6 +149,10 @@ class RunConditions:
     # the job, one map, or a list of maps with their times for chargers that come and go. The engine makes the charge
     # current with it; no check judges it
     charger: Optional[object] = None
+    # the current the board of the pack draws from its cells while the firmware holds its supply
+    # (bms_core/oracle/board.py): pack.board_current_a of the job, one number or a schedule. The engine draws it; with it
+    # the checks about a FET read the current of the FET path
+    board_current_a: Optional[object] = None
     # information lines about the declared conditions (a charge current above the load current without a charger):
     # never a check, never part of a verdict
     notes: Optional[list] = None
@@ -284,6 +289,30 @@ def _declare_regeneration(c: RunConditions, holder: dict, where: str) -> None:
         c.not_declared["regeneration"] = f"not read: {e}"
         return
     c.source["regeneration"] = where
+
+
+def _declare_board_current(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the board current ``c`` declares from ``holder`` (the pack of a job). A run that declares none is left as
+    it is. A declaration that cannot be read is recorded as not declared with the reason, never raised: the writer of
+    a job refuses it before a run."""
+    raw = holder.get("board_current_a")
+    if raw is None:
+        return
+    try:
+        c.board_current_a = board_current(raw)
+    except ValueError as e:
+        c.not_declared["board_current_a"] = f"not read: {e}"
+        return
+    c.source["board_current_a"] = where
+
+
+def board_current_of(cond: Optional[RunConditions]):
+    """The board current a run declares (bms_core/oracle/board.py): a number, or a schedule; None for a run that
+    declares none."""
+    if cond is None or cond.board_current_a is None:
+        return None
+    declared = cond.board_current_a
+    return {k: list(v) for k, v in declared.items()} if isinstance(declared, dict) else float(declared)
 
 
 def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
@@ -447,6 +476,7 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
     _declare_responses(c, pack, f"{source} pack.responses")
     _declare_body_diode(c, pack, f"{source} pack.body_diode")
     _declare_regeneration(c, pack, f"{source} pack.regeneration")
+    _declare_board_current(c, pack, f"{source} pack.board_current_a")
     return c
 
 

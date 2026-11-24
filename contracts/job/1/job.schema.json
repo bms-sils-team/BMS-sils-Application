@@ -146,6 +146,15 @@
             "max_fet_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 2000, "description": "The largest voltage the open charge FET takes between drain and source, in V."}
           }
         },
+        "board_current_a": {
+          "description": "Optional (sixth addition of 2026-11-24): the current the board of the pack (MCU, regulator, gauge) draws from its own cells, in A. It is drawn while the firmware holds its supply (the supply hold of its telemetry in the tick before; a firmware that does not report one holds it always) and does not pass the FETs: the pack current is the current of the FET path less this current, the firmware is given the pack current, and plant.csv has both (i_pack_a, i_cmd_a). One number, or a schedule {t, i_a} held from each breakpoint. Read by the Python engine (bms_core/pyengine/board.py); run_job.m does not model it, and bms_core/tier_b.py:run_tier_b does not start the MATLAB engine for such a job. The rule is that of board_current_a of a long run (bms_core/long_run.py).",
+          "oneOf": [
+            {"type": "number", "minimum": 0},
+            {"type": "object", "required": ["t", "i_a"], "additionalProperties": false,
+             "properties": {"t": {"$ref": "#/$defs/profile_values"},
+                            "i_a": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": 0}}}}
+          ]
+        },
         "thermal": {
           "type": "object",
           "description": "Optional heat model of the pack (addition of 2026-11-16; owner PHOST). Absent, or the model 'none': every cell stays at temperature_c, as before. In a scenario it holds the options; the writer (bms_core.pack_thermal.job_thermal_section) replaces them by the section run_job.m reads: the resolved options plus the numbers computed from them. Those numbers come from a layout exposure model that is an assumption of the project and was not compared with a measured pack. Addition of 2026-11-20: the model 'network' takes them from a thermal network file of the pack repository's layout editor instead (bms_core.pack_thermal.network_job_section), an estimate for comparing layouts that was not compared with a measured pack either. The cell tables do not depend on temperature, so the heat model changes temperatures only.",

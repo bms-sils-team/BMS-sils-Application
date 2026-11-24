@@ -53,10 +53,12 @@ from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSIN
                                      run_record_blocks, trace_checks)
 from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, given_commands
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
-from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, body_diode_of,
+from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, board_current_of,
+                                           body_diode_of,
                                            judged_until_tick, not_applicable_check, regeneration_of, responses_of,
                                            startup_condition, startup_of, tier_b_conditions)
 from bms_core.oracle.body_diode import body_diode_check, body_diode_limit
+from bms_core.oracle.board import board_current
 from bms_core.oracle.charger import charger_setting
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
@@ -91,6 +93,11 @@ SCENARIO_INVALID = "SCENARIO_INVALID"
 CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimulus.charger, CC-CV), which only the Python "
                   "engine models; the MATLAB engine would give the requested current without the voltage limit, so the "
                   "run was not started. Run it with --adapter python (in the app: the Python engine on page 5)")
+# a job with a board current (pack.board_current_a, job/1, sixth addition of 2026-11-24) and an engine that does not
+# draw it
+BOARD_ENGINE = ("the scenario declares a current the board of the pack draws from its cells (pack.board_current_a), which "
+                "only the Python engine draws; the MATLAB engine would run the pack without it, so the run was not "
+                "started. Run it with --adapter python (in the app: the Python engine on page 5)")
 # a job with more than one sensor fault for one DUT input (job/1, fifth addition of 2026-11-24) and an engine that
 # applies one fault per input
 SEVERAL_FAULTS_ENGINE = ("the scenario has more than one sensor fault for a DUT input ({inputs}), which only the Python "
@@ -154,6 +161,15 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: pack.{e}") from None
     if regen:
         pack["regeneration"] = regen
+    # what the board of the pack draws from its cells while the firmware holds its supply: the engine draws it (the
+    # Python engine; the MATLAB engine is not given such a job). The job carries it, checked and in one form, only
+    # when the scenario declares it
+    try:
+        board = board_current(pack.pop("board_current_a", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if board is not None:
+        pack["board_current_a"] = board
     # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
     # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
     thermal_options = pack.pop("thermal", None)
@@ -247,9 +263,10 @@ def job_commands(scenario_id: str, commands) -> dict:
 
 def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
     """The engine result of a job that the named engine does not model, or None when it can be given the job. There
-    are two such cases, both with an adapter other than ``python``: a charger with a voltage setting
-    (``stimulus.charger``), and more than one sensor fault for one DUT input (``faults``; the Python engine composes
-    them, the MATLAB engine applies the last one). The Python engine is chosen by name only
+    are three such cases, all with an adapter other than ``python``: a charger with a voltage setting
+    (``stimulus.charger``), a current the board of the pack draws from its cells (``pack.board_current_a``), and more
+    than one sensor fault for one DUT input (``faults``; the Python engine composes them, the MATLAB engine applies the
+    last one). The Python engine is chosen by name only
     (bms_core.adapters.choose_adapter), so every other name means MATLAB, which would run the job as something else.
     The answer is found before an adapter is chosen, so MATLAB is not started and no session is looked for."""
     if str(adapter) == "python":
@@ -258,6 +275,10 @@ def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
     if isinstance(stim, dict) and stim.get("charger") is not None:
         return {"engine_status": "error", "error": CHARGER_ENGINE, "error_class": "engine_error",
                 "error_reason": CHARGER_ENGINE, "error_identifier": "bms_core:chargerNeedsPythonEngine"}
+    pack = (job or {}).get("pack")
+    if isinstance(pack, dict) and pack.get("board_current_a") is not None:
+        return {"engine_status": "error", "error": BOARD_ENGINE, "error_class": "engine_error",
+                "error_reason": BOARD_ENGINE, "error_identifier": "bms_core:boardCurrentNeedsPythonEngine"}
     from bms_core.pyengine.faults import inputs_with_several_faults
 
     several = inputs_with_several_faults((job or {}).get("faults"))
@@ -407,6 +428,12 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     charge while the charge FET was off, and whether the voltage the refused current builds on the declared
     capacitance stayed within what the declared FET takes.
 
+    A run whose pack declares a board current (``pack.board_current_a`` in the job; bms_core/oracle/board.py): the
+    pack current of the plant log is then what leaves the cells, and the current through the FETs is its other
+    column. The checks that ask about a FET (the physical cut-off and the resume after a trip, the reaction budget,
+    the body diode) read the FET path; the checks about the cells (the validity of the cell model, an outcome bound)
+    read the pack current. A run without the declaration is judged on the pack current alone, as before.
+
     A run whose pack declares response rules (``pack.responses`` in the job; bms_core/oracle/responses.py) is judged
     with them: a command whose value a rule names does not end the judged part, each trigger gets a
     CHK-PACK-RESPONSE, and from the answer of a rule that shuts the pack down the checks of the single requirements
@@ -428,6 +455,14 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
         slog, plant = _leading_part(slog, plant, command[0])
     plan = response_plan(slog, rules, given=given, defaults=COMMAND_DEFAULT_OF) if rules else None
     down = plan["shutdown_tick"] if plan else None
+    drawn = board_current_of(cond) is not None    # the board draws from the cells: the FETs carry another current
+
+    def fet_path(log_of_the_plant: Optional[dict]) -> Optional[dict]:
+        """The plant log as a check about a FET reads it: with a board current, the current of the FET path in the
+        place of the pack current; the log itself for every other run."""
+        if not drawn or log_of_the_plant is None or "i_cmd_a" not in log_of_the_plant:
+            return log_of_the_plant
+        return {**log_of_the_plant, "i_pack_a": log_of_the_plant["i_cmd_a"]}
     # what the checks of the single requirements see: the logs before the pack is shut down
     part, plant_part = (slog, plant) if down is None else _leading_part(slog, plant, down)
     act = next((req_by_id[r.id] for r in rs.requirements if r.kind == "actuator" and r.usable), None)
@@ -457,9 +492,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
             trip_reqs.append(r)
             checks += evaluate_trip_requirement(r, log_r, tier="B", startup=startup, responses=plan)
             if plant_r is not None and act is not None:
-                checks += evaluate_physical_cutoff(r, act, log_r, plant_r, startup=startup, responses=plan)
+                checks += evaluate_physical_cutoff(r, act, log_r, fet_path(plant_r), startup=startup, responses=plan)
             if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier B form
-                checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=plant_r)
+                checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=fet_path(plant_r))
             if k_until is not None:
                 follow_from[r["channel"]] = min(k_until, follow_from.get(r["channel"], k_until))
         elif r["kind"] == "fail_safe":
@@ -492,7 +527,7 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     checks = reconcile(checks, spec.expect)
     diode = body_diode_of(cond)                   # None unless the run declares the limit of a back-to-back FET pair
     if diode is not None and len(slog.t):         # after every other check, so the checks of a run that declares none
-        checks.append(body_diode_check(slog, plant, diode, ",".join(spec.verifies)))      # keep their order
+        checks.append(body_diode_check(slog, fet_path(plant), diode, ",".join(spec.verifies)))      # keep their order
     regen = regeneration_of(cond)                 # None unless the run declares a source that does not stop by itself
     if regen is not None and len(slog.t):
         checks.append(refused_charge_check(slog, cond.current_schedule, regen, ",".join(spec.verifies)))

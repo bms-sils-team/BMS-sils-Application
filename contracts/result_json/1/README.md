@@ -68,7 +68,8 @@ Only for a run in pieces of the Python engine that was changed while it went on 
 first tick of the change), `t_s` (its time), `source` (what asks the pack for current from there on: `kind` `load`,
 `charger` or `none`, with `current_a`, and for a charger `group_voltage_v`, optional `cutoff_a` and
 `tell_firmware`) or, third addition of 2026-11-24, `switch` (a fault switch that went on or off: `name` `no_data`,
-`host_lost`, `button` or `shutdown_request`, and `on`)}. The logs of such a run are those of the scenario that holds
+`host_lost`, `button` or `shutdown_request`, and `on`) or, fourth addition of 2026-11-24, `board_current_a` (what
+the board of the pack draws from that tick on, A)}. The logs of such a run are those of the scenario that holds
 these changes, run in one piece;
 `run_tier_b` records the run as that scenario. A request that was refused changed nothing and is not listed
 (`docs/live_run.md`, "Changing the source while the run goes on").
@@ -82,6 +83,12 @@ last tick. For chargers that were there for a part of the run (second addition o
 with `from_s` / `until_s`, or a source that was changed while the run went on) it is {`model`, `chargers`}, the list
 of them in the order of time, each with the same facts and `from_s` (the time of its first tick) and `until_s` (the
 time of the first tick after it; null: it was there to the end).
+
+Only for a run with a board current (`pack.board_current_a` of the job, or set while the run went on; fourth
+addition of 2026-11-24): `kernel.board` {`ticks` (the ticks in which the board drew: the firmware held its supply),
+`charge_ah` (the charge it took from the cells), `until_s` (the time of the last such tick, null when there was
+none)}. Run information; no check reads it. In `plant.csv` of such a run `i_pack_a` is what leaves the cells and
+`i_cmd_a` the current of the FET path.
 
 Only for a job with `pack.thermal` (addition of 2026-11-16): `pack_thermal` {`model` lumped, `temperature_source`,
 `ambient_c`, `initial_temperature_c`, `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths` (their

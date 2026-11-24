@@ -297,7 +297,7 @@ def test_what_a_run_cannot_take_is_refused_with_a_sentence(tmp_path, rs, at_the_
     reasons = [a["reason"] for a in read_change_answers(asked)]
     assert all(not a["accepted"] for a in read_change_answers(asked)) and len(reasons) == 4
     assert reasons[0] == "the firmware of this run has no command entry, so HOST LOST (the command heartbeat) cannot reach it"
-    assert "a switch is a map with a name" in reasons[1] and reasons[2] == "the request holds a source and a switch; a request is one change"
+    assert "a switch is a map with a name" in reasons[1] and reasons[2] == "the request holds more than one of source, switch and board_current_a; a request is one change"
     assert reasons[3] == "NO DATA is not on"
     assert _same_logs(plain, asked) == [] and res["live"] == before["live"]           # nothing changed, down to the bytes
     at_the_end_of_a_piece.clear()

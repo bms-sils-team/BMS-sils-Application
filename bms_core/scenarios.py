@@ -634,6 +634,16 @@ def _forced_command(commands: Optional[dict], name: str, value: float, windows: 
     return _with_command_points(commands, name, sorted(points))
 
 
+def board_points(declared) -> list:
+    """The board current of a scenario (``pack.board_current_a``: nothing, one number, or a schedule {"t", "i_a"}) as
+    (time, amperes) points: [(0.0, 0.0)] for a scenario without one."""
+    if declared is None:
+        return [(0.0, 0.0)]
+    if isinstance(declared, dict):
+        return [(float(tk), float(v)) for tk, v in zip(declared.get("t") or [], declared.get("i_a") or [])] or [(0.0, 0.0)]
+    return [(0.0, _finite("board_current_a", declared))]
+
+
 def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
     """The scenario of a closed-loop run that was changed by hand while it went on. ``changes`` is the list of the
     changes in the order they were applied (the engine applies a change at the end of a piece,
@@ -651,7 +661,10 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
           1) whatever the scenario's own schedule says for it; switched off, that schedule holds again;
         * NO DATA makes every DUT input NaN: one ``dropout_nan`` fault per input for each time the switch was on,
           after the scenario's own faults, so that it has the last word (the Python engine composes the faults of an
-          input in the order of the list).
+          input in the order of the list);
+
+    ``board_current_a`` (A, at or above 0): what the board of the pack draws from the cells from that tick on
+        (``pack.board_current_a`` then holds the schedule of the run).
 
     Every breakpoint of a change lies half a tick before its tick (source_breakpoint_s), so that it falls on that tick
     in a run of any length; a fault is given in ticks, which is exact. The result is the scenario whose run in one
@@ -673,6 +686,7 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
               if plant else [])
     windows = charger_windows(stim.get("charger"))
     commands = stim.get("commands") or None
+    board, boards = board_points((out.pack or {}).get("board_current_a")), 0
     on_since: dict = {}                             # switch -> the tick it went on at
     switched: dict = {name: [] for name in SWITCHES}   # switch -> [(on tick, off tick or None)]
     said, last, sources = [], 0, 0
@@ -683,6 +697,14 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
                              f"before it (above 0 for the first), not {tick!r}")
         last, at = tick, source_breakpoint_s(tick, ts_s)
         when = f"{round(tick * ts_s, 9):.10g} s"
+        if change.get("board_current_a") is not None and change.get("source") is None and change.get("switch") is None:
+            amps = _finite("board_current_a", change["board_current_a"])
+            if amps < 0.0:
+                raise ValueError(f"board_current_a must not be negative, not {amps:g}")
+            board = ([(tk, v) for tk, v in board if tk < at - 1e-9] or [(0.0, board[0][1])]) + [(at, amps)]
+            boards += 1
+            said.append(f"{when}: the board draws {amps * 1000.0:g} mA")
+            continue
         if change.get("switch") is not None and change.get("source") is None:
             switch = switch_change(change["switch"])
             name = switch["name"]
@@ -727,14 +749,17 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
         end = int(round(_finite("stop_time_s", stim.get("stop_time_s")) / ts_s)) + 1     # the tick after the last one
         for a, b in sorted(switched["no_data"]):
             out.faults += [Fault("dropout_nan", signal, int(a), int(end if b is None else b)) for signal in NO_DATA_SIGNALS]
+    if boards:
+        out.pack = {**(out.pack or {}), "board_current_a": {"t": [tk for tk, _ in board], "i_a": [v for _, v in board]}}
     out.stimulus = stim
-    switches = len(said) - sources
-    note = ("source changed and faults switched by hand" if sources and switches else
-            "source changed by hand" if sources else "faults switched by hand")
+    switches = len(said) - sources - boards
+    parts = [words for used, words in ((sources, "source changed"), (switches, "faults switched"),
+                                       (boards, "board current changed")) if used]
+    note = (parts[0] if len(parts) == 1 else ", ".join(parts[:-1]) + " and " + parts[-1]) + " by hand"
     if not out.title.endswith(note):
         out.title = f"{out.title}, {note}" if out.title else note
     out.notes = ((out.notes.rstrip() + " ") if out.notes.strip() else "") + \
-        ("The source was changed by hand while the run went on: " if not switches else
+        ("The source was changed by hand while the run went on: " if not switches and not boards else
          "The run was changed by hand while it went on: ") + "; ".join(said) + "."
     return out
 

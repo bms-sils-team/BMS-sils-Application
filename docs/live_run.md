@@ -41,6 +41,10 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   값 입력은 없습니다. 전원 바꾸기와 같은 방식으로 다음 구간의 첫 틱부터 적용되고 표에 남습니다. 켜져 있는 동안에는
   시나리오의 자체 일정보다 스위치가 우선하고, 끄면 시나리오의 일정으로 돌아갑니다. 실행은 스위치를 담은 시나리오로
   저장되어(명령은 일정으로, NO DATA는 입력마다 `dropout_nan` 결함으로) 같은 로그로 다시 돌릴 수 있습니다.
+- **보드 자가 소모 전류(⑤ 화면, 2026-11-24 추가)**: 실행 전에 "Board current [mA]"를 넣으면(기본 0) 팩의 전자회로가 셀에서
+  그만큼을 끌어 씁니다. 펌웨어가 전원을 잡고 있는 동안 흐르고 FET을 지나지 않으므로, CUV로 방전 FET이 꺼진 뒤에도 셀
+  전압이 계속 내려가다가 펌웨어가 전원을 놓으면 멈춥니다(장기 실행과 같은 규칙). 그림에는 + 레일에서 펌웨어 칸으로
+  내려가는 갈래로 표시되고, 실행 중에는 전원 바꾸기 칸에서 값을 바꿀 수 있습니다. Python 엔진만 지원합니다.
 - **결과는 한 번에 돌린 것과 같습니다**: 구간으로 나눠 돌린 실행의 `signals.csv`와 `plant.csv`는 같은 작업을 한 번에
   돌린 것과 바이트까지 같습니다. Stop으로 끝난 실행은 "정지 시간이 그 시각인 같은 시나리오"의 실행과 바이트까지
   같고, 실행 폴더의 `job.json`도 그 시나리오로 다시 쓰이므로 `job.json`을 다시 돌리면 같은 로그가 나옵니다
@@ -281,6 +285,33 @@ page ④.
   that waits for the engine says so; a refused one shows its reason. The changes are rows of "Changes of this run".
   A run of the MATLAB engine and a run in one piece have no strip and say why.
 - Not in this stage: a switch for an error of the bus between the MCU and its IC with the IC itself going on.
+
+### The board current (2026-11-24)
+
+Decision of the lead of 2026-11-24: a closed-loop run can draw the current the board of the pack takes from its own
+cells (MCU, regulator, gauge), a fixed current that a person types, and the picture shows its way.
+
+- **Before a run:** "Board current [mA]" on page ⑤ (0 at first, which declares nothing). The queued scenario gets
+  `pack.board_current_a` (job/1, sixth addition of 2026-11-24).
+- **The rule** is that of a long run (`docs/long_run.md`): the board draws from the cells while the firmware holds
+  its supply (the supply hold of its telemetry in the tick before; a firmware that reports none holds it always),
+  and the current does not pass the FETs. So after an under-voltage trip has opened the discharge FET the cells go on
+  falling, until the firmware lets go of its supply; from then on the board draws nothing.
+- **The logs:** `plant.csv` has what leaves the cells in `i_pack_a` and the current of the FET path in `i_cmd_a`;
+  the firmware is given the pack current. Without a board current the two columns hold the same number, as before.
+- **While a run goes on:** the field "Board current [mA]" of the change panel with "Set the board current". It is a
+  change like a change of the source (`change.request` with `{"seq": N, "board_current_a": A}`): applied from the
+  first tick of the next piece, answered with that tick, a row of "Changes of this run", and part of the scenario of
+  the run as it ran (`pack.board_current_a` as a schedule), whose run in one piece gives the same logs.
+- **Judging:** with a board current the checks about a FET (the cut-off after a trip, the resume, the reaction
+  budget, the body diode) read the FET path, so a board that goes on drawing after a trip is no current that was not
+  cut; the checks about the cells read the pack current. Nothing is added to the verdict.
+- **The picture:** a tap leaves the + rail between the meter and the charge FET, runs down into the firmware box and
+  from its foot to the - rail, with "board", the value in mA and small arrowheads. When the firmware has let go of
+  its supply the tap is grey with "0 mA" and "MCU off". The meter and "I pack" show what leaves the cells; the way
+  through the FETs carries the current of the FET path. A run without a board current has no tap.
+- **Engines:** the Python engine draws it. The MATLAB engine does not and is not given such a run (the run ends as
+  CHK-ENGINE SIMULATION_ERROR with a sentence that names the Python engine); page ⑤ says so before a run is queued.
 
 ### What was checked on 2026-11-16
 

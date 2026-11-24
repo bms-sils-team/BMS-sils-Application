@@ -1746,6 +1746,7 @@ def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
 def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
     out = ScenarioSpec.from_dict(spec.to_dict())
     out.pack = _pack_section(st.session_state.pack)
+    _declare_board_current(out)
     out.faults = _effective_faults(out)
     return out
 
@@ -3393,6 +3394,35 @@ def _charger_form(rs, ts: float) -> None:
         st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
 
 
+BOARD_CURRENT_KEY = "run_board_ma"          # the field of page ⑤; its value is kept for the session under BOARD_CURRENT_KEPT
+BOARD_CURRENT_KEPT = "board_current_ma"
+
+
+def _board_current_input(specs: list, engine: str) -> None:
+    """Page ⑤, before a closed-loop run is queued: the current the board of the pack draws from its own cells (MCU,
+    regulator, gauge), in mA. It is drawn from the cells while the firmware holds its supply and does not pass the
+    FETs (job/1 ``pack.board_current_a``; the rule of a long run). 0, the value it starts with, declares nothing and
+    queues the run it was."""
+    ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(st.session_state.setdefault(BOARD_CURRENT_KEPT, 0.0)), step=5.0,
+                         key=BOARD_CURRENT_KEY,
+                         help="What the electronics of the pack draw from its own cells. Drawn while the firmware holds its "
+                              "supply, whatever the FETs do; it ends when the firmware lets go of its supply. 0: not declared.")
+    st.session_state[BOARD_CURRENT_KEPT] = float(ma)        # a field that is not drawn loses its value: this one is kept
+    if ma > 0:
+        st.caption(f"The board draws {ma:g} mA from the cells while the firmware holds its supply. It does not pass the FETs: "
+                   "the picture shows it as a tap into the firmware box, and it can be changed while a live run goes on.")
+        if engine != "python" and specs:
+            st.warning("A board current is typed. The MATLAB engine does not draw it and refuses such a run, so it would end "
+                       "without a simulation. Choose the Python engine above, or set the board current to 0.")
+
+
+def _declare_board_current(spec: ScenarioSpec) -> None:
+    """The board current of page ⑤ in the pack of a scenario that is queued (A); nothing for 0."""
+    ma = float(st.session_state.get(BOARD_CURRENT_KEPT) or 0.0)
+    if ma > 0:
+        spec.pack = {**(spec.pack or {}), "board_current_a": round(ma / 1000.0, 9)}
+
+
 def _charger_engine_note(specs: list, engine: str) -> None:
     """Page ⑤, before a run is queued: the MATLAB engine refuses a scenario that declares a charger."""
     named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
@@ -3852,6 +3882,7 @@ def page_run() -> None:
         if st.session_state.ui_faults:
             st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
         _charger_engine_note(tier_b, engine)
+        _board_current_input(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -4096,6 +4127,8 @@ def _scenario_source_text(spec: ScenarioSpec) -> str:
 def _change_text(change: dict) -> str:
     """A change a person made while a run went on, as the table of changes names it: a source, or a fault switch that
     went on or off ("NO DATA on")."""
+    if change.get("board_current_a") is not None and "source" not in change and "switch" not in change:
+        return f"Board current · {float(change['board_current_a']) * 1000.0:g} mA"
     switch = change.get("switch")
     if isinstance(switch, dict):
         from bms_core.scenarios import SWITCHES
@@ -4181,19 +4214,27 @@ def _change_answers(job: dict) -> dict:
     return {a.get("seq"): a for a in read_change_answers(job["out_dir"])}
 
 
-def _stimulus_now(job: dict) -> dict:
-    """The stimulus of a running job as it is now: that of its scenario with the changes the engine has applied so far
-    (its source, its fault switches; bms_core.scenarios.with_changes), for the live picture."""
+def _spec_now(job: dict) -> ScenarioSpec:
+    """The scenario of a running job as it is now: its scenario with the changes the engine has applied so far (its
+    source, its fault switches, its board current; bms_core.scenarios.with_changes), for the live picture."""
     spec = job["spec"]
     applied = [a for a in _change_answers(job).values() if a.get("accepted")]
     if not applied:
-        return spec.stimulus or {}
+        return spec
     from bms_core.scenarios import with_changes
 
     try:
-        return with_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job)).stimulus or {}
+        return with_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job))
     except (ValueError, KeyError, TypeError):
-        return spec.stimulus or {}
+        return spec
+
+
+def _board_now_ma(job: dict) -> float:
+    """What the board of a running job draws now, mA: the last value a person set while the run went on, else the one
+    the run was queued with (0 for none)."""
+    from bms_core.scenarios import board_points
+
+    return 1000.0 * board_points((_spec_now(job).pack or {}).get("board_current_a"))[-1][1]
 
 
 def _source_panel_absent(runner: JobRunner) -> None:
@@ -4265,6 +4306,14 @@ def _source_panel(runner: JobRunner, job: dict) -> None:
                 if seq is None:
                     st.error("Not asked for: the run has ended.")
         st.caption(_source_hint(job.get("live") or {}))
+        st.divider()
+        ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(round(_board_now_ma(job), 6)), step=5.0,
+                             key=f"source_board_ma_{jid}",
+                             help="What the board of the pack draws from the cells while the firmware holds its supply; it "
+                                  "does not pass the FETs. Applied from the next tick the engine reaches.")
+        if st.button("Set the board current", key=f"source_board_apply_{jid}", disabled=not ready, width="stretch"):
+            if runner.change(jid, {"board_current_a": round(float(ma) / 1000.0, 9)}) is None:
+                st.error("Not asked for: the run has ended.")
         st.caption(SOURCE_ENGINE_NOTE)
 
 
@@ -4275,12 +4324,17 @@ def _source_changes_table(job: dict) -> None:
     asked = job.get("changes") or []
     answers = _change_answers(job)
     rows = [{"t [s]": "0.0", "source": _scenario_source_text(job["spec"]), "set by": "scenario"}]
+    if (job["spec"].pack or {}).get("board_current_a") is not None:
+        from bms_core.scenarios import board_points
+
+        rows.append({"t [s]": "0.0", "source": f"Board current · {1000.0 * board_points(job['spec'].pack['board_current_a'])[0][1]:g} mA",
+                     "set by": "scenario"})
     for c in asked:
         answer = answers.get(c["seq"])
         if answer is None:
             rows.append({"t [s]": "…", "source": _change_text(c) + " (waiting for the engine)", "set by": "you"})
         elif answer.get("accepted"):
-            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _change_text(answer if "source" in answer or "switch" in answer else c),
+            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _change_text({**c, **answer}),
                          "set by": "you"})
     made = sum(1 for r in rows if r["set by"] == "you" and r["t [s]"] != "…")
     st.markdown(f"**Changes of this run** · {made} made by hand")
@@ -4347,8 +4401,8 @@ def _live_panel() -> None:
     if out_dir is not None:
         from bms_core.adapters import read_live
         rows = read_live(out_dir)
-    pack = job["spec"].pack or {}
-    stimulus = _stimulus_now(job)
+    now = _spec_now(job)
+    pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
                      charger=stimulus.get("charger"))
     stopping = job["stop"].is_set()
