@@ -4991,6 +4991,19 @@ def _job_takes_commands(job: dict) -> bool | None:
     return job.get("takes_commands")
 
 
+def _job_dut(job: dict) -> dict | None:
+    """The DUT section of the job file of a running job (its sources and the entries it names), for the live picture:
+    it says whether the DUT has an IC between the cells and its host MCU and whether its firmware reports what it
+    holds (bms_core.report.circuit.live_view). None while that file is not there."""
+    if job.get("dut_section") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut")
+        except (OSError, ValueError):
+            return None
+        job["dut_section"] = dut if isinstance(dut, dict) else {}
+    return job.get("dut_section")
+
+
 def _job_has_bus(job: dict) -> bool | None:
     """Whether the DUT of a running job has a bus between a host MCU and its IC that the platform can take away: the
     bus fault entry of dut/interface/bms_dut_v2_bus.h, looked for in the sources the job file of its run folder names
@@ -5269,7 +5282,7 @@ def _live_panel() -> None:
     now = _spec_now(job)
     pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
-                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"))
+                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"), dut=_job_dut(job))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,

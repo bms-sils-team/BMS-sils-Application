@@ -316,9 +316,20 @@ page ④.
   entry"). The page reads both from the job file of the run folder: the command entry by its name, the bus fault
   entry from the sources (`bms_core.dut_build.fault_entries_defined`). Before that file is there every switch is
   offered, and the engine answers. A run of the MATLAB engine and a run in one piece have no strip and say why.
-- **The picture.** While the bus is lost the firmware box carries the tag "COM BUS LOST" with "no transfer reaches
-  the IC", in the live picture and in the picture of a saved run (the times come from `stimulus.bus_lost` of the
-  scenario of the run). Nothing else of the picture changes.
+- **The picture.** A DUT with a gauge IC or an AFE has two boxes where a DUT that reads its measurements itself
+  has the one box "BMS firmware (DUT)" (2026-11-24; `bms_core/report/circuit.py:dut_ic` reads the kind of IC from the
+  sources of the DUT: the virtual gauge or the virtual AFE). The upper box is the IC: its name and what it measures,
+  the largest and the smallest group voltage, the current and the temperature, which are the inputs the simulation
+  gives the DUT; the control lines of the FETs end at it, because it drives them. The lower box is the host MCU
+  firmware: its status word and the same four values as the firmware holds them, from its telemetry. Between the two
+  runs the bus with its name (SMBus, I2C). While the bus is lost (the switch, or `stimulus.bus_lost` of the scenario)
+  the bus carries the tag "ERR" with "no transfer is answered", and every value of the host box reads "No data",
+  whatever the firmware still reports from before; the IC box goes on with what it measures. That is the difference
+  the picture has to show: the IC measures and protects, and the firmware has nothing of it. A firmware without a
+  telemetry entry has a sentence in the host box in place of the values, and so has a run that goes on, whose log
+  holds no telemetry yet (its values come with the picture of the saved run); nothing is made up from the inputs.
+  (Until this change the one box carried a tag "COM BUS LOST", and its values, which are those of the IC, went on
+  changing under it.)
 - Not in this stage: the lost bus for a DUT with an AFE (the AFE structure has no bus fault entry yet).
 
 ### What the firmware did about it (2026-11-24)

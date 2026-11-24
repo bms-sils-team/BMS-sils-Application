@@ -99,6 +99,9 @@ OUTSIDE = (("CHARGER", "charger_present", 1.0), ("SHUTDOWN REQ", "shutdown_reque
 #: where a finished run folder holds those values: (file, column)
 _SOURCES = {"power_mode": ("report.csv", "rpt_power_mode"), "fault_pin": ("report.csv", "rpt_fault_pin"),
             "supply_hold": ("telemetry.csv", "fw_supply_hold"), "status_word": ("telemetry.csv", "fw_status"),
+            "fw_max_group_voltage_v": ("telemetry.csv", "fw_max_group_voltage_v"),
+            "fw_min_group_voltage_v": ("telemetry.csv", "fw_min_group_voltage_v"),
+            "fw_pack_current_a": ("telemetry.csv", "fw_pack_current_a"), "fw_temperature_c": ("telemetry.csv", "fw_temperature_c"),
             "charger_present": ("commands.csv", "cmd_charger_present"),
             "shutdown_request": ("commands.csv", "cmd_shutdown_request"),
             "heartbeat": ("commands.csv", "cmd_heartbeat"), "button": ("commands.csv", "cmd_button")}
@@ -118,7 +121,16 @@ TAP_X = 391                                                   # the tap of the b
 DIODE_ADVICE = "Declare the diode on page ① (forward voltage, the power it takes) to see its heat and have it judged."
 GOOD_TEXT = "#006300"                                         # the green of a word (the lamp green is too light for text)
 BLUE = "#0b4ea2"                                              # the lamp of a command from outside
-BUS_LOST_TAG = "COM BUS LOST"                                 # the tag at the firmware box while its bus to the IC is lost
+BUS_LOST_TAG = "ERR"                                          # the tag on the bus between the IC and the host while it is lost
+BUS_LOST_WORDS = "no transfer is answered"
+NO_DATA = "No data"                                           # a value the host firmware does not hold
+#: the IC between the cells and the host MCU of a DUT, by its kind: the head of its box and the bus to the host. "ic":
+#: a DUT whose job names a time without the bus and whose sources do not say which IC it has
+IC_KINDS = {"gauge": ("Gauge IC (virtual)", "SMBus"), "afe": ("AFE IC (virtual)", "I2C"), "ic": ("IC", "bus")}
+HOST_VALUES = (("V max seen", "fw_max_group_voltage_v", 3, "V"), ("I seen", "fw_pack_current_a", 2, "A"),
+               ("V min seen", "fw_min_group_voltage_v", 3, "V"), ("T seen", "fw_temperature_c", 1, "°C"))
+HOST_SILENT = "This firmware does not report what it holds (no telemetry entry)."
+HOST_LATER = "What the firmware holds is logged with the run: shown after it."
 CHARGE, DISCHARGE = "#d42a2a", "#1763c7"                      # the current into the pack (red) and out of it (blue)
 WIDTH, HEIGHT = 1180, 680
 
@@ -176,6 +188,39 @@ def _held_request(request, t: np.ndarray) -> Optional[np.ndarray]:
     if rt.ndim != 1 or not len(rt) or len(rt) != len(ri):
         return None
     return ri[_last_at(rt, t)]
+
+
+def dut_ic(dut) -> Optional[str]:
+    """The kind of IC a DUT has between the cells and its host MCU, read from the names of its sources (``dut.sources``
+    of a job): "gauge" for a DUT built with the platform's virtual gauge (virtual_gauge.c, or the data flash file that
+    includes it), "afe" for one built with the virtual AFE (virtual_afe.c); None for a DUT that reads its measurements
+    itself (the native examples, team firmware without a platform part)."""
+    names = {Path(str(s)).name.lower() for s in dut.get("sources") or []} if isinstance(dut, dict) else set()
+    if names & {"virtual_gauge.c", "virtual_gauge_flash.c"}:
+        return "gauge"
+    return "afe" if "virtual_afe.c" in names else None
+
+
+def _host_at(view: dict, k: int) -> Optional[dict]:
+    """What the host firmware of a DUT with an IC holds at tick k, for its box: ``reports`` (True: the run logged its
+    telemetry; False: the firmware has no telemetry entry; None: not known yet, a run that goes on logs none) and
+    ``values`` (the four values of HOST_VALUES as the firmware has them, None for one it does not hold in that tick).
+    None for a DUT without an IC."""
+    if not _ic_of(view):
+        return None
+    extra = view.get("extra") or {}
+    n = len(view["t"])
+    held = {key: extra.get(key) for _, key, _, _ in HOST_VALUES}
+    logged = all(a is not None and len(a) == n for a in held.values())
+    reports = True if logged else view.get("telemetry")
+    values = {key: (float(a[k]) if logged and np.isfinite(a[k]) else None) for key, a in held.items()}
+    return {"reports": reports, "values": values}
+
+
+def _ic_of(view: dict) -> Optional[str]:
+    """The kind of IC of the DUT of a view (IC_KINDS): what its sources say, else "ic" for a view with a time without
+    the bus (a bus that can be lost leads to an IC), else None."""
+    return view.get("ic") or ("ic" if view.get("bus_lost") else None)
 
 
 def _bus_lost(declared) -> list:
@@ -425,7 +470,7 @@ def paths_note(view: Optional[dict]) -> Optional[str]:
 
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
           invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None, body_diode=None,
-          board_declared=False, bus_lost=None, fets_parallel=False) -> dict:
+          board_declared=False, bus_lost=None, fets_parallel=False, ic=None, telemetry=None) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
@@ -434,7 +479,8 @@ def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, t
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
             "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f,
             "source": source, "body_diode": body_diode, "board_declared": bool(board_declared),
-            "bus_lost": list(bus_lost or []), "fets_parallel": bool(fets_parallel)}
+            "bus_lost": list(bus_lost or []), "fets_parallel": bool(fets_parallel),
+            "ic": ic if ic in IC_KINDS else None, "telemetry": telemetry}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -493,12 +539,13 @@ def load_run_view(run_dir) -> Optional[dict]:
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
                  request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack),
                  body_diode=_diode_limit(pack), board_declared=_declares_board(pack), fets_parallel=_fets_parallel(pack),
-                 source=_source(stimulus.get("request"), stimulus.get("charger")), bus_lost=_bus_lost(stimulus.get("bus_lost")))
+                 source=_source(stimulus.get("request"), stimulus.get("charger")), bus_lost=_bus_lost(stimulus.get("bus_lost")),
+                 ic=dut_ic(job.get("dut")), telemetry=bool(tables.get("telemetry.csv")))
 
 
 def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Optional[float] = None, *,
               request: Optional[dict] = None, commands: Optional[dict] = None, charger=None,
-              bus_lost=None) -> Optional[dict]:
+              bus_lost=None, dut: Optional[dict] = None) -> Optional[dict]:
     """The same view from the rows of live.csv (bms_core.adapters.read_live). ``pack`` (the pack section of the job)
     and ``capacity_ah`` (of one cell) give the counted state of charge; without them the view has none.
 
@@ -508,8 +555,10 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
     commands keep their defaults) and ``charger`` (the charger the scenario declares, ``stimulus.charger``) are what
     the caller knows of the scenario: with them the picture names the request of a load that is cut off, the commands
     from outside, and whether a charger or a current source gives a charge. ``bus_lost`` (``stimulus.bus_lost``: the
-    times in which the bus between the host MCU and its IC is lost) puts the tag COM BUS LOST at the firmware box in
-    the ticks of those times."""
+    times in which the bus between the host MCU and its IC is lost) marks the bus between the IC and the host in the
+    ticks of those times. ``dut`` (the DUT section of the job: its sources and the entries it names) says whether the
+    DUT has an IC (dut_ic) and whether its firmware reports what it holds (``telemetry_entry``): the live log itself
+    holds no telemetry, so the host box of such a run shows its values after the run."""
     if not rows or "t" not in rows or not len(rows["t"]):
         return None
     groups = sorted((n for n in rows if n.startswith("v_group_")), key=lambda n: int(n.rsplit("_", 1)[1]))
@@ -544,7 +593,8 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
                  request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack),
                  body_diode=_diode_limit(pack), board_declared=_declares_board(pack), fets_parallel=_fets_parallel(pack),
-                 source=_source(request, charger), bus_lost=_bus_lost(bus_lost))
+                 source=_source(request, charger), bus_lost=_bus_lost(bus_lost), ic=dut_ic(dut),
+                 telemetry=(None if dut.get("telemetry_entry") else False) if isinstance(dut, dict) else None)
 
 
 # ------------------------------------------------------------------------------------------------- the status board
@@ -626,6 +676,8 @@ def state_at(view: dict, k: int) -> dict:
         "fets_parallel": bool(view.get("fets_parallel")),
         "board_current": _board_at(view, k),
         "bus_lost": _bus_lost_at(view, k),
+        "ic": _ic_of(view),
+        "host": _host_at(view, k),
     }
 
 
@@ -758,6 +810,64 @@ def _fet(cx, name, on: bool, diode_to_right: bool, diode: Optional[dict] = None,
               f'<rect x="{cx - 47}" y="{y + 61}" width="{width:g}" height="18" rx="4" fill="{fill}" '
               f'data-diode="{"tag" if via else "exceeded"}"/>',
               _text(cx - 47 + width / 2.0, y + 74, said, size=11.5, fill=on_fill, anchor="middle", weight="700")]
+    return "".join(p)
+
+
+IC_BOX_H, BUS_GAP, HOST_BOX_H = 74, 28, 74        # a DUT with an IC: the IC box, the bus under it, the host box
+TWO_BOXES_LOWER = 24                              # the terminals box of such a picture: so much lower, under the host box
+BUS_X = 346                                       # the bus between the two boxes, a line near their left edge
+
+
+def _box_head(x, y, w, name: str, beside: str) -> list:
+    return [f'<rect x="{x}" y="{y}" width="{w}" height="24" fill="{STRIP}" stroke="{INK}" stroke-width="1.5"/>',
+            _text(x + 10, y + 17, name, size=12.5, weight="600"), _text(x + w - 10, y + 17, beside, size=10.5, fill=MID, anchor="end")]
+
+
+def _box_cells(x, y, cells) -> list:
+    """Four values in two rows of two: (label, text of the value)."""
+    p = []
+    for k, (label, said) in enumerate(cells):
+        x0, yy = x + 12 + (k % 2) * 168, y + 44 + (k // 2) * 22
+        p += [_text(x0, yy, label, size=11.5, fill=MID), _text(x0 + 148, yy, said, size=12.5, anchor="end", weight="600", mono=True)]
+    return p
+
+
+def _ic_and_host(ic: str, state: dict, seen: dict, status_word: str) -> str:
+    """The two boxes of a DUT with an IC, in the place of the one firmware box: the IC (what it measures: the inputs of
+    the DUT; it drives the FETs, so their control lines end at it), under it the bus to the host, and the host MCU
+    firmware (what it holds: its telemetry). While the bus is lost the bus carries the tag ERR with the words that no
+    transfer is answered, and every value of the host box reads "No data": the IC goes on measuring, the firmware has
+    nothing of it. A firmware without a telemetry entry gets a sentence in place of the values, and so does a run
+    that goes on, whose log holds no telemetry yet; nothing is made up from the inputs."""
+    name, bus = IC_KINDS[ic]
+    x, y, w = 316, 290, 336
+    lost = bool(state.get("bus_lost"))
+    p = [f'<rect x="{x}" y="{y}" width="{w}" height="{IC_BOX_H}" fill="#ffffff" stroke="{INK}" stroke-width="1.5" data-box="ic"/>',
+         *_box_head(x, y, w, name, "measures · drives the FETs"),
+         _line(CHG_X, RAIL + 62, CHG_X, y, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 62, DSG_X, y, stroke=MID, width=1.2, dash="4 4"),
+         _line(PACK_X + CAN_RX + 2, y + 46, x, y + 46, stroke=MID, width=1.2, dash="4 4"),
+         _text((PACK_X + CAN_RX + 2 + x) / 2, y + 38, "V, I, T", size=10.5, fill=MID, anchor="middle"),
+         *_box_cells(x, y, (("V max", f"{_num(seen.get('max_group_voltage_v'), 3)} V"), ("I", f"{_num(seen.get('pack_current_a'), 2)} A"),
+                            ("V min", f"{_num(seen.get('min_group_voltage_v'), 3)} V"), ("T", f"{_num(seen.get('temperature_c'), 1)} °C")))]
+    # the bus: two thin lines between the boxes, its name, and while it is lost the tag on it and the words
+    by, hy = y + IC_BOX_H, y + IC_BOX_H + BUS_GAP
+    p += [_line(BUS_X - 2, by, BUS_X - 2, hy, stroke=MID, width=1.2), _line(BUS_X + 2, by, BUS_X + 2, hy, stroke=MID, width=1.2)]
+    if lost:
+        tag_w = _text_width(BUS_LOST_TAG, 10.0) + 12
+        p += [f'<rect data-bus="lost" x="{BUS_X - tag_w / 2:.1f}" y="{by + 7}" width="{tag_w:.1f}" height="14" rx="3" fill="{BLUE}"/>',
+              _text(BUS_X, by + 17.5, BUS_LOST_TAG, size=10, fill="#ffffff", anchor="middle", weight="700"),
+              _text(BUS_X + tag_w / 2 + 8, by + 18, f"{bus}: {BUS_LOST_WORDS}", size=11, fill=BLUE, weight="600")]
+    else:
+        p.append(_text(BUS_X + 10, by + 18, bus, size=11, fill=MID))
+    host = state.get("host") or {}
+    p += [f'<rect x="{x}" y="{hy}" width="{w}" height="{HOST_BOX_H}" fill="#ffffff" stroke="{INK}" stroke-width="1.5" data-box="host"/>',
+          *_box_head(x, hy, w, "Host MCU firmware (DUT)", status_word)]
+    values = host.get("values") or {}
+    if lost or host.get("reports"):
+        p += _box_cells(x, hy, [(label, NO_DATA if lost or values.get(key) is None else f"{_num(values[key], digits)} {unit}")
+                                for label, key, digits, unit in HOST_VALUES])
+    else:
+        p.append(_text(x + 12, hy + 50, HOST_SILENT if host.get("reports") is False else HOST_LATER, size=11, fill=MID))
     return "".join(p)
 
 
@@ -1166,34 +1276,36 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
         terminals = f"{_num(v_term, 3)} V at the terminals" if charge_on else "refused by the CHG FET"
     else:
         terminals = f"{_num(v_term, 3)} V at the terminals" if discharge_on else ""
-    p += [f'<rect x="520" y="452" width="202" height="46" fill="#ffffff" stroke="{SOFT}"/>',
-          f'<rect x="520" y="452" width="202" height="18" fill="{STRIP}" stroke="{SOFT}"/>',
-          _text(621, 465, "Terminals", size=11, fill=MID, anchor="middle")]
+    ic = state.get("ic") if state.get("ic") in IC_KINDS else None      # a DUT with an IC has two boxes, one under the other
+    ty = 452 + (TWO_BOXES_LOWER if ic else 0)                           # and the terminals box stands below them
+    p += [f'<rect x="520" y="{ty}" width="202" height="46" fill="#ffffff" stroke="{SOFT}"/>',
+          f'<rect x="520" y="{ty}" width="202" height="18" fill="{STRIP}" stroke="{SOFT}"/>',
+          _text(621, ty + 13, "Terminals", size=11, fill=MID, anchor="middle")]
     if terminals:
-        p.append(_text(621, 489, terminals, size=12.5, fill=CRIT if stopped else INK, anchor="middle", weight="600", mono=True))
+        p.append(_text(621, ty + 37, terminals, size=12.5, fill=CRIT if stopped else INK, anchor="middle", weight="600", mono=True))
     if wire and flow and not stopped and v_pack is not None:
-        p.append(_text(621, 514, f"pack {_num(v_pack, 3)} V {'−' if drop < 0 else '+'} {abs(drop):.3f} V in the wire", size=11, fill=MID, anchor="middle"))
+        p.append(_text(621, ty + 62, f"pack {_num(v_pack, 3)} V {'−' if drop < 0 else '+'} {abs(drop):.3f} V in the wire", size=11, fill=MID, anchor="middle"))
 
     # ---- the firmware: what it saw
     fx, fy, fw, fh = 316, 290, 336, 120
     word = board.get("status_word")
-    p += [f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
-          f'<rect x="{fx}" y="{fy}" width="{fw}" height="26" fill="{STRIP}" stroke="{INK}" stroke-width="1.5"/>',
-          _text(fx + 10, fy + 18, "BMS firmware (DUT)", size=12.5, weight="600"),
-          _text(fx + fw - 10, fy + 18, "status word " + (str(word) if word is not None else "-"), size=11.5, fill=MID, anchor="end"),
-          _line(CHG_X, RAIL + 62, CHG_X, fy, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 62, DSG_X, fy, stroke=MID, width=1.2, dash="4 4"),
-          _line(PACK_X + CAN_RX + 2, fy + 60, fx, fy + 60, stroke=MID, width=1.2, dash="4 4"),
-          _text((PACK_X + CAN_RX + 2 + fx) / 2, fy + 52, "V, I, T", size=10.5, fill=MID, anchor="middle")]
-    if state.get("bus_lost"):                # the host MCU does not reach its IC: a tag under the head of the box
-        tag_w = _text_width(BUS_LOST_TAG, 10.0) + 14
-        p += [f'<rect data-bus="lost" x="{fx + 10}" y="{fy + 29}" width="{tag_w:.1f}" height="14" rx="3" fill="{BLUE}"/>',
-              _text(fx + 10 + tag_w / 2, fy + 39.5, BUS_LOST_TAG, size=10, fill="#ffffff", anchor="middle", weight="700"),
-              _text(fx + 10 + tag_w + 8, fy + 39.5, "no transfer reaches the IC", size=10, fill=MID)]
-    cells = (("V max seen", seen.get("max_group_voltage_v"), 3, "V"), ("I seen", seen.get("pack_current_a"), 2, "A"),
-             ("V min seen", seen.get("min_group_voltage_v"), 3, "V"), ("T seen", seen.get("temperature_c"), 1, "°C"))
-    for k, (label, value, digits, unit) in enumerate(cells):
-        x0, yy = fx + 12 + (k % 2) * 168, fy + 56 + (k // 2) * 34
-        p += [_text(x0, yy, label, size=12, fill=MID), _text(x0 + 148, yy, f"{_num(value, digits)} {unit}", size=13, anchor="end", weight="600", mono=True)]
+    status_word = "status word " + (str(word) if word is not None else "-")
+    if ic is None:                           # a DUT that reads its measurements itself: one box, what the firmware saw
+        p += [f'<rect x="{fx}" y="{fy}" width="{fw}" height="{fh}" fill="#ffffff" stroke="{INK}" stroke-width="1.5"/>',
+              f'<rect x="{fx}" y="{fy}" width="{fw}" height="26" fill="{STRIP}" stroke="{INK}" stroke-width="1.5"/>',
+              _text(fx + 10, fy + 18, "BMS firmware (DUT)", size=12.5, weight="600"),
+              _text(fx + fw - 10, fy + 18, status_word, size=11.5, fill=MID, anchor="end"),
+              _line(CHG_X, RAIL + 62, CHG_X, fy, stroke=MID, width=1.2, dash="4 4"), _line(DSG_X, RAIL + 62, DSG_X, fy, stroke=MID, width=1.2, dash="4 4"),
+              _line(PACK_X + CAN_RX + 2, fy + 60, fx, fy + 60, stroke=MID, width=1.2, dash="4 4"),
+              _text((PACK_X + CAN_RX + 2 + fx) / 2, fy + 52, "V, I, T", size=10.5, fill=MID, anchor="middle")]
+        cells = (("V max seen", seen.get("max_group_voltage_v"), 3, "V"), ("I seen", seen.get("pack_current_a"), 2, "A"),
+                 ("V min seen", seen.get("min_group_voltage_v"), 3, "V"), ("T seen", seen.get("temperature_c"), 1, "°C"))
+        for k, (label, value, digits, unit) in enumerate(cells):
+            x0, yy = fx + 12 + (k % 2) * 168, fy + 56 + (k // 2) * 34
+            p += [_text(x0, yy, label, size=12, fill=MID), _text(x0 + 148, yy, f"{_num(value, digits)} {unit}", size=13, anchor="end", weight="600", mono=True)]
+    else:
+        p.append(_ic_and_host(ic, state, seen, status_word))
+        fh = IC_BOX_H + BUS_GAP + HOST_BOX_H      # the tap of the board current leaves under the lower box
 
     # ---- the current that moves: arrowheads along the way it takes, Np smaller streams inside the pack
     if flow:
