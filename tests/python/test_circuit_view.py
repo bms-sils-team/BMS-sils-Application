@@ -252,19 +252,19 @@ def test_a_fet_that_is_off_carries_the_current_through_its_body_diode_and_the_lo
     s = {"t_s": 30.0, "ns": 4, "np": 4, "v_group": [4.15, 4.16, 4.15, 4.16], "soc_group": [0.99] * 4, "i_pack_a": -5.78,
          "i_cmd_a": -5.78, "charge_enable": False, "discharge_enable": True, "trips": {"COV": True}, "seen": {}}
     texts = _texts(circuit_svg(s))
-    assert "body diode: −5.78 A" in texts and "16.620 V at the terminals" in texts and "CHG FET" in texts and "DSG FET" in texts
+    assert "! body diode 5.78 A" in texts and "16.620 V at the terminals" in texts and "CHG FET" in texts and "DSG FET" in texts
     assert texts.count("OFF") == 1 and texts.count("ON") == 1 and "tripped: COV" in texts
     # both FETs on: no body diode carries the current; a charge without a declared charger is a current source with
     # no voltage limit, and the terminals are at the pack voltage (until 2026-11-24 the picture named 4.2 V per group)
     texts = _texts(circuit_svg({**s, "charge_enable": True, "i_pack_a": 5.0, "i_cmd_a": 5.0, "trips": {}}))
-    assert not any(t.startswith("body diode") for t in texts) and "Charge current" in texts and "source" in texts
+    assert not any("body diode" in t for t in texts) and "Charge current" in texts and "source" in texts
     assert "no voltage limit" in texts and "16.620 V at the terminals" in texts and not any("V set" in t for t in texts)
     # a charge current through the discharge FET that is off
     texts = _texts(circuit_svg({**s, "charge_enable": True, "discharge_enable": False, "i_pack_a": 3.0, "i_cmd_a": 3.0}))
-    assert "body diode: 3.00 A" in texts
+    assert "! body diode 3.00 A" in texts
     # no current: nothing to carry
     texts = _texts(circuit_svg({**s, "i_pack_a": 0.0, "i_cmd_a": 0.0}))
-    assert not any(t.startswith("body diode") for t in texts)
+    assert not any("body diode" in t for t in texts)
 
 
 def test_the_picture_is_one_svg_of_its_size_for_a_few_and_for_many_groups():
@@ -290,7 +290,7 @@ def test_a_charge_request_that_the_open_charge_fet_refuses_is_named_with_what_th
          "request_a": 7.29, "charge_enable": False, "discharge_enable": True, "trips": {"COV": True}, "seen": {}}
     texts = _texts(circuit_svg(s))
     assert "Charge current" in texts and "source" in texts and "request 7.29 A" in texts and "refused by the CHG FET" in texts
-    assert "0.00 A (no current)" in texts and not any(t.startswith("body diode") for t in texts)
+    assert "0.00 A (no current)" in texts and not any("body diode" in t for t in texts)
     assert any(t.startswith("The open CHG FET refuses the charge current. The pack model has no bus") for t in texts)
     # with the charge FET on the same request flows, from a source without a voltage limit, and nothing is said about a bus
     texts = _texts(circuit_svg({**s, "charge_enable": True, "i_pack_a": 7.29, "i_cmd_a": 7.29, "trips": {}}))

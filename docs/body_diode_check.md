@@ -54,6 +54,17 @@ the mean current, the largest power, and the first tick of the stretch that brok
 
 A run that declares nothing gets no CHK-BODY-DIODE, its job has no key of it and its record is the one it was.
 
+## In the picture of a run (pages ⑤ and ⑥)
+
+The picture of the closed loop marks a current through a body diode while it flows, for every run and also without a
+declaration: the lamp BODY DIODE of its status board with the current and the time without a break, a dashed frame
+around the FET that is off and a tag under its name. With a declared diode the lamp names the power against the
+limit, and the marks are in the hazard colour while the power is above it; without one the lamp says "heat not known"
+and the page says where to declare the diode. The picture counts the ticks this check counts (the enables of the
+tick before; `bms_core/report/circuit.py:_diode_at`, held together with this module by
+`tests/python/test_circuit_diode.py`). The picture judges nothing: the verdict is CHK-BODY-DIODE
+(`docs/live_run.md`, "The picture of the closed loop").
+
 ## An example (2026-11-24)
 
 A full pack (4S4P, every group at 99 %) is charged and discharged in turn by a sine of 10 A around 0 A, the firmware

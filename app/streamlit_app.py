@@ -4222,12 +4222,24 @@ def _source_changes_table(job: dict) -> None:
     st.caption(SOURCE_SAVED_NOTE)
 
 
-def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str) -> None:
+def _diode_caption(view: dict | None) -> None:
+    """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
+    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice)."""
+    from bms_core.report.circuit import diode_advice
+
+    advice = diode_advice(view)
+    if advice:
+        st.caption(advice)
+
+
+def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:
     """Page ⑤: the live picture with the table of the changes of the run under it and, at their right, the panel that
     changes the source. Both are for a run in pieces of the Python engine; a run of the MATLAB engine gets the picture
-    over the whole width and the sentence that says why it has no panel."""
+    over the whole width and the sentence that says why it has no panel. ``view`` is the view the picture was drawn
+    from, for the sentence about a body diode that is not declared."""
     if (job.get("engine_kw") or {}).get("adapter") != "python":
         st.image(picture, width="stretch")
+        _diode_caption(view)
         st.caption(SOURCE_NOT_MATLAB)
         return
     left, right = st.columns([5, 2])
@@ -4235,6 +4247,7 @@ def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str) -> Non
         _source_panel(runner, job)
     with left:
         st.image(picture, width="stretch")
+        _diode_caption(view)
         _source_changes_table(job)
 
 
@@ -4282,7 +4295,7 @@ def _live_panel() -> None:
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
     typed = _picture_values("live")
-    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed))
+    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), view)
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
@@ -4321,6 +4334,7 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
     state = state_at(view, int(round(moment / ts)))
     typed = _picture_values("result")
     st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}", **typed), width="stretch")
+    _diode_caption(view)
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
                "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
                "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "
