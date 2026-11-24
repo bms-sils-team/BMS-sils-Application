@@ -4838,6 +4838,14 @@ SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "bus_lost":
                 "shutdown_request": "the system asks the pack to shut down"}
 #: under COM BUS LOST for a DUT without the bus fault entry (dut/interface/bms_dut_v2_bus.h): the switch is off
 SWITCH_NO_BUS = "not for this DUT: it has no bus fault entry"
+#: under NaN for a DUT with a gauge IC or an AFE between the cells and its host MCU: the switch is off (agreed with the
+#: lead on 2026-11-24). NaN does not say which measurement fails or why, and what such an IC does then would be an
+#: assumption of the platform, not a function read from the documents of the chip
+SWITCH_NO_NAN = "not for a DUT with a gauge IC or an AFE"
+SWITCH_NO_NAN_NOTE = ("NaN is offered only for a DUT that reads its measurements itself. For a DUT with a gauge IC or an AFE "
+                      "it is switched off: NaN does not say which measurement of the IC fails or why, and what the IC does "
+                      "then would be an assumption of the platform, not a function read from the documents of the chip. The "
+                      "fault of such a DUT in this strip is COM BUS LOST.")
 SWITCH_NOTE = ("NaN: the measurement is not valid (sensing), every input of the firmware is NaN. Behind a gauge IC the gauge stops "
                "answering and the bus calls of the firmware fail. COM BUS LOST: the host MCU does not reach its IC. Every bus "
                "transfer of the firmware fails, so no FET command of the firmware arrives, and the IC itself goes on "
@@ -4945,7 +4953,10 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
     answers = _change_answers(job)
     waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
     states = _switch_states(job)
+    from bms_core.report.circuit import dut_ic
+
     takes, has_bus = _job_takes_commands(job), _job_has_bus(job)
+    has_ic = dut_ic(_job_dut(job)) is not None          # False while the job file is not there: the engine answers then
     chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
     ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
     with st.container(border=True):
@@ -4954,7 +4965,8 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
             command = SWITCHES[name][1] if name in SWITCHES else None
             since = states[name]
             no_bus = name == BUS_SWITCH and has_bus is False
-            no_entry = no_bus or (command is not None and takes is False)
+            no_nan = name == "no_data" and has_ic and since is None      # a NaN that is on can still be switched off
+            no_entry = no_bus or no_nan or (command is not None and takes is False)
             with col:
                 st.markdown(f"**{label}**")
                 if any((c.get("switch") or {}).get("name") == name for c in waiting):
@@ -4962,12 +4974,15 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
                 elif since is not None:
                     st.caption(f"ON since {since:.1f} s")
                 else:
-                    st.caption(SWITCH_NO_BUS if no_bus else "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                    st.caption(SWITCH_NO_BUS if no_bus else SWITCH_NO_NAN if no_nan else
+                               "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
                 if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
                              type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
                     if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
                         st.error("Not asked for: the run has ended.")
         st.caption(SWITCH_NOTE)
+        if has_ic:
+            st.caption(SWITCH_NO_NAN_NOTE)
 
 
 def _job_ts_s(job: dict) -> float:

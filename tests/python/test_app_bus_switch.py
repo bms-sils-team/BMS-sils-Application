@@ -67,7 +67,9 @@ def test_the_bus_switch_is_offered_for_a_dut_with_the_virtual_gauge_and_the_pane
     said = _texts(at.markdown)
     labels = [said.index(f"**{label}**") for label in ("NaN", "COM BUS LOST", "HOST LOST", "BUTTON", "SHUTDOWN REQ")]
     assert labels == sorted(labels)                                     # five switches, COM BUS LOST after NaN
-    assert [_switch(at, n).label for n in ORDER] == ["Switch on"] * 5 and not any(_switch(at, n).disabled for n in ORDER)
+    assert [_switch(at, n).label for n in ORDER] == ["Switch on"] * 5
+    # a DUT with a gauge IC: COM BUS LOST is its fault of this strip, and NaN is switched off (tests/python/test_app_nan_switch.py)
+    assert [_switch(at, n).disabled for n in ORDER] == [True, False, False, False, False]
     assert MEANING in _texts(at.caption) and NO_BUS not in _texts(at.caption)
     assert "COM BUS LOST: the host MCU does not reach its IC." in _texts(at.caption)      # the note under the strip
     assert "the IC itself goes on measuring and protecting" in _texts(at.caption)

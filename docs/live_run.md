@@ -299,6 +299,15 @@ page ④.
   `heartbeat` to 1 at a time at which HOST LOST is on still gives 0, and the switch NaN makes an input NaN whatever fault the
   scenario has on an input. Switched off, the scenario's own schedule holds again from that tick, with the value it
   has there, and the scenario's own faults show again.
+- **NaN only where it is well defined** (agreed with the lead on 2026-11-24). The strip offers NaN for a DUT that
+  reads its measurements itself (the native examples, team firmware without a platform part). For a DUT with a gauge
+  IC or an AFE between the cells and its host MCU (the two shipped examples of those structures, team firmware that
+  builds with such a platform part; `bms_core/report/circuit.py:dut_ic` reads it from the sources of the job) NaN is
+  shown switched off, with the sentence "not for a DUT with a gauge IC or an AFE" and a note under the strip. The
+  reason: NaN does not say which measurement of the IC fails or why, and what a gauge IC or an AFE does then would be
+  an assumption of the platform, not a function read from the documents of the chip. The fault of such a DUT in the
+  strip is COM BUS LOST. This is the page only: a scenario file with a `dropout_nan` fault still loads and runs for
+  every DUT, the generated Tier A family with a NaN dropout is unchanged, and the engine still takes the request.
 - **Refused, with nothing changed:** a switch that is on already or is not on, a name that is no switch, and one of
   the three commands for a firmware without the command entry.
 - **The record.** The scenario of the run as it ran holds the switches (`bms_core.scenarios.with_changes`): the
