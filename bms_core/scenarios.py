@@ -573,8 +573,9 @@ def source_words(source: dict) -> str:
 # ------------------------------------------------------------------ fault switches of a run that goes on
 #: the switches a person has under the picture of a run (decision of the lead of 2026-11-24: on or off, no value to
 #: type): the name the status board has for it, and the command it forces while it is on with the value it forces.
-#: NO DATA forces no command: every DUT input is NaN while it is on (the measurement is not valid)
-SWITCHES = {"no_data": ("NO DATA", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0),
+#: The switch NaN (the measurement is not valid; its key is no_data, the name it had until the lead asked for the
+#: concrete one on 2026-11-24) forces no command: every DUT input is NaN while it is on
+SWITCHES = {"no_data": ("NaN", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0),
             "button": ("BUTTON", "button", 1.0), "shutdown_request": ("SHUTDOWN REQ", "shutdown_request", 1.0)}
 NO_DATA_SIGNALS = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c")
 
@@ -593,7 +594,7 @@ def switch_change(raw) -> dict:
 
 
 def switch_words(switch: dict) -> str:
-    """A switch (switch_change) in a few words: "NO DATA on"."""
+    """A switch (switch_change) in a few words: "NaN on"."""
     return f"{SWITCHES[switch['name']][0]} {'on' if switch['on'] else 'off'}"
 
 
@@ -659,7 +660,7 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
     ``switch`` (switch_change): a fault switch goes on or off. While it is on
         * HOST LOST, BUTTON and SHUTDOWN REQ force their command (``heartbeat`` 0, ``button`` 1, ``shutdown_request``
           1) whatever the scenario's own schedule says for it; switched off, that schedule holds again;
-        * NO DATA makes every DUT input NaN: one ``dropout_nan`` fault per input for each time the switch was on,
+        * NaN makes every DUT input NaN: one ``dropout_nan`` fault per input for each time the switch was on,
           after the scenario's own faults, so that it has the last word (the Python engine composes the faults of an
           input in the order of the list);
 

@@ -36,11 +36,16 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   이어지고 아무것도 다시 시작하지 않습니다. 적용된 변경은 표에 남고, 실행은 "이 변경들을 담은 시나리오"로 저장·판정됩니다.
   그 시나리오를 한 번에 돌리면 로그가 바이트까지 같습니다. MATLAB 엔진 실행과 Live를 끈 실행에는 이 칸이 없고 이유를
   화면에 적습니다.
-- **결함 스위치(⑤ 화면, 2026-11-24 추가)**: 그림 바로 아래에 스위치 네 개가 있습니다. **NO DATA**(측정이 무효: DUT 입력이
+- **결함 스위치(⑤ 화면, 2026-11-24 추가)**: 그림 바로 아래에 스위치 네 개가 있습니다. **NaN**(측정이 무효: DUT 입력이
   모두 NaN), **HOST LOST**(heartbeat 0), **BUTTON**(button 1), **SHUTDOWN REQ**(shutdown_request 1). 켜짐·꺼짐뿐이고
   값 입력은 없습니다. 전원 바꾸기와 같은 방식으로 다음 구간의 첫 틱부터 적용되고 표에 남습니다. 켜져 있는 동안에는
   시나리오의 자체 일정보다 스위치가 우선하고, 끄면 시나리오의 일정으로 돌아갑니다. 실행은 스위치를 담은 시나리오로
-  저장되어(명령은 일정으로, NO DATA는 입력마다 `dropout_nan` 결함으로) 같은 로그로 다시 돌릴 수 있습니다.
+  저장되어(명령은 일정으로, NaN는 입력마다 `dropout_nan` 결함으로) 같은 로그로 다시 돌릴 수 있습니다.
+- **펌웨어가 한 일(⑤·⑥ 화면, 2026-11-24 추가)**: 결함 스위치가 켜진 적이 있는 실행에는 "What the firmware did about it" 칸이
+  생깁니다(손으로 켰든 시나리오에 적혀 있든 같음). 어떤 스위치가 언제부터였고 그때 팩이 무엇을 하고 있었는지, 그 뒤 바뀐
+  것(FET 허용, 보호 램프, 펌웨어의 NO DATA 출력, 팩 상태, 전류 0)과 결함 뒤 경과 시간, 그리고 규칙으로 만든 요약 한 줄을
+  보여 줍니다. 아무것도 바뀌지 않았으면 "No reaction so far ..."를 경고색으로 보여 줍니다. 로그에서 읽은 사실만 적고
+  판정 낱말은 쓰지 않습니다. 판정은 실행이 끝난 뒤 ⑥의 검사 표입니다.
 - **보드 자가 소모 전류(⑤ 화면, 2026-11-24 추가)**: 실행 전에 "Board current [mA]"를 넣으면(기본 0) 팩의 전자회로가 셀에서
   그만큼을 끌어 씁니다. 펌웨어가 전원을 잡고 있는 동안 흐르고 FET을 지나지 않으므로, CUV로 방전 FET이 꺼진 뒤에도 셀
   전압이 계속 내려가다가 펌웨어가 전원을 놓으면 멈춥니다(장기 실행과 같은 규칙). 그림에는 + 레일에서 펌웨어 칸으로
@@ -266,24 +271,28 @@ page ④.
 
 | switch | while it is on |
 |---|---|
-| NO DATA | the measurement is not valid: every DUT input (largest and smallest group voltage, pack current, temperature) is NaN. Behind a virtual gauge IC the gauge then stops answering and the bus calls of the firmware fail |
+| NaN | the measurement is not valid (sensing): every DUT input (largest and smallest group voltage, pack current, temperature) is NaN. Behind a virtual gauge IC the gauge then stops answering and the bus calls of the firmware fail |
 | HOST LOST | the command `heartbeat` is 0: the system controller is not heard |
 | BUTTON | the command `button` is 1: the button of the pack is pressed |
 | SHUTDOWN REQ | the command `shutdown_request` is 1: the system asks the pack to shut down |
 
+- **The name.** The first switch was called NO DATA until the lead asked for the concrete name on 2026-11-24
+  ("sensing not valid = NaN"). Its key in a request and in the record is still `no_data`. The lamp NO DATA of the
+  status board is something else and keeps its name: it is what the firmware reports, not the fault. A second fault
+  of that kind, a lost COM bus between the host MCU and its IC, is not built yet.
 - **The same mechanism as a change of the source.** The page writes `change.request` with
   `{"seq": N, "switch": {"name": "no_data" | "host_lost" | "button" | "shutdown_request", "on": true | false}}`; the
   engine applies it from the first tick of the next piece, answers with that tick in `change.applied`, and lists it
   in `live.changes` of the result. A request holds one change: a source or a switch.
 - **Priority.** While a switch is on it has the last word over what the scenario says for that command or input,
   and it is applied at the start of the tick, before the firmware runs in it: a scenario whose schedule sets
-  `heartbeat` to 1 at a time at which HOST LOST is on still gives 0, and NO DATA gives NaN whatever fault the
+  `heartbeat` to 1 at a time at which HOST LOST is on still gives 0, and the switch NaN makes an input NaN whatever fault the
   scenario has on an input. Switched off, the scenario's own schedule holds again from that tick, with the value it
   has there, and the scenario's own faults show again.
 - **Refused, with nothing changed:** a switch that is on already or is not on, a name that is no switch, and one of
   the three commands for a firmware without the command entry.
 - **The record.** The scenario of the run as it ran holds the switches (`bms_core.scenarios.with_changes`): the
-  commands as breakpoints of `stimulus.commands`, NO DATA as one `dropout_nan` fault per input for each time it was
+  commands as breakpoints of `stimulus.commands`, NaN as one `dropout_nan` fault per input for each time it was
   on, after the scenario's own faults. The Python engine composes several faults of one input in the order of the
   list (job/1, fifth addition of 2026-11-24), so the run of that scenario in one piece gives the logs of the
   switched run, byte for byte (`tests/python/test_pyengine_fault_switches.py`). The MATLAB engine applies one fault
@@ -293,6 +302,38 @@ page ④.
   that waits for the engine says so; a refused one shows its reason. The changes are rows of "Changes of this run".
   A run of the MATLAB engine and a run in one piece have no strip and say why.
 - Not in this stage: a switch for an error of the bus between the MCU and its IC with the IC itself going on.
+
+### What the firmware did about it (2026-11-24)
+
+The panel of the approved fault sample, next to the live picture of page ⑤ and under the picture of a saved run on
+page ⑥. It is there for a run whose scenario has a fault switch on at some time: switched by hand, or written into
+the scenario (a `nan_dropout` fault on an input, or a command schedule that takes heartbeat to 0, button to 1 or
+shutdown_request to 1). Both are read the same way, from the scenario of the run and its logs
+(`bms_core/report/reaction.py`; the app only shows what it returns).
+
+- **Head line:** which switch, since when, and what the pack was doing: "NaN from 8.0 s, while the pack gave
+  6.0 A". A fault a scenario wrote for one input names it ("NaN on the smallest group voltage from 10.0 s"); a
+  switch that went off again names both times.
+- **Rows "after | what happened":** every change after the switch went on, with the time after it: a FET permission
+  going off or on, a protection lamp set or cleared, the firmware's own NO DATA output, a pack state it reports
+  (SHUT DOWN, SLEEP, MCU OFF, FAULT PIN), the pack current reaching 0 or flowing again. For a switch that went off
+  the rows end with that tick.
+- **One summary line, by rule:** the pack carried a current when the fault began and carries none now: when the
+  current path was opened and which FET permission went off. Both FET permissions as they were and the pack still
+  carries its current: "No reaction so far: both FETs are as they were and the pack gives 10.0 A, 90.0 s after the
+  fault", shown as a warning and not as an error, because nothing judges a run that goes on. A FET permission
+  changed and the current still flows: which one and when. No current when the fault began: that.
+- **Asked for:** what covers the input in the session. For NaN the fail-safe requirements of the requirement
+  set with their titles (one the set leaves open is named as such); a set without one "says nothing about an input
+  that is not valid". For HOST LOST, BUTTON and SHUTDOWN REQ the response rules of the pack that name the command
+  with that value, with their deadline; without one, nothing asks for a reaction and nothing judges it.
+- **No judgment words.** The panel holds facts of the log and the names of requirements and rules that exist. The
+  verdict is that of the judged run: none while a run goes on, the table of checks on page ⑥ after it.
+- With a declared board current the current the panel reads is that of the FET path, as the judge reads it.
+- Checked by hand on 2026-11-24 against the logs of three recorded runs that are kept outside the repository (the
+  fault written into the scenario, on one input): the panel named the time of the fault, the current of the pack and
+  the changes as those logs have them, for a firmware that does not react and for two that open both FETs in the
+  tick of the fault.
 
 ### The board current (2026-11-24)
 

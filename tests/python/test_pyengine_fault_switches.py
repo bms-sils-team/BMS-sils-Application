@@ -5,12 +5,12 @@ Pass criteria, set before the first run:
 
 * no switch used, nothing changes: a job with at most one fault per input runs through the same injector as before,
   and a run in pieces without a request is the run it was (tests/python/test_pyengine_source_changes.py);
-* a run with NO DATA switched on, off and on again writes logs that are, byte for byte, those of the one-piece run of
+* a run with NaN switched on, off and on again writes logs that are, byte for byte, those of the one-piece run of
   its recorded scenario; so does a run with the three command switches, a change of the source and a fault of the
   scenario's own on an input;
 * priority: while a switch is on it has the last word. A scenario whose schedule sets the heartbeat to 1 at a time at
-  which HOST LOST is on gives 0, and from the tick the switch goes off the schedule holds again; NO DATA gives NaN on
-  an input the scenario has its own fault on, and that fault shows again when NO DATA goes off;
+  which HOST LOST is on gives 0, and from the tick the switch goes off the schedule holds again; NaN gives NaN on
+  an input the scenario has its own fault on, and that fault shows again when NaN goes off;
 * a switch holds from the tick after the piece at whose end it was asked for, before the firmware runs in that tick;
 * refused with a sentence and nothing changed: a switch that is on already or is not on, a name that is no switch, a
   command switch for a firmware without the command entry, a request with a source and a switch;
@@ -71,7 +71,7 @@ def _load(stop_time_s: float = 30.0, **kw):
 # ----------------------------------------------------------------------------- a switch, and the scenario it gives
 def test_the_four_switches_and_what_they_force():
     assert {name: (label, command, value) for name, (label, command, value) in SWITCHES.items()} == {
-        "no_data": ("NO DATA", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0), "button": ("BUTTON", "button", 1.0),
+        "no_data": ("NaN", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0), "button": ("BUTTON", "button", 1.0),
         "shutdown_request": ("SHUTDOWN REQ", "shutdown_request", 1.0)}
     assert switch_change({"name": "no_data", "on": True}) == {"name": "no_data", "on": True}
     assert switch_words({"name": "host_lost", "on": False}) == "HOST LOST off"
@@ -92,7 +92,7 @@ def test_no_data_becomes_a_fault_on_every_input_for_each_time_it_was_on():
     assert [(f.type, f.signal, f.t0_tick, f.t1_tick) for f in switched] == \
         [("dropout_nan", s, 41, 81) for s in inputs] + [("dropout_nan", s, 121, 301) for s in inputs]      # still on at the end: to the tick after the last one
     assert ran.stimulus == spec.stimulus and ran.title == "a load, faults switched by hand"
-    assert ran.notes.endswith("The run was changed by hand while it went on: 4.1 s: NO DATA on; 8.1 s: NO DATA off; 12.1 s: NO DATA on.")
+    assert ran.notes.endswith("The run was changed by hand while it went on: 4.1 s: NaN on; 8.1 s: NaN off; 12.1 s: NaN on.")
     assert len(spec.faults) == 1 and with_changes(spec, [], TS).to_dict() == spec.to_dict()
     job = scenario_to_job(ran, _json(NATIVE), _json(PARAMS), ts_s=TS, coverage=False)
     assert [(f["signal"], f["type"], f["t0_s"], f["t1_s"]) for f in job["faults"]][1:3] == [
@@ -127,7 +127,7 @@ def test_switches_and_a_change_of_the_source_in_one_run():
     assert ran.title == "a load, source changed and faults switched by hand"
     assert ran.stimulus["request"] == {"t": [0.0, 6.05], "i_a": [-5.0, 0.0]} and len(ran.faults) == 4
     assert ran.stimulus["commands"] == {"t": [0.0, 8.05], "values": {"button": [0.0, 1.0]}}
-    assert ran.notes.endswith("4.1 s: NO DATA on; 6.1 s: nothing connected; 8.1 s: BUTTON on.")
+    assert ran.notes.endswith("4.1 s: NaN on; 6.1 s: nothing connected; 8.1 s: BUTTON on.")
     assert with_source_changes(_load(), changes, TS).to_dict() == ran.to_dict()             # the name it had
     # a switch can be used where no current is asked for; a source cannot be changed there
     synthetic = _load()
@@ -139,7 +139,7 @@ def test_switches_and_a_change_of_the_source_in_one_run():
 
 
 @pytest.mark.parametrize("changes, why", [
-    ([{"tick": 41, **_off("no_data")}], "NO DATA is not on at tick 41"),
+    ([{"tick": 41, **_off("no_data")}], "NaN is not on at tick 41"),
     ([{"tick": 41, **_on("button")}, {"tick": 61, **_on("button")}], "BUTTON is on already at tick 61"),
     ([{"tick": 41, "switch": {"name": "noise", "on": True}}], "a switch is a map with a name"),
     ([{"tick": 41, **_on("no_data")}, {"tick": 41, **_off("no_data")}], "a whole number above"),
@@ -247,7 +247,7 @@ def test_no_data_on_off_and_on_again_gives_the_logs_of_its_recorded_scenario(tmp
 @needs_msvc
 def test_a_switch_has_the_last_word_over_the_schedule_and_the_fault_of_the_scenario(tmp_path, rs, smbus_entries, at_the_end_of_a_piece):  # noqa: F811
     """The schedule of the scenario stops the heartbeat at 5 s and brings it back at 10 s, and the scenario has an
-    offset of 50 mV on the largest group voltage from tick 20 to tick 249. By hand: NO DATA from 4 s to 8 s and again
+    offset of 50 mV on the largest group voltage from tick 20 to tick 249. By hand: NaN from 4 s to 8 s and again
     from 12 s, HOST LOST from 6 s to 14 s, the source at 16 s, BUTTON from 18 s, and one switch that is refused."""
     spec = _load(commands={"t": [0.0, 5.0, 10.0], "values": {"heartbeat": [1.0, 0.0, 1.0]}})
     spec.faults = [Fault("offset", "max_group_voltage_v", 20, 250, value=0.05)]
@@ -259,7 +259,7 @@ def test_a_switch_has_the_last_word_over_the_schedule_and_the_fault_of_the_scena
     res = _run(_write_job(spec, pieces, rs, entries=smbus_entries), pieces, live=LIVE)
     answers = read_change_answers(pieces)
     assert [a["accepted"] for a in answers] == [True, True, True, False, True, True, True, True]
-    assert answers[3]["reason"] == "NO DATA is not on" and answers[3]["tick"] == 91
+    assert answers[3]["reason"] == "NaN is not on" and answers[3]["tick"] == 91
     commands = _rows(pieces, "commands.csv")
     heartbeat = [float(r["cmd_heartbeat"]) for r in commands]
     scheduled = [float(r["cmd_heartbeat"]) for r in _rows(plain, "commands.csv")]
@@ -268,7 +268,7 @@ def test_a_switch_has_the_last_word_over_the_schedule_and_the_fault_of_the_scena
     assert heartbeat[:61] == scheduled[:61] and all(v == 0.0 for v in heartbeat[61:141]) and scheduled[100] == 1.0
     assert heartbeat[141:] == scheduled[141:] and heartbeat[141] == 1.0               # switched off: the schedule again
     assert [float(r["cmd_button"]) for r in commands][179:183] == [0.0, 0.0, 1.0, 1.0]
-    # NO DATA over the fault of the scenario: NaN while it is on, the offset again in between (the pack rests there: the
+    # NaN over the fault of the scenario: NaN while it is on, the offset again in between (the pack rests there: the
     # firmware gave both FETs off, so the run without a switch is no number to compare with; the offset is 50 mV)
     rows = _rows(pieces)
     assert rows[41]["max_group_voltage_v"] == "NaN" and rows[80]["max_group_voltage_v"] == "NaN"
@@ -286,7 +286,7 @@ def test_a_switch_has_the_last_word_over_the_schedule_and_the_fault_of_the_scena
 
 @needs_msvc
 def test_what_a_run_cannot_take_is_refused_with_a_sentence(tmp_path, rs, at_the_end_of_a_piece):  # noqa: F811
-    """The native example has no command entry: a command switch cannot reach it. NO DATA can."""
+    """The native example has no command entry: a command switch cannot reach it. NaN can."""
     spec = _load(10.0)
     plain, asked = tmp_path / "plain", tmp_path / "asked"
     before = _run(_write_job(spec, plain, rs, desc=NATIVE), plain, live=LIVE)
@@ -298,7 +298,7 @@ def test_what_a_run_cannot_take_is_refused_with_a_sentence(tmp_path, rs, at_the_
     assert all(not a["accepted"] for a in read_change_answers(asked)) and len(reasons) == 4
     assert reasons[0] == "the firmware of this run has no command entry, so HOST LOST (the command heartbeat) cannot reach it"
     assert "a switch is a map with a name" in reasons[1] and reasons[2] == "the request holds more than one of source, switch and board_current_a; a request is one change"
-    assert reasons[3] == "NO DATA is not on"
+    assert reasons[3] == "NaN is not on"
     assert _same_logs(plain, asked) == [] and res["live"] == before["live"]           # nothing changed, down to the bytes
     at_the_end_of_a_piece.clear()
     at_the_end_of_a_piece[2.0] = _on("no_data")

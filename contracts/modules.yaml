@@ -62,7 +62,7 @@ files:   # default owner of every Python file
   bms_core/pyengine/**: RUN                         # added 2026-11-22: the Python closed-loop engine (chosen by name only)
   bms_core/recovery.py: RUN                         # added 2026-11-24: recovery advice of a run folder and the trial of a level
   bms_core/recommend.py: SAF
-  bms_core/report/**: RPT
+  bms_core/report/**: RPT                           # 2026-11-24: holds reaction.py too (what the logs show after a fault switch, pure)
   bms_core/requirements.py: REQ
   bms_core/run_ids.py: EVD
   bms_core/safety.py: SAF

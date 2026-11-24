@@ -4,7 +4,7 @@ tests/python/test_app_source_panel.py; the test plays its part of the exchange.
 
 Expectations:
 
-* under the live picture of a run in pieces of the Python engine there are four switches (NO DATA, HOST LOST, BUTTON,
+* under the live picture of a run in pieces of the Python engine there are four switches (NaN, HOST LOST, BUTTON,
   SHUTDOWN REQ), each with what it means and a button "Switch on";
 * a click writes the request into the run folder; while the engine has not answered the switch says that it waits and
   no other change can be asked for; after the answer the switch says since when it is on, its button reads "Switch
@@ -43,25 +43,25 @@ def test_a_switch_writes_its_request_and_shows_its_state_after_the_answer(ui_dir
     assert f"**{STRIP}** · it takes effect at the next tick the engine reaches (at most 2 s)" in _texts(at.markdown)
     assert [_switch(at, n).label for n in NAMES] == ["Switch on"] * 4 and not any(_switch(at, n).disabled for n in NAMES)
     said = _texts(at.markdown) + "\n" + _texts(at.caption)
-    for label, meaning in (("NO DATA", "the measurement is not valid"), ("HOST LOST", "the system controller is not heard"),
+    for label, meaning in (("NaN", "the measurement is not valid (sensing)"), ("HOST LOST", "the system controller is not heard"),
                            ("BUTTON", "the button of the pack is pressed"), ("SHUTDOWN REQ", "the system asks the pack to shut down")):
         assert f"**{label}**" in said and meaning in said
     assert "Each switch is one or zero: no values to type." in said and "switched off, the scenario holds again" in said
     request = call["out_dir"] / CHANGE_REQUEST
-    # NO DATA on: the request, and the switch waits for the engine
+    # NaN on: the request, and the switch waits for the engine
     _switch(at, "no_data").click().run()
     assert not at.exception, at.exception
     assert json.loads(request.read_text(encoding="utf-8")) == {"seq": 1, "switch": {"name": "no_data", "on": True}}
     at.run()
     assert "waits for the engine" in _texts(at.caption) and all(_switch(at, n).disabled for n in NAMES)
     assert _widget(at.button, "source_apply_").disabled               # one change at a time, of either kind
-    assert _table(at)[1:] == [("…", "NO DATA on (waiting for the engine)", "you")]
+    assert _table(at)[1:] == [("…", "NaN on (waiting for the engine)", "you")]
     _answer(call, seq=1, accepted=True, tick=41, t_s=4.1, switch={"name": "no_data", "on": True})
     at.run()
     assert not at.exception, at.exception
     assert "ON since 4.1 s" in _texts(at.caption) and _switch(at, "no_data").label == "Switch off"
     assert [_switch(at, n).label for n in NAMES[1:]] == ["Switch on"] * 3 and not any(_switch(at, n).disabled for n in NAMES)
-    assert _table(at)[1:] == [("4.1", "NO DATA on", "you")] and "**Changes of this run** · 1 made by hand" in _texts(at.markdown)
+    assert _table(at)[1:] == [("4.1", "NaN on", "you")] and "**Changes of this run** · 1 made by hand" in _texts(at.markdown)
     assert "The run is saved with its switches" in _texts(at.caption)
     # HOST LOST on: the picture lights the lamp of the forced command once the run is past the tick of the change
     _switch(at, "host_lost").click().run()
@@ -74,13 +74,13 @@ def test_a_switch_writes_its_request_and_shows_its_state_after_the_answer(ui_dir
     (picture,) = _svg_pictures(at)
     assert _lit(picture, "HOST LOST") and not _lit(picture, "BUTTON") and not _lit(picture, "SHUTDOWN REQ")
     assert _table(at)[2] == ("6.1", "HOST LOST on", "you") and _switch(at, "host_lost").label == "Switch off"
-    # NO DATA off again
+    # NaN off again
     _switch(at, "no_data").click().run()
     assert json.loads(request.read_text(encoding="utf-8")) == {"seq": 3, "switch": {"name": "no_data", "on": False}}
     _answer(call, seq=3, accepted=True, tick=81, t_s=8.1, switch={"name": "no_data", "on": False})
     at.run()
     assert _switch(at, "no_data").label == "Switch on" and "ON since 4.1 s" not in _texts(at.caption) and "ON since 6.1 s" in _texts(at.caption)
-    assert _table(at)[3] == ("8.1", "NO DATA off", "you")
+    assert _table(at)[3] == ("8.1", "NaN off", "you")
     # a switch the engine refuses says why and stays as it was
     _switch(at, "button").click().run()
     _answer(call, seq=4, accepted=False, tick=101, t_s=10.1, reason="the firmware of this run has no command entry, so BUTTON "

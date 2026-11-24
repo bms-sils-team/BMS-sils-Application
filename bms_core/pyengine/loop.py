@@ -24,7 +24,7 @@ FET path ``i_cmd_a`` on a grid of ts / 2, i.e. 0.05 s for the 0.1 s tick; with `
 temperature and the air), live.csv for a run in pieces, and
 result.json, with the facts of this engine in ``kernel`` and ``solver``. A run in pieces also takes a change between
 two pieces (``_Live``), with every state kept: what asks the pack for current from the next tick on, or a fault
-switch that goes on or off (NO DATA: every DUT input is NaN; HOST LOST, BUTTON, SHUTDOWN REQ: their command is forced
+switch that goes on or off (NaN: every DUT input is NaN; HOST LOST, BUTTON, SHUTDOWN REQ: their command is forced
 whatever the schedule of the job says, and the schedule holds again when the switch goes off).
 The heat model (bms_core/pyengine/thermal.py)
 advances with the losses the group solver counts; the firmware's temperature then comes from it. A job that wants
@@ -412,7 +412,7 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                     label, command, value = SWITCHES[switch["name"]]
                     if switch["on"] == (switch["name"] in switches_on):
                         raise ValueError(f"{label} is {'on already' if switch['on'] else 'not on'}")
-                    if command is None:              # NO DATA: the measurement is not valid while it is on
+                    if command is None:              # NaN: the measurement is not valid while it is on
                         if no_data is None:
                             no_data = np.zeros(n, dtype=bool)
                         no_data[first:] = switch["on"]
@@ -453,7 +453,7 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
 
         hold_prev = True                         # the firmware held its supply in the tick before (the board draws)
         board_ticks, board_as, board_last = 0, 0.0, None
-        no_data = None                           # by tick: NO DATA is switched on (a run in pieces, take_change)
+        no_data = None                           # by tick: NaN is switched on (a run in pieces, take_change)
         switches_on: set = set()
         cmd_plan: dict = {}                      # the schedule of the job for a command a switch has forced
         t_sim = time.perf_counter()
@@ -483,7 +483,7 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                 raw = (float(syn["vmax"][k]), float(syn["vmin"][k]), float(syn["i"][k]), float(syn["temp"][k]))
             x = [inj[s](raw[j], t, k) for j, s in enumerate(("vmax", "vmin", "i", "temp"))]
             if no_data is not None and no_data[k]:
-                x = [float("nan")] * 4          # NO DATA is on: it has the last word over every fault of the job
+                x = [float("nan")] * 4          # NaN is on: it has the last word over every fault of the job
             f32 = [float(np.float32(v)) for v in x]
             commands = None
             if has_command:
