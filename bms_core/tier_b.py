@@ -1046,6 +1046,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     for key, name in (("commands_csv", "commands.csv"), ("report_csv", "report.csv")):
         if engine_artifacts.get(key) and (out_dir / name).is_file():
             artifacts[key] = name                               # what reached the pack and what it sent out
+    if judged:
+        # what a tripped voltage protection did until it recovered or the run ended, as a file of its own next to the
+        # logs (recovery_advice.json, bms_core/recovery.py). Information for a person who chooses a recovery level: the
+        # record below does not name it, and its results stay the DUT's.
+        from bms_core.recovery import run_advice
+        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id)
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

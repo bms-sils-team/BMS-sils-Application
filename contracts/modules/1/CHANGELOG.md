@@ -17,8 +17,9 @@ MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 
 CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
 `tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 2026-11-24에 어댑터 초안을 요청하기 전에
 모델 없이 알 수 있는 것을 뽑는 코드 `bms_core/adapter_intake.py`(펌웨어가 부르는 라이브러리 함수를 이름으로 분류하는
-스캔, ② 화면 양식의 답을 요청 메모의 줄로 바꾸는 함수)를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
-계층, 기존 파일의 담당은 바뀌지 않았습니다.
+스캔, ② 화면 양식의 답을 요청 메모의 줄로 바꾸는 함수)를 DUT 모듈의 파일로 등록했습니다. 같은 날 새 파일
+`bms_core/recovery.py`(실행 폴더의 복귀 조언과 바디 다이오드 사용, 복귀 전압을 바꿔 다시 돌리는 시험의 입력)를 RUN
+모듈의 파일로 등록했습니다. 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
 
 ## 1, addition of 2026-11-24 (additive)
 
@@ -28,6 +29,21 @@ CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang �
   adapter; `form_notes` writes the answers of the form of page 2 as lines of the notes of an adapter request. It
   imports nothing from bms_core.
 - `app/streamlit_app.py` (UI by default, DEBT-07) calls it from the team firmware part of page 2.
+- No allowance, layer, owner of an existing file or debt changes.
+
+## 1, addition of 2026-11-24 (additive): recovery advice
+
+- New file `bms_core/recovery.py` with the owner RUN (`files`, and the `today` list of RUN): it works the recovery
+  advice and the body diode use of a judged closed-loop run folder out, writes them as recovery_advice.json
+  (`contracts/recovery_advice/1/`), gives the sentences every reader shows, and makes the inputs of a second run with
+  another recovery level (a copy of a requirement set with one level changed, the DUT configuration with that level
+  in its slot). It imports ORC (`bms_core.oracle.recovery_advice`, `body_diode`, `checks`, `physical`), REQ and, for
+  a run that was ended on request, SCN and `bms_core.tier_b`, all of which RUN may.
+- New file `bms_core/oracle/recovery_advice.py` under the glob `bms_core/oracle/**` (ORC): it imports only names of
+  its own package. The allow-list of ORC is unchanged.
+- `bms_core/tier_b.py:run_tier_b` (RUN) calls it after a run was judged, `bms_core/cli.py:cmd_run_b` (RUN) prints its
+  lines, `app/streamlit_app.py` (UI) shows it on page ⑥ and calls RUN for the trial; `bms_core/report/render.py` (RPT)
+  reads the file and imports nothing for it.
 - No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-23 (additive)
