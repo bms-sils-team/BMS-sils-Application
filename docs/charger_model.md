@@ -146,6 +146,19 @@ current it draws.
 What the open charge FET does to a source that regenerates is the business of CHK-REFUSED-CHARGE
 (`docs/refused_charge_check.md`).
 
+## On the pages
+
+- **Page ④**, tab "Load settings": the choice "Charger (CC-CV)" makes a charge scenario with this charger from a
+  charge current, the voltage per series group, the start of the charge and an optional cut-off, and tells the
+  firmware of the charger when its checkbox is on (`docs/live_run.md`, "A charger"). The choice "Load" makes what the
+  tab made before; a square load can brake, with a returned current of at most its load current.
+- **Page ⑤** says, before a run is queued, that the MATLAB engine refuses a selected scenario with a charger.
+- **The picture** of pages ⑤ and ⑥ (`bms_core/report/circuit.py`): the box of the source reads "Charger" with the
+  lamps CC and CV, the pack current, the current setting and the voltage limit. The picture decides the phase from
+  the logged pack current and the request (`charger_phase`): the setting itself is constant current, less with a
+  current that flows is the voltage limit. For a run of the charger these are the phases `kernel.charger` counts
+  (`tests/python/test_circuit_source.py`).
+
 ## Engines
 
 | engine | a job with `stimulus.charger` |

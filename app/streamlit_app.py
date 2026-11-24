@@ -3223,6 +3223,168 @@ def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list,
     return keep, left_out
 
 
+#: what asks the pack for current on the load tab, with the sentence under each choice (sample approved 2026-11-24)
+LOAD_SOURCE, CHARGER_SOURCE = "Load", "Charger (CC-CV)"
+LOAD_SOURCES = {
+    LOAD_SOURCE: "A current source: the pack gives the current the load draws, whatever its voltage. A drive can return a "
+                 "part of it when it brakes.",
+    CHARGER_SOURCE: "A charger with a current setting and a voltage setting: constant current first, then constant "
+                    "voltage with a current that falls by itself.",
+}
+CHARGER_ENGINE_NOTE = ("**Python engine.** The MATLAB engine does not model the charger yet: a run with a charger is refused "
+                       "there, not run as a plain current source.")
+
+
+def _load_braking(direction: str, amount: float) -> tuple[bool, float]:
+    """Page ④, a square load: whether the drive brakes in the rest of every period and returns current, and that
+    current (A, into the pack). It is typed as a part of the load current and cannot be more than all of it: a drive
+    returns at most the current it drew (bms_core.scenarios.load_scenario, regeneration_within_load)."""
+    if direction != "discharge":
+        return False, 0.0
+    if not st.checkbox("The drive brakes in the rest of the period and returns current (regeneration)", key="load_regen"):
+        return False, 0.0
+    c1, c2 = st.columns([3, 2])
+    percent = c1.slider("Returned current [% of the load current]", 0, 100, 30, step=5, key="load_regen_pct")
+    back = round(float(amount) * percent / 100.0, 6)
+    c2.metric("Returned current", f"+{back:g} A", f"{percent} % of {amount:g} A", delta_color="off")
+    st.caption("The slider ends at 100 %: a drive returns at most the current it drew. A scenario file written by hand that "
+               "asks for more still runs, and its run record says so. The load stays a current source. To have a refused "
+               "regeneration judged (the voltage on the open charge FET), declare the bus capacitance and the FET voltage "
+               "on page ①, as today.")
+    return True, back
+
+
+def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
+    """Page ④: what the over-voltage requirement of the set of page ③ means for a charger of this voltage per series
+    group; "" when the voltage lies below every over-voltage level of the set. A charger holds equal groups exactly on
+    its voltage, so a level at or below it is met for as long as the constant-voltage part lasts
+    (docs/charger_model.md)."""
+    levels = []
+    for r in rs.requirements:
+        if r.usable and r.kind == "trip" and str(r.channel) == "COV":
+            try:
+                levels.append(float(r.data["condition"]["threshold"]["value"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+    if not levels or group_voltage_v < min(levels) - 1e-9:
+        return ""
+    return (f"The requirement set of page ③ asks for an over-voltage trip at {min(levels):g} V per group. A charger that "
+            f"holds {group_voltage_v:g} V per group keeps equal groups on or above that level in its constant-voltage "
+            "part, so the protection is due there and opens the charge FET. A voltage below the level leaves the charge "
+            "to the charger.")
+
+
+def _charger_form(rs, ts: float) -> None:
+    """Page ④, the load tab with a charger: a closed-loop scenario that charges the pack of page ① with a CC-CV charger
+    (bms_core.scenarios.charge_scenario: the request is the current setting, ``stimulus.charger`` the voltage per
+    series group and the optional cut-off). With the checkbox the scenario also tells the firmware that a charger is
+    connected, from the start of the charge (the command ``charger_present``)."""
+    from bms_core.scenarios import charge_request, charge_scenario
+
+    pack = st.session_state.pack
+    ns, np_cells = int(pack["ns"]), int(pack["np"])
+    capacity = _cell_capacity_ah(pack)
+    pack_ah = capacity * np_cells if capacity else None
+    c1, c2, c3 = st.columns(3)
+    current = c1.number_input("Charge current [A]", 0.1, 2000.0, round(0.5 * pack_ah, 1) if pack_ah else 5.0, step=0.5,
+                              key="charge_current", help="The current setting of the charger: what it gives while the "
+                                                         "pack is below its voltage (constant current).")
+    if pack_ah:
+        c1.caption(f"{current / pack_ah:.2g} C of the pack of page ① ({pack_ah:.1f} Ah)")
+    volts = c2.number_input("Voltage per series group [V]", 0.1, 10.0, 4.20, step=0.01, format="%.2f", key="charge_group_voltage",
+                            help="The voltage setting of the charger, for one series group: the charger holds this times "
+                                 "the number of groups in series at the pack terminals (constant voltage).")
+    c2.caption(f"**{volts * ns:.2f} V** at the terminals of the {ns}S pack of page ①")
+    start = c3.number_input("The charge starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="charge_start")
+    over = _charger_over_voltage_note(rs, volts)
+    if over:
+        st.info(over)
+    c1, c2, c3 = st.columns(3)
+    cutoff = c1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
+                             help="Optional. Once the current of the charger in its constant-voltage part is at or below "
+                                  "this value the charger stops, until a new charge starts.")
+    c1.caption("0: it stays at its voltage until the run ends")
+    until_stop = c2.checkbox("Run until I press Stop", value=True, key="charge_until_stop",
+                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                  "longest time below.")
+    if until_stop:
+        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 240.0, step=5.0, key="charge_cap_min")
+    else:
+        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 3600.0, step=10.0, key="charge_duration")
+    trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
+    channels = sorted({str(r.channel) for r in trips})
+    expect_choice = c3.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="charge_expect",
+                                 help="none: every trip requirement of the set is verified, and the run passes when no "
+                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                      "trip requirements are verified, and a run in which its condition is never met is "
+                                      "INCONCLUSIVE, not a pass.")
+    if expect_choice == LOAD_EXPECT_NONE:
+        wanted, expect = trips, "no_trip"
+    else:
+        wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    tell = st.checkbox("Tell the firmware that a charger is connected", value=True, key="charge_tell")
+    st.caption("The command `charger_present` is 1 from the start of the charge. Firmware that waits for a charger before it "
+               "closes its charge FET needs it. A run with a command that leaves its default is judged on the part before "
+               "that command, unless the pack of page ① declares how it answers a charger (its response rules).")
+    changes = ([{"t_s": float(start), "command": "charger_present", "value": 1}] if tell else []) + _load_command_changes()
+    if st.session_state.get("charge_id") is None:
+        st.session_state["charge_id"] = "SCN-CHARGE-CC-CV-01"
+    scenario_id = st.text_input("Scenario id", key="charge_id").strip().upper()
+    try:
+        request = charge_request(current_a=current, stop_time_s=stop_time, ts_s=ts, start_s=start)
+        commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    applies, left_out = _load_applicable(wanted, request, stop_time)
+    verifies = [r.id for r in applies]
+    if not verifies:
+        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                 + (": " + " ".join(left_out) if left_out else "."))
+        return
+    try:
+        spec = charge_scenario(scenario_id, verifies=verifies, expect=expect, current_a=current, stop_time_s=stop_time, ts_s=ts,
+                               group_voltage_v=volts, cutoff_a=cutoff if cutoff > 0 else None, start_s=start,
+                               title=f"CC-CV charge of page ④, {current:g} A to {volts:g} V per group"
+                               + (", until Stop" if until_stop else ""), commands=commands or None)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    shown = min(stop_time, max(30.0, 4.0 * start))
+    xs, ys = [0.0], [float(request["i_a"][0])]
+    for tk, ik in zip(request["t"][1:], request["i_a"][1:]):         # the held curve: a corner at every breakpoint
+        if tk > shown:
+            break
+        xs += [tk, tk]
+        ys += [ys[-1], float(ik)]
+    xs.append(shown)
+    ys.append(ys[-1])
+    st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
+    st.caption(f"The first {shown:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
+               f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
+               "itself (constant voltage). Where that happens is found by the run, not typed. "
+               f"Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+    if left_out:
+        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                   + " ".join(left_out))
+    st.caption("The charge ends when the charger stops, the run ends, or the pack opens its charge FET. With the charge FET "
+               "open the charger gives 0 A.")
+    st.warning(CHARGER_ENGINE_NOTE)
+    if st.button("Add this run to the selection", type="primary", key="charge_add"):
+        others = [s for s in st.session_state.selected_specs if s.id != spec.id]
+        st.session_state.selected_specs = others + [spec]
+        st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
+
+
+def _charger_engine_note(specs: list, engine: str) -> None:
+    """Page ⑤, before a run is queued: the MATLAB engine refuses a scenario that declares a charger."""
+    named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
+    if named and engine != "python":
+        st.warning(f"{', '.join(named)}: the scenario declares a charger (CC-CV). The MATLAB engine does not model the "
+                   "charger and refuses such a run, so it would end without a simulation. Choose the Python engine above "
+                   "for it.")
+
+
 def _load_tab(rs) -> None:
     """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
     pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
@@ -3230,19 +3392,27 @@ def _load_tab(rs) -> None:
                "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
                "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
     ts = float(rs.ts_s)
+    source = st.radio("What asks the pack for current?", list(LOAD_SOURCES), key="load_source", horizontal=True,
+                      captions=list(LOAD_SOURCES.values()))
+    if source == CHARGER_SOURCE:
+        _charger_form(rs, ts)
+        return
     c1, c2, c3 = st.columns(3)
     shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
     direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
     sign = -1.0 if direction == "discharge" else 1.0
     amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
     base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
+    regenerates = False
     if shape == "step":
         start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
     elif shape == "square":
         c1, c2, c3 = st.columns(3)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
         duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
-        base = sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_base")
+        regenerates, back = _load_braking(direction, amount)
+        base = back if regenerates else sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0,
+                                                                step=1.0, key="load_base")
     elif shape == "sine":
         c1, c2 = st.columns(2)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
@@ -3287,9 +3457,11 @@ def _load_tab(rs) -> None:
                  + (": " + " ".join(left_out) if left_out else "."))
         return
     try:
+        # a load that brakes is held to the rule of the builder: it returns at most the current it draws
         spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
-                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""),
-                             commands=commands)
+                             title=f"{shape} {direction} load of page ④" + (", regenerating" if regenerates else "")
+                             + (", until Stop" if until_stop else ""),
+                             commands=commands, **({"regeneration_within_load": True} if regenerates else {}))
     except ValueError as e:
         st.error(f"No scenario from these settings: {e}.")
         return
@@ -3662,6 +3834,7 @@ def page_run() -> None:
                            "scenario's notes and expected numbers describe its own pack.")
         if st.session_state.ui_faults:
             st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        _charger_engine_note(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -3833,7 +4006,8 @@ def _live_panel() -> None:
         rows = read_live(out_dir)
     pack = job["spec"].pack or {}
     stimulus = job["spec"].stimulus or {}
-    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {})
+    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
+                     charger=stimulus.get("charger"))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,

@@ -35,8 +35,8 @@ reason to read the checks of the run, not a verdict. Three things in it are not 
 
 * the state of charge is counted from the pack current (shared equally by the Np cells) from the initial values of
   the job, the rule the plant validity gate uses (bms_core/oracle/plant_validity.py);
-* the voltage at the terminals of a load is the pack voltage (the pack model has no wire and no FET resistance), and
-  that of a charger is the nominal CELL_FULL_V per series group, a set value that is not simulated;
+* the voltage at the terminals is the pack voltage (the pack model has no wire and no FET resistance), for a load
+  and for a charge alike;
 * the precharge and predischarge paths are drawn in grey: the pack model and the DUT contract do not have them. A
   FET that is off while the other one is on carries the current through its body diode, and the picture says so;
 * a charge current that the open charge FET refuses simply does not flow in the pack model, which has no bus. The
@@ -47,6 +47,19 @@ reason to read the checks of the run, not a verdict. Three things in it are not 
   is the pack voltage plus current times resistance, worked out by the picture;
 * the capacitance at the terminals is the one a run declares with a load that regenerates
   (``pack.regeneration.bus_capacitance_f`` of its job). It is drawn with its value and nothing of it is simulated.
+
+The box on the right says what asks the pack for current at that moment (``state_at`` gives it as ``source``, from the
+request of the scenario and the charger its job declares):
+
+* a **charger** (``stimulus.charger`` of the job, CC-CV): the lamps CC and CV, the pack current, the current setting
+  and the voltage limit (the voltage per series group times the number of groups). CC is lit while the charger gives
+  its current setting; CV while its voltage limit holds the current below the setting. The picture decides that from
+  the logged pack current and the request, it does not ask the engine;
+* a **load**, a current source: the pack current and the request. When the scenario also returns current (its request
+  has a discharge and a charge part and no charger gives the charge part) the lamps DRIVE and BRAKE say which of the
+  two the load does, and a braking load names the current it returns as a part of the largest current it draws;
+* a **charge current source**: a charge request of a scenario that declares no charger and never discharges. The
+  pack model gives that current whatever the pack voltage is, and the box says "no voltage limit".
 """
 
 from __future__ import annotations
@@ -76,7 +89,7 @@ _SOURCES = {"power_mode": ("report.csv", "rpt_power_mode"), "fault_pin": ("repor
             "heartbeat": ("commands.csv", "cmd_heartbeat"), "button": ("commands.csv", "cmd_button")}
 #: what a command has while the schedule of a scenario does not name it (dut/interface/bms_dut_v2_command.h)
 _COMMAND_DEFAULTS = {"charger_present": 0.0, "shutdown_request": 0.0, "heartbeat": 1.0, "button": 0.0}
-CELL_FULL_V = 4.2            # the set voltage of a charger per series group in the picture: nominal, not simulated
+REQUEST_A = 0.0005           # a requested current below this is no request (the picture writes two decimals)
 
 INK = "#1d2129"
 MID = "#5b6270"
@@ -156,15 +169,74 @@ def _bus_capacitance(pack) -> Optional[float]:
     return value if np.isfinite(value) and value > 0 else None
 
 
+def _chargers(charger) -> list:
+    """The charger a run declares (``stimulus.charger`` of its job, job/1) as a list of (from_s, until_s,
+    group_voltage_v, cutoff_a): one entry that holds for the whole run, or [] when the run declares none or the
+    declaration cannot be read. Read for the picture only: the writer of the job and the engine read and check it."""
+    if not isinstance(charger, dict):
+        return []
+    try:
+        volts = float(charger["group_voltage_v"])
+        cutoff = None if charger.get("cutoff_a") is None else float(charger["cutoff_a"])
+    except (KeyError, TypeError, ValueError):
+        return []
+    if not (np.isfinite(volts) and volts > 0):
+        return []
+    return [(0.0, float("inf"), volts, cutoff)]
+
+
+def _source(request, charger) -> dict:
+    """What a view knows of the source of its scenario, for the box of the picture: its declared charger
+    (``chargers``, _chargers), the largest current its request draws (``load_a``, A, None when it never discharges)
+    and whether the load itself returns current (``regenerates``: the request has a discharge and a charge part, and
+    no charger gives the charge part)."""
+    try:
+        levels = [float(v) for v in (request or {}).get("i_a") or []]
+    except (TypeError, ValueError, AttributeError):
+        levels = []
+    draws = max((-v for v in levels if v < -REQUEST_A), default=0.0)
+    charges = any(v > REQUEST_A for v in levels)
+    chargers = _chargers(charger)
+    return {"chargers": chargers, "load_a": draws or None, "regenerates": bool(draws and charges and not chargers)}
+
+
+def _source_at(view: dict, k: int) -> Optional[dict]:
+    """What asks the pack for current at tick k, for the box of the picture; None when the view does not know the
+    request of its scenario.
+
+    charger         a declared charger gives the charge request: ``set_a`` (the request), ``group_voltage_v``,
+                    ``limit_v`` (that voltage times the number of series groups), ``cutoff_a`` (None without one)
+    load            a discharge request, or a charge request of a load that regenerates (``braking``); ``regenerates``
+                    says whether the scenario returns current at all, ``load_a`` is the largest current it draws
+    charge_source   a charge request without a charger in a scenario that never discharges: a current source
+    none            no request"""
+    info, request = view.get("source"), view.get("request_a")
+    if info is None or request is None or len(request) != len(view["t"]):
+        return None
+    r, t = float(request[k]), float(view["t"][k])
+    if r > REQUEST_A:
+        held = next((c for c in info["chargers"] if c[0] - 1e-9 <= t < c[1] - 1e-9), None)
+        if held is not None:
+            return {"kind": "charger", "set_a": r, "group_voltage_v": held[2], "limit_v": held[2] * int(view["ns"]),
+                    "cutoff_a": held[3]}
+        if info["regenerates"]:
+            return {"kind": "load", "regenerates": True, "braking": True, "load_a": info["load_a"]}
+        return {"kind": "charge_source"}
+    if r < -REQUEST_A:
+        return {"kind": "load", "regenerates": bool(info["regenerates"]), "braking": False, "load_a": info["load_a"]}
+    return {"kind": "none"}
+
+
 def _view(t, v_group, i_pack, i_cmd, charge, discharge, trips, seen, temp_max, temp_min, soc, ns, np_cells, *,
-          invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None) -> dict:
+          invalid=None, extra=None, request=None, live=False, bus_capacitance_f=None, source=None) -> dict:
     t = np.asarray(t, float)
     return {"t": t, "v_group": np.asarray(v_group, float), "i_pack_a": np.asarray(i_pack, float),
             "i_cmd_a": np.asarray(i_cmd, float), "charge_enable": np.asarray(charge, float),
             "discharge_enable": np.asarray(discharge, float), "trips": np.asarray(trips, float), "seen": seen,
             "temp_max_c": temp_max, "temp_min_c": temp_min, "soc": soc, "ns": int(ns), "np": int(np_cells),
             "invalid": np.zeros(len(t), dtype=bool) if invalid is None else np.asarray(invalid, dtype=bool),
-            "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f}
+            "extra": dict(extra or {}), "request_a": request, "live": bool(live), "bus_capacitance_f": bus_capacitance_f,
+            "source": source}
 
 
 def load_run_view(run_dir) -> Optional[dict]:
@@ -221,19 +293,21 @@ def load_run_view(run_dir) -> Optional[dict]:
                  plant["i_cmd_a"][at] if "i_cmd_a" in plant else zeros, sig.get("charge_enable", zeros),
                  sig.get("discharge_enable", zeros), trips, seen, temp_max, temp_min, soc, ns, np_cells,
                  invalid=_invalid(sig.get("fault_mask"), sig.get("status"), len(sig["t"])), extra=extra,
-                 request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack))
+                 request=_held_request(stimulus.get("request"), sig["t"]), bus_capacitance_f=_bus_capacitance(pack),
+                 source=_source(stimulus.get("request"), stimulus.get("charger")))
 
 
 def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Optional[float] = None, *,
-              request: Optional[dict] = None, commands: Optional[dict] = None) -> Optional[dict]:
+              request: Optional[dict] = None, commands: Optional[dict] = None, charger=None) -> Optional[dict]:
     """The same view from the rows of live.csv (bms_core.adapters.read_live). ``pack`` (the pack section of the job)
     and ``capacity_ah`` (of one cell) give the counted state of charge; without them the view has none.
 
     live.csv has no telemetry and no report, so the lamps SHUT DOWN, SLEEP, MCU OFF and FAULT PIN of such a view have
-    no value until the run has ended. ``request`` (the breakpoints of the requested current, ``{"t", "i_a"}``) and
+    no value until the run has ended. ``request`` (the breakpoints of the requested current, ``{"t", "i_a"}``),
     ``commands`` (the command schedule of the scenario, ``{"t", "values"}``; {} for a scenario without one, whose
-    commands keep their defaults) are what the caller knows of the scenario: with them the picture names the request
-    of a load that is cut off and the commands from outside."""
+    commands keep their defaults) and ``charger`` (the charger the scenario declares, ``stimulus.charger``) are what
+    the caller knows of the scenario: with them the picture names the request of a load that is cut off, the commands
+    from outside, and whether a charger or a current source gives a charge."""
     if not rows or "t" not in rows or not len(rows["t"]):
         return None
     groups = sorted((n for n in rows if n.startswith("v_group_")), key=lambda n: int(n.rsplit("_", 1)[1]))
@@ -266,7 +340,8 @@ def live_view(rows: Optional[dict], pack: Optional[dict] = None, capacity_ah: Op
     return _view(t, np.column_stack([rows[n] for n in groups]), i, rows.get("i_cmd_a", zeros), rows.get("charge_enable", zeros),
                  rows.get("discharge_enable", zeros), trips, seen, rows.get("temp_cell_max_c"), rows.get("temp_cell_min_c"),
                  soc, ns, np_cells, invalid=_invalid(rows.get("fault_mask"), None, len(t)), extra=extra,
-                 request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack))
+                 request=_held_request(request, np.asarray(t, float)), live=True, bus_capacitance_f=_bus_capacitance(pack),
+                 source=_source(request, charger))
 
 
 # ------------------------------------------------------------------------------------------------- the status board
@@ -342,6 +417,7 @@ def state_at(view: dict, k: int) -> dict:
         "temp_min_c": None if view.get("temp_min_c") is None else float(view["temp_min_c"][k]),
         "board": _board(view, k),
         "bus_capacitance_f": view.get("bus_capacitance_f"),
+        "source": _source_at(view, k),
     }
 
 
@@ -580,6 +656,73 @@ def _stream(ident: str, x1, y1, x2, y2, flow: dict, *, size=5.0, width=2.4, halo
             + (layer("#ffffff", width + 1.8, ' opacity="0.9"') if halo else "") + layer(flow["colour"], width) + "</g>")
 
 
+def charger_phase(set_a: float, i_pack: float, charge_on: bool, cutoff_a=None) -> str:
+    """What a declared charger does in a state, read from the logged pack current and the request: "cc" (it gives its
+    current setting), "cv" (its voltage limit holds the current below the setting), "stopped" (no current with the
+    charge FET on and a cut-off current declared: the charger ended its charge) or "refused" (no current, the charge
+    FET is off). A charger without a cut-off that gives nothing with the charge FET on is at its voltage limit."""
+    if i_pack >= RESIDUAL_A:
+        return "cc" if i_pack >= set_a - REQUEST_A else "cv"
+    if not charge_on:
+        return "refused"
+    return "stopped" if cutoff_a is not None else "cv"
+
+
+def _pill(cx, y, label: str, on: bool, colour: str) -> str:
+    """A lamp with its name inside, of the box of the source: lit in ``colour`` or dark."""
+    w, h = 46, 15
+    fill, edge, ink = (colour, colour, "#ffffff") if on else ("#ffffff", SOFT, SOFT)
+    return (f'<rect x="{cx - w / 2:g}" y="{y:g}" width="{w}" height="{h}" rx="7.5" fill="{fill}" stroke="{edge}" stroke-width="1.2" '
+            f'data-lamp="{escape(label)}" data-on="{int(bool(on))}"/>'
+            + _text(cx, y + 11, label, size=9.5, fill=ink, anchor="middle", weight="700"))
+
+
+def _source_box(source: dict, request: float, i_pack: float, charge_on: bool, colour) -> str:
+    """The box of what asks the pack for current (the ``source`` of a state): its name, its lamps, the pack current
+    and what it is set to. The box is 108 px wide, so every line is short."""
+    kind = source.get("kind")
+    value = ("value", f"{_num(i_pack, 2)} A")
+    if kind == "charger":
+        set_a, limit, cutoff = float(source.get("set_a") or request), source.get("limit_v"), source.get("cutoff_a")
+        phase = charger_phase(set_a, i_pack, charge_on, cutoff)
+        rows = [("title", "Charger"), ("pills", (("CC", phase == "cc", CHARGE), ("CV", phase == "cv", CHARGE))), value,
+                ("line", f"set {_num(set_a, 2)} A"),
+                ("line", f"{_num(limit, 2)} V held" if phase == "cv" else
+                 f"stopped at {cutoff:g} A" if phase == "stopped" else f"limit {_num(limit, 2)} V")]
+    elif kind == "load":
+        rows = [("title", "Load")]
+        braking, load_a = bool(source.get("braking")), source.get("load_a")
+        if source.get("regenerates"):
+            rows.append(("pills", (("DRIVE", not braking, DISCHARGE), ("BRAKE", braking, CHARGE))))
+        rows += [value, ("line", f"request {_num(request, 2)} A")]
+        if braking and load_a:
+            rows += [("line", f"returned: {100.0 * request / load_a:.0f} %"), ("line", f"of {load_a:g} A drawn")]
+        else:
+            rows.append(("line", "current source"))
+    elif kind == "charge_source":
+        rows = [("name", "Charge current"), ("name", "source"), value, ("line", f"request {_num(request, 2)} A"),
+                ("line", "no voltage limit")]
+    else:
+        kind, rows = "none", [("title", "No request"), ("line", f"request {_num(request, 2)} A")]
+    height = {"title": 21, "name": 15, "pills": 23, "value": 25, "line": 14}
+    y = LOAD_TOP + (LOAD_FOOT - LOAD_TOP - sum(height[r[0]] for r in rows)) / 2
+    p = [f'<rect x="{LOAD_X - 54}" y="{LOAD_TOP}" width="108" height="{LOAD_FOOT - LOAD_TOP}" fill="#ffffff" stroke="{INK}" '
+         f'stroke-width="1.8" data-source="{kind}"/>']
+    for row, what in rows:
+        if row == "title":
+            p.append(_text(LOAD_X, f"{y + 15:.1f}", what, size=15, anchor="middle", weight="700"))
+        elif row == "name":
+            p.append(_text(LOAD_X, f"{y + 12:.1f}", what, size=12.5, anchor="middle", weight="700"))
+        elif row == "pills":
+            p += [_pill(LOAD_X + dx, round(y + 3, 1), label, on, lit) for dx, (label, on, lit) in zip((-25, 25), what)]
+        elif row == "value":
+            p.append(_text(LOAD_X, f"{y + 19:.1f}", what, size=15, fill=colour or INK, anchor="middle", weight="600", mono=True))
+        else:
+            p.append(_text(LOAD_X, f"{y + 11:.1f}", what, size=10.5, fill=MID, anchor="middle", mono=row == "line" and what.startswith("request")))
+        y += height[row]
+    return "".join(p)
+
+
 def _status(board: dict) -> str:
     """The status board: every state the logs can show, and which of them is set."""
     x0, y0, w = STATUS_X, CANVAS_Y, STATUS_W
@@ -706,18 +849,21 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
               _text(CAP_X - 22, 347, "declared", size=10.5, fill=MID, anchor="end")]
         if pdsg_ohm:
             p.append(_text(CAP_X - 22, 361, f"τ {pdsg_ohm * bus * 1000:.3g} ms", size=10.5, fill=MID, anchor="end", mono=True))
-    kind = "Load" if request < -0.0005 else ("Charger" if request > 0.0005 else "No request")
-    stopped = (kind == "Load" and not discharge_on) or (kind == "Charger" and not charge_on)
-    p += [f'<rect x="{LOAD_X - 54}" y="{LOAD_TOP}" width="108" height="{LOAD_FOOT - LOAD_TOP}" fill="#ffffff" stroke="{INK}" stroke-width="1.8"/>',
-          _text(LOAD_X, LOAD_TOP + 56, kind, size=15, anchor="middle", weight="700"),
-          _text(LOAD_X, LOAD_TOP + 92, f"request {_num(request, 2)} A", size=11, fill=MID, anchor="middle", mono=True)]
+    # what asks the pack for current: a charger, a load or a current source (state_at gives it; a state made by hand
+    # has the request alone, and a charge request is then a current source, because nothing declares a charger)
+    source = state.get("source")
+    if not isinstance(source, dict):
+        source = ({"kind": "load", "regenerates": False, "braking": False} if request < -REQUEST_A else
+                  {"kind": "charge_source"} if request > REQUEST_A else {"kind": "none"})
+    asks_charge, asks_discharge = request > REQUEST_A, request < -REQUEST_A
+    stopped = (asks_discharge and not discharge_on) or (asks_charge and not charge_on)
+    p.append(_source_box(source, request, i_pack, charge_on, colour))
     # the voltage at the terminals: the pack voltage, less what a typed wire resistance drops
     v_term = None if v_pack is None else v_pack + drop
-    if kind == "Load":
+    if asks_discharge:
         terminals = f"{_num(v_term, 3)} V at the terminals" if discharge_on else "cut off by the DSG FET"
-    elif kind == "Charger":
-        terminals = ((f"{_num(v_term, 3)} V at the terminals" if wire else f"{_num(CELL_FULL_V * ns, 1)} V set ({CELL_FULL_V:g} V × Ns)")
-                     if charge_on else "refused by the CHG FET")
+    elif asks_charge:
+        terminals = f"{_num(v_term, 3)} V at the terminals" if charge_on else "refused by the CHG FET"
     else:
         terminals = f"{_num(v_term, 3)} V at the terminals" if discharge_on else ""
     p += [f'<rect x="520" y="452" width="202" height="46" fill="#ffffff" stroke="{SOFT}"/>',
@@ -776,10 +922,14 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
         held = (f" the protection lamps hold their state of t = {_num(board['last_valid_t'], 1)} s."
                 if board.get("last_valid_t") is not None else "")
         notes.append("No valid data from the firmware (for example no answer from the gauge):" + held)
-    if kind == "Charger" and not charge_on:
-        # the pack model lets a refused current vanish: say what that leaves out, so the picture is not read as "all is well"
-        notes.append("The open CHG FET refuses the charge current. The pack model has no bus: a source that cannot stop "
-                     "(regeneration) would raise the bus voltage here.")
+    if asks_charge and not charge_on:
+        if source.get("kind") == "charger":
+            notes.append("The open CHG FET refuses the charge current. A charger stops by itself: it gives nothing and "
+                         "its terminals stay at its voltage limit.")
+        else:
+            # the pack model lets a refused current vanish: say what that leaves out, so the picture is not read as "all is well"
+            notes.append("The open CHG FET refuses the charge current. The pack model has no bus: a source that cannot stop "
+                         "(regeneration) would raise the bus voltage here.")
     notes.append("Red arrowheads: into the pack (charge); blue: out of it (discharge); one stream per parallel cell inside the pack. "
                  "Typed values (R wire, PCHG, PDSG) and the grey paths are not in the pack model.")
     for k, line in enumerate(notes):
