@@ -453,8 +453,9 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "dut_editor_", "ex_editor",                                                                       # table editors
               "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
-              "charge_add", "source_apply_", "recovery_trial_run_")                                             # buttons
-KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_")
+              "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
+              "switch_")                                                                                        # buttons
+KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_", "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
 RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
@@ -4006,7 +4007,7 @@ def _board_current_input(specs: list, engine: str) -> None:
     FETs (job/1 ``pack.board_current_a``; the rule of a long run). 0, the value it starts with, declares nothing and
     queues the run it was."""
     ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(st.session_state.setdefault(BOARD_CURRENT_KEPT, 0.0)), step=5.0,
-                         key=BOARD_CURRENT_KEY,
+                         key="run_board_ma",                # BOARD_CURRENT_KEY, as a text for the guard of the kept settings
                          help="What the electronics of the pack draw from its own cells. Drawn while the firmware holds its "
                               "supply, whatever the FETs do; it ends when the firmware lets go of its supply. 0: not declared.")
     st.session_state[BOARD_CURRENT_KEPT] = float(ma)        # a field that is not drawn loses its value: this one is kept
