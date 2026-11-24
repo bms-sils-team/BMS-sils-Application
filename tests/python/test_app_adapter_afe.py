@@ -51,6 +51,9 @@ def test_a_draft_with_the_virtual_afe_is_shown_as_what_it_is(tmp_path, ui, msvc,
     caption = _texts(at.caption)
     assert "The platform's virtual AFE has no register map." in caption
     assert "a bit that reports a protection of the IC itself reads as inactive" in caption
+    # the caption asks to read every row against its document: the rows are on the page
+    table = next(d.value for d in at.dataframe if "answered_from" in d.value.columns)
+    assert list(table["register"]) == ["0x00", "0x01", "0x10"] and list(table["name"])[:2] == ["STATUS", "FET_CTRL"]
     assert "Gauge settings:" not in caption                    # nothing of a gauge applies to this adapter
     # the firmware's own warning is counted and said, with the draft
     assert WARNED in info and "they are counted and do not stop the build" in info
