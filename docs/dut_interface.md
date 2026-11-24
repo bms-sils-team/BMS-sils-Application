@@ -309,7 +309,10 @@ draws them. Step two, not built yet: checks that judge how the firmware answers 
   entry, in either tier, is therefore judged on the part before the first command that leaves its
   default; in the closed loop the plant log is cut at the same time as the DUT log. One check,
   `CHK-COMMAND-RESPONSE` INCONCLUSIVE with the reason code `REQ_UNDEFINED`, says from which tick on
-  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A scenario whose
+  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A command that
+  leaves its default in the first tick (a charger that is there from the start) leaves no tick to
+  judge: the run then has this one check, and its plant envelope says that the judged part holds
+  no plant sample. A scenario whose
   commands stay at their defaults is judged as before, and so is every run of a DUT without the
   command entry, which is never given a command.
 - **The closed loop (Tier B)**, since 2026-11-14. The job names the entries the sources define

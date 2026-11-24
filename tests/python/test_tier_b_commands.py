@@ -220,6 +220,29 @@ def test_a_command_before_the_trip_leaves_the_trip_unjudged(tmp_path, rs, fake_e
     assert "20 defined ticks" in checks["CHK-TRACE-REFMODEL"]["reason"] and rec["results"]["verdict"] == "INCONCLUSIVE"
 
 
+@needs_msvc
+def test_a_command_in_the_first_tick_leaves_no_tick_to_judge(tmp_path, rs):
+    """A charger that is there from the start is a command off its default in tick 0: nothing describes the answer, so
+    no tick is judged. The run ends with its CHK-COMMAND-RESPONSE and an envelope that says the judged part holds no
+    plant sample. Until 2026-11-24 the envelope of a stage with a validity map took the range of an empty array there,
+    and the command ended with a traceback instead of a run record. Run with the Python engine (no MATLAB)."""
+    from bms_core.scenarios import load_scenario
+    spec = load_scenario("SCN-CHARGER-FROM-THE-START-01", verifies=["REQ-COV-TRIP-01"], expect="no_trip", shape="constant",
+                         request={"t": [0.0], "i_a": [2.0]}, stop_time_s=3.0,
+                         commands={"t": [0.0], "values": {"charger_present": [1.0]}})
+    rec = run_tier_b(spec, rs, _json(SMBUS), _json(PARAMS), out_dir=tmp_path / "RUN-F", coverage=False, adapter="python")
+    assert rec["engine"]["engine_status"] == "ok" and rec["harness"]["adapter"] == "python", rec["engine"].get("error")
+    assert run_command_onset(tmp_path / "RUN-F") == (0, ["charger_present"])
+    assert _checks(rec) == [("CHK-COMMAND-RESPONSE", "REQ-COV-TRIP-01", "INCONCLUSIVE", "REQ_UNDEFINED")]
+    assert rec["results"]["checks"][0]["measured"] == {"first_command_tick": 0, "ticks_judged": 0, "ticks_recorded_only": 31,
+                                                       "commands": ["charger_present"]}
+    env = rec["results"]["plant_envelope"]
+    assert rec["engine"]["cell_validity"]["map"], "the stage of this run must have a validity map (the case that failed)"
+    assert env["status"] == "unknown" and "soc" not in env["measured"] and "c_rate" not in env["measured"]
+    assert env["issues"] == ["the judged part of the run holds no plant sample: SOC and current not evaluated"]
+    assert rec["results"]["verdict"] == "INCONCLUSIVE" and (tmp_path / "RUN-F" / "run_record.json").is_file()
+
+
 def test_a_dut_without_the_command_entry_is_not_given_the_schedule(tmp_path, rs, fake_engine):
     plain = run_tier_b(ScenarioSpec.load(SCENARIO), rs, _json(NATIVE), _json(PARAMS), out_dir=tmp_path / "RUN-P", coverage=False)
     rec = run_tier_b(_with_commands(SHUTDOWN_AT_8_S), rs, _json(NATIVE), _json(PARAMS), out_dir=tmp_path / "RUN-N", coverage=False)

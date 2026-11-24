@@ -251,7 +251,10 @@ reason in the issues). When they differ only in capacity, R0, RC resistance or t
 `results.plant_envelope.approximation` (also in the summary and in the CHK-PLANT-VALIDITY
 reason) says that the per-cell C-rate and SOC are the equal split.
 Status: `inside`, `outside`, `unvalidated` (no validity declared, an empty map or an empty
-box) or `unknown` (no plant log, or unequal cells as above).
+box) or `unknown` (no plant log, a judged part without a plant sample, or unequal cells as
+above). A judged part has no plant sample when the first command from outside comes in the
+first tick of the run (`docs/dut_interface.md`, "How such a run is judged"): the envelope then
+holds the temperature only, and the issue says that SOC and current were not evaluated.
 
 **What it gates, and why only that.**
 

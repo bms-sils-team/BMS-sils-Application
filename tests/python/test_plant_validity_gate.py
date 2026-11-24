@@ -471,3 +471,20 @@ def test_unequal_cells_of_a_parallel_group():
     assert unequal_cells({"ns": 3, "np": 1, "initial_soc": [0.1, 0.5, 0.9], "deviation": {"r0_pct": [1, 2, 3]}}) == ([], [])
     # a flat per-cell list in MATLAB column order (run_job reshape(v, ns, np)) is read per cell
     assert unequal_cells({"ns": 2, "np": 2, "initial_soc": [0.3, 0.3, 0.3, 0.4]})[0] == ["group 2 initial SOC 0.3..0.4"]
+
+
+def test_a_judged_part_without_a_plant_sample_gets_no_soc_or_current_evaluation():
+    """A closed-loop run whose first command comes in its first tick is judged on no tick, so the plant log of the judged
+    part holds no sample (bms_core.tier_b.judge_tier_b_full). The envelope then says so, as it does without a plant log,
+    instead of taking the range of an empty array; the temperature of the pack is still checked."""
+    empty = {"t": np.array([]), "i_pack_a": np.array([]), "v_group_1": np.array([])}
+    why = "the judged part of the run holds no plant sample: SOC and current not evaluated"
+    for validity in (VALIDITY, MAP_IN):
+        env = evaluate_plant_validity(validity, 5.0, _job(), empty)
+        assert env["status"] == "unknown" and env["issues"] == [why], validity
+        assert "soc" not in env["measured"] and "c_rate" not in env["measured"] and env["measured"]["temperature_c"] == [25.0, 25.0]
+        assert envelope_summary(env).startswith("unknown (S0), 25 degC: the judged part")
+        out = gate_plant_dependent([CheckResult("CHK-OUTCOME-BOUND", "REQ-X", PASS, reason_code="OK")], env, ["REQ-X"])
+        assert [c.verdict for c in out] == [INCONCLUSIVE, INCONCLUSIVE] and out[0].reason_code == "PLANT_UNVALIDATED"
+        env = evaluate_plant_validity(validity, 5.0, _job(temp=10.0), empty)
+        assert env["status"] == "outside" and "temperature" in env["issues"][0] and env["issues"][1] == why, validity
