@@ -15,8 +15,21 @@ PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22�
 같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
 MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
 CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
-`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
+`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 2026-11-24에 결함 스위치를 켠 뒤 로그에
+무엇이 바뀌었는지를 읽는 `bms_core/report/reaction.py`(⑤·⑥ 화면의 "펌웨어가 한 일" 칸의 계산, 순수 함수)를 RPT 모듈의
+파일로 등록했습니다. 허용 목록,
 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-24 (additive)
+
+- New file `bms_core/report/reaction.py` with the owner RPT. It is a file of `bms_core/report/**`, which `files` and
+  the `today` list of RPT already give to RPT, so it gets no line of its own (a file has exactly one owner, and a
+  second line for it would be a second one); the comment at that line names it. It holds what the logs of a run
+  show after a fault switch went on, for the panel "What the firmware
+  did about it" of pages 5 and 6 (`switch_windows`, `reaction`, `asked_for`). It is pure: it reads a view of
+  `bms_core/report/circuit.py` (RPT) and a list of faults and commands, imports only that module and numpy, reads
+  no file and produces no verdict.
+- No allowance, layer or owner of an existing file changes.
 
 ## 1, addition of 2026-11-23 (additive)
 

@@ -161,7 +161,7 @@ title and notes that say it was changed by hand. Its run in one piece gives the 
 
 Third addition of 2026-11-24: the same function (`with_changes`) also writes down the fault switches of a run that
 went on: HOST LOST, BUTTON and SHUTDOWN REQ as breakpoints of `stimulus.commands` (the forced value while the switch
-was on, the scenario's own value again from the tick it went off), NO DATA as one `dropout_nan` fault per input
+was on, the scenario's own value again from the tick it went off), NaN as one `dropout_nan` fault per input
 (`max_group_voltage_v`, `min_group_voltage_v`, `pack_current_a`, `temperature_c`) for each time it was on, after
 the scenario's own faults. A Tier B scenario can therefore hold several faults for one input; the Python engine
 composes them in the order of the list (job/1, fifth addition of 2026-11-24), and the MATLAB engine is not given

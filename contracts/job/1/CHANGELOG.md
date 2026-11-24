@@ -45,7 +45,7 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 - `faults`: several entries for one DUT input now have a defined meaning. The Python engine composes them in the
   order of the list, each inside its own time, as Tier A composes faults; where two are active the later one has the
   last word. No key is added.
-- Why: a fault switch of a run that goes on (NO DATA on, off and on again, `docs/live_run.md`) is recorded as one
+- Why: a fault switch of a run that goes on (NaN on, off and on again, `docs/live_run.md`) is recorded as one
   `nan_dropout` entry per input for each time it was on, after the scenario's own faults
   (`bms_core/scenarios.py:with_changes`), and the run of that scenario in one piece must give the same logs.
 - `run_job.m` applies one fault per input (the last entry). A job with more than one entry for an input is refused

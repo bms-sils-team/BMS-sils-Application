@@ -54,7 +54,7 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 객체로 쓰이므로, 지금 유효한 job은 모두 그대로 유효하고 바이트도 같습니다.
 
 같은 날 `faults`에 한 입력에 대한 결함이 여러 개 있을 때의 뜻을 정했습니다. Python 엔진은 목록 순서대로 겹쳐 적용합니다
-(각 결함은 자기 구간에서만, 겹치면 뒤의 것이 이김). 실행 중에 켰다 껐다 다시 켠 NO DATA 스위치를 시나리오로 적기
+(각 결함은 자기 구간에서만, 겹치면 뒤의 것이 이김). 실행 중에 켰다 껐다 다시 켠 NaN 스위치를 시나리오로 적기
 위해서입니다. MATLAB 엔진은 입력당 하나만 적용하므로, 한 입력에 결함이 둘 이상인 job은 MATLAB 엔진에는 시작되지
 않습니다. 입력당 결함이 하나 이하인 job은 두 엔진 모두 전과 같습니다.
 
@@ -455,7 +455,7 @@ in the order of the list, as Tier A does: each acts on what the one before it gi
 (`t0_s <= t < t1_s`), so outside its time an earlier entry shows through, and where two are active the later one has
 the last word (a `nan_dropout` that comes last gives NaN whatever stands before it;
 `bms_core/pyengine/faults.py`). The reason is a fault switch of a run that goes on (`docs/live_run.md`, "Fault
-switches"): NO DATA that goes on, off and on again is one `nan_dropout` entry per input for each time it was on,
+switches"): NaN that goes on, off and on again is one `nan_dropout` entry per input for each time it was on,
 after the scenario's own faults. `run_job.m` still applies one fault per input, so **a job with more than one entry
 for an input is refused for the MATLAB engine** on the Python side, as a job with a charger is
 (`bms_core/tier_b.py:engine_refusal`; CHK-ENGINE SIMULATION_ERROR with a sentence that names `--adapter python`).

@@ -4056,9 +4056,9 @@ SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off whe
                         "the pieces of a live run.")
 SWITCH_STRIP_TITLE = "Switch a fault on or off"
 #: what a switch of the strip means, under its name while it is off (the names and the commands: bms_core.scenarios.SWITCHES)
-SWITCH_TEXTS = {"no_data": "the measurement is not valid", "host_lost": "the system controller is not heard",
+SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "host_lost": "the system controller is not heard",
                 "button": "the button of the pack is pressed", "shutdown_request": "the system asks the pack to shut down"}
-SWITCH_NOTE = ("NO DATA: the measurement is not valid, every input of the firmware is NaN. Behind a gauge IC the gauge stops "
+SWITCH_NOTE = ("NaN: the measurement is not valid (sensing), every input of the firmware is NaN. Behind a gauge IC the gauge stops "
                "answering and the bus calls of the firmware fail. The other three are the commands of the status board, "
                "switched by hand. Each switch is one or zero: no values to type. While a switch is on it has the last word "
                "over what the scenario says for that command or input; switched off, the scenario holds again.")
@@ -4126,7 +4126,7 @@ def _scenario_source_text(spec: ScenarioSpec) -> str:
 
 def _change_text(change: dict) -> str:
     """A change a person made while a run went on, as the table of changes names it: a source, or a fault switch that
-    went on or off ("NO DATA on")."""
+    went on or off ("NaN on")."""
     if change.get("board_current_a") is not None and "source" not in change and "switch" not in change:
         return f"Board current · {float(change['board_current_a']) * 1000.0:g} mA"
     switch = change.get("switch")
@@ -4346,6 +4346,51 @@ def _source_changes_table(job: dict) -> None:
     st.caption(SWITCH_SAVED_NOTE)
 
 
+REACTION_TITLE = "What the firmware did about it"
+
+
+def _reaction_panel(view: dict | None, windows: list, pack: dict, *, finished: bool = False) -> None:
+    """Pages ⑤ and ⑥: for every fault switch the scenario of the shown run has had on (by hand, or written into the
+    scenario), what its logs show after it: the head line, every change with the time after the switch went on, one
+    summary line, and what asks for a reaction in this session. Facts of the logs (bms_core.report.reaction); "No
+    reaction so far" is shown as a warning, never as an error: nothing judges a run that goes on."""
+    from bms_core.report.reaction import asked_for, reaction
+
+    found = [r for r in (reaction(view, w) for w in windows) if r is not None] if view is not None else []
+    if not found:
+        return
+    fail_safe = [(r.id, str(r.data.get("title") or "") + ("; left open in this set" if r.data.get("status") == "undefined" else ""))
+                 for r in _reqset().requirements if r.kind == "fail_safe"]
+    with st.container(border=True):
+        st.markdown(f"**{REACTION_TITLE}**")
+        for r in found:
+            first, _, rest = r["head"].partition(",")
+            st.markdown(f"**{first}**,{rest}")
+            if r["rows"]:                       # a table that wraps its text: a cell of a data frame cuts a long line
+                st.table(pd.DataFrame([{"after": f"{row['after_s']:.1f} s", "what happened": row["what"]} for row in r["rows"]])
+                         .set_index("after"))
+            (st.warning if r["summary"]["kind"] == "no_reaction" else st.info)(r["summary"]["text"])
+            st.caption(asked_for(r["name"], fail_safe=fail_safe, responses=(pack or {}).get("responses"), finished=finished))
+
+
+def _reaction_of_a_finished_run(view: dict | None, rec: dict) -> None:
+    """Page ⑥: the panel of a saved run whose scenario carries fault switches, read from its logs to their end."""
+    from bms_core.report.reaction import switch_windows
+
+    scenario = rec.get("scenario") or {}
+    windows = switch_windows(scenario.get("faults"), (scenario.get("stimulus") or {}).get("commands"),
+                             ts_s=(rec.get("harness") or {}).get("ts_s"))
+    _reaction_panel(view, windows, scenario.get("pack") or {}, finished=True)
+
+
+def _switch_windows_now(job: dict) -> list:
+    """The times the scenario of a running job has a fault switch on, as it is now (bms_core.report.reaction)."""
+    from bms_core.report.reaction import switch_windows
+
+    now = _spec_now(job)
+    return switch_windows(now.faults, (now.stimulus or {}).get("commands"), ts_s=_job_ts_s(job))
+
+
 def _diode_caption(view: dict | None) -> None:
     """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
     says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice)."""
@@ -4364,10 +4409,12 @@ def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: 
     if (job.get("engine_kw") or {}).get("adapter") != "python":
         st.image(picture, width="stretch")
         _diode_caption(view)
+        _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
         st.caption(SOURCE_NOT_MATLAB)
         return
     left, right = st.columns([5, 2])
     with right:                                   # first: a change asked for in this run of the page is in the table at once
+        _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
         _source_panel(runner, job)
     with left:
         st.image(picture, width="stretch")
@@ -4460,6 +4507,7 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
     typed = _picture_values("result")
     st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}", **typed), width="stretch")
     _diode_caption(view)
+    _reaction_of_a_finished_run(view, rec)
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
                "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
                "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "
