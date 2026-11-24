@@ -13,6 +13,19 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 더했습니다. MATLAB 엔진의 결과는 그대로입니다. 같은 날 Python 엔진이 열 모델(`pack.thermal`)이 있는 job도 돌리게 되어,
 그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다. 또 같은 날 Python 엔진이 clang 빌드에서 펌웨어의
 코드 커버리지를 LLVM으로 재게 되어, `coverage` 블록에 측정 도구를 나타내는 `tool` 키(`llvm`)를 더했습니다.
+2026-11-24에 `kernel`의 선택 키 `charger`(충전기가 선언된 job에서 Python 엔진이 충전 전류를 어떻게 만들었는지: 설정 값,
+CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다.
+
+## 1, addition of 2026-11-24 (additive)
+
+- `kernel.charger` (optional), written by the Python engine only for a job with `stimulus.charger` (job/1, third
+  addition of 2026-11-24): `model` `cc_cv_per_tick`, the settings (`group_voltage_v`, `cutoff_a` or null), the voltage
+  they give at the pack terminals (`voltage_v`), the number of ticks with a charge request by what the charger did in
+  them (`ticks`: `current_limited`, `voltage_limited`, `stopped`, `charge_fet_off`), the time of the first
+  voltage-limited tick (`first_voltage_limited_s`, null when there was none) and the times at which the charger
+  stopped at its cut-off current (`stopped_at_s`). Run information: no check reads it.
+- A result of a job without the key has no `kernel.charger`; every recorded file and every result of the MATLAB
+  engine is unchanged.
 
 ## 1, third addition of 2026-11-22 (additive)
 

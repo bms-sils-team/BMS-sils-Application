@@ -14,7 +14,26 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 `sensor`와 키 두 개(`temperature_sensor`, `temperature_cell`)를 더했습니다: 펌웨어가 배치 파일의 온도 센서가 붙은 셀의
 온도를 받습니다. 2026-11-24에 `pack`의 선택 키 `body_diode`(충전·방전 FET이 back-to-back인 팩의 바디 다이오드 한계:
 순방향 전압, 허용 전력, 허용 시간)를 더했습니다. 이 키가 없는 job은 전과 같습니다. 같은 날 선택 키 `regeneration`(회생하는
-부하: 팩 단자의 캐패시턴스, 꺼진 충전 FET이 견디는 전압)도 더했습니다. 이 키가 없는 job도 전과 같습니다.
+부하: 팩 단자의 캐패시턴스, 꺼진 충전 FET이 견디는 전압)도 더했습니다. 이 키가 없는 job도 전과 같습니다. 같은 날
+`stimulus`의 선택 키 `charger`(전압 설정이 있는 충전기: 요청 전류의 충전 부분이 CC-CV 충전기의 전류 설정이 됨)도
+더했습니다. Python 엔진만 모델링하고, MATLAB 엔진은 이런 job에 시작되지 않습니다. 이 키가 없는 job도 전과 같습니다.
+
+## 1, third addition of 2026-11-24 (additive)
+
+- `stimulus` takes the optional key `charger` (`group_voltage_v`, optional `cutoff_a`): a charger with a voltage
+  setting. The positive part of the requested current is then the current setting of a charger that holds
+  `group_voltage_v` x `pack.ns` at the pack terminals (constant current, then constant voltage); the negative part
+  stays a current source. With `cutoff_a` the charger stops once its voltage-limited current is at or below that
+  value, until the request has been 0 and rises again.
+- Readers: the Python engine reads it (`bms_core/pyengine/charger.py`, `loop.py`); `run_job.m` does not model it.
+  An engine that does not model the charger refuses the job: `bms_core/tier_b.py:run_tier_b` does not start the
+  MATLAB engine for a job with the key (CHK-ENGINE SIMULATION_ERROR with a sentence that names `--adapter python`).
+- The writer (`bms_core/tier_b.py:scenario_to_job`, with `bms_core/oracle/charger.py:charger_setting`) checks the
+  values and writes the key only when the scenario declares it. It refuses a charger outside the mode `plant` and a
+  charger together with `pack.regeneration`; the schema states both.
+- The judge records the declaration with the conditions of the run and judges nothing about it. No new check and no
+  new reason code.
+- A job without the key keeps its bytes, and a run without it is simulated and judged as before.
 
 ## 1, second addition of 2026-11-24 (additive)
 

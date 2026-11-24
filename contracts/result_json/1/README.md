@@ -63,6 +63,12 @@ soon as the job is read, so a result of such a job that ended in an error has it
 
 Only for a run in pieces (second addition of 2026-11-16; the third argument of `bms_engine.run_job`): `live` {`chunk_s`, `pace`, `pieces`, `stop_time_requested_s`, `stopped_on_request`}; `stop_time_s` is then where the run ended, which a stop request can put before `stimulus.stop_time_s` of the job (`docs/live_run.md`).
 
+Only for a job with `stimulus.charger`, which only the Python engine runs (addition of 2026-11-24): `kernel.charger`
+{`model` cc_cv_per_tick, `group_voltage_v`, `voltage_v` (the setting at the pack terminals), `cutoff_a` (null without
+one), `ticks` {`current_limited`, `voltage_limited`, `stopped`, `charge_fet_off`}, `first_voltage_limited_s`,
+`stopped_at_s`}: how the charge current of the run was made (`../../job/1/README.md`, `docs/charger_model.md`). Run
+information; no check reads it.
+
 Only for a job with `pack.thermal` (addition of 2026-11-16): `pack_thermal` {`model` lumped, `temperature_source`,
 `ambient_c`, `initial_temperature_c`, `cell_temperature_min_c`, `cell_temperature_max_c`, `intergroup_paths` (their
 number)}, and `pack_library` then names `bms_thermal_pack_<np>p_rc2h`. They are engine facts of a heat model that was

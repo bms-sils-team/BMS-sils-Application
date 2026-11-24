@@ -61,6 +61,13 @@ which it has connected, default STARTUP_S_DEFAULT). In Tier B they are ``pack.in
 (bms_core/oracle/reference_model.py, "Start condition of the FETs"). A run that declares neither is
 recorded and judged as before.
 
+A closed-loop run can also declare a charger with a voltage setting (``stimulus.charger`` of the job,
+bms_core/oracle/charger.py). It is recorded with the conditions (``charger``) and is no applicability
+dimension: the requested current stays the request, whose positive part is then the current setting of
+that charger, and the checks that read the pack current read the plant log. A run whose request charges
+with more current than it discharges with, without a charger, gets one information line (``notes``);
+no check reads it.
+
 Independence: this module reads requirements and the run's declared conditions only; it never
 reads DUT configuration, and from outside the oracle package it imports only the range rule
 ``bms_core.requirements.in_range`` (tests/python/test_oracle_poc_replay.py enforces the import ban).
@@ -79,6 +86,7 @@ from bms_core.requirements import in_range
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
 from .body_diode import body_diode_limit
+from .charger import charger_setting, regeneration_note
 from .refused_charge import regeneration_limit
 from .responses import response_rules
 
@@ -102,7 +110,7 @@ INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
 # the keys a run record holds only when the run declares them
-DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration")
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "regeneration", "charger", "notes")
 
 
 @dataclass
@@ -136,6 +144,12 @@ class RunConditions:
     # regenerates): the capacitance at the pack terminals and the voltage the open charge FET takes
     # (bms_core/oracle/refused_charge.py): pack.regeneration of the job
     regeneration: Optional[dict] = None
+    # the charger with a voltage setting a closed-loop run declares (bms_core/oracle/charger.py): stimulus.charger of
+    # the job. The engine makes the charge current with it; no check judges it
+    charger: Optional[dict] = None
+    # information lines about the declared conditions (a charge current above the load current without a charger):
+    # never a check, never part of a verdict
+    notes: Optional[list] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
@@ -277,6 +291,27 @@ def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
     return dict(cond.regeneration) if cond is not None and cond.regeneration else None
 
 
+def _declare_charger(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the charger ``c`` declares from ``holder`` (the stimulus of a job). A run that declares none is left as
+    it is. A declaration that cannot be read is recorded as not declared with the reason, never raised: the writer of
+    a job refuses it before a run."""
+    raw = holder.get("charger")
+    if raw is None:
+        return
+    try:
+        c.charger = charger_setting(raw)
+    except ValueError as e:
+        c.not_declared["charger"] = f"not read: {e}"
+        return
+    c.source["charger"] = where
+
+
+def charger_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """The charger with a voltage setting a run declares (bms_core/oracle/charger.py); None for a run that declares
+    none."""
+    return dict(cond.charger) if cond is not None and cond.charger else None
+
+
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
     """The start condition the enable checks need: ``{"startup_s": <deadline in s>}`` for a run whose pack starts with
     its FETs off, None for every other run (the pack is connected from the first tick, as before)."""
@@ -395,6 +430,10 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
                 c.source["current_a"] = f"{source} stimulus.request.i_a (every requested level: no schedule to place them in time)"
         if c.current_a is None:
             c.not_declared["current_a"] = f"{source} has no stimulus.request.i_a"
+        _declare_charger(c, stimulus, f"{source} stimulus.charger")
+        note = regeneration_note(c.current_a, c.charger)
+        if note:
+            c.notes = [note]
     if "initial_soc" in pack:
         c.soc = _values(pack.get("initial_soc"))
     if c.soc is not None:

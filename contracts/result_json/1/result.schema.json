@@ -85,7 +85,33 @@
         "noise": {"type": "array", "items": {"type": "object", "required": ["signal", "seed", "sigma", "source"], "additionalProperties": false,
                   "properties": {"signal": {"type": "string"}, "seed": {"type": "integer"}, "sigma": {"type": "number"}, "source": {"type": "string"}}},
                   "description": "One entry per noise fault: where its sequence came from (numpy, which does not reproduce MATLAB randn, or a replayed sequence)."},
-        "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."}
+        "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."},
+        "charger": {
+          "type": "object",
+          "description": "Only for a job with stimulus.charger (addition of 2026-11-24): how the charge current of the run was made. Run information, never a verdict.",
+          "required": ["model", "group_voltage_v", "voltage_v", "cutoff_a", "ticks", "first_voltage_limited_s", "stopped_at_s"],
+          "additionalProperties": false,
+          "properties": {
+            "model": {"const": "cc_cv_per_tick", "description": "The current is decided once per tick from the states of the pack at the tick and held over the tick."},
+            "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The job's voltage setting per series group."},
+            "voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The voltage the charger holds at the pack terminals: group_voltage_v times pack.ns."},
+            "cutoff_a": {"type": ["number", "null"], "minimum": 0, "description": "The job's cut-off current; null when the job names none."},
+            "ticks": {
+              "type": "object",
+              "description": "Ticks with a charge request, by what the charger did in them.",
+              "required": ["current_limited", "voltage_limited", "stopped", "charge_fet_off"],
+              "additionalProperties": false,
+              "properties": {
+                "current_limited": {"type": "integer", "minimum": 0, "description": "The charger gave the requested current (constant current)."},
+                "voltage_limited": {"type": "integer", "minimum": 0, "description": "Its voltage setting limited the current (constant voltage)."},
+                "stopped": {"type": "integer", "minimum": 0, "description": "It had stopped at its cut-off current, the tick in which it stopped included."},
+                "charge_fet_off": {"type": "integer", "minimum": 0, "description": "The charge permission of the tick before was 0: no pack at its terminals."}
+              }
+            },
+            "first_voltage_limited_s": {"type": ["number", "null"], "minimum": 0, "description": "Time of the first tick in which the voltage limited the current; null when it never did."},
+            "stopped_at_s": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "The times at which the charger stopped at its cut-off current."}
+          }
+        }
       }
     },
     "sim_wall_s": {"type": "number", "minimum": 0},

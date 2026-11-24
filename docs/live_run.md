@@ -102,8 +102,10 @@ page says why.
 - A run with a command that leaves its default is judged on the part before that command and recorded after it
   (`CHK-COMMAND-RESPONSE`, INCONCLUSIVE): the requirement set does not describe the answer to a command.
   `commands.csv`, `telemetry.csv` and the plots of the run show what happened.
-- A charger in a scenario is two things: the command `charger_present`, and a charge current as the request. The
-  platform has no charger model that follows a voltage: the requested current flows while the pack lets it.
+- A charger in a scenario is two things: the command `charger_present`, and a charge current as the request. A
+  scenario made on page ④ has no charger model that follows a voltage: the requested current flows while the pack
+  lets it. A scenario can declare such a charger (`stimulus.charger`, constant current and then constant voltage,
+  addition of 2026-11-24, `docs/charger_model.md`); the Python engine runs it, and page ④ does not write the key yet.
 
 ## A run until Stop (page ⑤)
 

@@ -9,7 +9,21 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 사항)을 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다. 2026-11-17에 Tier B `pack`의 선택 키 두
 개(`initial_fets`, `startup_s`: 시작할 때 FET의 상태와, 꺼 둔 채 시작하는 팩의 연결 기한)를 더했습니다. 이 키들이 없는
 시나리오도 전과 같고 증거 키도 그대로입니다. 2026-11-18에 Tier B `pack`의 선택 키 `responses`(팩의 응답 규칙)를
-더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다.
+더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다. 2026-11-24에 Tier B `stimulus`의 선택 키
+`charger`(전압 설정이 있는 충전기, CC-CV)를 더했습니다. 이 키가 없는 시나리오도 전과 같고 증거 키도 그대로입니다.
+
+## 1, addition of 2026-11-24 (additive)
+
+- One optional key in the `stimulus` of a Tier B scenario: `charger` (`group_voltage_v`, optional `cutoff_a`), a
+  charger with a voltage setting ([`../../job/1/README.md`](../../job/1/README.md), section `stimulus.charger`).
+  `scenario_to_job` checks it and writes it into the job; a declaration it cannot use, a charger outside the mode
+  `plant` and a charger together with `pack.regeneration` end the run as CHK-SCENARIO SCENARIO_INVALID before an
+  engine is started.
+- `bms_core/scenarios.py` makes such scenarios from settings: `charge_scenario` (`generator.family` `CHARGE`,
+  `variant` `cc-cv`), and `load_scenario(..., charger=...)`. `load_scenario(..., regeneration_within_load=True)`
+  refuses a load whose charge current is above its largest discharge current; it is not the default.
+- The key is part of the scenario record, so a scenario with it has an evidence key of its own. A scenario without it
+  keeps its bytes and its key; no committed scenario file changes.
 
 ## 1, addition of 2026-11-18 (additive)
 

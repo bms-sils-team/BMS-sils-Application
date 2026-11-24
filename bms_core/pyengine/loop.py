@@ -4,7 +4,9 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
 
 1. the current of tick k: the request of the tick (+charge), its charge part times the charge enable and its discharge
    part times the discharge enable of tick k - 1 (the unit delays "CE delay" and "DE delay"; 1 at the start, 0 with
-   ``pack.initial_fets`` "off");
+   ``pack.initial_fets`` "off"). With ``stimulus.charger`` (job/1, addition of 2026-11-24) the charge part is what a
+   charger with that voltage setting gives for the states of the pack at the tick (bms_core/pyengine/charger.py): the
+   request at most, less when its voltage limits it. The MATLAB engine has no such charger;
 2. the plant with that current at t_k: the group voltages (the current of the tick is already in them);
 3. the DUT inputs: the largest and the smallest group voltage, the pack current and the temperature of the job's
    profile (or the synthetic profiles of a job in synthetic mode), each through its fault injector, logged as doubles,
@@ -37,6 +39,7 @@ import numpy as np
 
 from . import KERNEL_NAME, KERNEL_VERSION, kernel_sources_sha256
 from .cells import CellError, load_cell
+from .charger import Charger, ChargerError
 from .coverage import measure as measure_coverage
 from .csvout import write_table
 from .faults import injectors
@@ -253,6 +256,15 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             syn = {name: hold_profile(s["t"], s[name], tgrid) for name in ("vmax", "vmin", "i", "temp")}
         else:
             raise EngineError("bms_pyengine:mode", f"stimulus.mode '{mode}' is unknown (plant | synthetic)")
+        charger = None
+        if st.get("charger") is not None:        # a charger with a voltage setting: the charge current is its current
+            if mode != "plant":
+                raise EngineError("bms_pyengine:charger", "stimulus.charger needs the mode 'plant': a charger gives the "
+                                  "requested current of the pack, and a synthetic run has none")
+            try:
+                charger = Charger(st["charger"], ns, ts)
+            except ChargerError as e:
+                raise EngineError("bms_pyengine:charger", str(e)) from None
         dut = job["dut"]
         has_command, has_telemetry, has_report = (bool(dut.get("command_entry")), bool(dut.get("telemetry_entry")),
                                                   bool(dut.get("report_entry")))
@@ -310,7 +322,14 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         for k in range(n):
             t = k * ts
             i_req = float(req[k])
-            i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
+            if charger is None:
+                i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
+            else:
+                try:
+                    i_charge = charger.current(i_req, plant, ce_prev != 0, k)
+                except ChargerError as e:
+                    raise EngineError("bms_pyengine:charger", f"tick {k}: {e}") from None
+                i_cmd = i_charge * ce_prev + min(i_req, 0.0) * de_prev
             vg, _ic, _s = plant.group_out(i_cmd)
             plant_row(t, vg, i_cmd)
             if syn is None:
@@ -396,6 +415,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         result["kernel"] = {"name": KERNEL_NAME, "version": KERNEL_VERSION, "sources_sha256": src_sha,
                             "dut_dll": {"path": str(dll_path), "sha256": fw.sha256, "toolchain": toolchain},
                             "noise": noise_notes, "heat_losses": LOSSES[heat.losses] if heat is not None else None}
+        if charger is not None:                  # only for a job that declares one: every other result keeps its keys
+            result["kernel"]["charger"] = charger.facts()
         if live_run is not None:
             result["live"] = {"chunk_s": live_run.chunk_s, "pace": live_run.pace, "pieces": live_run.pieces,
                               "stop_time_requested_s": float(st["stop_time_s"]), "stopped_on_request": last < n - 1}

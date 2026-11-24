@@ -57,6 +57,7 @@ from bms_core.oracle.applicability import (RunConditions, applicability_record, 
                                            judged_until_tick, not_applicable_check, regeneration_of, responses_of,
                                            startup_condition, startup_of, tier_b_conditions)
 from bms_core.oracle.body_diode import body_diode_check, body_diode_limit
+from bms_core.oracle.charger import charger_setting
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
@@ -85,6 +86,11 @@ ENGINE_ERROR_IDENTIFIER = {"Simulink:CustomCode:CustomCodeLibBuildError": DUT_BU
 # the Korean locale)
 ENGINE_REASON_FIELDS = ("error_reason", "error_compiler_line", "error")
 SCENARIO_INVALID = "SCENARIO_INVALID"
+# a job with a charger that holds a voltage (stimulus.charger, job/1) and an engine that does not model it: the run is
+# not started, because that engine would give the requested current without the voltage limit
+CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimulus.charger, CC-CV), which only the Python "
+                  "engine models; the MATLAB engine would give the requested current without the voltage limit, so the "
+                  "run was not started. Run it with --adapter python (in the app: the Python engine on page 5)")
 # the hazard-limit rows (kind outcome) a run with a settings record always judges on plant.csv (critique C5, D-20(5))
 HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
@@ -165,6 +171,21 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         stim["commands"] = job_commands(spec.id, stim["commands"])
     else:
         stim.pop("commands", None)               # an empty schedule is no schedule: the job keeps the form it had
+    # a charger with a voltage setting (CC-CV): the engine makes the charge current with it. The job carries it, checked
+    # and in one form, only when the scenario declares it; a scenario without it gives the job it gave before
+    try:
+        charger = charger_setting(stim.pop("charger", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: stimulus.{e}") from None
+    if charger:
+        if stim["mode"] != "plant":
+            raise ValueError(f"{spec.id}: stimulus.charger needs the mode 'plant': a charger gives the requested current "
+                             f"of the pack, and a run in the mode '{stim['mode']}' has none")
+        if regen:
+            raise ValueError(f"{spec.id}: stimulus.charger and pack.regeneration are both declared. A charger stops by "
+                             f"itself when the charge FET refuses its current; pack.regeneration declares a source that "
+                             f"does not. Declare the one this run has")
+        stim["charger"] = charger
     faults = []
     for f in spec.faults:
         if f.type not in HARNESS_FAULT:
@@ -216,6 +237,19 @@ def job_commands(scenario_id: str, commands) -> dict:
         except (TypeError, ValueError):
             raise ValueError(f"{scenario_id}: stimulus.commands.values.{name} must hold numbers") from None
     return {"t": t, "values": values}
+
+
+def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
+    """The engine result of a job that the named engine does not model, or None when it can be given the job. Today
+    there is one such case: a charger with a voltage setting (``stimulus.charger``) and an adapter other than
+    ``python``. The Python engine is chosen by name only (bms_core.adapters.choose_adapter), so every other name means
+    MATLAB, which would run the job as a plain current source. The answer is found before an adapter is chosen, so
+    MATLAB is not started and no session is looked for."""
+    stim = (job or {}).get("stimulus")
+    if isinstance(stim, dict) and stim.get("charger") is not None and str(adapter) != "python":
+        return {"engine_status": "error", "error": CHARGER_ENGINE, "error_class": "engine_error",
+                "error_reason": CHARGER_ENGINE, "error_identifier": "bms_core:chargerNeedsPythonEngine"}
+    return None
 
 
 def optional_dut_entries(host_build: Optional[dict]) -> dict:
@@ -801,6 +835,14 @@ def _json_sha(obj) -> Optional[str]:
         return None
 
 
+class _EngineRefused(Exception):
+    """Carries the engine result of engine_refusal out of the block that starts an engine."""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("error", ""))
+        self.result = result
+
+
 def ended_on_request(engine: Optional[dict]) -> Optional[float]:
     """The simulated time at which a run in pieces was ended on request (result.json: live.stopped_on_request with
     stop_time_s), or None for every other run."""
@@ -895,6 +937,9 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         engine = {"engine_status": "not_run", "error": why}
     else:
         try:
+            refused = engine_refusal(job, adapter)
+            if refused is not None:               # the named engine does not model this job: it is not started
+                raise _EngineRefused(refused)
             used_adapter = choose_adapter(adapter)
             if used_adapter == "python":
                 # the Python closed-loop engine (bms_core/pyengine), only when a caller names it; it builds the job's
@@ -908,6 +953,8 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
                 run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
             engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
+        except _EngineRefused as e:
+            engine = e.result
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback
             engine = {"engine_status": "error", "error": f"{type(e).__name__}: {e}", "adapter_exception": type(e).__name__}
         engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
