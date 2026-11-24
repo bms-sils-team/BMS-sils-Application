@@ -1332,28 +1332,30 @@ def circuit_svg(state: dict, *, title: str = "", note: str = "", wire_mohm: floa
             p.append(_stream(f"s{k}", x1, y1, x2, y2, flow, size=size, width=width, halo=True, kind="cell") if len(piece) == 5
                      else _stream(f"s{k}", x1, y1, x2, y2, flow))
 
-    # ---- the board of the pack: its tap, and what it draws from the cells
-    if tap is not None:
-        drawn = float(tap.get("current_a") or 0.0)
-        on = drawn > RESIDUAL_A
-        ink = INK if on else SOFT
-        p += [_line(TAP_X, RAIL, TAP_X, fy, stroke=ink, width=1.6), _line(TAP_X, fy + fh, TAP_X, FOOT, stroke=ink, width=1.6),
-              f'<circle cx="{TAP_X}" cy="{RAIL}" r="3.2" fill="{ink}"/>', f'<circle cx="{TAP_X}" cy="{FOOT}" r="3.2" fill="{ink}"/>',
-              _text(TAP_X + 8, 246, "board", size=11, fill=MID)]
-        if on:
-            board_flow = flow_of(-drawn, state.get("t_s"))
-            way = [(PACK_X, CAN_TOP - 28, PACK_X, RAIL), (PACK_X, RAIL, METER_X - 52, RAIL), (METER_X + 52, RAIL, TAP_X, RAIL),
-                   (TAP_X, RAIL, TAP_X, fy), (TAP_X, fy + fh, TAP_X, FOOT), (TAP_X, FOOT, PACK_X, FOOT),
-                   (PACK_X, FOOT, PACK_X, CAN_FOOT + 14)]
-            lit = " ".join(f"M{x1} {y1} L{x2} {y2}" for x1, y1, x2, y2 in way)
-            p.append(f'<path d="{lit}" fill="none" stroke="{board_flow["colour"]}" stroke-width="7" stroke-linecap="round" '
-                     f'opacity="0.22" filter="url(#soft)" data-through="board"/>')
-            p += [_stream(f"b{j}", *piece, board_flow, size=3.8, width=2.0) for j, piece in enumerate(way)]
-            p.append(_text(TAP_X + 8, 261, f"{drawn * 1000:.0f} mA", size=12.5, fill=board_flow["colour"], weight="700", mono=True))
-        else:
-            p.append(_text(TAP_X + 8, 261, "0 mA", size=12.5, fill=SOFT, weight="700", mono=True))
-            if tap.get("hold") is False:
-                p.append(_text(TAP_X + 8, 275, "MCU off", size=10.5, fill=SOFT))
+    # ---- the board of the pack: its tap, and what it draws from the cells. The tap is part of every picture (asked for
+    # by the lead on 2026-11-24): the board of a pack is always fed by its cells. A run that declares no board current
+    # drew none in the simulation, which is what the grey line without a flow and "0 mA" say; with a current the line
+    # carries it, as before
+    drawn = float(tap.get("current_a") or 0.0) if tap is not None else 0.0
+    on = drawn > RESIDUAL_A
+    ink = INK if on else SOFT
+    p += [_line(TAP_X, RAIL, TAP_X, fy, stroke=ink, width=1.6), _line(TAP_X, fy + fh, TAP_X, FOOT, stroke=ink, width=1.6),
+          f'<circle cx="{TAP_X}" cy="{RAIL}" r="3.2" fill="{ink}"/>', f'<circle cx="{TAP_X}" cy="{FOOT}" r="3.2" fill="{ink}"/>',
+          _text(TAP_X + 8, 246, "board", size=11, fill=MID)]
+    if on:
+        board_flow = flow_of(-drawn, state.get("t_s"))
+        way = [(PACK_X, CAN_TOP - 28, PACK_X, RAIL), (PACK_X, RAIL, METER_X - 52, RAIL), (METER_X + 52, RAIL, TAP_X, RAIL),
+               (TAP_X, RAIL, TAP_X, fy), (TAP_X, fy + fh, TAP_X, FOOT), (TAP_X, FOOT, PACK_X, FOOT),
+               (PACK_X, FOOT, PACK_X, CAN_FOOT + 14)]
+        lit = " ".join(f"M{x1} {y1} L{x2} {y2}" for x1, y1, x2, y2 in way)
+        p.append(f'<path d="{lit}" fill="none" stroke="{board_flow["colour"]}" stroke-width="7" stroke-linecap="round" '
+                 f'opacity="0.22" filter="url(#soft)" data-through="board"/>')
+        p += [_stream(f"b{j}", *piece, board_flow, size=3.8, width=2.0) for j, piece in enumerate(way)]
+        p.append(_text(TAP_X + 8, 261, f"{drawn * 1000:.0f} mA", size=12.5, fill=board_flow["colour"], weight="700", mono=True))
+    else:
+        p.append(_text(TAP_X + 8, 261, "0 mA", size=12.5, fill=SOFT, weight="700", mono=True))
+        if tap is not None and tap.get("hold") is False:
+            p.append(_text(TAP_X + 8, 275, "MCU off", size=10.5, fill=SOFT))
 
     # ---- the status board and the notes under the picture
     p.append(_status(board, diode, exceeded, not parallel))

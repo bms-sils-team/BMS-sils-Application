@@ -413,7 +413,11 @@ cells (MCU, regulator, gauge), a fixed current that a person types, and the pict
 - **The picture:** a tap leaves the + rail between the meter and the charge FET, runs down into the firmware box and
   from its foot to the - rail, with "board", the value in mA and small arrowheads. When the firmware has let go of
   its supply the tap is grey with "0 mA" and "MCU off". The meter and "I pack" show what leaves the cells; the way
-  through the FETs carries the current of the FET path. A run without a board current has no tap.
+  through the FETs carries the current of the FET path. The tap is part of every picture (since 2026-11-24; a run
+  without a board current had no tap before): a run that declares no board current, also an older run and a run of
+  the MATLAB engine, drew none in the simulation, and its tap says exactly that, a grey line without a flow and
+  "0 mA". It does not say that a current was declared: the note about the board under the picture is only for a run
+  that declares one, and the current through the FETs of the other runs is their pack current, as before.
 - **Engines:** the Python engine draws it. The MATLAB engine does not and is not given such a run (the run ends as
   CHK-ENGINE SIMULATION_ERROR with a sentence that names the Python engine); page ⑤ says so before a run is queued.
 

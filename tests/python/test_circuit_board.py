@@ -3,7 +3,8 @@
 A run that declares a board current (``pack.board_current_a``) has a tap from the + rail into the firmware box and
 from its foot to the - rail. Expectations:
 
-* absent: a run without the declaration has no tap, and its state says so;
+* not declared: a run without the declaration has the tap in grey, without a flow, with "0 mA" (since 2026-11-24;
+  before that it had no tap), and its state says that nothing is declared;
 * on: while the board draws, the tap carries small arrowheads and names "board" and the current in mA; the meter and
   "I pack" show what leaves the cells, and the box of the source and the way through the FETs the current of the FET
   path;
@@ -51,18 +52,21 @@ def _tap(svg: str) -> dict:
     return {"lines": lines, "flows": any(el.get("data-through") == "board" for el in root.iter(f"{SVG}path"))}
 
 
-def test_a_run_without_a_board_current_has_no_tap():
+def test_a_run_without_a_board_current_has_the_tap_without_a_flow():
+    """Since 2026-11-24 the tap is part of every picture (the lead asked for it): a run that declares no board current
+    drew none, so its tap is grey, without a flow, and reads "0 mA". Until then such a run had no tap."""
     view = live_view(_rows(30, fet=np.full(30, -5.0), board=0.0), {"ns": 3, "np": 4})
     state = state_at(view, 20)
     assert state["board_current"] is None
     svg = circuit_svg(state)
-    assert _tap(svg) == {"lines": [], "flows": False}
-    assert "board" not in _texts(svg) and not any(t.endswith(" mA") for t in _texts(svg)) and "MCU off" not in _texts(svg)
+    assert _tap(svg) == {"lines": [SOFT, SOFT], "flows": False}
+    assert "board" in _texts(svg) and "0 mA" in _texts(svg) and "MCU off" not in _texts(svg)
+    assert [t for t in _texts(svg) if t.endswith(" mA")] == ["0 mA"]
     assert not any("The board draws its current from the cells" in t for t in _texts(svg))
-    # a state made by hand, as before this key: no tap either
+    # a state made by hand, as before this key: the same tap
     by_hand = {"t_s": 1.0, "ns": 3, "np": 4, "v_group": [3.7] * 3, "soc_group": [0.5] * 3, "i_pack_a": -5.0, "i_cmd_a": -5.0,
                "charge_enable": True, "discharge_enable": True, "trips": {}, "seen": {}}
-    assert _tap(circuit_svg(by_hand)) == {"lines": [], "flows": False}
+    assert _tap(circuit_svg(by_hand)) == {"lines": [SOFT, SOFT], "flows": False}
 
 
 def test_the_tap_carries_the_board_current_and_the_fets_the_current_of_the_fet_path():
