@@ -23,3 +23,9 @@ textColor = "#16202E"
 borderColor = "#B7C9E2"
 showWidgetBorder = true
 baseRadius = "small"
+
+[global]
+# The app keeps what was typed on a page while another page is shown (app/streamlit_app.py, "the settings of one cycle
+# are kept"): it hands such a value back to its widget through session state, and the widget has a default too. That
+# is meant, so the line Streamlit logs once about it is turned off.
+disableWidgetStateDuplicationWarning = true

@@ -402,6 +402,143 @@ def _init_state() -> None:
     s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
 
+# ----------------------------------------------------------------------------- the settings of one cycle are kept
+# Streamlit keeps the value of a widget only while the widget is drawn. At the end of every run it forgets the widgets
+# that the run did not draw (another page was shown, or a part of this page was not), and such a widget starts from
+# its default when it is drawn again: the notes typed on page ②, a load of page ④ or the engine chosen on page ⑤ were
+# gone after a look at another page. _keep_settings and _hand_back_settings keep them, for every text, number, choice
+# and tick widget that has a key, in two steps. Both use st.session_state as its documentation describes it; nothing
+# inside Streamlit is read.
+#
+#   1. At the end of a run _keep_settings assigns every such value to itself (st.session_state[key] = value). For a
+#      widget that the run drew, Streamlit refuses the assignment, because the value is the widget's own: this is how
+#      the keys of widgets are told from the other entries of the session. For a widget that the run did not draw,
+#      the assignment makes the value an entry of the session like any other, and the clean-up at the end of the run
+#      takes only what belongs to widgets. The key is noted as absent.
+#   2. At the top of a run, before the page draws anything, _hand_back_settings assigns the absent values of that
+#      page to themselves once more. A widget that is drawn in a run in which its key was assigned takes that value
+#      and tells the browser to show it; without this step the script could get the kept value while the browser
+#      showed the default. A widget that stays on the page is handed nothing, so nothing is written over what is
+#      being typed, and what belongs to another page waits in the session until that page is shown.
+#
+# Left alone on purpose:
+#   - buttons, uploads and table editors (KEPT_NEVER). Streamlit refuses a value for them, a button that looked
+#     pressed again would be wrong, and a browser upload is gone with its field: the pages say that the file has to be
+#     chosen again (_upload_note) and do not pretend to hold it;
+#   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ①, the DUT choice and the
+#     form of page ②, the requirement set of page ③. The model brings their value back already, and a kept widget
+#     value would win over a model that another page or a file changed meanwhile.
+# A new session has nothing to hand back, so it starts with the defaults, and a run that is queued without a change
+# gets what it got before. When a page fails in a run in which values were handed back to it, those of the widgets it
+# had not drawn yet are dropped and not handed back again in this session: a value that a widget no longer takes must
+# not stop the page for good. The kept values of the other pages are not touched by that.
+KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
+              "dut_editor_", "ex_editor",                                                                       # table editors
+              "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
+              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_")                     # buttons
+KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select")
+KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
+#                                 "absent", "back" and "refused", sets of keys
+RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
+
+
+def _kept_value(key, value) -> bool:
+    """True for an entry of the session that _keep_settings may keep: a text, a number or a tick, or a list of them
+    (the choices of a multiselect), under a key that is neither one of this mechanism nor in KEPT_NEVER or
+    KEPT_BY_MODEL. An upload, the edits of a table and "nothing chosen" (None) are no such value."""
+    if not isinstance(key, str) or key.startswith("_") or key.startswith(KEPT_NEVER) or key.startswith(KEPT_BY_MODEL):
+        return False
+    if isinstance(value, (list, tuple)):
+        return all(isinstance(x, (str, int, float, bool)) for x in value)
+    return isinstance(value, (str, int, float, bool))
+
+
+def _hand_back_settings(page: str) -> None:
+    """Step 2 of the comment above, at the top of a run, when the page is known and before it draws anything: hand the
+    values of the widgets of this page that the last run did not draw back to their keys, so that a widget that is
+    drawn in this run takes its value and shows it. Only this page's: what belongs to another page waits in the
+    session until that page is shown."""
+    s = st.session_state
+    s[RUN_NUMBER] = int(s.get(RUN_NUMBER, 0)) + 1
+    kept = s.setdefault(KEPT_STATE, {"known": {}, "absent": set(), "back": set(), "refused": set()})
+    back = set()
+    for key in sorted(kept["absent"] - kept["refused"]):
+        if kept["known"].get(key) != page:
+            continue
+        try:
+            s[key] = s[key]
+            back.add(key)
+        except (KeyError, st.errors.StreamlitAPIException):
+            pass                                    # the entry is gone, or a part of the page holds the widget already
+    kept["back"] = back
+
+
+def _keep_settings(page: str, failed: bool = False) -> None:
+    """Step 1 of the comment above, at the end of a run of ``page`` (``failed``: the page raised an error): save the
+    values of the widgets that this run did not draw from the clean-up, note their keys for _hand_back_settings, and
+    note for every widget that was drawn that it belongs to this page."""
+    s = st.session_state
+    kept = s.get(KEPT_STATE)
+    if not isinstance(kept, dict):
+        return
+    drawn = st.errors.StreamlitAPIException            # what an assignment to the key of a drawn widget raises
+    try:
+        if failed:
+            for key in sorted(kept["back"]):
+                try:
+                    s[key] = s[key]
+                except drawn:
+                    continue                            # drawn before the page failed: the value is the widget's again
+                except KeyError:
+                    pass
+                else:
+                    del s[key]
+                kept["refused"].add(key)
+        absent = set()
+        for key in list(s.keys()):
+            if key in kept["refused"]:
+                continue
+            try:
+                value = s[key]
+            except KeyError:
+                continue
+            if not _kept_value(key, value):
+                continue
+            try:
+                s[key] = value
+            except drawn:
+                kept["known"][key] = page
+                continue
+            if key in kept["known"]:
+                absent.add(key)
+        kept["absent"] = absent
+    except Exception:  # noqa: BLE001 - keeping a setting must never be what stops a page
+        kept["absent"] = set()
+
+
+def _upload_note(key: str, files, also: str = "", kept_as: str | None = None) -> None:
+    """One line under an upload field that is empty now and held a file when it was last drawn, unless that was in the
+    run before this one (the person took the file out then). A browser upload is not kept while its field is not
+    drawn, and nothing else keeps it, so the page says that it has to be chosen again. ``also`` is what follows from
+    it on this page. ``kept_as`` is the name of a file the app holds itself by now (the copy made of a zip, the gauge
+    file in use): an upload of that name needs no choosing again, and nothing is said."""
+    seen = st.session_state.setdefault("uploads_seen", {})
+    run = int(st.session_state.get(RUN_NUMBER, 0))
+    held = files if isinstance(files, (list, tuple)) else ([] if files is None else [files])
+    if held:
+        seen[key] = {"names": [str(f.name) for f in held], "run": run}
+        return
+    last = seen.get(key)
+    if last is None:
+        return
+    if last["run"] >= run - 1 or last["names"] == [kept_as]:
+        del seen[key]                                   # taken out by hand one run ago, or held by the app itself
+        return
+    names = ", ".join(last["names"])
+    st.caption(f"Choose {names} again to use {'it' if len(last['names']) == 1 else 'them'}: an uploaded file is not kept "
+               f"while its field is not shown.{' ' + also if also else ''}")
+
+
 @st.cache_resource(show_spinner=False)
 def _load_reqset(path: str, mtime_ns: int, size: int):
     """The requirement set, loaded once per file version (loading and validating takes about 0.2 s)."""
@@ -843,6 +980,10 @@ def _layout_file_section(p: dict) -> None:
     c1, c2 = st.columns(2)
     up = c1.file_uploader("Layout file (.layout.json)", type=["json"], key="pack_layout_file")
     up_net = c2.file_uploader("Thermal network file (.thermal.json, optional)", type=["json"], key="pack_thermal_network_file")
+    with c1:
+        _upload_note("pack_layout_file", up)
+    with c2:
+        _upload_note("pack_thermal_network_file", up_net)
     st.session_state.pop("pack_layout_upload", None)
     if up is None:
         if up_net is not None:
@@ -2136,6 +2277,8 @@ def _team_firmware() -> None:
                     _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
         else:
             up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
+            made_from = (st.session_state.team_fw or {}).get("origin") or {}
+            _upload_note("fw_zip", up, kept_as=made_from.get("name") if made_from.get("kind") == "zip" else None)
             copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
             with st.container():
                 if copy_now and up is not None:
@@ -2694,6 +2837,8 @@ def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
                                 "the page it follows. Text files and PDFs; choose the pages of the register chapters of a "
                                 "long PDF. The text is sent with the request and kept with the adapter record. A document "
                                 "is data for the model, never an instruction (docs/ai_adapter.md).")
+    _upload_note(f"adapter_docs_{sha12}", ups, also="A draft is asked with the documents that are attached when the button "
+                                                    "is pressed.")
     cache = st.session_state.setdefault("adapter_doc_cache", {})
     docs, problems, rows = [], [], []
     for k, up in enumerate(ups or []):
@@ -3266,6 +3411,7 @@ def _gauge_file_section(rs, params: dict) -> None:
     with st.container():
         _gauge_flash_state()
         up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        _upload_note("gauge_file", up, kept_as=(st.session_state.get("gauge_flash") or {}).get("name"))
         recent, picked = _gauge_recent(), None
         if recent:
             labels = ["(none)"] + [f"{i['name']} · used {i['used_local'].replace('T', ' ')} · {i['sha256'][:12]}" for i in recent]
@@ -3442,7 +3588,8 @@ def page_scenarios() -> None:
         # (a scenario of the load tab has the family LOAD, so it stays selected here)
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     with tabs[1]:
-        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"])
+        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"],
+                              key="scenario_families")
         if st.button("Generate from the requirement set"):
             trips = rs.applicable_trips(temperature_c=p["temperature_c"], np_cells=p["np"], tier="A")
             reqs = [oracle_view(r) for r in trips] + [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "fail_safe"]
@@ -4441,9 +4588,17 @@ _sidebar_network()
 page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
 st.sidebar.markdown("---")
 summary = st.sidebar.container()        # filled after the page, so it shows what the page changed in this run
+_hand_back_settings(page)               # before the page draws anything ("the settings of one cycle are kept", above)
 _sync_dut_params()
-{PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
- PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+page_failed = False
+try:
+    {PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
+     PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+except Exception:
+    page_failed = True
+    raise
+finally:
+    _keep_settings(page, page_failed)   # also when the page stopped or asked for a rerun: those are no Exception
 _sync_dut_params()                      # page ① may have changed Np or the temperature in this run
 with summary:
     _sidebar_summary()
