@@ -823,6 +823,9 @@ def _run_recovery(run_dir: Path) -> Optional[dict]:
                        "table": table, "columns": columns})
     use = doc.get("body_diode_use") if isinstance(doc.get("body_diode_use"), dict) else {}
     lines = _str_list(use.get("text"))
+    changes = _str_list(use.get("changes"))               # only in the file of a run whose declared diode limit was exceeded
+    if changes:
+        lines = [*lines, "What can be changed (information, not a verdict):", *changes]
     if not advice and not lines and not doc.get("error"):
         return None
     return {"what_it_is": str(doc.get("what_it_is") or ""), "advice": advice, "diode_use": lines,

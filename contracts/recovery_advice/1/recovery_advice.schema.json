@@ -167,7 +167,8 @@
           "additionalProperties": false,
           "properties": {"charge": {"$ref": "#/$defs/fet_use"}, "discharge": {"$ref": "#/$defs/fet_use"}}
         },
-        "text": {"type": "array", "items": {"type": "string"}, "minItems": 1}
+        "text": {"type": "array", "items": {"type": "string"}, "minItems": 1},
+        "changes": {"type": "array", "items": {"type": "string"}, "minItems": 1}
       }
     },
     "fet_use": {
@@ -182,7 +183,10 @@
         "peak_current_a": {"type": "number", "minimum": 0}, "peak_tick": {"$ref": "#/$defs/tick"},
         "mean_current_a": {"type": "number", "minimum": 0},
         "peak_power_w": {"type": "number", "minimum": 0}, "heat_j": {"type": "number", "minimum": 0},
-        "over_limit_s": {"$ref": "#/$defs/seconds"}
+        "over_limit_s": {"$ref": "#/$defs/seconds"},
+        "tripped_while": {"type": "array", "items": {"type": "string"}},
+        "longest_over_limit_s": {"$ref": "#/$defs/seconds"},
+        "limit_exceeded": {"type": "boolean"}
       }
     }
   }

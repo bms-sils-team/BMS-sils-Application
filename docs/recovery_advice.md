@@ -13,6 +13,9 @@
 - **바디 다이오드 사용**: 꺼진 FET의 바디 다이오드로 전류가 흐른 모든 실행에 한 줄이 나옵니다(어느 FET, 합계 시간, 끊김
   없이 가장 길었던 시간, 최대 전류). 다이오드를 선언하지 않은 실행과 보호가 걸리지 않은 실행도 포함하며, 선언이 없으면
   "① 화면에서 다이오드를 선언하면 열을 보고 판정받을 수 있다"는 안내가 붙습니다.
+- **바꿀 수 있는 것**: 선언한 한계를 넘은 실행에는 바디 다이오드 줄 아래에 "What can be changed"가 붙습니다. 어느 FET이
+  어떤 보호 때문에 꺼져 있었는지, 최대 전류·시간·전력·열을 한 문장으로 말하고, 전류·FET·상태(복귀 전압)·부품 네 곳을 그
+  실행의 숫자로 한 문장씩 적습니다. 판정은 CHK-BODY-DIODE가 하고, 이 문장들은 어느 것이 옳다고 하지 않습니다.
 - **어디서 보나**: `run-b` 명령의 출력, HTML 리포트의 해당 실행, 앱의 ⑥ 결과 화면. ⑥ 화면에서는 복귀 전압을 하나 넣어
   같은 시나리오를 바로 다시 돌릴 수 있습니다. 그 값은 그 실행에만 쓰이고(요구사항 세트의 사본 한 개와 DUT 설정의 한 칸),
   어떤 파일도 바뀌지 않습니다.
@@ -80,6 +83,18 @@ it began, the largest and the mean current. With a declared diode also the large
 the limit; these values are the ones CHK-BODY-DIODE measures. Without a declaration the line ends with what to do:
 declare the diode on page ① (`pack.body_diode` of a scenario file) to see its heat and have it judged. CHK-BODY-DIODE
 itself is unchanged: it runs only for a run that declares the limit.
+
+**What can be changed.** When the power was above the declared limit (as the check counts it: on consecutive ticks
+that span more than `for_s`), the lines go on with a short block built from the numbers of the run
+(`bms_core/recovery.py:diode_change_lines`): which FET was off and which protection held it off (COV the charge FET,
+CUV the discharge FET, or "not known from the log" when no protection flag was set), the largest current, the time in
+all and in the longest stretch, the largest power against the limit and the heat; then one sentence for each place
+where the run can change. The current: what stays within the limit at the declared forward voltage. The FET: closing
+it again while the current flows, where the IC or the firmware can do that (the platform does not model such a
+function, and whether an IC has one is in its data sheet). The state: the recovery level of the protection that holds
+the FET off, with a pointer to the recovery card of that channel. The part: a FET whose diode takes the power seen, or
+a declaration with the time above the limit. The verdict is CHK-BODY-DIODE; this block calls no place the right one
+and promises nothing. A run without a declaration, or within its limit, shows what it showed before.
 
 The line of a made log of the tests (`tests/python/test_recovery_run.py`: the charge FET off, two stretches of 24.8 s of
 discharge):

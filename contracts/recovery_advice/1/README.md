@@ -78,3 +78,11 @@ CHK-BODY-DIODE (`bms_core/oracle/body_diode.py`): the values the two share are e
 folder of its caller, and returns the DUT configuration with that level in its slot. The copy is a requirement set of
 contract C01: its id ends with `-TRIAL-<channel>-REC-<level>`, its `note` says what was changed and for which run, and
 the document of a run judged with it has `reqset.trial` true. No requirement set of the repository is changed.
+
+## Addition of 2026-11-24: what can be changed
+
+With a declared diode, `body_diode_use.by_fet.<fet>` also holds `tripped_while` (the protection flags that were set
+while the diode carried the current; empty when none was), `longest_over_limit_s` and `limit_exceeded` (above the
+limit as CHK-BODY-DIODE counts it). `body_diode_use.changes` is a list of sentences that only the file of a
+run whose declared limit was exceeded holds: the facts of the run, then what can be changed (the current, the FET, the
+state, the part). It is information for a person; the verdict is CHK-BODY-DIODE of the run record.

@@ -5747,6 +5747,13 @@ def _show_recovery(run_dir: Path, rec: dict) -> None:
                    "that declares no diode.")
         for line in lines:
             st.write(line)
+        changes = use.get("changes") or recovery.diode_change_lines(use, entries)
+        if changes:                                         # the declared limit was exceeded (CHK-BODY-DIODE is the verdict)
+            st.markdown("**What can be changed**")
+            st.caption("Built from the numbers of this run. It is not a verdict (CHK-BODY-DIODE of this run is), no place is "
+                       "called the right one, and nothing is promised.")
+            st.markdown("\n".join(f"- {line}" for line in changes[:-1]))
+            st.caption(changes[-1])
 
 
 def _show_run() -> None:

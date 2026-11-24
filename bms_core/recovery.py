@@ -185,6 +185,10 @@ def advice_lines(doc: Optional[dict]) -> list:
     use = doc.get("body_diode_use")
     for line in (use or {}).get("text") or diode_use_lines(use):
         out.append(f"  {line}")
+    changes = (use or {}).get("changes") or diode_change_lines(use, doc.get("advice"))
+    if changes:                                         # only for a run whose declared limit was exceeded
+        out.append(f"  {CHANGES_TITLE}")
+        out += [f"    {line}" for line in changes]
     return out
 
 
@@ -219,6 +223,9 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
            "body_diode": None if diode is None else dict(diode), "what_it_is": WHAT_IT_IS, "advice": entries}
     if use:
         doc["body_diode_use"] = {**use, "text": diode_use_lines(use)}
+        changes = diode_change_lines(use, entries)
+        if changes:                                     # a run within its limit, or without a declaration, has no such key
+            doc["body_diode_use"]["changes"] = changes
     return doc
 
 
@@ -591,3 +598,73 @@ def session_back(base_path, dut_params: Optional[dict], slots: Optional[dict]) -
         params["derived_from"] = {**params["derived_from"], "reqset": base.id, "reqset_version": base.version,
                                   "reqset_sha256": base.sha256}
     return params
+
+
+# ----------------------------------------------------------------------------------------------- what can be changed
+#: the voltage protection that holds each FET off while it is tripped
+HELD_BY = {"charge": "COV", "discharge": "CUV"}
+CHANGES_TITLE = "What can be changed (information, not a verdict):"
+
+
+def diode_change_lines(use: Optional[dict], entries=None) -> list:
+    """What a run shows as places to change when the power in a body diode was above the declared limit: one sentence
+    with the facts of the run, then one sentence for each place (the current, the FET, the state, the part), built from
+    the numbers of ``use`` (body_diode_use of the oracle). ``entries``: the recovery advice of the run, to point at the
+    card of the protection that held the FET off. Empty for a run that declares no diode or stayed within its limit.
+
+    It is information: CHK-BODY-DIODE is the verdict. No place is called the right one, and nothing is promised."""
+    if not use or not use.get("declared"):
+        return []
+    declared = use["declared"]
+    forward, limit, for_s = float(declared["forward_voltage_v"]), float(declared["max_power_w"]), float(declared.get("for_s") or 0.0)
+    out = []
+    for fet in ("charge", "discharge"):
+        e = (use.get("by_fet") or {}).get(fet)
+        if not e:
+            continue
+        exceeded = e.get("limit_exceeded")
+        if exceeded is None:                                # a file written before the field: the time above the limit
+            exceeded = float(e.get("over_limit_s") or 0.0) > for_s
+        if not exceeded:
+            continue
+        channel = HELD_BY[fet]
+        card = next((x for x in entries or [] if x.get("channel") == channel and (x.get("held_off") or {}).get("fet") == fet), None)
+        tripped = e.get("tripped_while")
+        if tripped is None:                                 # a file written before the field: the advice of the run says it
+            tripped = [channel] if card else []
+        if channel in tripped:
+            held = f"{channel} held it off"
+        elif tripped:
+            held = f"it was off while {', '.join(tripped)} was tripped"
+        else:
+            held = "which protection held it off is not known from the log: no protection flag was set"
+        flow = DIODE_FLOW[fet]
+        peak, power = float(e["peak_current_a"]), float(e.get("peak_power_w") or forward * float(e["peak_current_a"]))
+        allowed = f" (which the power may exceed for {for_s:g} s)" if for_s > 0 else ""
+        out.append(f"The {fet} FET was off ({held}), and {flow} of up to {peak:.2f} A passed its body diode for "
+                   f"{e['conducting_s']:g} s in all, {e['longest_stretch_s']:g} s in the longest stretch: up to {power:.1f} W "
+                   f"against the declared limit of {limit:g} W{allowed}, {float(e.get('heat_j') or 0.0):.0f} J of heat.")
+        out.append(f"The current: with the declared forward voltage of {forward:g} V, {flow} of up to {limit / forward:.2f} A "
+                   f"stays within the limit; this run had {peak:.2f} A.")
+        out.append(f"The FET: closing the {fet} FET again while {flow} flows takes the current out of its diode, where the "
+                   "gauge IC or the firmware can do that. The platform does not model such a function, and whether this IC "
+                   "has one is for the person to read in its data sheet.")
+        if card is not None:
+            state = (f" ({channel}): the recovery card of {channel} of this run shows what other recovery levels would have "
+                     "done.")
+        elif channel in tripped:
+            state = (f" ({channel}); this run has no recovery card for it, because its scenario does not verify that "
+                     "requirement.")
+        else:
+            state = "; the log does not say which protection that is."
+        out.append(f"The state: ending it sooner is a matter of the recovery level of the protection that holds the {fet} FET "
+                   f"off{state}")
+        time_part = (f"a declaration with a longer time above the limit than the {for_s:g} s of this run's declaration "
+                     f"(the longest stretch above the limit was {float(e.get('longest_over_limit_s') or 0.0):g} s)" if for_s > 0
+                     else "a declaration with the time the diode may be above the limit (for_s)")
+        out.append(f"The part: a FET whose body diode takes {power:.1f} W, the largest power of this run, or {time_part}, if "
+                   "the data sheet of the FET gives one.")
+    if out:
+        out.append("These are the places where this run can change. None of them is called the right one here, and nothing "
+                   "is promised by them.")
+    return out

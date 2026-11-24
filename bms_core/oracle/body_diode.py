@@ -115,7 +115,11 @@ def body_diode_use(log: SignalLog, plant: Optional[dict], limit: Optional[dict] 
     the logs hold no pack current, or the run has one tick). An entry: ``conducting_s`` (in all), ``stretches``,
     ``longest_stretch_s`` and ``longest_stretch_from_s`` (when the longest time without a break began),
     ``first_time_s``, ``peak_current_a`` with ``peak_tick``, ``mean_current_a``; with ``limit`` (body_diode_limit) also
-    ``peak_power_w``, ``heat_j`` (forward voltage times current, summed over the ticks) and ``over_limit_s``. The
+    ``peak_power_w``, ``heat_j`` (forward voltage times current, summed over the ticks), ``over_limit_s``,
+    ``longest_over_limit_s`` and ``limit_exceeded`` (above the limit as the check counts it: on consecutive ticks that
+    span more than ``for_s``), and ``tripped_while``: the protection flags of the log that were set in a tick whose
+    enables left the diode to carry the current (empty when none was: the log then does not say why the FET was off).
+    The entry of a run without a limit is the one it was. The
     values it shares with the check are worked out the same way and equal those of CHK-BODY-DIODE."""
     current, source = _current_at_ticks(log, plant)
     n = len(log.t)
@@ -142,8 +146,14 @@ def body_diode_use(log: SignalLog, plant: Optional[dict], limit: Optional[dict] 
                  "mean_current_a": round(float(np.mean(np.abs(i[mask]))), 6)}
         if forward is not None:
             power = forward * np.abs(i)
+            # the protection flags that were set in a tick whose enables left this diode to carry the current
+            entry["tripped_while"] = [ch for ch, flag in log.tripped.items() if np.any(np.asarray(flag)[:-1][mask] == 1)]
             entry.update(peak_power_w=round(float(power[peak]), 6), heat_j=round(float(np.sum(power[mask])) * ts, 6),
                          over_limit_s=round(float((mask & (power > float(limit["max_power_w"]))).sum()) * ts, 9))
+            # above the limit as body_diode_check counts it: consecutive ticks that span more than for_s
+            over = [(b - a + 1) * ts for a, b in _stretches(mask & (power > float(limit["max_power_w"])))]
+            entry.update(longest_over_limit_s=round(max(over, default=0.0), 9),
+                         limit_exceeded=bool(any(span > float(limit.get("for_s") or 0.0) + 1e-9 for span in over)))
         by_fet[fet] = entry
     if not by_fet:
         return None
