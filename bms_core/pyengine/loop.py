@@ -55,7 +55,7 @@ from .csvout import write_table
 from .faults import injectors
 from .grid import colon, hold_profile, sub_grid
 from .pack import DT_MAX_S, Pack, PackError, job_matrix
-from .stepper import Firmware, FirmwareError
+from .stepper import BUS_ENTRY, Firmware, FirmwareError
 from .thermal import LOSSES, HeatError, HeatModel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -73,6 +73,16 @@ REPORT_NAMES = ("charge_voltage_v", "charge_current_a", "charge_limit_a", "disch
                 "spare_12", "spare_13", "spare_14", "spare_15")
 NONE_BELOW = -1.0e29
 OPTIONAL_ENTRIES = ("reset_entry", "telemetry_entry", "command_entry", "report_entry")
+
+
+def bus_lost_mask(windows, tgrid: np.ndarray) -> np.ndarray:
+    """By tick: whether the bus between the host MCU and its IC is lost. ``windows`` are (from_s, until_s or None)
+    pairs (bms_core.scenarios.bus_lost_windows). A window holds from the first tick at or after from_s to the last tick
+    before until_s, and to the end of the run without one: as a breakpoint of a profile does (hold_profile)."""
+    mask = np.zeros(len(tgrid), dtype=bool)
+    for a, b in windows:
+        mask |= (tgrid >= a) if b is None else ((tgrid >= a) & (tgrid < b))
+    return mask
 
 
 class EngineError(RuntimeError):
@@ -337,6 +347,13 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                 board = board_profile(pk["board_current_a"], tgrid)
             except BoardError as e:
                 raise EngineError("bms_pyengine:boardCurrent", str(e)) from None
+        bus_lost = None                          # by tick: the bus between the host MCU and its IC is lost
+        if st.get("bus_lost") is not None:
+            from bms_core.scenarios import bus_lost_windows
+            try:
+                bus_lost = bus_lost_mask(bus_lost_windows(st["bus_lost"]), tgrid)
+            except ValueError as e:
+                raise EngineError("bms_pyengine:busLost", f"stimulus.{e}") from None
 
         # ---- firmware and plant
         try:
@@ -350,6 +367,11 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         if want_coverage:
             fw.coverage_start()                  # before the reset entry, which is code of the firmware too
         fw.reset()
+        if bus_lost is not None and bus_lost.any() and not fw.has_bus:
+            raise EngineError("bms_pyengine:busLost", "stimulus.bus_lost takes the bus between a host MCU and its IC "
+                              f"away, and this DUT has no such bus that the platform can take away (its DLL does not "
+                              f"export {BUS_ENTRY}, dut/interface/bms_dut_v2_bus.h)", "dut_interface")
+        fw.bus_lost(False)                       # a run starts with the bus there; nothing for a DUT without the entry
         try:
             plant = Pack(cell, ns, np_, soc0=soc, hyst0=hyst0, deviation=dev,
                          temperature_k=float(pk["temperature_c"]) + 273.15, dt_max=dt_max)
@@ -378,11 +400,12 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             """A run in pieces, at the end of the piece that ends with tick k: a change the page asks for is applied
             from tick k + 1 on and answered with that tick. A request that cannot be applied changes nothing and is
             answered with the reason."""
-            nonlocal chargers, no_data, board
+            nonlocal chargers, no_data, board, bus_lost, bus_plan
             asked = live_run.change_request()
             if asked is None:
                 return
-            from bms_core.scenarios import SWITCHES, source_change, source_command, source_request_a, switch_change
+            from bms_core.scenarios import (BUS_SWITCH, STRIP_SWITCHES, SWITCHES, source_change, source_command,
+                                            source_request_a, switch_change)
 
             seq, first = asked.get("seq"), k + 1
             try:
@@ -409,10 +432,21 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                     return
                 if "switch" in asked:
                     switch = switch_change(asked["switch"])
-                    label, command, value = SWITCHES[switch["name"]]
+                    label = STRIP_SWITCHES[switch["name"]]
+                    _, command, value = SWITCHES.get(switch["name"], (label, None, None))
                     if switch["on"] == (switch["name"] in switches_on):
                         raise ValueError(f"{label} is {'on already' if switch['on'] else 'not on'}")
-                    if command is None:              # NaN: the measurement is not valid while it is on
+                    if switch["name"] == BUS_SWITCH:  # the host MCU does not reach its IC; the IC itself goes on
+                        if not fw.has_bus:
+                            raise ValueError(f"the DUT of this run has no bus between a host MCU and its IC that the "
+                                             f"platform can take away (its DLL does not export {BUS_ENTRY}), so {label} "
+                                             f"cannot be switched")
+                        if bus_lost is None:
+                            bus_lost = np.zeros(n, dtype=bool)
+                        if bus_plan is None:         # what the job itself says about the bus
+                            bus_plan = bus_lost.copy()
+                        bus_lost[first:] = True if switch["on"] else bus_plan[first:]
+                    elif command is None:            # NaN: the measurement is not valid while it is on
                         if no_data is None:
                             no_data = np.zeros(n, dtype=bool)
                         no_data[first:] = switch["on"]
@@ -454,6 +488,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         hold_prev = True                         # the firmware held its supply in the tick before (the board draws)
         board_ticks, board_as, board_last = 0, 0.0, None
         no_data = None                           # by tick: NaN is switched on (a run in pieces, take_change)
+        bus_plan = None                          # the bus by tick as the job has it, once a switch has changed it
+        bus_now, bus_ticks = False, 0            # the level the DUT has, and the ticks that ran with the bus lost
         switches_on: set = set()
         cmd_plan: dict = {}                      # the schedule of the job for a command a switch has forced
         t_sim = time.perf_counter()
@@ -489,6 +525,10 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             if has_command:
                 commands = [float(np.float32(v)) for v in cmd[k]]
                 cmd_rows.append([t, *[float("nan") if v < NONE_BELOW else float(v) for v in cmd[k]]])
+            if bus_lost is not None and bool(bus_lost[k]) != bus_now:
+                bus_now = bool(bus_lost[k])
+                fw.bus_lost(bus_now)             # before the entries of the tick: its transfers fail, or work again
+            bus_ticks += bus_now
             fw.tick(*f32, commands=commands)
             trip = [int(fw.tripped_out[i]) for i in range(6)]
             cnt = [int(fw.count_out[i]) for i in range(6)]
@@ -568,6 +608,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         if board is not None:                    # only for a run with a board current: every other result keeps its keys
             result["kernel"]["board"] = {"ticks": board_ticks, "charge_ah": board_as / 3600.0,
                                          "until_s": None if board_last is None else round(board_last * ts, 9)}
+        if bus_ticks:                            # only for a run in which the bus was lost: every other result keeps its keys
+            result["kernel"]["bus_lost"] = {"entry": BUS_ENTRY, "ticks": int(bus_ticks)}
         if chargers is not None and chargers.windows:    # only for a run in which a charger was there: every other result keeps its keys
             result["kernel"]["charger"] = chargers.facts()
         if live_run is not None:

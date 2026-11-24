@@ -67,7 +67,7 @@ from bms_core.oracle.refused_charge import refused_charge_check, regeneration_li
 from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec, stopped_at, with_changes
+from bms_core.scenarios import ScenarioSpec, bus_lost_form, bus_lost_windows, stopped_at, with_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -98,6 +98,12 @@ CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimu
 BOARD_ENGINE = ("the scenario declares a current the board of the pack draws from its cells (pack.board_current_a), which "
                 "only the Python engine draws; the MATLAB engine would run the pack without it, so the run was not "
                 "started. Run it with --adapter python (in the app: the Python engine on page 5)")
+# a job that takes the bus between the host MCU and its IC away (stimulus.bus_lost, job/1, seventh addition of
+# 2026-11-24) and an engine that does not call the fault entry of the DUT
+BUS_ENGINE = ("the scenario takes the bus between the host MCU and its IC away (stimulus.bus_lost), which only the Python "
+              "engine does (it calls the fault entry of the DUT, dut/interface/bms_dut_v2_bus.h); the MATLAB engine would "
+              "run the job with the bus there, so the run was not started. Run it with --adapter python (in the app: the "
+              "Python engine on page 5)")
 # a job with more than one sensor fault for one DUT input (job/1, fifth addition of 2026-11-24) and an engine that
 # applies one fault per input
 SEVERAL_FAULTS_ENGINE = ("the scenario has more than one sensor fault for a DUT input ({inputs}), which only the Python "
@@ -208,6 +214,14 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
                              f"itself when the charge FET refuses its current; pack.regeneration declares a source that "
                              f"does not. Declare the one this run has")
         stim["charger"] = charger
+    # the times in which the bus between the host MCU and its IC is lost (the fault entry of a DUT with such a bus): the
+    # job carries them, checked and in one form, only when the scenario declares them
+    try:
+        lost = bus_lost_windows(stim.pop("bus_lost", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: stimulus.{e}") from None
+    if lost:
+        stim["bus_lost"] = bus_lost_form(lost)
     faults = []
     for f in spec.faults:
         if f.type not in HARNESS_FAULT:
@@ -263,8 +277,9 @@ def job_commands(scenario_id: str, commands) -> dict:
 
 def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
     """The engine result of a job that the named engine does not model, or None when it can be given the job. There
-    are three such cases, all with an adapter other than ``python``: a charger with a voltage setting
-    (``stimulus.charger``), a current the board of the pack draws from its cells (``pack.board_current_a``), and more
+    are four such cases, all with an adapter other than ``python``: a charger with a voltage setting
+    (``stimulus.charger``), a current the board of the pack draws from its cells (``pack.board_current_a``), a time
+    without the bus between the host MCU and its IC (``stimulus.bus_lost``), and more
     than one sensor fault for one DUT input (``faults``; the Python engine composes them, the MATLAB engine applies the
     last one). The Python engine is chosen by name only
     (bms_core.adapters.choose_adapter), so every other name means MATLAB, which would run the job as something else.
@@ -279,6 +294,9 @@ def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
     if isinstance(pack, dict) and pack.get("board_current_a") is not None:
         return {"engine_status": "error", "error": BOARD_ENGINE, "error_class": "engine_error",
                 "error_reason": BOARD_ENGINE, "error_identifier": "bms_core:boardCurrentNeedsPythonEngine"}
+    if isinstance(stim, dict) and stim.get("bus_lost"):
+        return {"engine_status": "error", "error": BUS_ENGINE, "error_class": "engine_error",
+                "error_reason": BUS_ENGINE, "error_identifier": "bms_core:busLostNeedsPythonEngine"}
     from bms_core.pyengine.faults import inputs_with_several_faults
 
     several = inputs_with_several_faults((job or {}).get("faults"))

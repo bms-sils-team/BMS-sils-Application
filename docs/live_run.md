@@ -264,16 +264,26 @@ page ④.
 | switch | while it is on |
 |---|---|
 | NaN | the measurement is not valid (sensing): every DUT input (largest and smallest group voltage, pack current, temperature) is NaN. Behind a virtual gauge IC the gauge then stops answering and the bus calls of the firmware fail |
+| COM BUS LOST | the host MCU does not reach its IC (bus): every bus transfer of the firmware fails, a read and a write alike, so no FET command of the firmware arrives. The IC itself goes on: its measurement stays valid, it protects and drives its FETs by its own decisions. Only for a DUT with the bus fault entry (the virtual gauge) |
 | HOST LOST | the command `heartbeat` is 0: the system controller is not heard |
 | BUTTON | the command `button` is 1: the button of the pack is pressed |
 | SHUTDOWN REQ | the command `shutdown_request` is 1: the system asks the pack to shut down |
 
 - **The name.** The first switch was called NO DATA until the lead asked for the concrete name on 2026-11-24
   ("sensing not valid = NaN"). Its key in a request and in the record is still `no_data`. The lamp NO DATA of the
-  status board is something else and keeps its name: it is what the firmware reports, not the fault. A second fault
-  of that kind, a lost COM bus between the host MCU and its IC, is not built yet.
+  status board is something else and keeps its name: it is what the firmware reports, not the fault.
+- **COM BUS LOST** (the lead, 2026-11-24: "communication error = COM bus lost"). The second fault of an IC, next to
+  NaN, and the difference is the point: with NaN the gauge has no valid measurement, cannot protect by it and holds
+  both FETs off; with a lost bus the gauge still measures and protects, and the firmware is blind. The engine takes
+  the bus away through the fault entry of the DUT (`bms_dut_bus_lost_v2`, `dut/interface/bms_dut_v2_bus.h`,
+  `docs/dut_interface.md` "A bus fault"), which the platform's virtual gauge defines. It is refused, with nothing
+  changed, for a DUT without that entry (the native example, a DUT with an AFE). Its key is `bus_lost`. The scenario
+  of the run as it ran holds the times as `stimulus.bus_lost` (job/1, seventh addition of 2026-11-24), next to the
+  times the scenario itself has; switched off, those hold again. The run of that scenario in one piece gives the logs
+  of the switched run, byte for byte (`tests/python/test_pyengine_bus_lost.py`). No requirement of the requirement
+  set covers a lost bus. The MATLAB engine is not given a scenario with one.
 - **The same mechanism as a change of the source.** The page writes `change.request` with
-  `{"seq": N, "switch": {"name": "no_data" | "host_lost" | "button" | "shutdown_request", "on": true | false}}`; the
+  `{"seq": N, "switch": {"name": "no_data" | "bus_lost" | "host_lost" | "button" | "shutdown_request", "on": true | false}}`; the
   engine applies it from the first tick of the next piece, answers with that tick in `change.applied`, and lists it
   in `live.changes` of the result. A request holds one change: a source or a switch.
 - **Priority.** While a switch is on it has the last word over what the scenario says for that command or input,
@@ -293,7 +303,7 @@ page ④.
   four switches, each with its state and the time since which it is on, and a button that switches it. A switch
   that waits for the engine says so; a refused one shows its reason. The changes are rows of "Changes of this run".
   A run of the MATLAB engine and a run in one piece have no strip and say why.
-- Not in this stage: a switch for an error of the bus between the MCU and its IC with the IC itself going on.
+- Not in this stage: the lost bus for a DUT with an AFE (the AFE structure has no bus fault entry yet).
 
 ### What the firmware did about it (2026-11-24)
 

@@ -266,6 +266,20 @@
             {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/charger"}}
           ]
         },
+        "bus_lost": {
+          "type": "array",
+          "description": "Optional (seventh addition of 2026-11-24): the times in which the bus between the host MCU and its IC is lost, for a DUT whose simulation part has the fault entry bms_dut_bus_lost_v2 (dut/interface/bms_dut_v2_bus.h). A time holds from the first tick at or after from_s to the last tick before until_s, and to the end of the run without until_s; times may overlap. Only the Python engine takes the bus away; the MATLAB engine is not given such a job. The writer leaves the key out for a scenario that declares none.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["from_s"],
+            "additionalProperties": false,
+            "properties": {
+              "from_s": {"type": "number", "minimum": 0, "description": "The bus is lost from the first tick at or after this time, in s."},
+              "until_s": {"type": "number", "exclusiveMinimum": 0, "description": "The bus is back from the first tick at or after this time, in s; above from_s. Absent: lost to the end of the run."}
+            }
+          }
+        },
         "commands": {
           "type": "object",
           "description": "Optional (addition of 2026-11-14): what reaches the pack from outside, for a DUT with the command entry. Zero-order hold from each breakpoint; a command the job does not name has its default (bms_core.dut_build.COMMAND_DEFAULTS). A DUT without the command entry is not given it.",

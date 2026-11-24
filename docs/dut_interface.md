@@ -328,6 +328,38 @@ and while the system controller is not heard, shuts the pack down on request, an
 asks of a charger, the current limits it grants, an alive counter, its fault output and its power
 mode (`README.md` of the example, "The system: commands and reports").
 
+### A bus fault: the host MCU does not reach its IC (2026-11-24)
+
+A fifth optional entry, `dut/interface/bms_dut_v2_bus.h`. It is of another kind than the four above: the firmware
+under test does not define it. The simulation part of a DUT with a bus between a host MCU and its IC defines it, and
+the platform takes the bus away with it during a run:
+
+```c
+void bms_dut_bus_lost_v2(int32_t lost);
+```
+
+- `lost` other than 0: from now on every transfer of the firmware on the bus fails (no acknowledge), a read and a
+  write alike, so nothing the firmware writes reaches the IC. 0: the bus works again. A level that holds until the
+  next call.
+- Only the bus is taken away. The model of the IC goes on in every tick: its measurement stays valid, it protects
+  and it drives its FET pins by its own decisions. That is the difference to a measurement that is not valid (every
+  input NaN), where the IC cannot protect and the virtual gauge holds both FETs off.
+- The platform's virtual gauge defines the entry (`dut/examples/gauge_host_smbus/sim/virtual_gauge.c`; the level is
+  `VGauge_SetBusLost`). So the shipped gauge IC + host MCU example has it, and so has team firmware behind an
+  adapter that builds with the platform part `virtual_gauge`. No drafted file defines it. An adapter that was
+  drafted before 2026-11-24 builds with its own copies of the platform part: it gets the entry when the parts of
+  today are taken for it (`adapter-refresh-parts`, or the button on the adapter page; no model is asked), after which
+  a person approves it again, as for every change of a platform part.
+- The builder handles it like an optional entry, from a table of its own (`bms_core.dut_build.FAULT_ENTRIES`): the
+  definition must have this form and external linkage, the export file written for the build lists it, and the build
+  record names it in the block `bus` (builder 1.6.0). The definition may be in a `.c` file that a source includes by
+  name, as the data flash file of a virtual gauge includes `virtual_gauge.c`.
+- The Python engine looks for the entry in the DLL; a job names nothing for it. It calls the entry before the
+  entries of a tick in which the level changes (`stimulus.bus_lost` of the job, job/1, or the switch COM BUS LOST of a
+  run that goes on, `docs/live_run.md`). The MATLAB engine is not given a job with a lost bus. The host runner
+  (Tier A) does not call it.
+- A DUT with an AFE has no such entry yet; the fault is not offered for it.
+
 ### How it is built (`bms_core/dut_build.py`)
 
 - MSVC x64 is found with vswhere (Visual Studio 2022, any edition or the Build Tools, with the

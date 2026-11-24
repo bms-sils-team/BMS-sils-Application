@@ -58,7 +58,8 @@ FIRMWARE_SOURCES = ("firmware/gauge_drv.c", "firmware/host_app.c")
 SIM_SOURCES = ("sim/sim_board.c", "sim/sim_command.c", "sim/sim_entry.c", "sim/sim_report.c", "sim/sim_telemetry.c",
                "sim/virtual_gauge.c")
 SOURCES = FIRMWARE_SOURCES + SIM_SOURCES
-ENTRIES = ["bms_dut_command_v2", "bms_dut_report_v2", "bms_dut_reset_v2", "bms_dut_step_v2", "bms_dut_telemetry_v2"]
+ENTRIES = ["bms_dut_bus_lost_v2", "bms_dut_command_v2", "bms_dut_report_v2", "bms_dut_reset_v2", "bms_dut_step_v2",
+           "bms_dut_telemetry_v2"]
 HEADERS = ("firmware/board.h", "firmware/gauge_drv.h", "firmware/host_app.h", "sim/sim_board.h", "sim/virtual_gauge.h")
 INCLUDES = ("firmware", "sim")
 FIRMWARE_STATE = {"s_bus_errors": "gauge_drv.c", "s_status": "host_app.c"}

@@ -578,13 +578,65 @@ def source_words(source: dict) -> str:
 SWITCHES = {"no_data": ("NaN", None, None), "host_lost": ("HOST LOST", "heartbeat", 0.0),
             "button": ("BUTTON", "button", 1.0), "shutdown_request": ("SHUTDOWN REQ", "shutdown_request", 1.0)}
 NO_DATA_SIGNALS = ("max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c")
+#: The switch COM BUS LOST (the host MCU does not reach its IC over their bus; asked for by the lead on 2026-11-24). It
+#: is not among SWITCHES, because it puts nothing on an input of the firmware: while it is on every bus transfer of the
+#: firmware fails, and the IC itself goes on measuring and protecting (dut/interface/bms_dut_v2_bus.h). Only a DUT
+#: with such a bus has it. A scenario keeps the times as ``stimulus.bus_lost`` (bus_lost_windows)
+BUS_SWITCH = "bus_lost"
+BUS_SWITCH_LABEL = "COM BUS LOST"
+BUS_LOST_KEYS = ("from_s", "until_s")
+
+
+def _strip_switches() -> dict:
+    out = {}
+    for name, (label, _command, _value) in SWITCHES.items():
+        out[name] = label
+        if name == "no_data":                       # the two faults of an IC stand side by side
+            out[BUS_SWITCH] = BUS_SWITCH_LABEL
+    return out
+
+
+#: every switch of the strip under the picture of a run, in the order of the strip: its name and its label
+STRIP_SWITCHES = _strip_switches()
+
+
+def bus_lost_windows(declared) -> list:
+    """The times in which the bus between the host MCU and its IC is lost, as (from_s, until_s or None) pairs in the
+    order they are written. ``declared`` is ``stimulus.bus_lost`` of a scenario or a job: a list of ``{"from_s":
+    seconds, "until_s": seconds}`` objects, ``until_s`` left out for a time that lasts to the end of the run; [] for
+    None. A time holds from the first tick at or after from_s to the last tick before until_s. The times may be in any
+    order and may overlap: the bus is lost in a tick that lies in one of them. ValueError that starts with "bus_lost"
+    for anything else."""
+    if declared is None:
+        return []
+    if not isinstance(declared, (list, tuple)):
+        raise ValueError("bus_lost must be a list of {from_s, until_s} objects")
+    out = []
+    for i, window in enumerate(declared):
+        if not isinstance(window, dict) or "from_s" not in window:
+            raise ValueError(f"bus_lost[{i}] must be an object with from_s (and until_s, unless it lasts to the end of "
+                             f"the run)")
+        unknown = sorted(str(k) for k in window if k not in BUS_LOST_KEYS)
+        if unknown:
+            raise ValueError(f"bus_lost[{i}] does not take {', '.join(unknown)} (it takes from_s and until_s)")
+        a = _finite(f"bus_lost[{i}].from_s", window["from_s"])
+        b = None if window.get("until_s") is None else _finite(f"bus_lost[{i}].until_s", window["until_s"])
+        if a < 0.0 or (b is not None and b <= a):
+            raise ValueError(f"bus_lost[{i}] needs from_s at or above 0 and until_s above from_s")
+        out.append((a, b))
+    return out
+
+
+def bus_lost_form(windows) -> list:
+    """(from_s, until_s or None) pairs in the form of ``stimulus.bus_lost``."""
+    return [{"from_s": a} if b is None else {"from_s": a, "until_s": b} for a, b in windows]
 
 
 def switch_change(raw) -> dict:
-    """A fault switch of a run that goes on, checked and in one form: ``{"name": <one of SWITCHES>, "on": true |
+    """A fault switch of a run that goes on, checked and in one form: ``{"name": <one of STRIP_SWITCHES>, "on": true |
     false}``. ValueError with a sentence for anything else."""
-    if not isinstance(raw, dict) or raw.get("name") not in SWITCHES:
-        raise ValueError(f"a switch is a map with a name ({', '.join(SWITCHES)}) and on (true or false)")
+    if not isinstance(raw, dict) or raw.get("name") not in STRIP_SWITCHES:
+        raise ValueError(f"a switch is a map with a name ({', '.join(STRIP_SWITCHES)}) and on (true or false)")
     unknown = sorted(str(k) for k in raw if k not in ("name", "on"))
     if unknown:
         raise ValueError(f"a switch does not take {', '.join(unknown)} (it takes name and on)")
@@ -595,7 +647,7 @@ def switch_change(raw) -> dict:
 
 def switch_words(switch: dict) -> str:
     """A switch (switch_change) in a few words: "NaN on"."""
-    return f"{SWITCHES[switch['name']][0]} {'on' if switch['on'] else 'off'}"
+    return f"{STRIP_SWITCHES[switch['name']]} {'on' if switch['on'] else 'off'}"
 
 
 def _held(points: list, at: float):
@@ -663,6 +715,8 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
         * NaN makes every DUT input NaN: one ``dropout_nan`` fault per input for each time the switch was on,
           after the scenario's own faults, so that it has the last word (the Python engine composes the faults of an
           input in the order of the list);
+        * COM BUS LOST takes the bus between the host MCU and its IC away: one time in ``stimulus.bus_lost`` for
+          each time the switch was on, next to the times the scenario itself has (bus_lost_windows);
 
     ``board_current_a`` (A, at or above 0): what the board of the pack draws from the cells from that tick on
         (``pack.board_current_a`` then holds the schedule of the run).
@@ -689,7 +743,7 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
     commands = stim.get("commands") or None
     board, boards = board_points((out.pack or {}).get("board_current_a")), 0
     on_since: dict = {}                             # switch -> the tick it went on at
-    switched: dict = {name: [] for name in SWITCHES}   # switch -> [(on tick, off tick or None)]
+    switched: dict = {name: [] for name in STRIP_SWITCHES}   # switch -> [(on tick, off tick or None)]
     said, last, sources = [], 0, 0
     for change in changes:
         tick = change.get("tick") if isinstance(change, dict) else None
@@ -710,7 +764,7 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
             switch = switch_change(change["switch"])
             name = switch["name"]
             if switch["on"] == (name in on_since):
-                raise ValueError(f"{SWITCHES[name][0]} is {'on already' if switch['on'] else 'not on'} at tick {tick}")
+                raise ValueError(f"{STRIP_SWITCHES[name]} is {'on already' if switch['on'] else 'not on'} at tick {tick}")
             if switch["on"]:
                 on_since[name] = tick
             else:
@@ -750,6 +804,10 @@ def with_changes(spec: ScenarioSpec, changes, ts_s: float) -> ScenarioSpec:
         end = int(round(_finite("stop_time_s", stim.get("stop_time_s")) / ts_s)) + 1     # the tick after the last one
         for a, b in sorted(switched["no_data"]):
             out.faults += [Fault("dropout_nan", signal, int(a), int(end if b is None else b)) for signal in NO_DATA_SIGNALS]
+    if switched[BUS_SWITCH]:                        # next to the times of the scenario: lost in a tick of any of them
+        stim["bus_lost"] = bus_lost_form(bus_lost_windows(stim.get("bus_lost")) + [
+            (source_breakpoint_s(a, ts_s), None if b is None else source_breakpoint_s(b, ts_s))
+            for a, b in sorted(switched[BUS_SWITCH])])
     if boards:
         out.pack = {**(out.pack or {}), "board_current_a": {"t": [tk for tk, _ in board], "i_a": [v for _, v in board]}}
     out.stimulus = stim
@@ -779,6 +837,16 @@ def stopped_at(spec: ScenarioSpec, stop_time_s: float) -> ScenarioSpec:
     out = ScenarioSpec.from_dict(spec.to_dict())
     stim = dict(out.stimulus or {})
     stim["stop_time_s"] = stop
+    if stim.get("bus_lost") is not None:
+        try:                                        # of the times without the bus, those that begin up to the stop
+            lost = bus_lost_form([(a, b if b is not None and b <= stop + 1e-9 else None)
+                                  for a, b in bus_lost_windows(stim["bus_lost"]) if a <= stop + 1e-9])
+        except ValueError:
+            lost = stim["bus_lost"]                 # not readable: the writer of the job says why
+        if lost:
+            stim["bus_lost"] = lost
+        else:
+            stim.pop("bus_lost")
     declared = stim.get("charger")
     if isinstance(declared, (list, tuple)) or (isinstance(declared, dict) and set(CHARGER_WINDOW_KEYS) & set(declared)):
         try:                                        # a charger of the whole run (one object without a time) stays as it is

@@ -18,7 +18,18 @@ CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가
 중에 손으로 바꾼 전원의 기록)와, 일부 구간에만 있던 충전기들의 `kernel.charger` 형식(`chargers` 목록)을 더했습니다.
 실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다. 같은 날 `live.changes`의 항목이
 결함 스위치(`switch`: NaN, HOST LOST, BUTTON, SHUTDOWN REQ의 켜짐·꺼짐)도 담게 했습니다. 같은 날 보드 자가 소모
-전류가 있는 실행의 엔진 사실 `kernel.board`와, `live.changes`의 `board_current_a` 항목을 더했습니다.
+전류가 있는 실행의 엔진 사실 `kernel.board`와, `live.changes`의 `board_current_a` 항목을 더했습니다. 같은 날
+`live.changes`의 스위치 이름에 `bus_lost`(COM BUS LOST: 호스트 MCU가 IC에 닿지 못함)를 더했고, 버스가 끊긴 채 돈 실행의
+엔진 사실 `kernel.bus_lost`를 더했습니다. 버스가 끊긴 적이 없는 실행의 결과는 그대로입니다.
+
+## 1, fifth addition of 2026-11-24 (additive)
+
+- The `switch` of an entry of `live.changes` can have the name `bus_lost`: the switch COM BUS LOST went on or off at
+  that tick. While it is on every bus transfer of the firmware fails and the model of the IC goes on. The run is
+  recorded as the scenario that holds the times (`stimulus.bus_lost`, job/1, seventh addition of 2026-11-24).
+- `kernel.bus_lost` (optional), written by the Python engine for a run in which the bus was lost: the `entry` of the
+  DUT it called (`bms_dut_bus_lost_v2`) and the `ticks` that ran with the bus lost. Run information.
+- A run in which the bus was never lost is unchanged; every result of the MATLAB engine is unchanged.
 
 ## 1, fourth addition of 2026-11-24 (additive)
 
