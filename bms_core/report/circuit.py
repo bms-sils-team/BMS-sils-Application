@@ -170,34 +170,48 @@ def _bus_capacitance(pack) -> Optional[float]:
 
 
 def _chargers(charger) -> list:
-    """The charger a run declares (``stimulus.charger`` of its job, job/1) as a list of (from_s, until_s,
-    group_voltage_v, cutoff_a): one entry that holds for the whole run, or [] when the run declares none or the
-    declaration cannot be read. Read for the picture only: the writer of the job and the engine read and check it."""
-    if not isinstance(charger, dict):
-        return []
-    try:
-        volts = float(charger["group_voltage_v"])
-        cutoff = None if charger.get("cutoff_a") is None else float(charger["cutoff_a"])
-    except (KeyError, TypeError, ValueError):
-        return []
-    if not (np.isfinite(volts) and volts > 0):
-        return []
-    return [(0.0, float("inf"), volts, cutoff)]
+    """The chargers a run declares (``stimulus.charger`` of its job, job/1) as a list of (from_s, until_s,
+    group_voltage_v, cutoff_a): one entry from 0 to infinity for a charger of the whole run, one entry per charger
+    for chargers that are there for a part of the run (``from_s``, ``until_s``; a run whose source was changed by
+    hand), [] when the run declares none. An entry that cannot be read is left out. Read for the picture only: the
+    writer of the job and the engine read and check the declaration."""
+    out = []
+    for entry in (charger if isinstance(charger, (list, tuple)) else [charger]):
+        if not isinstance(entry, dict):
+            continue
+        try:
+            volts = float(entry["group_voltage_v"])
+            cutoff = None if entry.get("cutoff_a") is None else float(entry["cutoff_a"])
+            start = 0.0 if entry.get("from_s") is None else float(entry["from_s"])
+            end = float("inf") if entry.get("until_s") is None else float(entry["until_s"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if np.isfinite(volts) and volts > 0 and np.isfinite(start) and end > start:
+            out.append((start, end, volts, cutoff))
+    return out
+
+
+def _charger_at(chargers: list, t: float):
+    """The entry of _chargers that is there at the time t, or None."""
+    return next((c for c in chargers if c[0] - 1e-9 <= t < c[1] - 1e-9), None)
 
 
 def _source(request, charger) -> dict:
     """What a view knows of the source of its scenario, for the box of the picture: its declared charger
     (``chargers``, _chargers), the largest current its request draws (``load_a``, A, None when it never discharges)
-    and whether the load itself returns current (``regenerates``: the request has a discharge and a charge part, and
-    no charger gives the charge part)."""
+    and whether the load itself returns current (``regenerates``: the request has a discharge part, and a charge part
+    at a time at which no charger is there to give it)."""
     try:
         levels = [float(v) for v in (request or {}).get("i_a") or []]
+        times = [float(v) for v in (request or {}).get("t") or []]
     except (TypeError, ValueError, AttributeError):
-        levels = []
+        levels, times = [], []
+    if len(times) != len(levels):
+        times = [0.0] * len(levels)
     draws = max((-v for v in levels if v < -REQUEST_A), default=0.0)
-    charges = any(v > REQUEST_A for v in levels)
     chargers = _chargers(charger)
-    return {"chargers": chargers, "load_a": draws or None, "regenerates": bool(draws and charges and not chargers)}
+    charges = any(v > REQUEST_A and _charger_at(chargers, tk) is None for tk, v in zip(times, levels))
+    return {"chargers": chargers, "load_a": draws or None, "regenerates": bool(draws and charges)}
 
 
 def _source_at(view: dict, k: int) -> Optional[dict]:
@@ -215,7 +229,7 @@ def _source_at(view: dict, k: int) -> Optional[dict]:
         return None
     r, t = float(request[k]), float(view["t"][k])
     if r > REQUEST_A:
-        held = next((c for c in info["chargers"] if c[0] - 1e-9 <= t < c[1] - 1e-9), None)
+        held = _charger_at(info["chargers"], t)
         if held is not None:
             return {"kind": "charger", "set_a": r, "group_voltage_v": held[2], "limit_v": held[2] * int(view["ns"]),
                     "cutoff_a": held[3]}

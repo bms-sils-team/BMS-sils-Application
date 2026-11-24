@@ -89,6 +89,19 @@ charge of one tick and the RC voltages move on), and the next tick takes that ba
 at 50 % state of charge and 8 A this was 0.06 mV between two ticks (`tests/python/test_pyengine_charger.py` holds
 it below 0.5 mV); at the tick itself the terminal voltage equals the setting.
 
+## A charger for a part of the run
+
+A charger can begin and end inside a run (job/1, fourth addition of 2026-11-24): `stimulus.charger` with `from_s`
+and `until_s`, or a list of such chargers one after the other. A charger is there in the ticks
+`from_s <= t < until_s`, placed on the tick grid as every profile of a job, and each charger of a list starts a new
+charge. In a tick without a charger a charge request is a current source, as in a job without the key
+(`bms_core/pyengine/charger.py:ChargerSchedule`).
+
+This is how a run whose source was changed while it went on is written down (`docs/live_run.md`, "Changing the
+source while the run goes on"): a load, then nothing, then a charger is a scenario with a request of three levels
+and one charger that begins at the third. A charger of the whole run keeps the form it had, one object without a
+time, and its job keeps its bytes.
+
 ## What a run records
 
 - `job.json` carries `stimulus.charger`, checked and in one form (`bms_core/tier_b.py:scenario_to_job` with
@@ -100,7 +113,8 @@ it below 0.5 mV); at the tick itself the terminal voltage equals the setting.
   terminals they give, the number of ticks in which the request limited the current (`current_limited`), the voltage
   limited it (`voltage_limited`), the charger had stopped (`stopped`) and the charge FET let nothing in
   (`charge_fet_off`), the time of the first voltage-limited tick and the times at which the charger stopped. Run
-  information, never a verdict.
+  information, never a verdict. For chargers that were there for a part of the run it is the list `chargers`, each
+  with these facts and the times of its first tick and of the first tick after it.
 - The conditions of the run (`results.applicability.conditions` of the run record) carry `charger`.
 - `plant.csv` holds the current that flowed (`i_pack_a`), as before. The requested current is in the job.
 
@@ -152,7 +166,9 @@ What the open charge FET does to a source that regenerates is the business of CH
   charge current, the voltage per series group, the start of the charge and an optional cut-off, and tells the
   firmware of the charger when its checkbox is on (`docs/live_run.md`, "A charger"). The choice "Load" makes what the
   tab made before; a square load can brake, with a returned current of at most its load current.
-- **Page ⑤** says, before a run is queued, that the MATLAB engine refuses a selected scenario with a charger.
+- **Page ⑤** says, before a run is queued, that the MATLAB engine refuses a selected scenario with a charger. While
+  a run in pieces of the Python engine goes on, the panel next to the live picture connects a charger, a load or
+  nothing from the next tick the engine reaches (`docs/live_run.md`).
 - **The picture** of pages ⑤ and ⑥ (`bms_core/report/circuit.py`): the box of the source reads "Charger" with the
   lamps CC and CV, the pack current, the current setting and the voltage limit. The picture decides the phase from
   the logged pack current and the request (`charger_phase`): the setting itself is constant current, less with a

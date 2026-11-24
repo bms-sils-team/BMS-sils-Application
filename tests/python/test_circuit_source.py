@@ -160,6 +160,33 @@ def test_the_view_knows_what_asks_for_current_in_every_tick():
     assert _box(circuit_svg(state_at(live_view(rows), 3))) == "none"
 
 
+def test_chargers_that_come_and_go_are_the_source_only_in_their_time():
+    """The scenario of a run whose source was changed by hand (job/1, fourth addition of 2026-11-24): a load that
+    brakes, nothing from tick 11, a charger from tick 21 to tick 30, a load from tick 31. The breakpoints of the
+    changes lie half a tick before their tick."""
+    rows = _rows(40)
+    request = {"t": [0.0, 0.5, 1.0, 1.05, 2.05, 3.05], "i_a": [-20.0, 6.0, -20.0, 0.0, 9.8, -5.0]}
+    view = live_view(rows, request=request, charger=[{"group_voltage_v": 4.2, "from_s": 2.05, "until_s": 3.05}])
+    braking = {"kind": "load", "regenerates": True, "braking": True, "load_a": 20.0}
+    assert state_at(view, 6)["source"] == braking                    # its own braking: no charger is there yet
+    assert state_at(view, 10)["source"] == {**braking, "braking": False}
+    assert state_at(view, 11)["source"] == state_at(view, 20)["source"] == {"kind": "none"}
+    charger = {"kind": "charger", "set_a": 9.8, "group_voltage_v": 4.2, "limit_v": pytest.approx(12.6), "cutoff_a": None}
+    assert state_at(view, 21)["source"] == state_at(view, 30)["source"] == charger
+    assert state_at(view, 31)["source"] == {**braking, "braking": False}
+    assert _box(circuit_svg(state_at(view, 25))) == "charger" and _box(circuit_svg(state_at(view, 15))) == "none"
+    # two chargers one after the other; an entry that cannot be read is left out and the others stay
+    two = live_view(rows, request={"t": [0.0], "i_a": [4.0]},
+                    charger=[{"group_voltage_v": 4.2, "until_s": 1.0}, {"group_voltage_v": "x", "from_s": 1.0, "until_s": 2.0},
+                             {"group_voltage_v": 4.1, "cutoff_a": 0.5, "from_s": 2.0}])
+    assert state_at(two, 9)["source"]["group_voltage_v"] == 4.2 and state_at(two, 10)["source"] == {"kind": "charge_source"}
+    assert state_at(two, 20)["source"] == {"kind": "charger", "set_a": 4.0, "group_voltage_v": 4.1,
+                                            "limit_v": pytest.approx(12.3), "cutoff_a": 0.5}
+    # one object with a time is a charger for that part of the run
+    part = live_view(rows, request={"t": [0.0], "i_a": [4.0]}, charger={"group_voltage_v": 4.2, "from_s": 1.5})
+    assert state_at(part, 14)["source"] == {"kind": "charge_source"} and state_at(part, 15)["source"]["kind"] == "charger"
+
+
 @needs_msvc
 def test_cc_and_cv_of_a_run_of_the_charger_are_the_phases_the_engine_counted(tmp_path):
     """3S4P at 50 % with 8 A and a setting 70 mV per group above the open-circuit voltage (the run of

@@ -57,7 +57,35 @@
         "pace": {"type": "number", "minimum": 0, "description": "Simulated seconds per second of the clock; 0: as fast as the PC simulates."},
         "pieces": {"type": "integer", "minimum": 1, "description": "The number of pieces the run was paused after."},
         "stop_time_requested_s": {"type": "number", "minimum": 0, "description": "stimulus.stop_time_s of the job: where the run would have ended without a stop request."},
-        "stopped_on_request": {"type": "boolean", "description": "true: the file stop.request in the run folder ended the run before stop_time_requested_s."}
+        "stopped_on_request": {"type": "boolean", "description": "true: the file stop.request in the run folder ended the run before stop_time_requested_s."},
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "description": "Only for a run of the Python engine that was changed while it went on (second addition of 2026-11-24): the changes that were applied between two pieces, in their order. The logs of such a run are those of the scenario that holds these changes, run in one piece (bms_core/scenarios.py:with_source_changes); bms_core/tier_b.py:run_tier_b records the run as that scenario. A request that was refused changed nothing and is not listed.",
+          "items": {
+            "type": "object",
+            "required": ["seq", "tick", "t_s", "source"],
+            "additionalProperties": false,
+            "properties": {
+              "seq": {"type": "integer", "minimum": 1, "description": "The number of the request (change.request in the run folder)."},
+              "tick": {"type": "integer", "minimum": 1, "description": "The first tick of the change: the tick after the piece at whose end the engine read the request."},
+              "t_s": {"type": "number", "minimum": 0, "description": "The time of that tick."},
+              "source": {
+                "type": "object",
+                "description": "What asks the pack for current from that tick on: a load (a current source of current_a), a CC-CV charger (current_a its current setting, group_voltage_v, optional cutoff_a; tell_firmware: the command charger_present is 1 while it is connected), or nothing.",
+                "required": ["kind"],
+                "additionalProperties": false,
+                "properties": {
+                  "kind": {"enum": ["load", "charger", "none"]},
+                  "current_a": {"type": "number", "exclusiveMinimum": 0},
+                  "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 10},
+                  "cutoff_a": {"type": "number", "minimum": 0},
+                  "tell_firmware": {"type": "boolean"}
+                }
+              }
+            }
+          }
+        }
       }
     },
     "coverage": {"$ref": "#/$defs/coverage"},
@@ -87,30 +115,13 @@
                   "description": "One entry per noise fault: where its sequence came from (numpy, which does not reproduce MATLAB randn, or a replayed sequence)."},
         "heat_losses": {"type": ["string", "null"], "description": "The heat losses of the cells when the job has pack.thermal; null without a heat model."},
         "charger": {
-          "type": "object",
-          "description": "Only for a job with stimulus.charger (addition of 2026-11-24): how the charge current of the run was made. Run information, never a verdict.",
-          "required": ["model", "group_voltage_v", "voltage_v", "cutoff_a", "ticks", "first_voltage_limited_s", "stopped_at_s"],
-          "additionalProperties": false,
-          "properties": {
-            "model": {"const": "cc_cv_per_tick", "description": "The current is decided once per tick from the states of the pack at the tick and held over the tick."},
-            "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The job's voltage setting per series group."},
-            "voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The voltage the charger holds at the pack terminals: group_voltage_v times pack.ns."},
-            "cutoff_a": {"type": ["number", "null"], "minimum": 0, "description": "The job's cut-off current; null when the job names none."},
-            "ticks": {
-              "type": "object",
-              "description": "Ticks with a charge request, by what the charger did in them.",
-              "required": ["current_limited", "voltage_limited", "stopped", "charge_fet_off"],
-              "additionalProperties": false,
-              "properties": {
-                "current_limited": {"type": "integer", "minimum": 0, "description": "The charger gave the requested current (constant current)."},
-                "voltage_limited": {"type": "integer", "minimum": 0, "description": "Its voltage setting limited the current (constant voltage)."},
-                "stopped": {"type": "integer", "minimum": 0, "description": "It had stopped at its cut-off current, the tick in which it stopped included."},
-                "charge_fet_off": {"type": "integer", "minimum": 0, "description": "The charge permission of the tick before was 0: no pack at its terminals."}
-              }
-            },
-            "first_voltage_limited_s": {"type": ["number", "null"], "minimum": 0, "description": "Time of the first tick in which the voltage limited the current; null when it never did."},
-            "stopped_at_s": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "The times at which the charger stopped at its cut-off current."}
-          }
+          "description": "Only for a run in which a charger was there (addition of 2026-11-24): how the charge current of the run was made. Run information, never a verdict. One charger from the first to the last tick: its facts. Second addition of 2026-11-24, chargers that were there for a part of the run (job/1 stimulus.charger with from_s / until_s, or a run whose source was changed while it went on): model and the list chargers, each with the facts of one charger and its time.",
+          "oneOf": [
+            {"$ref": "#/$defs/charger_facts"},
+            {"type": "object", "required": ["model", "chargers"], "additionalProperties": false,
+             "properties": {"model": {"const": "cc_cv_per_tick"},
+                            "chargers": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/charger_window_facts"}}}}
+          ]
         }
       }
     },
@@ -159,6 +170,59 @@
     }
   ],
   "$defs": {
+    "charger_facts": {
+      "type": "object",
+      "description": "What one charger did in a run (kernel.charger).",
+      "required": ["model", "group_voltage_v", "voltage_v", "cutoff_a", "ticks", "first_voltage_limited_s", "stopped_at_s"],
+      "additionalProperties": false,
+      "properties": {
+            "model": {"const": "cc_cv_per_tick", "description": "The current is decided once per tick from the states of the pack at the tick and held over the tick."},
+            "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The job's voltage setting per series group."},
+            "voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The voltage the charger holds at the pack terminals: group_voltage_v times pack.ns."},
+            "cutoff_a": {"type": ["number", "null"], "minimum": 0, "description": "The job's cut-off current; null when the job names none."},
+            "ticks": {
+              "type": "object",
+              "description": "Ticks with a charge request, by what the charger did in them.",
+              "required": ["current_limited", "voltage_limited", "stopped", "charge_fet_off"],
+              "additionalProperties": false,
+              "properties": {
+                "current_limited": {"type": "integer", "minimum": 0, "description": "The charger gave the requested current (constant current)."},
+                "voltage_limited": {"type": "integer", "minimum": 0, "description": "Its voltage setting limited the current (constant voltage)."},
+                "stopped": {"type": "integer", "minimum": 0, "description": "It had stopped at its cut-off current, the tick in which it stopped included."},
+                "charge_fet_off": {"type": "integer", "minimum": 0, "description": "The charge permission of the tick before was 0: no pack at its terminals."}
+              }
+            },
+            "first_voltage_limited_s": {"type": ["number", "null"], "minimum": 0, "description": "Time of the first tick in which the voltage limited the current; null when it never did."},
+            "stopped_at_s": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "The times at which the charger stopped at its cut-off current."}
+      }
+    },
+    "charger_window_facts": {
+      "type": "object",
+      "description": "What one charger did that was there for a part of the run (kernel.charger.chargers).",
+      "required": ["from_s", "until_s", "group_voltage_v", "voltage_v", "cutoff_a", "ticks", "first_voltage_limited_s", "stopped_at_s"],
+      "additionalProperties": false,
+      "properties": {
+        "from_s": {"type": "number", "minimum": 0, "description": "The time of the first tick in which the charger was there."},
+        "until_s": {"type": ["number", "null"], "minimum": 0, "description": "The time of the first tick after it; null: it was there to the end of the run."},
+            "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The job's voltage setting per series group."},
+            "voltage_v": {"type": "number", "exclusiveMinimum": 0, "description": "The voltage the charger holds at the pack terminals: group_voltage_v times pack.ns."},
+            "cutoff_a": {"type": ["number", "null"], "minimum": 0, "description": "The job's cut-off current; null when the job names none."},
+            "ticks": {
+              "type": "object",
+              "description": "Ticks with a charge request, by what the charger did in them.",
+              "required": ["current_limited", "voltage_limited", "stopped", "charge_fet_off"],
+              "additionalProperties": false,
+              "properties": {
+                "current_limited": {"type": "integer", "minimum": 0, "description": "The charger gave the requested current (constant current)."},
+                "voltage_limited": {"type": "integer", "minimum": 0, "description": "Its voltage setting limited the current (constant voltage)."},
+                "stopped": {"type": "integer", "minimum": 0, "description": "It had stopped at its cut-off current, the tick in which it stopped included."},
+                "charge_fet_off": {"type": "integer", "minimum": 0, "description": "The charge permission of the tick before was 0: no pack at its terminals."}
+              }
+            },
+            "first_voltage_limited_s": {"type": ["number", "null"], "minimum": 0, "description": "Time of the first tick in which the voltage limited the current; null when it never did."},
+            "stopped_at_s": {"type": "array", "items": {"type": "number", "minimum": 0}, "description": "The times at which the charger stopped at its cut-off current."}
+      }
+    },
     "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
     "one_or_many_strings": {"anyOf": [{"type": "string"}, {"type": "array", "items": {"type": "string"}}]},
     "file_hash": {

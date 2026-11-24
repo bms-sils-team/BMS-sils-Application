@@ -145,8 +145,9 @@ class RunConditions:
     # (bms_core/oracle/refused_charge.py): pack.regeneration of the job
     regeneration: Optional[dict] = None
     # the charger with a voltage setting a closed-loop run declares (bms_core/oracle/charger.py): stimulus.charger of
-    # the job. The engine makes the charge current with it; no check judges it
-    charger: Optional[dict] = None
+    # the job, one map, or a list of maps with their times for chargers that come and go. The engine makes the charge
+    # current with it; no check judges it
+    charger: Optional[object] = None
     # information lines about the declared conditions (a charge current above the load current without a charger):
     # never a check, never part of a verdict
     notes: Optional[list] = None
@@ -306,10 +307,12 @@ def _declare_charger(c: RunConditions, holder: dict, where: str) -> None:
     c.source["charger"] = where
 
 
-def charger_of(cond: Optional[RunConditions]) -> Optional[dict]:
-    """The charger with a voltage setting a run declares (bms_core/oracle/charger.py); None for a run that declares
-    none."""
-    return dict(cond.charger) if cond is not None and cond.charger else None
+def charger_of(cond: Optional[RunConditions]):
+    """The charger with a voltage setting a run declares (bms_core/oracle/charger.py): one map for a charger of the
+    whole run, a list of maps with their times for chargers that come and go; None for a run that declares none."""
+    if cond is None or not cond.charger:
+        return None
+    return [dict(c) for c in cond.charger] if isinstance(cond.charger, list) else dict(cond.charger)
 
 
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:

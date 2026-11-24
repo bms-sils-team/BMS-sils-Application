@@ -30,6 +30,12 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
 - **Stop을 누를 때까지 실행(⑤ 화면)**: "Live"를 켜면(기본값) 시뮬레이션을 구간 단위로 이어 돌립니다. 실행 중에 회로
   그림과 전압·전류 곡선이 갱신되고, Stop을 누르면 그 구간의 끝에서 실행이 끝나며 그때까지가 기록되고 판정됩니다.
   "Stop까지 실행"을 고른 시나리오는 최대 시간(기본 60분)까지 돕니다. 속도는 최대, 실시간, 10배 중에서 고릅니다.
+- **실행 중에 전원 바꾸기(⑤ 화면, 2026-11-24 추가)**: Python 엔진으로 Live 실행 중이면 그림 오른쪽 칸에서 팩에 전류를
+  요구하는 것을 **부하 / 충전기(CC-CV) / 연결 없음**으로 바꿀 수 있습니다. 엔진은 지금 돌고 있는 구간이 끝날 때 요청을
+  읽고 다음 틱부터 적용합니다(구간 길이: 최대 속도 2 s, 실시간 0.5 s, 10배 2 s). 팩·게이지·펌웨어의 상태는 그대로
+  이어지고 아무것도 다시 시작하지 않습니다. 적용된 변경은 표에 남고, 실행은 "이 변경들을 담은 시나리오"로 저장·판정됩니다.
+  그 시나리오를 한 번에 돌리면 로그가 바이트까지 같습니다. MATLAB 엔진 실행과 Live를 끈 실행에는 이 칸이 없고 이유를
+  화면에 적습니다.
 - **결과는 한 번에 돌린 것과 같습니다**: 구간으로 나눠 돌린 실행의 `signals.csv`와 `plant.csv`는 같은 작업을 한 번에
   돌린 것과 바이트까지 같습니다. Stop으로 끝난 실행은 "정지 시간이 그 시각인 같은 시나리오"의 실행과 바이트까지
   같고, 실행 폴더의 `job.json`도 그 시나리오로 다시 쓰이므로 `job.json`을 다시 돌리면 같은 로그가 나옵니다
@@ -41,7 +47,7 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
   source"와 "no voltage limit". 예전의 "16.8 V set (4.2 V × Ns)"는 실제 제한이 아니어서 뺐습니다.
 - **한계**
   - 실행은 MATLAB이 계산하는 대로 진행됩니다. MATLAB이 뜨고 모델이 준비되는 약 1분 동안은 값이 없습니다(공유
-    MATLAB 세션을 쓰면 짧아집니다). 실행 중에 부하를 바꿀 수는 없습니다.
+    MATLAB 세션을 쓰면 짧아집니다). MATLAB 엔진의 실행은 도는 중에 부하를 바꿀 수 없습니다(Python 엔진만 가능).
   - 그림의 SOC는 팩 전류를 적산한 값입니다(Np 셀이 전류를 똑같이 나눈다고 봄). 플랜트는 SOC를 기록하지 않습니다.
   - 배선 저항, 프리차지 경로, DC 링크는 팩 모델에 없어서 그림에도 없습니다.
   - 그림과 실시간 화면은 실행 정보입니다. 판정은 실행이 끝난 뒤 로그로 하며, 그림을 읽는 검사는 없습니다.
@@ -173,6 +179,62 @@ With "Live" on (the default) a queued closed-loop run is simulated in pieces:
 (`v_group_<k>`, `i_pack_a`, `i_cmd_a`) and with the heat model `temp_cell_max_c` and `temp_cell_min_c`. It is a view
 of the run while it runs; nothing reads it for a verdict.
 
+### Changing the source while the run goes on (2026-11-24)
+
+Decision of the lead of 2026-11-24. A run in pieces of the **Python engine** takes a change of what asks the pack
+for current while it goes on: a load, a charger, nothing. Nothing is started again: the pack, the virtual gauge and
+the firmware keep their state, so a channel that has tripped stays tripped and the state of charge goes on from
+where it was.
+
+- **The request.** The page writes `change.request` into the run folder
+  (`bms_core.adapters.live.request_change`): `{"seq": N, "source": {...}}`, with a number that is above that of
+  every request before it. A source is one of
+  `{"kind": "load", "current_a": A}` (a current source that draws A),
+  `{"kind": "charger", "current_a": A, "group_voltage_v": V, "cutoff_a": A, "tell_firmware": true}` (a CC-CV
+  charger as `stimulus.charger`, with the current setting A; `cutoff_a` is optional; with `tell_firmware` the
+  command `charger_present` is 1 while it is connected) and `{"kind": "none"}`
+  (`bms_core.scenarios.source_change`).
+- **When it is applied.** Between two pieces, where the engine looks for `stop.request`, it reads the request and
+  applies it from the first tick of the next piece. A piece is 2 s of simulated time at full speed, 0.5 s at real
+  time and 2 s at 10 times real time (0.2 s on the clock). From that tick on the requested current is that of the
+  new source, a charger that was there ends and a new one begins when the source is one, and the command
+  `charger_present` is 1 for a charger that tells the firmware and 0 for every other source. What the scenario had
+  planned for the request after that tick is gone.
+- **The answer.** Every request gets one line in `change.applied` (`read_change_answers`): `accepted`, the `tick`
+  from which the change holds and its time, and the source in one form; or, for a request that cannot be applied,
+  the `reason` as a sentence. A refused request changes nothing. Refused are: a source that is no source (a current
+  that is not above 0, a voltage per group that is not above 0 or is above 10 V, a key the kind does not take), a
+  number that is not above the one before, a charger in a run whose pack declares `pack.regeneration`, a charger
+  that shall tell a firmware without the command entry, and any change of a run in the mode `synthetic`.
+- **The record.** `result.json` lists the changes that were applied (`live.changes`). `run_tier_b` records the run
+  as the scenario that holds them (`bms_core.scenarios.with_source_changes`): the request, the chargers with their
+  times (`stimulus.charger` as a list, job/1) and the command schedule are those of the run as it ran, the title
+  ends with "source changed by hand" and the notes list the changes. `job.json` of the run folder is that
+  scenario, and running it in one piece gives the logs of the changed run, byte for byte
+  (`tests/python/test_pyengine_source_changes.py`). A Stop after the changes cuts that scenario at the stop time, as
+  before.
+- **Where a breakpoint of a change lies.** Half a tick before the tick from which the change held (184.55 s for the
+  tick at 184.6 s, `source_breakpoint_s`). An engine holds a profile from the first tick whose time is at or after a
+  breakpoint, and the time of a tick on the grid of a run is its number times the tick period only up to the last
+  bits: the grid is built from both ends of the run, so the same tick has another last bit in a run of another
+  length. Half a tick in front, a breakpoint falls on its tick on every grid.
+- **Judging.** The run is judged as that scenario, with the rules every scenario has: a requirement whose range a
+  new current leaves is judged up to that tick, and a run that gave its firmware a command is judged up to the
+  command unless the pack declares the answer (`pack.responses`). The verified requirements stay those the scenario
+  was made with, and the judge has no rule for a requirement whose range a run enters after its start. So a
+  protection that trips after a change and has no requirement in that list is a mismatch of the reference trace
+  (CHK-TRACE-REFMODEL FAIL), also when the firmware did what the requirement set asks. Seen on 2026-11-24: a load
+  scenario (it verifies the discharge-side requirements), by hand a charger that holds 4.20 V per group, and the
+  over-voltage trip that REQSET-M50T-3S4P-V0 asks for at 4.20 V ended the run as FAIL with "expected 0, logged 1"
+  for the COV channel. A scenario that is made as a charge on page ④ verifies the charge-side requirements and has
+  no such mismatch.
+- **Page ⑤.** Next to the live picture: the choice of the source, its fields (for a charger the current, the voltage
+  per series group, an optional cut-off and "Tell the firmware"), the button "Apply from the next tick the engine
+  reaches", and the table "Changes of this run" with the source of the scenario and every change a person made. A
+  request that waits for the engine is in the table as such, and a refused one shows its reason. The panel is there
+  for a run in pieces of the Python engine. A run of the MATLAB engine and a run in one piece say why they have
+  none: `run_job.m` does not read the request, and a run in one piece has no place between two pieces.
+
 ### What was checked on 2026-11-16
 
 `engine/tests/test_live_run.m` (MATLAB R2026a, 3S4P charge job of the smoke test in which COV trips and the charge
@@ -292,7 +354,11 @@ The picture shows logged values. No check reads it.
 ## Limits
 
 - The run moves as MATLAB simulates it. For about a minute after the start (MATLAB, the model) there is no value.
-  The load cannot be changed while a run goes on.
+  The source of a run of the MATLAB engine cannot be changed while it goes on; that of a run in pieces of the Python
+  engine can ("Changing the source while the run goes on").
+- A change of the source is taken at the end of a piece, never inside one, and one request at a time: a second
+  request written before the engine has answered the first replaces it. A state is not carried from one run to the
+  next: the next run starts from the pack of page ① and a firmware that is switched on anew.
 - The state of charge of the picture is counted from the pack current, shared equally by the Np cells, from the
   initial values of the job. The plant does not log it.
 - The pack model has no wire resistance, no precharge path and no DC link. The picture draws the precharge and the

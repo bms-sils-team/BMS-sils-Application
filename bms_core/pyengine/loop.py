@@ -6,7 +6,8 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
    part times the discharge enable of tick k - 1 (the unit delays "CE delay" and "DE delay"; 1 at the start, 0 with
    ``pack.initial_fets`` "off"). With ``stimulus.charger`` (job/1, addition of 2026-11-24) the charge part is what a
    charger with that voltage setting gives for the states of the pack at the tick (bms_core/pyengine/charger.py): the
-   request at most, less when its voltage limits it. The MATLAB engine has no such charger;
+   request at most, less when its voltage limits it. A charger can be there for a part of the run only; in a tick
+   without one the charge part is the request. The MATLAB engine has no such charger;
 2. the plant with that current at t_k: the group voltages (the current of the tick is already in them);
 3. the DUT inputs: the largest and the smallest group voltage, the pack current and the temperature of the job's
    profile (or the synthetic profiles of a job in synthetic mode), each through its fault injector, logged as doubles,
@@ -17,7 +18,9 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
 The run writes the files of bms_engine.run_job: signals.csv (the tick log), telemetry.csv, commands.csv and report.csv
 (for the entries the job names), plant.csv (the group voltages and the pack current on a grid of ts / 2, i.e. 0.05 s
 for the 0.1 s tick; with ``pack.thermal`` also every cell temperature and the air), live.csv for a run in pieces, and
-result.json, with the facts of this engine in ``kernel`` and ``solver``. The heat model (bms_core/pyengine/thermal.py)
+result.json, with the facts of this engine in ``kernel`` and ``solver``. A run in pieces also takes a change of its
+source between two pieces (``_Live``): what asks the pack for current from the next tick on, with every state kept.
+The heat model (bms_core/pyengine/thermal.py)
 advances with the losses the group solver counts; the firmware's temperature then comes from it. A job that wants
 coverage (``sim.coverage``) gets the ``coverage`` block of bms_core/pyengine/coverage.py: LLVM coverage when the DLL
 was built with clang for coverage, else the reason why there is none.
@@ -39,7 +42,7 @@ import numpy as np
 
 from . import KERNEL_NAME, KERNEL_VERSION, kernel_sources_sha256
 from .cells import CellError, load_cell
-from .charger import Charger, ChargerError
+from .charger import ChargerError, ChargerSchedule
 from .coverage import measure as measure_coverage
 from .csvout import write_table
 from .faults import injectors
@@ -147,7 +150,13 @@ def _live_number(v) -> str:
 
 class _Live:
     """A run in pieces (bms_engine.run_job live): rows appended to live.csv after every piece, stop.request looked for,
-    the clock paced."""
+    the clock paced.
+
+    Between two pieces this engine also looks for a change of the run (``change.request`` in the run folder, written
+    by the page that shows the run; bms_core/adapters/live.py): ``{"seq": N, "source": {...}}``, the source that asks
+    the pack for current from the next tick on (bms_core/scenarios.py:source_change). Every request is answered with
+    one line of ``change.applied``: the tick from which it holds, or the sentence that says why it changed nothing.
+    The changes that were applied are in result.json (``live.changes``)."""
 
     def __init__(self, out_dir: Path, live: dict, ts: float, ns: int, has_cells: bool = False):
         self.path = out_dir / "live.csv"
@@ -159,6 +168,12 @@ class _Live:
         self.pieces = 0
         self.t0 = time.perf_counter()
         self.ns = ns
+        self.ts = ts
+        self.change_file = out_dir / "change.request"
+        self.applied_file = out_dir / "change.applied"
+        self.change_seen: Optional[bytes] = None    # the request this run has answered, as it was written
+        self.change_seq = 0                          # and its number: a later request has a larger one
+        self.changes: list = []                      # the changes that were applied, for result.json
         # the columns of bms_engine.run_job append_live (LF line ends, %.10g)
         cols = (["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "charge_enable",
                  "discharge_enable", "fault_mask"] + [f"v_group_{k + 1}" for k in range(ns)] + ["i_pack_a", "i_cmd_a"]
@@ -185,6 +200,34 @@ class _Live:
             if wait > 0:
                 time.sleep(wait)
         return False
+
+    def change_request(self) -> Optional[dict]:
+        """A request for a change that this run has not answered yet, as it was written (None: there is none). A file
+        that holds no JSON object is a request too (an empty one), so that it gets its answer."""
+        try:
+            raw = self.change_file.read_bytes()
+        except OSError:
+            return None
+        if raw == self.change_seen:
+            return None
+        self.change_seen = raw
+        try:
+            asked = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            asked = None
+        return asked if isinstance(asked, dict) else {}
+
+    def answer(self, seq, tick: int, change: Optional[dict], reason: str = "") -> None:
+        """One line of change.applied for the request ``seq``: applied from ``tick`` on (``change``: what holds from
+        there), or refused with ``reason`` (nothing changed)."""
+        line = {"seq": seq, "accepted": change is not None, "tick": int(tick), "t_s": round(tick * self.ts, 9)}
+        if change is not None:
+            line.update(change)
+            self.changes.append({k: v for k, v in line.items() if k != "accepted"})
+        else:
+            line["reason"] = str(reason)
+        with self.applied_file.open("ab") as fh:
+            fh.write((json.dumps(line, allow_nan=False) + "\n").encode("utf-8"))
 
 
 def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: str = "msvc",
@@ -256,13 +299,13 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             syn = {name: hold_profile(s["t"], s[name], tgrid) for name in ("vmax", "vmin", "i", "temp")}
         else:
             raise EngineError("bms_pyengine:mode", f"stimulus.mode '{mode}' is unknown (plant | synthetic)")
-        charger = None
+        chargers = None                          # the chargers of the run by tick; None for a run without one
         if st.get("charger") is not None:        # a charger with a voltage setting: the charge current is its current
             if mode != "plant":
                 raise EngineError("bms_pyengine:charger", "stimulus.charger needs the mode 'plant': a charger gives the "
                                   "requested current of the pack, and a synthetic run has none")
             try:
-                charger = Charger(st["charger"], ns, ts)
+                chargers = ChargerSchedule(st["charger"], ns, ts, tgrid)
             except ChargerError as e:
                 raise EngineError("bms_pyengine:charger", str(e)) from None
         dut = job["dut"]
@@ -317,11 +360,56 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                 row += [*cells, heat.air_c(t_row)]
             plant_rows.append(row)
 
+        def take_change(k: int) -> None:
+            """A run in pieces, at the end of the piece that ends with tick k: a change the page asks for is applied
+            from tick k + 1 on and answered with that tick. A request that cannot be applied changes nothing and is
+            answered with the reason."""
+            nonlocal chargers
+            asked = live_run.change_request()
+            if asked is None:
+                return
+            from bms_core.scenarios import source_change, source_command, source_request_a
+
+            seq, first = asked.get("seq"), k + 1
+            try:
+                if isinstance(seq, bool) or not isinstance(seq, int) or seq <= live_run.change_seq:
+                    seq_given, seq = seq, None
+                    raise ValueError(f"the request needs a whole number seq above {live_run.change_seq} (the requests of "
+                                     f"a run are numbered upwards), not {seq_given!r}")
+                live_run.change_seq = seq
+                unknown = sorted(str(key) for key in asked if key not in ("seq", "source"))
+                if unknown:
+                    raise ValueError(f"the request names {', '.join(unknown)}; it holds seq and source")
+                if mode != "plant":
+                    raise ValueError("this run is in the mode synthetic: it asks the pack for no current, so it has no "
+                                     "source to change")
+                source = source_change(asked.get("source"))
+                if source["kind"] == "charger" and pk.get("regeneration"):
+                    raise ValueError("the pack of this run declares a source that does not stop by itself "
+                                     "(pack.regeneration); a charger, which does, cannot be connected in the same run")
+                if source.get("tell_firmware") and cmd is None:
+                    raise ValueError("the firmware of this run has no command entry, so it cannot be told that a charger "
+                                     "is connected: send the charger without tell_firmware")
+                declared = ({key: source[key] for key in ("group_voltage_v", "cutoff_a") if key in source}
+                            if source["kind"] == "charger" else None)
+                if declared is not None or chargers is not None:
+                    if chargers is None:
+                        chargers = ChargerSchedule(None, ns, ts, tgrid)
+                    chargers.change(first, declared)
+            except ValueError as e:              # ChargerError is one: nothing was changed
+                live_run.answer(seq, first, None, str(e))
+                return
+            req[first:] = source_request_a(source)
+            if cmd is not None:
+                cmd[first:, COMMAND_NAMES.index("charger_present")] = source_command(source)
+            live_run.answer(seq, first, {"source": source})
+
         t_sim = time.perf_counter()
         last = n - 1
         for k in range(n):
             t = k * ts
             i_req = float(req[k])
+            charger = None if chargers is None else chargers.by_tick[k]
             if charger is None:
                 i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
             else:
@@ -364,6 +452,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                     if stop_here:
                         last = k
                         break
+                    if k < n - 1:
+                        take_change(k)
             ce_prev, de_prev = ce, de
             if k < last:
                 for j in range(1, m + 1):
@@ -415,11 +505,13 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         result["kernel"] = {"name": KERNEL_NAME, "version": KERNEL_VERSION, "sources_sha256": src_sha,
                             "dut_dll": {"path": str(dll_path), "sha256": fw.sha256, "toolchain": toolchain},
                             "noise": noise_notes, "heat_losses": LOSSES[heat.losses] if heat is not None else None}
-        if charger is not None:                  # only for a job that declares one: every other result keeps its keys
-            result["kernel"]["charger"] = charger.facts()
+        if chargers is not None and chargers.windows:    # only for a run in which a charger was there: every other result keeps its keys
+            result["kernel"]["charger"] = chargers.facts()
         if live_run is not None:
             result["live"] = {"chunk_s": live_run.chunk_s, "pace": live_run.pace, "pieces": live_run.pieces,
                               "stop_time_requested_s": float(st["stop_time_s"]), "stopped_on_request": last < n - 1}
+            if live_run.changes:                 # only for a run that was changed while it went on
+                result["live"]["changes"] = live_run.changes
         if want_coverage:
             result["coverage"] = measure_coverage(fw, Path(dll_path), out_dir, result["dut"]["sources"], toolchain)
     except EngineError as e:

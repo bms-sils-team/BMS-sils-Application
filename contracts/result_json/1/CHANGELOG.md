@@ -14,7 +14,24 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다. 또 같은 날 Python 엔진이 clang 빌드에서 펌웨어의
 코드 커버리지를 LLVM으로 재게 되어, `coverage` 블록에 측정 도구를 나타내는 `tool` 키(`llvm`)를 더했습니다.
 2026-11-24에 `kernel`의 선택 키 `charger`(충전기가 선언된 job에서 Python 엔진이 충전 전류를 어떻게 만들었는지: 설정 값,
-CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다.
+CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다. 같은 날 `live.changes`(실행
+중에 손으로 바꾼 전원의 기록)와, 일부 구간에만 있던 충전기들의 `kernel.charger` 형식(`chargers` 목록)을 더했습니다.
+실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다.
+
+## 1, second addition of 2026-11-24 (additive)
+
+- `live.changes` (optional), written by the Python engine only for a run in pieces that was changed while it went
+  on: the changes that were applied between two pieces, each {`seq`, `tick`, `t_s`, `source`}. `source` is what asks
+  the pack for current from that tick on: a load (`current_a`), a CC-CV charger (`current_a`, `group_voltage_v`,
+  optional `cutoff_a`, `tell_firmware`) or nothing. The run is recorded as the scenario that holds these changes
+  (`bms_core/tier_b.py:run_tier_b`, `bms_core/scenarios.py:with_source_changes`). A run without a change has no such
+  key.
+- `kernel.charger` has a second form, {`model`, `chargers`}, for chargers that were there for a part of the run
+  (job/1, fourth addition of 2026-11-24): the list of them, each with the facts of the first form and `from_s` and
+  `until_s` (the times of its first tick and of the first tick after it; null: to the end). One charger from the
+  first to the last tick keeps the first form. The key is written for a run in which a charger was there in at least
+  one tick.
+- Every recorded file and every result of the MATLAB engine is unchanged.
 
 ## 1, addition of 2026-11-24 (additive)
 

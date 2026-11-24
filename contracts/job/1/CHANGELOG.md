@@ -17,6 +17,31 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 부하: 팩 단자의 캐패시턴스, 꺼진 충전 FET이 견디는 전압)도 더했습니다. 이 키가 없는 job도 전과 같습니다. 같은 날
 `stimulus`의 선택 키 `charger`(전압 설정이 있는 충전기: 요청 전류의 충전 부분이 CC-CV 충전기의 전류 설정이 됨)도
 더했습니다. Python 엔진만 모델링하고, MATLAB 엔진은 이런 job에 시작되지 않습니다. 이 키가 없는 job도 전과 같습니다.
+같은 날 `stimulus.charger`가 실행의 일부 구간에만 있는 충전기(`from_s`, `until_s`)와 그런 충전기의 목록도 받게 했습니다.
+실행 중에 전원을 손으로 바꾼 실행을 시나리오로 적기 위해서입니다. 지금 유효한 job은 모두 그대로 유효하고 바이트도
+같습니다.
+
+## 1, fourth addition of 2026-11-24 (additive)
+
+- `stimulus.charger` takes two optional keys, `from_s` and `until_s` (seconds): a charger that is there for a part
+  of the run, in the ticks `from_s <= t < until_s` (absent: from the first tick, to the end of the run), placed on
+  the tick grid as every profile of the job. The key can also hold a list of such objects, in the order of time and
+  without an overlap; only the last one may be without `until_s`. Each charger of a list starts a new charge. In a
+  tick without a charger a charge request is a current source, as in a job without the key.
+- Why: the source of a run in pieces of the Python engine can be changed while the run goes on
+  (`bms_core/pyengine/loop.py`, `docs/live_run.md`), and such a run is recorded as the scenario that holds the
+  changes (`bms_core/scenarios.py:with_source_changes`), whose run in one piece gives the same logs. That scenario
+  needs a charger that begins and ends inside the run.
+- Readers: the Python engine (`bms_core/pyengine/charger.py:ChargerSchedule`), the conditions of the run
+  (`bms_core/oracle/applicability.py`, `charger`: one object or the list) and the picture
+  (`bms_core/report/circuit.py`). `run_job.m` does not read the key; the refusal of the third addition holds for
+  every form of it.
+- The writer (`scenario_to_job`, `bms_core/oracle/charger.py:charger_setting`) writes a charger of the whole run as
+  the one object without a time, whatever way the scenario wrote it, and every other declaration as a list whose
+  objects name `from_s`. It refuses a time below 0, an end that is not after its start, chargers that overlap or are
+  not in the order of time, and an empty list.
+- Every job that was valid stays valid and keeps its bytes: an object without the two keys is read and written as
+  before.
 
 ## 1, third addition of 2026-11-24 (additive)
 

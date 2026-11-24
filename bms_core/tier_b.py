@@ -65,7 +65,7 @@ from bms_core.oracle.refused_charge import refused_charge_check, regeneration_li
 from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec, stopped_at
+from bms_core.scenarios import ScenarioSpec, stopped_at, with_source_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -857,6 +857,14 @@ def ended_on_request(engine: Optional[dict]) -> Optional[float]:
         return None
 
 
+def changed_by_hand(engine: Optional[dict]) -> list:
+    """The changes that were applied to a run in pieces while it went on (result.json: live.changes), in their order:
+    each ``{"seq", "tick", "t_s", "source"}``. [] for every other run."""
+    live = (engine or {}).get("live")
+    changes = live.get("changes") if isinstance(live, dict) else None
+    return [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
+
+
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
                scenario_path: Optional[Path] = None, adapter: str = "auto", timeout_s: int = 1200,
                cancel=None, coverage: bool = True, host_check: bool = True, settings: Optional[dict] = None,
@@ -873,6 +881,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     (bms_core.scenarios.stopped_at): job.json and the scenario of the record are that scenario, so running job.json
     again gives these logs, and the record's engine.live says what the stop time was before and that the run was
     ended on request. Without ``live`` nothing changes.
+
+    The source of a run in pieces of the Python engine can be changed while it goes on (bms_core/adapters/live.py,
+    request_change). Such a run is recorded and judged as the scenario that holds these changes
+    (bms_core.scenarios.with_source_changes): job.json and the scenario of the record are that scenario, its title says
+    that it was changed by hand, and the record's engine.live.changes lists every change with the tick from which it
+    held.
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
     CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
@@ -960,16 +974,32 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
         status = engine.get("engine_status")
         ended = ended_on_request(engine) if status == "ok" else None
-        if ended is not None:
-            # the run is the one of this scenario with its stop time there: record, job file and conditions follow
-            spec = stopped_at(spec, ended)
-            job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
-            job["dut"].update(optional_dut_entries(pf.host_build))
-            (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
-            cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
-            applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
+        by_hand = changed_by_hand(engine) if status == "ok" else []
+        as_it_ran_error = None
+        if ended is not None or by_hand:
+            # the run is the one of this scenario with the sources that were set by hand and with its stop time where
+            # it ended: record, job file and conditions follow
+            try:
+                as_it_ran = with_source_changes(spec, by_hand, float(job["stimulus"]["ts_s"])) if by_hand else spec
+                if ended is not None:
+                    as_it_ran = stopped_at(as_it_ran, ended)
+                new_job = scenario_to_job(as_it_ran, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
+            except (ValueError, KeyError, TypeError) as e:
+                as_it_ran_error = str(e)
+            else:
+                spec, job = as_it_ran, new_job
+                job["dut"].update(optional_dut_entries(pf.host_build))
+                (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+                cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
+                applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
         problem = classify_engine_error(engine) if status != "ok" else None
-        if status == "ok" and (out_dir / "signals.csv").is_file():
+        if as_it_ran_error is not None:
+            # the logs are those of a run nobody can describe as a scenario: they are kept and not judged
+            verdict = INCONCLUSIVE
+            checks = [CheckResult("CHK-SCENARIO", ",".join(spec.verifies), INCONCLUSIVE, reason_code=SCENARIO_INVALID,
+                                  reason=f"the run was changed while it went on, and the scenario of the run as it ran "
+                                         f"cannot be built: {as_it_ran_error}"[:500])]
+        elif status == "ok" and (out_dir / "signals.csv").is_file():
             verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)
             judged = True
         elif problem is not None:
