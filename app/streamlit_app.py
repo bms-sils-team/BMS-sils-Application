@@ -3311,6 +3311,9 @@ def page_requirements() -> None:
     st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
                 "[Gauge IC settings (.gg.csv)](#gauge-ic-settings) · [Responses of the pack](#responses-of-the-pack)")
     files = _selectable_reqsets()
+    held = _session_levels()
+    if held:
+        files = files + [Path(held["path"])]        # the session's own copy (page ⑥) is a choice while it is in use
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
     sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0,
@@ -3318,7 +3321,11 @@ def page_requirements() -> None:
     st.caption("Tier-2 safety calibration profiles derived from a tier-1 set (for example REQSET-M50T-3S4P-SAFETY-V0) "
                "are not listed: they run as the tier-2 pass of the safety flow, not as a stand-alone oracle source.")
     if files[names.index(sel)] != Path(st.session_state.reqset_path):
-        st.session_state.reqset_path = files[names.index(sel)]
+        if held and files[names.index(sel)] == Path(held["base"]):
+            _session_levels_back()                  # the set the copy was made from: the chosen levels go back
+        else:
+            st.session_state.reqset_path = files[names.index(sel)]
+    _session_levels_note()
     rs = _reqset()
     ctx = reqset_context(Path(st.session_state.reqset_path))
     summ = rs.summary()
@@ -5312,8 +5319,10 @@ def _recovery_chart(run_dir: Path, entry: dict, tried: float | None) -> None:
     st.altair_chart(chart, width="stretch")
 
 
-def _recovery_card(run_dir: Path, rec: dict, entry: dict) -> None:
-    """One protection that tripped in the run: what it did, the other recovery levels, and a trial of one of them."""
+def _recovery_card(run_dir: Path, rec: dict, entry: dict, judged: dict | None = None) -> None:
+    """One protection that tripped in the run: what it did, the other recovery levels, and a trial of one of them.
+    ``judged``: the requirement set of the advice document; in the card of a run that was itself a trial of this
+    channel's recovery level, the level can be made the session's own."""
     from bms_core import recovery
     text = entry.get("text") or recovery.sentences(entry)
     req_id, unit = entry["req_id"], entry.get("unit") or ""
@@ -5349,6 +5358,8 @@ def _recovery_card(run_dir: Path, rec: dict, entry: dict) -> None:
         st.caption(text["other_side"])
     if text["trips"]:
         st.caption(text["trips"])
+    if (judged or {}).get("trial") and f"{recovery.TRIAL_MARK}{entry['channel']}-REC-" in str(judged.get("id")):
+        _recovery_keep(req_id, entry["channel"], float(entry["recovery"]["level"]), unit, str(judged["id"]), key, run_dir.name)
     _recovery_trial(run_dir, rec, entry, key)
 
 
@@ -5391,7 +5402,7 @@ def _recovery_trial(run_dir: Path, rec: dict, entry: dict, key: str) -> None:
                        f"(requirement set {trial['reqset_id']}, a trial copy). Page ⑤ lists the job; this page shows the two "
                        "runs next to each other when it is done.")
     st.caption(RECOVERY_TRIAL_NOTE)
-    pairs, waiting, ended = [(f"{run_dir.name} (this run)", entry)], [], []
+    pairs, waiting, ended, finished = [(f"{run_dir.name} (this run)", entry)], [], [], []
     for j in trials:
         what, status = f"the trial with {j['trial']['level']:g} {unit}", str(j.get("status"))
         if status == "DONE" and j.get("out_dir") is not None:
@@ -5400,6 +5411,7 @@ def _recovery_trial(run_dir: Path, rec: dict, entry: dict, key: str) -> None:
                 ended.append(f"{what} ({Path(j['out_dir']).name}) has no advice for {req_id}: open that run to see what it did")
             else:
                 pairs.append((f"{Path(j['out_dir']).name} (trial)", other))
+                finished.append((Path(j["out_dir"]).name, other, str(j["trial"].get("reqset_id") or "")))
         elif status in ("QUEUED", "RUNNING"):
             waiting.append(f"{what} is {status.lower()}")
         else:
@@ -5408,10 +5420,170 @@ def _recovery_trial(run_dir: Path, rec: dict, entry: dict, key: str) -> None:
     if len(pairs) > 1:
         st.markdown("**This run and its trials**")
         st.dataframe(pd.DataFrame(recovery.comparison_rows(pairs)), hide_index=True, width="stretch")
+        for name, other, set_id in finished:
+            _recovery_keep(req_id, entry["channel"], float(other["recovery"]["level"]), unit, set_id, f"{name}_{req_id}", name)
     if waiting:
         st.caption("; ".join(waiting) + ". Open this page again to see it when it is done.")
     if ended:
         st.caption("; ".join(ended) + ".")
+
+
+RECOVERY_KEEP_NOTE = ("It is a level a person chose in this session: not a requirement that was decided, and nothing here says "
+                      "that the level is right.")
+
+
+def _session_levels() -> dict | None:
+    """What the session holds about its own recovery levels (page ⑥, "Use ... as the ... recovery level of this
+    session"): {"path": the copy the session runs with, "base": the set it is a copy of, "base_id", "base_version",
+    "base_sha256", "changes": the levels that differ from the base, "dut_slots": {slot: the value of the session's DUT
+    configuration before a level was chosen}, "log": what was chosen, in order}. None when the session runs with a set
+    as it is; forgotten as soon as the session's set is no longer that copy."""
+    s = st.session_state
+    held = s.get("reqset_session")
+    if held and Path(s.reqset_path) == Path(held["path"]):
+        return held
+    if held:
+        s["reqset_session"] = None
+    return None
+
+
+def _session_levels_back() -> None:
+    """The way back from the session's copy to the set it was made from: the session's requirement set is that set
+    again, and the slots of the DUT configuration that got a chosen level get the values they had before."""
+    from bms_core import recovery
+    s = st.session_state
+    held = s.get("reqset_session")
+    if not held:
+        return
+    try:
+        s.dut_params = recovery.session_back(held["base"], s.dut_params, held["dut_slots"])
+    except (ValueError, OSError):
+        s.dut_params, s.dut_params_for = None, None       # the base set no longer loads: the page that reads it says so
+    s.reqset_path = Path(held["base"])
+    s["reqset_session"] = None
+    s["reqset_session_left"] = {"base_id": held["base_id"], "copy": Path(held["path"]).stem}
+
+
+def _session_levels_back_click() -> None:
+    """The button "Back to <base set>" of page ③ (a callback, so that the choice of the set shows the base set in the
+    same run)."""
+    held = st.session_state.get("reqset_session")
+    _session_levels_back()
+    if held:
+        st.session_state["reqset_select"] = Path(held["base"]).name
+
+
+def _session_levels_note() -> None:
+    """Page ③, under the choice of the requirement set: says that the session runs with a copy, what the copy is, and
+    how to go back."""
+    from bms_core import recovery
+    left = st.session_state.pop("reqset_session_left", None)
+    if left:
+        st.info(f"The session runs with {left['base_id']} again. The levels chosen on page ⑥ are no longer in use, and the "
+                f"slots of the DUT configuration that had them have their earlier values (the copy {left['copy']} stays in "
+                "the app's own folder).")
+    held = _session_levels()
+    if not held:
+        return
+    changes = held["changes"]
+    runs = ", ".join(dict.fromkeys(str(e["of_run"]) for e in held["log"] if e.get("of_run")))
+    st.info(f"This session runs with a copy of a requirement set. {Path(held['path']).stem} is {held['base_id']} "
+            f"v{held['base_version']} (sha256 {held['base_sha256'][:12]}) in which "
+            + "; ".join(recovery.level_change_text(c) for c in changes) + ". "
+            + ("These levels were" if len(changes) > 1 else "This level was") + " chosen on page ⑥ in this session"
+            + (f" (tried in {runs})" if runs else "") + ". " + RECOVERY_KEEP_NOTE + f" The copy is {_rel(held['path'])}; no file of "
+            "the repository was changed. To go back, choose a requirement set above or press the button.")
+    st.button(f"Back to {held['base_id']}", key="recovery_keep_back", on_click=_session_levels_back_click)
+
+
+def _recovery_keep_apply(req_id: str, level: float, of_run: str) -> dict | None:
+    """Makes ``level`` the recovery level of ``req_id`` for this session: the session's requirement set becomes a copy
+    of the set it started from with that level (and the levels chosen before), and the session's DUT configuration
+    gets it in the slot of the channel (bms_core.recovery.session_inputs). Sets what the app itself reads: reqset_path
+    and dut_params of the session. Returns what session_inputs gave, or None after an error box."""
+    from bms_core import recovery
+    s = st.session_state
+    held = _session_levels()
+    base = Path(held["base"]) if held else Path(s.reqset_path)
+    try:
+        res = recovery.session_inputs(base, held["changes"] if held else [], s.dut_params, req_id, float(level),
+                                      UI_DIR / "session")
+    except (ValueError, OSError) as e:
+        st.error(f"Not used: {e}.")
+        return None
+    slots = dict(held["dut_slots"]) if held else {}
+    if res["slot_changed"]:
+        slots.setdefault(res["slot"], res["slot_was"])
+    log = (list(held["log"]) if held else []) + [{"req_id": req_id, "level": float(level), "of_run": of_run,
+                                                  "at": datetime.now().isoformat(timespec="seconds")}]
+    s.reqset_path = Path(res["reqset_path"])
+    s["reqset_session"] = None
+    if res["is_copy"]:
+        s["reqset_session"] = {"path": Path(res["reqset_path"]), "base": base, "base_id": res["base"]["id"],
+                               "base_version": res["base"]["version"], "base_sha256": res["base"]["sha256"],
+                               "changes": res["changes"], "dut_slots": slots, "log": log}
+    if res["dut_params"] is not None:
+        s.dut_params, s.dut_params_note = res["dut_params"], ""
+    return res
+
+
+def _recovery_keep_said(res: dict) -> None:
+    """What the step changed and what it did not, right after it."""
+    from bms_core import recovery
+    unit, ch = res["unit"], res["channel"]
+    if res["is_copy"]:
+        what = (f"the requirement set of this session is {res['reqset_id']} ({_rel(res['reqset_path'])}), a copy of "
+                f"{res['base']['id']} in which " + "; ".join(recovery.level_change_text(c) for c in res["changes"]))
+    else:
+        what = f"the requirement set of this session is {res['reqset_id']} again, the file as it is"
+    if res["dut_params"] is None:
+        dut = " The session has no DUT configuration for this pack, so no slot was changed."
+    elif res["slot_changed"]:
+        what += (f"; slot {res['slot']} of the session's DUT configuration (the {ch} recovery level) is {res['level']:g} {unit} "
+                 f"instead of {res['slot_was']:g} {unit}")
+        dut = ""
+    else:
+        dut = f" The DUT configuration of the session was left as it is: {res['slot_unchanged_because']}."
+    st.success(f"Changed: {what}. The next runs queued on pages ④ and ⑤ use both.{dut}")
+    gauge = (st.session_state.dut_params or {}).get("gauge_file") or {}
+    st.caption((f"The DUT configuration in use took its values from the gauge settings file {gauge.get('file')}: that file is "
+                "not changed, only the slot of the configuration. " if gauge else "")
+               + f"Not changed: no file of the repository ({res['base']['id']} is the file it was), no gauge settings file "
+               "and no firmware. A firmware that has this level as a constant of its own code, or takes it from a gauge "
+               "settings file, does not follow the DUT configuration: its next runs are then judged against a level it "
+               "does not use. " + RECOVERY_KEEP_NOTE + " Page ③ shows the copy and goes back.")
+
+
+def _recovery_keep(req_id: str, channel: str, level: float, unit: str, judged_with: str, key: str, of_run: str) -> None:
+    """The step from a trial to the session, for one trial run: a button that makes the level the run was tried with
+    the recovery level of the session. ``judged_with``: the id of the trial copy that run was judged with; the level
+    goes into the session's set only when that copy was made from it (or from the set it is itself a copy of)."""
+    from bms_core import recovery
+
+    def first_of(set_id: str) -> str:
+        return str(set_id).split(recovery.TRIAL_MARK)[0].split(recovery.SESSION_MARK)[0]
+
+    rs = _reqset()
+    if first_of(judged_with) != first_of(rs.id):
+        st.caption(f"{level:.3f} {unit} was tried with a copy of {first_of(judged_with)}, and this session runs with {rs.id}: "
+                   f"choose {first_of(judged_with)} on page ③ to make it the {channel} recovery level of the session.")
+        return
+    try:
+        now = float(rs.by_id(req_id).data["recovery"]["condition"]["threshold"]["value"])
+    except (KeyError, TypeError, ValueError):
+        now = None
+    if now is not None and abs(now - level) < 1e-12:
+        st.caption(f"This session runs with {level:.3f} {unit} as the {channel} recovery level ({rs.id}).")
+        return
+    if st.button(f"Use {level:.3f} {unit} as the {channel} recovery level of this session", key=f"recovery_keep_{key}"):
+        res = _recovery_keep_apply(req_id, level, of_run)
+        if res is not None:
+            _recovery_keep_said(res)
+    else:
+        st.caption(f"The session's requirement set then becomes a copy with this level (now {now:g} {unit}), and the "
+                   f"session's DUT configuration gets it in the {channel} recovery slot, so the next runs queued on pages ④ "
+                   "and ⑤ use it. No file of the repository changes, and page ③ goes back. " + RECOVERY_KEEP_NOTE
+                   if now is not None else RECOVERY_KEEP_NOTE)
 
 
 def _show_recovery(run_dir: Path, rec: dict) -> None:
@@ -5434,7 +5606,7 @@ def _show_recovery(run_dir: Path, rec: dict) -> None:
             st.caption(f"This run is a trial: it was judged with {doc['reqset'].get('id')}, a copy of a requirement set with "
                        "one recovery level changed. Nothing of it was saved to the set of the session.")
         for entry in entries:
-            _recovery_card(run_dir, rec, entry)
+            _recovery_card(run_dir, rec, entry, doc.get("reqset"))
     lines = use.get("text") or recovery.diode_use_lines(use)
     if lines:
         st.subheader("Body diodes in this run")
@@ -5599,6 +5771,11 @@ def _sidebar_summary() -> None:
     s = st.session_state
     p = s.pack
     st.write(f"**Requirement set:** {Path(s.reqset_path).stem}")
+    held = _session_levels()
+    if held:
+        st.caption(f"A copy of this session: {held['base_id']} with "
+                   + ", ".join(f"{c['channel']} recovery {c['level']:g} {c['unit']} (was {c['was']:g} {c['unit']})"
+                               for c in held["changes"]) + ", chosen on page ⑥. Page ③ goes back.")
     st.write(f"**DUT:** {_dut_short()}")
     st.write(f"**Pack:** {p['ns']}S{p['np']}P @ {p['temperature_c']:g} °C")
     st.write(f"**{_params_caption(s.dut_params)}**")

@@ -16,6 +16,10 @@
 - **어디서 보나**: `run-b` 명령의 출력, HTML 리포트의 해당 실행, 앱의 ⑥ 결과 화면. ⑥ 화면에서는 복귀 전압을 하나 넣어
   같은 시나리오를 바로 다시 돌릴 수 있습니다. 그 값은 그 실행에만 쓰이고(요구사항 세트의 사본 한 개와 DUT 설정의 한 칸),
   어떤 파일도 바뀌지 않습니다.
+- **세션 값으로 쓰기**: 시험이 끝나면 ⑥ 화면에 "Use 2.800 V as the CUV recovery level of this session" 버튼이 나옵니다.
+  누르면 세션의 요구사항 세트가 그 값을 담은 사본(`runs/ui/session/` 아래)으로 바뀌고 세션 DUT 설정의 해당 칸도 그 값이
+  되어, 이후 ④·⑤ 화면에서 넣는 실행이 그대로 씁니다. 저장소 파일은 바뀌지 않으며, 사이드바와 ③ 화면이 사본으로 돌고
+  있음을 알리고 ③ 화면에서 되돌립니다. 사람이 그 값을 골랐다는 기록일 뿐, 그 값이 옳다는 뜻이 아닙니다.
 - **무엇이 아닌가**: 검사가 아닙니다. 검사 id와 사유 코드가 없고 판정을 바꾸지 않으며, 실행 기록(`run_record.json`)의 키도
   그대로입니다.
 
@@ -115,6 +119,37 @@ If the second run shows no change, the firmware may not take this level from the
 its own constants keeps them. The button is offered for runs the app started in the session, because the app keeps
 their scenario, DUT and requirement set.
 
+## Making a tried level the level of the session
+
+A finished trial shows "Use 2.800 V as the CUV recovery level of this session", on the card of the run it was tried
+for and on the view of the trial run (`bms_core/recovery.py:session_inputs`). It records a person's choice of a level;
+nothing in it says that the level is right.
+
+- The session's requirement set becomes a copy of the set the session started from with that level:
+  `runs/ui/session/<first 12 characters of the base set's sha256>/<base id>-SESSION-CUV-REC-2800MV.yaml`. Its note
+  says what differs from the base set. The same choices give the same bytes, so the file of a run that was judged with
+  it is not written again with another content.
+- The session's DUT configuration gets the level in the recovery slot of the channel. Everything else of it stays: an
+  edited value, the values of a gauge settings file.
+- The next runs queued on pages ④ and ⑤ use both without another step. Their run record and the report name the copy
+  like any requirement set: its id, version, sha256 and path. The record keeps its keys.
+- No file of the repository changes, and nothing is written under `requirements/`.
+- Twice: another requirement, or the same one with another value. The copy then holds every level that differs from
+  the base set (`...-SESSION-COV-REC-4050MV-CUV-REC-2800MV`). A level back at the base's own value is no change, and
+  with none left the session runs with the base set again.
+- A trial of the session's copy is a trial like any other. A trial of a trial copy stays refused: a trial is made from
+  the set of a run, not from a value somebody is still trying.
+- The sidebar and page ③ say that the session runs with a copy, of which set, with which level instead of which, and
+  that it was chosen in this session. Page ③ goes back, with "Back to <base id>" or by choosing the base set: the
+  slots of the DUT configuration that got a chosen level get their earlier values. Choosing another set is the change
+  of a set as before (the DUT configuration is derived again).
+- A level that was tried with a copy of another set than the session's is not offered; the card names the set to
+  choose.
+- What does not follow: a firmware that has the level as a constant of its own code, or takes it from a gauge settings
+  file. Its next runs are judged against a level it does not use, and the card says so. The DUT configuration's slot
+  is also left alone, with the reason on the card, when the configuration says that another requirement supplies the
+  levels of that channel.
+
 ## What it does not know
 
 - The pack model: the voltages of a nearly empty or nearly full cell are where the cell model is least accurate
@@ -136,4 +171,6 @@ py -3.12 -P -m bms_core run-b <scenario.yaml> --reqset <set.yaml> --adapter pyth
 Tests: `tests/python/test_recovery_advice.py` (made logs against the reference model, the body diode use against
 CHK-BODY-DIODE), `test_recovery_run.py` (the file and its contract, the command line, the report, the trial inputs),
 `test_recovery_advice_closed_loop.py` (the shipped DUT and pack model with the Python engine: a level of the table
-recovers on the predicted tick, for CUV and for COV), `test_app_recovery_advice.py` (page ⑥ and the trial).
+recovers on the predicted tick, for CUV and for COV), `test_app_recovery_advice.py` (page ⑥ and the trial),
+`test_recovery_session.py` (the session's copy, twice, the way back, the refusals, a run with the copy) and
+`test_app_recovery_session.py` (the button, the sidebar, page ③ and the way back).
