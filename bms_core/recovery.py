@@ -18,6 +18,10 @@ a protection tripped). This module is the runner's side of both:
 * ``trial_inputs`` makes what a second run of the same scenario with another recovery level needs: a copy of the
   requirement set with that one level changed, written to a folder of the caller, and the DUT configuration with the
   level in the slot of that channel. No file of the repository and no file a person attached is changed.
+* ``session_inputs`` makes what a session needs to run with a level a person chose after such a trial: a copy of the
+  set the session started from with every level chosen so far, and the session's DUT configuration with the level in
+  its slot; ``session_back`` is the way back. A trial of the session's copy is a trial like any other; a trial of a
+  trial copy stays refused.
 
 All of it is information. It is no check, it has no verdict, and it never enters ``results.checks``.
 """
@@ -408,3 +412,182 @@ def comparison_rows(pairs) -> list:
                 row["heat in the diode"] = f"{diode.get('heat_j', 0.0):.0f} J"
         rows.append(row)
     return rows
+
+
+# ----------------------------------------------------------------------------------------------- a level of the session
+SESSION_MARK = "-SESSION-"
+
+
+def _level_tag(channel: str, level: float, unit: str) -> str:
+    """A recovery level as a part of the id of a copy: CUV-REC-2800MV for 2.8 V of CUV."""
+    milli = int(round(abs(level) * 1000))
+    return f"{channel}-REC-{'M' if level < 0 else ''}{milli}M{unit.upper() if unit.isalpha() else 'U'}"
+
+
+def _recovery_of(base: RequirementSet, req_id: str, level) -> dict:
+    """The recovery level of one trip requirement of ``base`` and the level somebody wants instead, as
+    {"req_id", "channel", "unit", "was", "level"}. ValueError with a sentence (those of trial_inputs) for a requirement
+    that is none of the set or no trip requirement with a recovery, and for a level that is no number or not on the
+    recovery side of the trip level."""
+    try:
+        lr = base.by_id(req_id)
+    except KeyError:
+        raise ValueError(f"the requirement set {base.id} holds no {req_id}") from None
+    row = lr.data
+    if lr.kind != "trip" or not row.get("recovery") or row.get("channel") not in CHANNELS:
+        raise ValueError(f"{req_id} is no trip requirement with a recovery level")
+    unit = str(row["recovery"]["condition"]["threshold"].get("unit") or "")
+    try:
+        level = float(level)
+    except (TypeError, ValueError):
+        raise ValueError(f"a recovery level must be a number, not {level!r}") from None
+    trip_level, was = float(row["condition"]["threshold"]["value"]), float(row["recovery"]["condition"]["threshold"]["value"])
+    up = row["recovery"]["condition"]["operator"] == ">="
+    if level != level or abs(level) == float("inf") or not (level > trip_level if up else level < trip_level):
+        raise ValueError(f"a recovery level of {req_id} must be {'above' if up else 'below'} its trip level {trip_level:g} {unit}, "
+                         f"not {level:g} {unit}")
+    return {"req_id": str(req_id), "channel": row["channel"], "unit": unit, "was": was, "level": level}
+
+
+def level_change_text(change: dict) -> str:
+    """One level of a copy that differs from its base, in words."""
+    return (f"the recovery level of {change['req_id']} is {change['level']:g} {change['unit']} instead of "
+            f"{change['was']:g} {change['unit']}")
+
+
+def session_inputs(base_path, changes, dut_params: Optional[dict], req_id: str, level: float, folder) -> dict:
+    """What a session needs to run, from now on, with a recovery level a person chose (page 6 of the app, after a
+    trial of that level).
+
+    ``base_path``: the plain requirement set the session started from. ``changes``: the levels chosen so far in the
+    session ([{"req_id", "level"}], empty at first). The choice of ``level`` for ``req_id`` is added to them, or takes
+    the place of an earlier choice for that requirement. The result holds every choice that differs from the base set:
+
+    * ``reqset_path``, ``reqset_id``, ``reqset_sha256``: a copy of the base set with those levels, written to
+      ``folder/<first 12 characters of the base set's sha256>/<id>.yaml``. Its id is the base id followed by -SESSION-
+      and the levels (REQSET-X-SESSION-COV-REC-4100MV-CUV-REC-2800MV), its note says what differs, and nothing else of a
+      requirement differs. The same choices of the same base set give the same bytes, so a file that runs were judged
+      with is not written again with another content. When no level differs from the base set any more, the base set
+      itself is the result (``is_copy`` False) and nothing is written.
+    * ``base``: id, version, sha256 and path of the base set; ``changes``: one {"req_id", "channel", "unit", "was",
+      "level"} for every level that differs, in the order of the set (``was``: the level of the base set).
+    * ``dut_params``: ``dut_params`` with ``level`` in the recovery slot of the channel and ``derived_from`` naming the
+      resulting set, so that a caller who keeps a DUT configuration per requirement set keeps this one. The slot is
+      left alone, with the reason in ``slot_unchanged_because``, when the configuration has no such slot or says that
+      another requirement supplies the levels of that channel. None stays None.
+    * ``slot``, ``slot_changed``, ``slot_was``, ``channel``, ``unit``, ``level``, ``was`` (the level of the session
+      until now), ``note``.
+
+    The base set and the DUT configuration handed in are not changed, and no file of the base set's folder is written.
+
+    ValueError with a sentence for a base set that is a derived safety profile or a copy itself (a trial copy, a
+    session copy), a requirement that is none of the base set or no trip requirement with a recovery, and a level that
+    is not on the recovery side of the trip level. It is a person's choice of a level that is recorded here: nothing in
+    it says that the level is right."""
+    base_path = Path(base_path)
+    base = load_requirement_set(base_path)
+    if base.meta.get("derived_from") or base.meta.get("safety_concept"):
+        raise ValueError(f"{base.id} is a derived safety profile: the copy of a session is made from a plain set")
+    if TRIAL_MARK in str(base.id) or SESSION_MARK in str(base.id):
+        raise ValueError(f"{base.id} is a copy already: the copy of a session is made from the set the session started from")
+    new = _recovery_of(base, req_id, level)
+    chosen = {str(c["req_id"]): c["level"] for c in changes or []}
+    before = chosen.get(new["req_id"])
+    chosen[new["req_id"]] = new["level"]
+    known = [r.id for r in base.requirements]
+    for rid in chosen:
+        if rid not in known:
+            raise ValueError(f"the requirement set {base.id} holds no {rid}")
+    rows = [_recovery_of(base, rid, chosen[rid]) for rid in known if rid in chosen]
+    rows = [r for r in rows if r["level"] != r["was"]]                 # a level back at the base's own value is no change
+    for r in rows:
+        r["slot"] = slot_of(r["channel"])
+    channel, unit, slot = new["channel"], new["unit"], slot_of(new["channel"])
+
+    if rows:
+        by_id = {r["req_id"]: r for r in rows}
+        tags = sorted(rows, key=lambda r: (CHANNELS.index(r["channel"]), r["req_id"]))
+        copy_id = f"{base.id}{SESSION_MARK}" + "-".join(_level_tag(r["channel"], r["level"], r["unit"]) for r in tags)
+        note = (f"SESSION COPY of {base.id} {base.version} (sha256 {base.sha256[:12]}): "
+                + "; ".join(level_change_text(r) for r in rows) + ". Every other requirement is the one of that set. These "
+                "are levels a person chose in the app, not requirements that were decided.")
+        doc = copy.deepcopy(load_yaml(base_path.read_bytes().decode("utf-8")))
+        doc["reqset"]["id"] = copy_id
+        doc["reqset"]["note"] = note
+        for r in doc["requirements"]:
+            row = by_id.get(r.get("id"))
+            if row is None:
+                continue
+            thr = r["recovery"]["condition"]["threshold"]
+            thr["value"] = row["level"]
+            thr.pop("canonical_float32", None)
+            thr["source"] = {"doc": "session value", "page": None, "item": "a recovery level chosen in the app"}
+            thr["derivation"] = f"session value: {row['level']:g} {row['unit']} instead of {row['was']:g} {row['unit']}"
+            thr["assumptions"] = ["SESSION: a recovery level a person chose in the app; not decided"]
+            if r.get("status") == "approved":              # an approval covers the row as it was
+                r["status"] = "assumed"
+            r.pop("approvals", None)
+        data = (f"# Session copy of a requirement set, written by bms_core.recovery.session_inputs. {note}\n\n"
+                + yaml.safe_dump(doc, sort_keys=False, allow_unicode=True, width=110)).encode("utf-8")
+        out = Path(folder) / base.sha256[:12] / f"{copy_id}.yaml"
+        if not (out.is_file() and out.read_bytes() == data):
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(data)
+        made = load_requirement_set(out)                   # it must load, and differ in those levels only
+        problems = [f"{r.id}: {'; '.join(r.problems)}" for r in made.requirements if not r.usable and base.by_id(r.id).usable]
+        for r in made.requirements:
+            mine, theirs = oracle_view(r), oracle_view(base.by_id(r.id))
+            row = by_id.get(r.id)
+            if row is not None:
+                got = float(mine["recovery"]["condition"]["threshold"]["value"])
+                if _text_of(_but_the_level(mine)) != _text_of(_but_the_level(theirs)) or got != row["level"]:
+                    problems.append(f"{r.id}: more than its recovery level differs")
+            elif _text_of(mine) != _text_of(theirs):
+                problems.append(f"{r.id}: differs from the set the copy was made from")
+        if problems:
+            raise ValueError(f"the session copy of {base.id} is not that set with its chosen levels: " + "; ".join(problems))
+        result = made
+    else:
+        note = f"{base.id} as it is: no chosen level differs from it"
+        result = base
+
+    params, changed, slot_was, why = None, False, None, ""
+    if dut_params is not None:
+        params = copy.deepcopy(dut_params)
+        thresholds = list(params.get("thresholds") or [])
+        derived = params.get("derived_from") if isinstance(params.get("derived_from"), dict) else None
+        supplies = ((derived or {}).get("requirements") or {}).get(channel)
+        if len(thresholds) <= slot:
+            why = f"the DUT configuration has no recovery slot for {channel} ({len(thresholds)} thresholds)"
+        elif supplies not in (None, new["req_id"]):
+            why = f"the DUT configuration takes its {channel} levels from {supplies}, not from {new['req_id']}"
+        else:
+            slot_was, thresholds[slot], changed = float(thresholds[slot]), new["level"], True
+        params["thresholds"] = thresholds
+        if derived is not None:
+            params["derived_from"] = {**derived, "reqset": result.id, "reqset_version": result.version,
+                                      "reqset_sha256": result.sha256}
+    return {"reqset_path": Path(result.path), "reqset_id": result.id, "reqset_sha256": result.sha256, "is_copy": bool(rows),
+            "base": {"id": base.id, "version": base.version, "sha256": base.sha256, "path": str(base_path)}, "changes": rows,
+            "dut_params": params, "slot": slot, "slot_changed": changed, "slot_was": slot_was, "slot_unchanged_because": why,
+            "channel": channel, "unit": unit, "level": new["level"], "was": new["was"] if before is None else float(before),
+            "note": note}
+
+
+def session_back(base_path, dut_params: Optional[dict], slots: Optional[dict]) -> Optional[dict]:
+    """The DUT configuration of a session that goes back from its copy to the base set at ``base_path``:
+    ``dut_params`` with the thresholds of ``slots`` ({slot: the value it had before a level was chosen}) put back and
+    ``derived_from`` naming the base set again. Everything else of it stays. None stays None; nothing is written."""
+    if dut_params is None:
+        return None
+    base = load_requirement_set(Path(base_path))
+    params = copy.deepcopy(dut_params)
+    thresholds = list(params.get("thresholds") or [])
+    for slot, value in (slots or {}).items():
+        if 0 <= int(slot) < len(thresholds):
+            thresholds[int(slot)] = float(value)
+    params["thresholds"] = thresholds
+    if isinstance(params.get("derived_from"), dict):
+        params["derived_from"] = {**params["derived_from"], "reqset": base.id, "reqset_version": base.version,
+                                  "reqset_sha256": base.sha256}
+    return params
