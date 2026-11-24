@@ -132,7 +132,6 @@ names:   # top-level names of mixed files that belong to another module than the
           _run_tier_a]
     PHOST: [_deviation_matrices, _pack_section, _pack_text, _pack_differences, _same_values]
     INIT: [_group_socs, _as_matrix]
-    FLT: [FAULT_SIGNALS, FAULT_TYPES, FAULT_VALUE, FAULT_LIMIT, _fault_problems, _fault_text, _effective_faults]
     DCFG: [_conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings,   # the last two added 2026-11-16
            _gauge_draft_settings]                                                           # added 2026-11-18
     DUT: [DUT_CHOICES, TEAM_DUT, DUT_OPTIONS, ENTRY, INTERFACE_HEADER, INTERFACE_DIR, FW_DIR, FW_EXTENSIONS,
@@ -153,7 +152,6 @@ split:   # names with one current owner (above) whose code goes to several modul
   - {name: "bms_core/cli.py:cmd_suite_b", owner: RUN, parts: {EVD: Tier B suite builder and .jsonl writer}, debt: DEBT-08}
   - {name: "bms_core/cli.py:cmd_coverage", owner: CLI, parts: {LOOP: the MATLAB process (use the adapters)}, debt: DEBT-08}
   - {name: "app/streamlit_app.py:_pack_section", owner: PHOST, parts: {INIT: initial-state part}, debt: DEBT-07}
-  - {name: "app/streamlit_app.py:_closed_loop_spec", owner: RUN, parts: {FLT: fault merge (merge)}, debt: DEBT-07}
 
 modules:
   CON:   {name: contracts, owner: lead, repo: platform, today: ["contracts/**"],
@@ -189,7 +187,7 @@ modules:
   FLT:   {name: fault injection, owner: lead, repo: platform,
           today: ["bms_core/scenarios.py: Fault, duty_ticks", "bms_core/tier_b.py: HARNESS_SIGNAL, HARNESS_FAULT",
                   "engine/+bms_engine/run_job.m: run_job l.186-223", engine/+bms_engine/injector_code.m,
-                  "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340", "app/streamlit_app.py: the FLT names above"],
+                  "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340"],   # until 2026-11-24 also the FLT names of the app (its fault form, removed)
           target: ["bms_core/faults/**", contracts/testvectors/faults.json, "engine/+bms_engine/+loop/injector_v1.m"], allowed: [CON]}
   DCFG:  {name: DUT configuration, owner: lead, repo: platform,
           today: [bms_core/dut_config.py, "bms_core/gauge_gg.py (gauge data flash export -> DUT configuration, pure)",

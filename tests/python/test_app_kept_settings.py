@@ -146,14 +146,11 @@ def test_page_1_follows_its_pack_and_page_4_keeps_the_families_the_load_and_the_
     at.slider(key="load_duty").set_value(0.25)
     at.checkbox(key="load_until_stop").uncheck().run()
     at.number_input(key="load_duration").set_value(120.0)
-    at.text_input(key="load_id").set_value("SCN-LOAD-MINE-01")
-    at.selectbox(key="fault_type").set_value("frozen")
-    at.number_input(key="fault_from").set_value(3.0)
-    at.number_input(key="fault_to").set_value(7.0).run()
+    at.text_input(key="load_id").set_value("SCN-LOAD-MINE-01").run()
     assert not at.exception, at.exception
     want = {"scenario_families": ["THR"], "load_shape": "square", "load_direction": "charge", "load_level": 10.0,
             "load_frequency": 0.1, "load_duty": 0.25, "load_until_stop": False, "load_duration": 120.0,
-            "load_id": "SCN-LOAD-MINE-01", "fault_type": "frozen", "fault_from": 3.0, "fault_to": 7.0}
+            "load_id": "SCN-LOAD-MINE-01"}
     assert {k: _widgets(at)[k].value for k in want} == want
 
     _page(at, P1)                                           # the pack is its model: there as before, and told by no one

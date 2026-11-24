@@ -266,8 +266,9 @@ where it was.
 ### Fault switches (2026-11-24)
 
 Decision of the lead of 2026-11-24: right under the picture of a run that goes on, a person switches a fault on or
-off. A switch is one or zero; nothing is typed, and offset, frozen, noise and quantize stay on the fault tab of
-page ④.
+off. A switch is one or zero; nothing is typed. Offset, frozen, noise and quantize are faults of a scenario: they
+are written into its file (`faults`). The form of page ④ that added such faults to every queued run was removed
+on 2026-11-24 at the lead's request.
 
 | switch | while it is on |
 |---|---|

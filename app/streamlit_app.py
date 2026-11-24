@@ -69,7 +69,7 @@ from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
 from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
-from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, Fault, ScenarioSpec, load_commands, load_request,  # noqa: E402
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, ScenarioSpec, load_commands, load_request,  # noqa: E402
                                 load_scenario)
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
@@ -275,22 +275,6 @@ def _build_failure(b: dict) -> tuple[str, str, str, str]:
         reason = reason[len(lead):].strip()
     return title, reason or "no reason given", advice, tier_b
 
-# sensor faults of the closed loop (page 4); the harness injects at most one fault per signal
-FAULT_SIGNALS = {"max_group_voltage_v": "V", "min_group_voltage_v": "V", "pack_current_a": "A", "temperature_c": "°C"}
-FAULT_TYPES = {
-    "offset": "adds the value to what the DUT sees",
-    "frozen": "what the DUT sees stays at its value at 'from' until 'to'",
-    "dropout_nan": "the DUT sees NaN, an invalid input: it must go fail-safe",
-    "quantize": "what the DUT sees is rounded to multiples of the step",
-    "noise": "adds Gaussian noise of the given sigma; the seed makes it repeatable",
-}
-FAULT_VALUE = {   # type -> (input label, default per unit)
-    "offset": ("offset", {"V": 0.05, "A": 10.0, "°C": 10.0}),
-    "quantize": ("quantisation step (> 0)", {"V": 0.1, "A": 25.0, "°C": 5.0}),
-    "noise": ("noise sigma (> 0)", {"V": 0.02, "A": 3.0, "°C": 2.0}),
-}
-FAULT_LIMIT = {"V": 10.0, "A": 1000.0, "°C": 300.0}
-
 
 # ----------------------------------------------------------------------------- background Tier B worker
 class JobRunner:
@@ -398,6 +382,28 @@ def get_runner() -> JobRunner:
 
 
 # ----------------------------------------------------------------------------- helpers
+#: pages ④ and ⑤ of a session that had faults applied with the form page ④ had until 2026-11-24 ({what}: their names)
+FORM_FAULTS_NOTE = ("This session had sensor faults applied with the form that page ④ had until 2026-11-24 ({what}). The "
+                    "form is removed, and those faults are in no run that is queued from now on. A scenario carries its "
+                    "sensor faults in its file (`faults`).")
+
+
+def _drop_form_faults(s) -> None:
+    """A session that still holds faults of the form page ④ had until 2026-11-24 lets them go, because no page could
+    show or remove them any more, and keeps their names for the note of pages ④ and ⑤ (_form_faults_note). The
+    values of the fields of the form that such a session may hold are left alone: nothing reads them."""
+    gone = s.pop("ui_faults", None)
+    if isinstance(gone, dict) and gone:
+        s["form_faults_gone"] = sorted(f"{f.get('type')}@{f.get('signal')}" if isinstance(f, dict) else str(key)
+                                       for key, f in gone.items())
+
+
+def _form_faults_note() -> None:
+    gone = st.session_state.get("form_faults_gone")
+    if gone:
+        st.warning(FORM_FAULTS_NOTE.format(what=", ".join(str(g) for g in gone)))
+
+
 def _init_state() -> None:
     s = st.session_state
     s.setdefault("reqset_path", ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
@@ -418,7 +424,7 @@ def _init_state() -> None:
     s.setdefault("dut_params_note", "")        # why the configuration was last re-derived or cleared
     s.setdefault("selected_specs", [])
     s.setdefault("suite_results", [])
-    s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
+    _drop_form_faults(s)                       # what a session still holds of the fault form page ④ had until 2026-11-24
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
     s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
 
@@ -455,7 +461,7 @@ def _init_state() -> None:
 # not stop the page for good. The kept values of the other pages are not touched by that.
 KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
               "dut_editor_", "ex_editor",                                                                       # table editors
-              "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
+              "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_")                                                               # buttons
@@ -1076,7 +1082,7 @@ def _thermal_inputs(p: dict) -> None:
         now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
         t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
             "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
-            help="The sensor faults of page ④ act on this signal either way.")]
+            help="The sensor faults of a scenario act on this signal either way.")]
         c1, c2 = st.columns([1, 3])
         varying = c1.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
                               key="pack_ambient_profile_on")
@@ -1901,96 +1907,15 @@ def _short_basis(text: str) -> str:
     return f"{head} (full text below)"
 
 
-# ----------------------------------------------------------------------------- closed-loop sensor faults
-def _fault_problems(ftype: str, t0: float, t1: float, value: float, ts: float) -> list[str]:
-    """Why a fault cannot be applied (empty when it can)."""
-    probs = []
-    k0, k1 = round(t0 / ts), round(t1 / ts)
-    if not t1 > t0:
-        probs.append(f"'to' ({t1:g} s) must be later than 'from' ({t0:g} s)")
-    elif k1 <= k0:
-        probs.append(f"the window {t0:g}..{t1:g} s is shorter than one tick of {ts:g} s (ticks {k0}..{k1})")
-    if ftype == "quantize" and not value > 0:
-        probs.append("the quantisation step must be greater than 0 (a step of 0 turns every sample into NaN, another fault)")
-    if ftype == "noise" and not value > 0:
-        probs.append("the noise sigma must be greater than 0")
-    if ftype == "offset" and value == 0:
-        probs.append("an offset of 0 changes nothing")
-    return probs
-
-
-def _fault_text(f: dict) -> str:
-    unit = FAULT_SIGNALS[f["signal"]]
-    val = {"offset": f" {f['value']:+g} {unit}", "quantize": f" step {f['value']:g} {unit}",
-           "noise": f" sigma {f['value']:g} {unit}, seed {f['seed']}"}.get(f["type"], "")
-    return (f"{f['type']}{val} on {f['signal']} from {f['t0_s']:g} s to {f['t1_s']:g} s "
-            f"(ticks {f['t0_tick']}..{f['t1_tick']})")
-
-
-def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
-    """A closed-loop scenario's faults with the applied UI faults: one per signal, a UI fault replaces the scenario's own
-    fault on that signal. Tier A scenarios keep their own faults."""
-    ui = st.session_state.ui_faults
-    if spec.tier != "B" or not ui:
-        return list(spec.faults)
-    own = [f for f in spec.faults if f.signal not in ui]
-    return own + [Fault(f["type"], f["signal"], int(f["t0_tick"]), int(f["t1_tick"]), value=float(f["value"]),
-                        seed=int(f["seed"])) for f in ui.values()]
-
-
+# ----------------------------------------------------------------------------- the scenario of a queued run
 def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
+    """The scenario a closed-loop run of the app is queued with: the scenario with the pack of page ① and the board
+    current of page ⑤. Its sensor faults are the ones the scenario itself has (the ``faults`` of its file). The form
+    of page ④ that added faults to every queued run was removed on 2026-11-24 at the lead's request."""
     out = ScenarioSpec.from_dict(spec.to_dict())
     out.pack = _pack_section(st.session_state.pack)
     _declare_board_current(out)
-    out.faults = _effective_faults(out)
     return out
-
-
-def _fault_tab(rs) -> None:
-    ts = rs.ts_s
-    faults: dict = st.session_state.ui_faults
-    st.caption("Sensor faults for the selected closed-loop (Tier B) scenarios. The harness injects at most one fault per "
-               "signal, so each signal holds one fault (applying another one replaces it) and several signals can be faulted at "
-               "once; a fault here replaces a scenario's own fault on that signal. Applied faults stay until you remove them and "
-               "go into every closed-loop run queued on page ⑤. Tier A sensor faults are generated by the SENS family.")
-    c1, c2, c3, c4 = st.columns(4)
-    ftype = c1.selectbox("Fault type", list(FAULT_TYPES), key="fault_type")
-    fsig = c2.selectbox("Signal", list(FAULT_SIGNALS), key="fault_signal")
-    t0 = c3.number_input("From [s]", 0.0, 600.0, 2.0, step=ts, format="%.2f", key="fault_from")
-    t1 = c4.number_input("To [s]", 0.0, 600.0, 10.0, step=ts, format="%.2f", key="fault_to")
-    unit = FAULT_SIGNALS[fsig]
-    value, seed = 0.0, 0
-    if ftype in FAULT_VALUE:
-        label, defaults = FAULT_VALUE[ftype]
-        lo = -FAULT_LIMIT[unit] if ftype == "offset" else 0.0
-        value = st.number_input(f"{label} [{unit}]", lo, FAULT_LIMIT[unit], defaults[unit], key=f"fault_value_{ftype}_{unit}")
-    if ftype == "noise":
-        seed = int(st.number_input("Noise seed", 0, 2 ** 32 - 1, 1, step=1, key="fault_seed"))
-    st.caption(f"{ftype}: {FAULT_TYPES[ftype]}. Seconds become ticks of {ts:g} s by rounding: "
-               f"{t0:g} s -> tick {round(t0 / ts)}, {t1:g} s -> tick {round(t1 / ts)}.")
-    if st.button("Apply fault"):
-        probs = _fault_problems(ftype, float(t0), float(t1), float(value), ts)
-        if probs:
-            st.error("Fault not applied: " + "; ".join(probs) + ".")
-        else:
-            entry = {"type": ftype, "signal": fsig, "t0_s": float(t0), "t1_s": float(t1), "t0_tick": int(round(t0 / ts)),
-                     "t1_tick": int(round(t1 / ts)), "value": float(value) if ftype in FAULT_VALUE else 0.0, "seed": seed}
-            old = faults.get(fsig)
-            faults[fsig] = entry
-            st.success(f"Applied: {_fault_text(entry)}" + (f" (replaces {old['type']} on {fsig})" if old else ""))
-    if not faults:
-        st.caption("No sensor fault applied.")
-        return
-    st.markdown(f"**Applied sensor faults ({len(faults)})**")
-    for sig in list(faults):
-        ca, cb = st.columns([6, 1])
-        ca.write(_fault_text(faults[sig]))
-        if cb.button("Remove", key=f"remove_fault_{sig}"):
-            del faults[sig]
-            st.rerun()
-    if st.button("Remove all faults"):
-        faults.clear()
-        st.rerun()
 
 
 # ----------------------------------------------------------------------------- pages
@@ -3840,10 +3765,10 @@ def _gauge_draft_section(rs, params: dict) -> None:
 
 def page_scenarios() -> None:
     st.header("④ Scenarios")
+    _form_faults_note()
     rs = _reqset()
     p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection",
-                    "Load settings (your own closed-loop run)"])
+    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Load settings (your own closed-loop run)"])
     with tabs[0]:
         ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
         specs = [ScenarioSpec.load(f) for f in ex]
@@ -3865,15 +3790,13 @@ def page_scenarios() -> None:
             st.session_state.selected_specs = others + gen
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
-        _fault_tab(rs)
-    with tabs[3]:
         _load_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
         rows = []
         for s in sel:
-            faults = _effective_faults(s)
+            faults = list(s.faults)             # the faults of the scenario itself (its file, or its generated family)
             notes = []
             stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
             for f in faults:
@@ -4666,8 +4589,7 @@ def page_run() -> None:
             if diffs:
                 st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
                            "scenario's notes and expected numbers describe its own pack.")
-        if st.session_state.ui_faults:
-            st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        _form_faults_note()
         _charger_engine_note(tier_b, engine)
         _board_current_input(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
@@ -6016,9 +5938,6 @@ def _sidebar_summary() -> None:
     if s.get("gauge_flash"):
         st.write(f"**Gauge settings:** {s.gauge_flash['name']}")
     st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
-    if s.ui_faults:
-        applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())
-        st.write(f"**Sensor faults:** {applied}")
 
 
 def _sidebar_network() -> None:
