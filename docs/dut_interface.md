@@ -359,6 +359,13 @@ mode (`README.md` of the example, "The system: commands and reports").
   compile is classified the same way. An old-style helper function of the team's own code is only
   noted in the record. A DLL built by builder 1.1.0 keeps its record and is still accepted by the
   Tier A check: rebuild team firmware built with 1.1.0.
+- One build has another rule for some of its sources (builder 1.6.0, 2026-11-24): firmware with a
+  drafted host adapter ([`ai_adapter.md`](ai_adapter.md), "The firmware's own files are compiled
+  as they are"). That firmware was written for an MCU compiler and is under test as it is, so its
+  own files are compiled without `/WX` and their warnings are counted in the record (`warn_only`).
+  The drafted files, the platform part and the signature check of the entry keep the rules above.
+  Team firmware attached as it is, the shipped examples and the command line of the builder do not
+  have this rule, and a DUT descriptor cannot ask for it.
 - The objects must define the entry; the DLL is linked with `tools/bms_dut_v2.def` and
   `/Brepro` (the same sources and flags give the same SHA-256) and must export it.
 - A header that carries the include guard of the contract header (`BMS_DUT_V2_H`) but differs
