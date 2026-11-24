@@ -435,7 +435,7 @@ def _init_state() -> None:
 KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
               "dut_editor_", "ex_editor",                                                                       # table editors
               "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
-              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_")                     # buttons
+              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_")    # buttons
 KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
@@ -2445,7 +2445,7 @@ DRAFT_FIRST_STEP = "getting the files of the copy ready"
 DRAFT_STEP_WORDS = {"building the firmware alone": "building the firmware alone (what it lacks on a PC goes into the request)"}
 
 
-@st.cache_resource
+@st.cache_resource(show_spinner=False)
 def _draft_registry() -> dict:
     """The drafts that run on this server, by the work folder they write: {"lock", "jobs"}. One at a time for a
     folder, whichever session asks: a second one would write the same files."""
@@ -4054,6 +4054,84 @@ def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
         st.warning(note)
 
 
+# The load tab of page ④ ends the title of a scenario that was made with "Run until I press Stop" with these words
+# (_load_tab); nothing else of a scenario says so. Its stop time is then the longest it runs.
+LOAD_UNTIL_STOP = ", until Stop"
+
+
+def _length_text(seconds: float) -> str:
+    """The length of a run in words: '120 s', '3600 s (60 min)'."""
+    s = float(seconds)
+    return f"{s:g} s" + (f" ({s / 60.0:g} min)" if s >= 600.0 else "")
+
+
+def _runs_until_stop(spec: ScenarioSpec) -> bool:
+    """True for a scenario of the load tab that was made with "Run until I press Stop": its title ends with
+    LOAD_UNTIL_STOP, and its stop time is the longest it runs."""
+    return str(spec.title or "").endswith(LOAD_UNTIL_STOP)
+
+
+def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list, live_on: bool) -> None:
+    """Page ⑤, above the button that queues: what the closed-loop queue will run, from what the page already knows.
+    The pack (Ns x Np and the state of charge it starts with), the DUT and whether it is built, the engine, and every
+    selected closed-loop scenario with its length and a button that takes it out of the selection. The notes are
+    facts of this page and nothing else: more than one scenario is selected, a scenario runs until Stop, the DUT is
+    not built."""
+    with st.container(border=True):
+        st.markdown("**What the queue will run**")
+        soc = [100.0 * float(x) for x in _soc_values(pack)]
+        if max(soc) - min(soc) < 0.05:
+            soc_text = f"{soc[0]:.3g} % in every group"
+        elif len(soc) <= 8:
+            soc_text = ", ".join(f"{x:.3g} %" for x in soc) + " (group 1 first)"
+        else:
+            soc_text = f"{min(soc):.3g} % to {max(soc):.3g} % over the {len(soc)} groups"
+        build = dut.get("build") or {}
+        not_built = ""
+        if dut["tier_b"] == "run":
+            if dut["kind"] != "team":
+                built = "an example of the repository (the run compiles its sources)"
+            elif build.get("adapter"):
+                built = f"built, with the adapter approved by {build['adapter']['approved_by']}"
+            else:
+                built = "built"
+        elif dut["kind"] == "team" and build.get("status") != "ok":
+            built, not_built = "not built", f"The DUT is not built: {dut['tier_b_why']}."
+        else:
+            built, not_built = "no run of it can start", f"No run of this DUT can start: {dut['tier_b_why']}."
+        engine_text = next(label for label, name in ENGINE_CHOICES.items() if name == engine)
+        if engine == "python":
+            engine_text += ", firmware DLL built with " + next(label for label, name in TOOLCHAIN_CHOICES.items()
+                                                               if name == toolchain)
+        st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
+                    f"- DUT: {dut['label']}: {built}\n"
+                    f"- Engine: {engine_text}\n"
+                    + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
+                       "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
+        notes = []
+        if len(tier_b) > 1:
+            notes.append(f"{len(tier_b)} scenarios are selected: the button queues {len(tier_b)} runs, one after the other.")
+        for spec in tier_b:
+            stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+            until_stop = _runs_until_stop(spec)
+            c1, c2 = st.columns([5, 2])
+            c1.markdown(f"`{spec.id}` · " + (f"until Stop, at the longest {_length_text(stop)}" if until_stop else _length_text(stop)))
+            if c2.button("Take out", key=f"run_take_out_{spec.id}",
+                         help="Takes this scenario out of the selection. Page ④ selects it again."):
+                st.session_state.selected_specs = [x for x in st.session_state.selected_specs if x.id != spec.id]
+                st.rerun()
+            if until_stop and live_on:
+                notes.append(f"`{spec.id}` has no end of its own: it runs until Stop is pressed on this page, or for "
+                             f"{_length_text(stop)} at the longest.")
+            elif until_stop:
+                notes.append(f"`{spec.id}` was made to run until Stop, and Live is off, so there is no Stop for it: it runs "
+                             f"its whole {_length_text(stop)}.")
+        if not_built:
+            notes.append(not_built)
+        if notes:
+            st.markdown("Notes:\n" + "\n".join(f"- {note}" for note in notes))
+
+
 def page_run() -> None:
     st.header("⑤ Run")
     rs = _reqset()
@@ -4126,6 +4204,7 @@ def page_run() -> None:
                               help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
                                    "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
         speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
+        _before_run(pack, dut, engine, toolchain, tier_b, live_on)
         if st.button("Queue closed-loop selection",
                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)
                      or bool(engine_problem)):

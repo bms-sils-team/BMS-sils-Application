@@ -23,7 +23,8 @@ Expectations:
 * buttons still work after a page was left, and no key of a button, an upload or a table editor is ever kept;
 * a value that a widget no longer takes stops the page once and never again;
 * the two lists of the app are complete: every keyed button, upload and table editor is in KEPT_NEVER, no widget
-  with a value is, and every text, number, choice and tick widget of pages ① to ⑤ has a key.
+  with a value is, every widget whose value is written straight into a model of the session is in KEPT_BY_MODEL, and
+  every text, number, choice and tick widget of pages ① to ⑤ has a key.
 """
 
 from __future__ import annotations
@@ -236,7 +237,9 @@ def test_an_upload_is_not_kept_and_the_page_says_that_the_file_has_to_be_chosen_
     assert AGAIN not in _texts(at.caption)
 
     _page(at, P1)                                           # a layout file of page ①
-    name = "3s4p_grid.layout.json"
+    # (the layout of another pack: the page reads it and draws nothing, so the picture of a layout, which the app
+    # caches for the whole process and tests/python/test_app_pack_layout.py counts, is not made here)
+    name = "4s3p_staggered.layout.json"
     _uploads(at)(key="pack_layout_file").set_value((name, (FIXTURES / name).read_bytes(), "application/json")).run()
     assert not at.exception, at.exception
     _page(at, P3)
@@ -317,14 +320,18 @@ def test_a_value_that_a_widget_no_longer_takes_stops_the_page_once_and_never_aga
 
 # ----------------------------------------------------------------------------- the lists of the app are complete
 def _calls():
-    """Every widget call of the app: (line, kind, the fixed start of its key or None, the function it stands in, label)."""
+    """Every widget call of the app: (line, kind, the fixed start of its key, the function it stands in, label, whether
+    its value is written straight into a dict or an attribute). The start is None for a widget without a key and ""
+    for a key that begins with a variable part (an f-string that starts with a value)."""
     tree = ast.parse(APP.read_text(encoding="utf-8"))
-    inside = {}
-    for fn in ast.walk(tree):
-        if isinstance(fn, ast.FunctionDef):
-            for node in ast.walk(fn):
-                if isinstance(node, ast.Call):
-                    inside.setdefault(id(node), fn.name)        # the outermost function that holds the call
+    inside, into_a_model = {}, set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef):
+            for call in ast.walk(node):
+                if isinstance(call, ast.Call):
+                    inside.setdefault(id(call), node.name)      # the outermost function that holds the call
+        if isinstance(node, ast.Assign) and any(isinstance(t, (ast.Subscript, ast.Attribute)) for t in node.targets):
+            into_a_model.update(id(call) for call in ast.walk(node.value) if isinstance(call, ast.Call))
     out = []
     for node in ast.walk(tree):
         if not (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)):
@@ -337,12 +344,12 @@ def _calls():
             start = None
         elif isinstance(key, ast.Constant) and isinstance(key.value, str):
             start = key.value
-        elif isinstance(key, ast.JoinedStr) and key.values and isinstance(key.values[0], ast.Constant):
-            start = str(key.values[0].value)
+        elif isinstance(key, ast.JoinedStr):
+            start = str(key.values[0].value) if key.values and isinstance(key.values[0], ast.Constant) else ""
         else:
-            raise AssertionError(f"line {node.lineno}: the key of this {kind} is not a text or an f-string that starts with one")
+            raise AssertionError(f"line {node.lineno}: the key of this {kind} is neither a text nor an f-string")
         label = node.args[0].value if node.args and isinstance(node.args[0], ast.Constant) else ""
-        out.append((node.lineno, kind, start, inside.get(id(node), ""), str(label)))
+        out.append((node.lineno, kind, start, inside.get(id(node), ""), str(label), id(node) in into_a_model))
     return out
 
 
@@ -357,24 +364,39 @@ def _tuple_of_the_app(name: str) -> tuple:
 def test_every_keyed_button_upload_and_table_editor_is_never_kept_and_no_widget_with_a_value_is():
     never, by_model = _tuple_of_the_app("KEPT_NEVER"), _tuple_of_the_app("KEPT_BY_MODEL")
     calls = _calls()
-    others = [(line, kind, key) for line, kind, key, _fn, _label in calls if kind in OTHER_WIDGETS and key is not None]
+    others = [(line, kind, key) for line, kind, key, _fn, _label, _model in calls if kind in OTHER_WIDGETS and key is not None]
     assert len(others) >= 18
-    missed = [c for c in others if not c[2].startswith(never)]
-    assert not missed, f"add the start of these keys to KEPT_NEVER (a value handed back to them stops the page): {missed}"
-    values = [(line, kind, key) for line, kind, key, _fn, _label in calls if kind in VALUE_WIDGETS and key is not None]
+    missed = [c for c in others if not c[2] or not c[2].startswith(never)]
+    assert not missed, ("give these keys a fixed start and add it to KEPT_NEVER (a value that is handed back to a button, "
+                        f"an upload or a table editor stops the page): {missed}")
+    values = [(line, kind, key) for line, kind, key, _fn, _label, _model in calls if kind in VALUE_WIDGETS and key]
     assert len(values) >= 90
     wrong = [c for c in values if c[2].startswith(never) or any(n.startswith(c[2]) for n in never)]
     assert not wrong, f"these widgets with a value would not be kept, or their keys begin like a key of KEPT_NEVER: {wrong}"
     # a key of the mechanism itself is never one of a widget
-    assert not [c for c in calls if c[2] is not None and c[2].startswith("_")]
+    assert not [c for c in calls if c[2] and c[2].startswith("_")]
     assert not set(never) & set(by_model)
 
 
+def test_a_widget_whose_value_goes_straight_into_a_model_is_left_to_that_model():
+    """``model[x] = st.number_input(..., value=model[x], key=...)`` is how a widget is drawn from a model of the session.
+    Such a widget needs no keeping, and a kept value would win over a model that another page changed meanwhile, so its
+    key must begin like an entry of KEPT_BY_MODEL. A key that begins with a variable part cannot be told to be one."""
+    by_model = _tuple_of_the_app("KEPT_BY_MODEL")
+    drawn_from_a_model = [(line, kind, key) for line, kind, key, _fn, _label, model in _calls()
+                          if kind in VALUE_WIDGETS and model and key is not None]
+    assert len(drawn_from_a_model) >= 20
+    missed = [c for c in drawn_from_a_model if not c[2] or not c[2].startswith(by_model)]
+    assert not missed, ("the value of these widgets is written straight into a dict or an attribute: give their keys a fixed "
+                        f"start and add it to KEPT_BY_MODEL, or they come back with a value of before: {missed}")
+
+
 def test_every_text_number_choice_and_tick_widget_of_pages_1_to_5_has_a_key():
-    without = sorted((fn, kind, label[:20]) for _line, kind, key, fn, label in _calls() if kind in VALUE_WIDGETS and key is None)
-    assert without == [("", "radio", "Page"),                           # the menu: always drawn
-                       ("_show_run", "selectbox", "Run"),               # page ⑥
-                       ("page_report", "checkbox", ""),                 # page ⑦
-                       ("page_report", "multiselect", "Tier A suites of thi"),
-                       ("page_report", "slider", "Most recent runs to "), ], \
-        "a widget with a value on pages ① to ⑤ needs a key, or its value is gone after another page was shown"
+    without = sorted((fn, kind, label[:20]) for _line, kind, key, fn, label, _model in _calls()
+                     if kind in VALUE_WIDGETS and key is None)
+    expected = [("", "radio", "Page"),                                  # the menu: always drawn
+                ("_show_run", "selectbox", "Run"),                      # page ⑥
+                ("page_report", "checkbox", ""),                        # page ⑦
+                ("page_report", "multiselect", "Tier A suites of thi"),
+                ("page_report", "slider", "Most recent runs to ")]
+    assert without == expected, "a widget with a value on pages ① to ⑤ needs a key, or its value is gone after another page"
