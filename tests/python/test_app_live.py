@@ -373,14 +373,14 @@ def test_the_typed_circuit_values_of_the_results_page_show_in_the_picture_and_ch
     at.text_input(key="results_path").set_value(str(run)).run()
     assert not at.exception, at.exception
     assert "Circuit values of the picture (typed, not simulated)" in [e.label for e in at.expander]
-    keys = ("result_wire_mohm", "result_pchg_ohm", "result_pdsg_ohm")
+    keys = ("picture_result_wire_mohm", "picture_result_pchg_ohm", "picture_result_pdsg_ohm")
     assert [at.number_input(key=k).value for k in keys] == [0.0, 0.0, 0.0]
     at.slider(key=f"circuit_t_{run.name}").set_value(2.0).run()               # the pack is charged: a current flows
     (svg,) = _svg_pictures(at)
     assert ">R wire<" not in svg and "in the wire" not in svg and ">PCHG<" in svg and ">PDSG<" in svg   # the names alone
-    at.number_input(key="result_wire_mohm").set_value(10.0).run()
-    at.number_input(key="result_pchg_ohm").set_value(100.0).run()
-    at.number_input(key="result_pdsg_ohm").set_value(10.0).run()
+    at.number_input(key="picture_result_wire_mohm").set_value(10.0).run()
+    at.number_input(key="picture_result_pchg_ohm").set_value(100.0).run()
+    at.number_input(key="picture_result_pdsg_ohm").set_value(10.0).run()
     assert not at.exception, at.exception
     (svg,) = _svg_pictures(at)
     assert ">R wire<" in svg and "10 mΩ" in svg and "V in the wire" in svg and "PCHG  100 Ω" in svg and "PDSG  10 Ω" in svg

@@ -452,8 +452,9 @@ def _init_state() -> None:
 KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
               "dut_editor_", "ex_editor",                                                                       # table editors
               "remove_fault_", "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
-              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_")    # buttons
-KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select")
+              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
+              "charge_add", "source_apply_")                                                                    # buttons
+KEPT_BY_MODEL = ("pack_", "dut_radio", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
 #                                 "absent", "back" and "refused", sets of keys
 RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
@@ -4664,14 +4665,14 @@ def _picture_values(where: str) -> dict:
     with st.expander("Circuit values of the picture (typed, not simulated)"):
         c1, c2, c3 = st.columns(3)
         kept["wire_mohm"] = c1.number_input(
-            "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"{where}_wire_mohm",
+            "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"picture_{where}_wire_mohm",
             help="Between the pack and its terminals. The picture then shows the voltage at the terminals as the pack "
                  "voltage plus current times this resistance; the run itself does not change.")
         kept["pchg_ohm"] = c2.number_input(
-            "PCHG resistor [Ω]", 0.0, 100000.0, float(kept["pchg_ohm"]), step=1.0, key=f"{where}_pchg_ohm",
+            "PCHG resistor [Ω]", 0.0, 100000.0, float(kept["pchg_ohm"]), step=1.0, key=f"picture_{where}_pchg_ohm",
             help="The resistor of the precharge path, written next to its name in the picture.")
         kept["pdsg_ohm"] = c3.number_input(
-            "PDSG resistor [Ω]", 0.0, 100000.0, float(kept["pdsg_ohm"]), step=1.0, key=f"{where}_pdsg_ohm",
+            "PDSG resistor [Ω]", 0.0, 100000.0, float(kept["pdsg_ohm"]), step=1.0, key=f"picture_{where}_pdsg_ohm",
             help="The resistor of the predischarge path. With a capacitance at the terminals that the run declares, the "
                  "picture also names their time constant.")
         st.caption("0: not shown. These are values of the picture only. The pack model has no wire resistance, and the "
