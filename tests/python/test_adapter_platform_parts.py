@@ -389,3 +389,67 @@ def test_a_changed_part_copy_stops_the_approval(drafted, tmp_path):
         aa.approve(copy, "a person")
     (copy / "platform" / "extra.c").write_text("int extra;\n", encoding="ascii")
     assert "does not hold exactly their files (extra.c)" in aa.changes_since_draft(copy)[0]
+
+
+# --------------------------------------------------------------- the descriptor and the working copy of the platform
+@needs_msvc
+def test_the_descriptor_is_written_again_for_the_platform_that_runs_now(drafted, tmp_path, capsys):
+    """The descriptor of an approval names the folder of the contract header in the working copy of the platform that
+    took the approval. When that working copy is gone (2026-11-27: six approved adapters of 2026-11-16 and 11-18 could
+    not run for that reason), adapter-descriptor writes the folder of this platform into it; the approval, the DLL and
+    both records stay what they were."""
+    import shutil
+    _fw, work, _record = drafted
+    copy = tmp_path / "work"
+    shutil.copytree(work, copy)
+    _approved, built = aa.approve_build(copy, "a person")
+    path = built.dll.parent / aa.DESCRIPTOR_NAME
+    first = path.read_bytes()
+    desc = json.loads(first)
+    assert Path(desc["include_dirs"][-1]) == aa.DEFAULT_INTERFACE_HEADER.parent
+    same = aa.write_descriptor_of_today(copy)
+    assert same["changed"] is False and same["before"] == same["after"] and path.read_bytes() == first   # nothing written
+
+    gone = (tmp_path / "removed_tree" / "dut" / "interface").as_posix()        # what a removed working copy leaves
+    path.write_text(json.dumps({**desc, "include_dirs": desc["include_dirs"][:-1] + [gone]}, indent=2), encoding="utf-8")
+    kept = (built.dll, copy / aa.RECORD_NAME, built.dll.parent / aa.RECORD_NAME, built.dll.parent / db.RECORD_NAME)
+    before = [aa._sha256(p.read_bytes()) for p in kept]
+    capsys.readouterr()
+    assert main(["adapter-descriptor", str(copy)]) == 0
+    printed = capsys.readouterr().out
+    assert f"  {gone} -> {aa.DEFAULT_INTERFACE_HEADER.parent.as_posix()}" in printed
+    assert "the approval, the DLL and every file are as they were" in printed
+    assert json.loads(path.read_text(encoding="utf-8")) == desc
+    assert before == [aa._sha256(p.read_bytes()) for p in kept]
+    assert "approved by a person" in aa.descriptor_note(path)
+    assert main(["adapter-descriptor", str(copy)]) == 0
+    assert "the descriptor already names the folders of this platform" in capsys.readouterr().out
+
+
+@needs_msvc
+def test_no_descriptor_is_written_for_what_is_not_the_approval(tmp_path, monkeypatch, capsys):
+    """adapter-descriptor approves nothing: a draft, a file that changed after the approval and a platform with another
+    contract header are refused, and the descriptor of the approval stays as it is."""
+    work = tmp_path / "work"
+    record = aa.draft_adapter(_firmware(tmp_path), work, Canned([_draft()]), consent=True)
+    assert record["status"] == "draft_built", record["reason"]
+    with pytest.raises(aa.AdapterError, match="this adapter is not approved"):
+        aa.write_descriptor_of_today(work)
+    assert main(["adapter-descriptor", str(work)]) == 2
+    assert "this adapter is not approved" in capsys.readouterr().err
+
+    _approved, built = aa.approve_build(work, "a person")
+    path = built.dll.parent / aa.DESCRIPTOR_NAME
+    first = path.read_bytes()
+    other = tmp_path / "another_platform" / "dut" / "interface" / "bms_dut_v2.h"
+    other.parent.mkdir(parents=True)
+    other.write_bytes(aa.DEFAULT_INTERFACE_HEADER.read_bytes() + b"/* another contract */\n")
+    with monkeypatch.context() as m:
+        m.setattr(aa, "DEFAULT_INTERFACE_HEADER", other)
+        with pytest.raises(aa.AdapterError, match="the contract header of this platform is not the one the approved build"):
+            aa.write_descriptor_of_today(work)
+    entry = work / "adapter" / "sils" / "sils_entry.c"
+    entry.write_text(entry.read_text(encoding="ascii") + "\n/* changed after the approval */\n", encoding="ascii", newline="\n")
+    with pytest.raises(aa.AdapterError, match="draft the adapter again"):
+        aa.write_descriptor_of_today(work)
+    assert path.read_bytes() == first

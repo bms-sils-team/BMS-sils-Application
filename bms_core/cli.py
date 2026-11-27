@@ -9,6 +9,7 @@
                                      [--notes "TEXT" | --notes-file <file>] [--doc <file>[#pages] ...]
                                      [--pdf-as text|pages] [--toolchain msvc|clang]
     python -m bms_core adapter-approve <work dir> --by <name>
+    python -m bms_core adapter-descriptor <work dir>
     python -m bms_core gauge-config <file.gg.csv> --reqset <set.yaml> [--temperature C --np N] [--out dir]
     python -m bms_core adapter-gauge <work dir> <file.gg.csv> [--out dir]
     python -m bms_core adapter-settings <work dir> --reqset <set.yaml> [--temperature C --np N] [--out dir]
@@ -1130,6 +1131,30 @@ def cmd_adapter_refresh_parts(args) -> int:
     return EXIT_OK
 
 
+def cmd_adapter_descriptor(args) -> int:
+    """The closed-loop descriptor of an approved adapter for the platform that runs now
+    (bms_core.adapter_ai.write_descriptor_of_today): for an approval whose descriptor names the interface folder of a
+    working copy of the platform that is gone. Nothing is approved, built or asked of a model. Exit code 0; 2 when the
+    adapter is not approved, a file is not the one of the approval or the contract header is another one."""
+    from bms_core import adapter_ai as aa
+
+    try:
+        res = aa.write_descriptor_of_today(args.work)
+    except aa.AdapterError as e:
+        raise UsageError(str(e)) from None
+    if not res["changed"]:
+        print(f"the descriptor already names the folders of this platform: {res['path']}")
+        return EXIT_OK
+    for old, new in zip(res["before"], res["after"]):
+        if old != new:
+            print(f"  {old} -> {new}")
+    if len(res["before"]) != len(res["after"]):
+        print(f"  {len(res['before'])} include folder(s) before, {len(res['after'])} now")
+    print(f"descriptor written again for this platform; the approval, the DLL and every file are as they were: {res['path']}")
+    print(f"  closed loop: python -m bms_core run-b <scenario> --reqset <set.yaml> --dut-desc {res['path']}")
+    return EXIT_OK
+
+
 def cmd_adapter_approve(args) -> int:
     """A person takes a drafted adapter: the firmware is built with it and the record gets the approval. Exit code 0;
     2 when there is nothing to approve, a file changed since the draft was built or the build does not end ok."""
@@ -1643,6 +1668,12 @@ def main(argv=None) -> int:
                         "needs a new approval")
     ar.add_argument("work", help="the work folder of adapter-draft")
     ar.set_defaults(fn=cmd_adapter_refresh_parts)
+
+    adn = sub.add_parser("adapter-descriptor", help="write the closed-loop descriptor of an approved adapter again for the "
+                         "platform that runs now, when it names the interface folder of a working copy that is gone; "
+                         "nothing is approved or built")
+    adn.add_argument("work", help="the work folder of adapter-draft")
+    adn.set_defaults(fn=cmd_adapter_descriptor)
 
     ag = sub.add_parser("adapter-gauge", help="build an approved adapter again with the data flash of a gauge export "
                         "(.gg.csv): the values that are build constants of the virtual gauge")
