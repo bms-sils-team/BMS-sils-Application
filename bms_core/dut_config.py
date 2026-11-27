@@ -24,25 +24,23 @@ from bms_core.harness_a.dll_runner import CHANNELS_V1, CHANNELS_V2
 from bms_core.requirements import RequirementSet, canonical_json
 
 
-def derive_dut_config(rs: RequirementSet, *, temperature_c: float, np_cells: int,
-                      channels: Iterable[str] = CHANNELS_V2) -> dict:
-    channels = tuple(channels)
-    thresholds: list[float] = []
-    delays: list[int] = []
-    used: dict[str, str] = {}
-    applicable = rs.applicable_trips(temperature_c=temperature_c, np_cells=np_cells, tier="A")
-    for ch in channels:
-        cands = [r for r in applicable if r.channel == ch and r.usable]
-        if len(cands) != 1:
-            raise ValueError(f"{ch}: expected exactly one applicable trip requirement at {temperature_c} C / Np={np_cells}, "
-                             f"found {[r.id for r in cands]}")
-        r = cands[0].data
-        rec = r.get("recovery")
-        if not rec:
-            raise ValueError(f"{r['id']}: a DUT configuration needs a recovery threshold")
-        thresholds += [float(r["condition"]["threshold"]["value"]), float(rec["condition"]["threshold"]["value"])]
-        delays += [int(r["qualification"]["ticks"]), int(rec["ticks"])]
-        used[ch] = r["id"]
+def _channel_slots(applicable, ch: str, temperature_c: float, np_cells: int) -> tuple:
+    """(two thresholds, two delays, requirement id) of the one trip requirement of ``applicable`` for the channel.
+    ValueError with a sentence when there is none, more than one, or one without a recovery threshold."""
+    cands = [r for r in applicable if r.channel == ch and r.usable]
+    if len(cands) != 1:
+        raise ValueError(f"{ch}: expected exactly one applicable trip requirement at {temperature_c} C / Np={np_cells}, "
+                         f"found {[r.id for r in cands]}")
+    r = cands[0].data
+    rec = r.get("recovery")
+    if not rec:
+        raise ValueError(f"{r['id']}: a DUT configuration needs a recovery threshold")
+    return ([float(r["condition"]["threshold"]["value"]), float(rec["condition"]["threshold"]["value"])],
+            [int(r["qualification"]["ticks"]), int(rec["ticks"])], r["id"])
+
+
+def _config(rs: RequirementSet, channels: tuple, thresholds: list, delays: list, used: dict, temperature_c: float,
+            np_cells: int) -> dict:
     v2 = channels == tuple(CHANNELS_V2)
     return {
         "_comment": "DUT configuration derived from the requirement set (DUT data: the harness passes it to the "
@@ -56,6 +54,55 @@ def derive_dut_config(rs: RequirementSet, *, temperature_c: float, np_cells: int
                          "temperature_c": temperature_c, "np": np_cells, "requirements": used,
                          "created_utc": datetime.now(timezone.utc).isoformat()},
     }
+
+
+def derive_dut_config(rs: RequirementSet, *, temperature_c: float, np_cells: int,
+                      channels: Iterable[str] = CHANNELS_V2) -> dict:
+    channels = tuple(channels)
+    thresholds: list[float] = []
+    delays: list[int] = []
+    used: dict[str, str] = {}
+    applicable = rs.applicable_trips(temperature_c=temperature_c, np_cells=np_cells, tier="A")
+    for ch in channels:
+        thr, dly, req_id = _channel_slots(applicable, ch, temperature_c, np_cells)
+        thresholds += thr
+        delays += dly
+        used[ch] = req_id
+    return _config(rs, channels, thresholds, delays, used, temperature_c, np_cells)
+
+
+def derive_partial_dut_config(rs: RequirementSet, *, temperature_c: float, np_cells: int,
+                              channels: Iterable[str] = CHANNELS_V2) -> dict:
+    """As derive_dut_config, for a pack the requirement set does not cover in every channel (addition of 2026-11-27).
+
+    The two thresholds and the two delays of a channel without exactly one applicable trip requirement are None, and
+    ``missing`` says why ({channel: the sentence of derive_dut_config}); ``derived_from.requirements`` names the
+    requirements of the other channels. With nothing missing the result is the one of derive_dut_config plus an empty
+    ``missing``.
+
+    While a slot is None this is no DUT configuration: something else has to fill the slot. It is the base of a gauge
+    export (bms_core.gauge_gg.gauge_settings), which holds the settings of the gauge IC whatever the requirement set
+    covers: a pack whose parallel count the set has no over-current requirement for still has its gauge, and the
+    export of that gauge is what its firmware runs with. A requirement that does not apply is not judged
+    (bms_core/oracle/applicability.py), so such a channel is run and not judged."""
+    channels = tuple(channels)
+    thresholds: list = []
+    delays: list = []
+    used: dict[str, str] = {}
+    missing: dict[str, str] = {}
+    applicable = rs.applicable_trips(temperature_c=temperature_c, np_cells=np_cells, tier="A")
+    for ch in channels:
+        try:
+            thr, dly, req_id = _channel_slots(applicable, ch, temperature_c, np_cells)
+        except ValueError as e:
+            thresholds += [None, None]
+            delays += [None, None]
+            missing[ch] = str(e)
+            continue
+        thresholds += thr
+        delays += dly
+        used[ch] = req_id
+    return {**_config(rs, channels, thresholds, delays, used, temperature_c, np_cells), "missing": missing}
 
 
 def write_dut_config(cfg: dict, path: Path) -> None:
@@ -91,5 +138,5 @@ def canonical_config_sha256(cfg: dict) -> str:
     return hashlib.sha256(canonical_json(canonical_config(cfg)).encode("utf-8")).hexdigest()
 
 
-__all__ = ["derive_dut_config", "write_dut_config", "canonical_config", "canonical_config_sha256", "CHANNELS_V1",
-           "CHANNELS_V2"]
+__all__ = ["derive_dut_config", "derive_partial_dut_config", "write_dut_config", "canonical_config",
+           "canonical_config_sha256", "CHANNELS_V1", "CHANNELS_V2"]

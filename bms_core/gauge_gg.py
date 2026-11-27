@@ -238,18 +238,28 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
     over-current protections whose recovery threshold lies on the other side of 0, which the virtual gauge takes and
     the example firmware does not;
     ``notes`` all of that and what the mapping left out or rounded. GaugeFileError for a row in another unit than the mapping expects,
-    a value that is no number, a delay that is not positive, or a base that is no DUT configuration."""
+    a value that is no number, a delay that is not positive, or a base that is no DUT configuration.
+
+    A slot of ``base`` may be None (addition of 2026-11-27; bms_core.dut_config.derive_partial_dut_config): the
+    requirement set states nothing for that slot at the conditions of the pack, for example no over-current
+    requirement for its parallel count. The export then has to hold the slot: the settings of a gauge IC do not depend
+    on what a requirement set covers. ``slots_without_base`` lists those slots; a slot that neither the file nor the
+    base holds is a GaugeFileError that names it."""
     if not (isinstance(ts_s, (int, float)) and ts_s > 0):
         raise GaugeFileError(f"the tick must be a positive time in seconds (it is {ts_s!r})")
     thresholds, delays = list(base.get("thresholds") or []), list(base.get("delays") or [])
     if len(thresholds) != 12 or len(delays) != 12:
         raise GaugeFileError("the base DUT configuration needs 12 thresholds and 12 delays")
-    items, notes = [], []
+    without_base = [slot for slot, value in zip(THRESHOLD_SLOTS + DELAY_SLOTS, thresholds + delays) if value is None]
+    items, notes, unfilled = [], [], []
     for index, slot in enumerate(THRESHOLD_SLOTS):
         cls, subclass, name, unit, factor = MAPPING[slot]
         row = find_row(gg, cls, subclass, name)
         slot_unit = "degC" if unit == "degC" else {"mV": "V", "mA": "A"}[unit]
         if row is None:
+            if thresholds[index] is None:
+                unfilled.append(f"{slot} ({cls} / {subclass} / {name})")
+                continue
             items.append({"slot": slot, "value": float(thresholds[index]), "unit": slot_unit, "source": "base", "row": None,
                           "note": f"the file has no row {cls} / {subclass} / {name}"})
             continue
@@ -259,12 +269,18 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
                       "note": ""})
     for index, slot in enumerate(DELAY_SLOTS):
         if slot not in MAPPING:
+            if delays[index] is None:
+                unfilled.append(f"{slot} (this gauge has no row for it)")
+                continue
             items.append({"slot": slot, "value": int(delays[index]), "unit": "ticks", "source": "base", "row": None,
                           "note": "this gauge has no recovery delay for the protection (it recovers without one)"})
             continue
         cls, subclass, name, unit, _factor = MAPPING[slot]
         row = find_row(gg, cls, subclass, name)
         if row is None:
+            if delays[index] is None:
+                unfilled.append(f"{slot} ({cls} / {subclass} / {name})")
+                continue
             items.append({"slot": slot, "value": int(delays[index]), "unit": "ticks", "source": "base", "row": None,
                           "note": f"the file has no row {cls} / {subclass} / {name}"})
             continue
@@ -279,6 +295,10 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
         delays[index] = ticks
         items.append({"slot": slot, "value": ticks, "unit": "ticks", "source": "data flash", "row": _row_ref(row), "note": note})
     assert set(NO_ROW) == set(DELAY_SLOTS) - set(MAPPING)
+    if unfilled:
+        raise GaugeFileError("no value for " + "; ".join(unfilled) + ": the file has no row for "
+                             + ("it" if len(unfilled) == 1 else "them") + ", and the requirement set states nothing for "
+                             + ("this slot" if len(unfilled) == 1 else "these slots") + " at the conditions of the pack")
     # the one COV slot takes the standard range; say so when the other temperature ranges of the file differ
     for kind, used in (("Threshold", MAPPING["COV trip"][2]), ("Recovery", MAPPING["COV recovery"][2])):
         values = {r: find_row(gg, "Protections", "COV", f"{kind} {r}") for r in COV_RANGES}
@@ -328,7 +348,7 @@ def gauge_settings(gg: dict, *, ts_s: float, base: dict) -> dict:
     return {"schema": SCHEMA, "family": FAMILY, "file": gg.get("file"), "sha256": gg.get("sha256"), "ts_s": float(ts_s),
             "rows_in_file": len(gg["rows"]), "slots_from_file": mapped, "slots_from_base": len(items) - mapped,
             "thresholds": thresholds, "delays": [int(d) for d in delays], "items": items, "constants": constants,
-            "inconsistent": inconsistent, "reverse_recovery": reverse, "notes": notes}
+            "inconsistent": inconsistent, "reverse_recovery": reverse, "notes": notes, "slots_without_base": without_base}
 
 
 def _inconsistent(thresholds, items) -> list:
@@ -393,21 +413,78 @@ def dut_params(settings: dict) -> dict:
 def differences(settings: dict, reference: dict) -> list:
     """The slots whose value differs from ``reference`` ({"thresholds": [12], "delays": [12]}), as
     [{slot, unit, value, reference, source}]: where the data flash is not what the reference (the requirement set)
-    asks for. Thresholds compare within 1e-6, delays exactly."""
+    asks for. Thresholds compare within 1e-6, delays exactly. A slot the reference holds None for (a channel the
+    requirement set states nothing for at these conditions: derive_partial_dut_config) has nothing to compare with and
+    is left out; ``settings["slots_without_base"]`` names those slots."""
     out = []
     ref_thr, ref_dly = list(reference.get("thresholds") or []), list(reference.get("delays") or [])
     if len(ref_thr) != 12 or len(ref_dly) != 12:
         raise GaugeFileError("the reference DUT configuration needs 12 thresholds and 12 delays")
     by_slot = {i["slot"]: i for i in settings["items"]}
     for index, slot in enumerate(THRESHOLD_SLOTS):
+        if ref_thr[index] is None:
+            continue
         if abs(float(settings["thresholds"][index]) - float(ref_thr[index])) > 1e-6:
             out.append({"slot": slot, "unit": by_slot[slot]["unit"], "value": settings["thresholds"][index],
                         "reference": float(ref_thr[index]), "source": by_slot[slot]["source"]})
     for index, slot in enumerate(DELAY_SLOTS):
+        if ref_dly[index] is None:
+            continue
         if int(settings["delays"][index]) != int(ref_dly[index]):
             out.append({"slot": slot, "unit": "ticks", "value": int(settings["delays"][index]), "reference": int(ref_dly[index]),
                         "source": by_slot[slot]["source"]})
     return out
+
+
+#: above this difference between the Design Capacity of a file and the capacity of the pack, capacity_check says that
+#: the export may belong to another pack
+CAPACITY_DIFFERS_PCT = 10.0
+
+
+def capacity_check(gg: dict, *, cell_capacity_ah: float, np_cells: int) -> dict:
+    """Whether the gauge of an export can hold the capacity of a pack with ``np_cells`` cells in parallel (addition of
+    2026-11-27).
+
+    A data flash has no row for the parallel count. The gauge knows the cells in series (DA Configuration) and the
+    capacity of the pack (Design Capacity mAh), and nothing else of the pack's shape. So the parallel count of a pack
+    is limited only by the largest value the parameter Design Capacity mAh takes (FLASH_NUMBERS: 32767 mAh in this
+    family): a pack fits while the capacity of one cell times the parallel count is not above it.
+
+    Returns {"pack_capacity_mah", "limit_mah", "fits", "largest_np" (the largest parallel count of such cells that
+    fits), "design_capacity_mah" (the row of the file; None without one), "row", "differs_pct" (the file's value
+    against the pack, None without a row), "differs" (beyond CAPACITY_DIFFERS_PCT), "sentences"}. Information for a
+    person, not a verdict and not a requirement. GaugeFileError for a capacity or a count that is not positive, and for
+    a row in another unit than mAh."""
+    try:
+        cell_mah, count = float(cell_capacity_ah) * 1000.0, int(np_cells)
+    except (TypeError, ValueError):
+        raise GaugeFileError("the capacity of a cell and the parallel count must be numbers") from None
+    if not (cell_mah > 0 and math.isfinite(cell_mah)) or count < 1:
+        raise GaugeFileError("the capacity of a cell must be above 0 and the parallel count at least 1")
+    classes, subclass, names, unit, _low, limit = FLASH_NUMBERS["VGAUGE_DESIGN_CAPACITY_MAH"]
+    pack_mah = cell_mah * count
+    fits, largest = pack_mah <= limit, int(limit // cell_mah)
+    what = f"{count} cell{'s' if count != 1 else ''} in parallel of {cell_mah / 1000.0:.2f} Ah"
+    if fits:
+        sentences = [f"A pack with {what} has {pack_mah:.0f} mAh, within the largest Design Capacity of this gauge family "
+                     f"({limit} mAh; up to {largest} such cells in parallel)."]
+    else:
+        sentences = [f"A pack with {what} has {pack_mah:.0f} mAh, above the largest Design Capacity of this gauge family "
+                     f"({limit} mAh): the gauge cannot be set to the capacity of this pack (at most {largest} such cells in "
+                     "parallel)."]
+    row = _find(gg, classes, subclass, names)
+    value, pct = None, None
+    if row is not None:
+        value = _number(row, unit, f"{classes[0]} / {subclass} / {names[0]}")
+        pct = (value - pack_mah) / pack_mah * 100.0
+        sentences.append(f"The file sets Design Capacity to {value:g} mAh (line {row['line']}), {abs(pct):.1f} % "
+                         f"{'above' if pct >= 0 else 'below'} the capacity of the pack."
+                         + (" Check that the export belongs to this pack." if abs(pct) > CAPACITY_DIFFERS_PCT else ""))
+    else:
+        sentences.append("The file has no row Design Capacity mAh.")
+    return {"pack_capacity_mah": pack_mah, "limit_mah": int(limit), "fits": bool(fits), "largest_np": largest,
+            "design_capacity_mah": value, "row": _row_ref(row) if row is not None else None, "differs_pct": pct,
+            "differs": pct is not None and abs(pct) > CAPACITY_DIFFERS_PCT, "sentences": sentences}
 
 
 # ------------------------------------------------------------------------- settings of a gauge IC without a table here
