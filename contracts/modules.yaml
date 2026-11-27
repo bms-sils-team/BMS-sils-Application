@@ -44,6 +44,8 @@ files:   # default owner of every Python file
   bms_core/adapter_intake.py: DUT                   # added 2026-11-24: the library calls of a firmware by a scan of names, and the form of page 2 as notes (pure)
   bms_core/adapter_surface.py: DUT                  # added 2026-11-27: the vendor names a firmware uses, from the diagnostics of the bundled clang
   bms_core/adapter_rules.py: DUT                    # added 2026-11-27: stand-ins of a vendor library from the platform's tables, without a model
+  bms_core/adapter_split.py: DUT                    # added 2026-11-27: the main file of a firmware as its start-up and one pass of its loop
+  bms_core/adapter_board.py: DUT                    # added 2026-11-27: the board logic of page 2 and the entry of the contract it writes
   bms_core/adapters/**: LOOP
   bms_core/cli.py: CLI
   bms_core/dut_build.py: DUT
@@ -202,6 +204,8 @@ modules:
                   "bms_core/adapter_intake.py (what is known before a draft without a model: the library functions a firmware calls, sorted by name, and the form of page 2 as notes of the request; pure)",
                   "bms_core/adapter_surface.py (the functions, types, constants and struct members a firmware uses from its vendor library, read from the diagnostics of the bundled clang, and the files a host build leaves out by rule)",
                   "bms_core/adapter_rules.py (the stand-ins of a vendor library written from the platform's tables in dut/adapter_tables and the team's rows, without a model)",
+                  "bms_core/adapter_split.py (the copy of a firmware's main file split into its start-up and one pass of its endless loop, from the syntax tree of the bundled clang)",
+                  "bms_core/adapter_board.py (the board logic of page 2 and the entry of the contract it writes for a host adapter from the tables)",
                   "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
                   "tools/regression/compiler_parity.py (what the two DUT builds refuse, measured)",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",

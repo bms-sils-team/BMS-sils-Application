@@ -15,9 +15,9 @@ headers:
   - '^cybsp\.h$'
   - '^cy_pdl\.h$'
   - '^cy_result\.h$'
-pins:
-  name_pattern: '^P(\d+)_(\d+)$'             # P8_2 is port 8, pin 2
-  port_shift: 8
+pins:                         # how the board logic of page 2 names a pin (MCU.<name>)
+  port_pin: 'P(\d+)_(\d+)'                                          # MCU.P8_2: port 8, pin 2
+  name_port_pin: '^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+P(\d+)_(\d+)\b'       # MCU.APP_PIN_PWR_HOLD from its define
 pin_events:                   # what an edge of a pin calls: the callback the firmware registered for that pin. The
                               # edges of sim_mcu have the values of cyhal_gpio_event_t (1 rise, 2 fall).
   - header: '.*'

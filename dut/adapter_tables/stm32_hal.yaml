@@ -14,10 +14,10 @@ title: STM32 HAL (STMicroelectronics STM32Cube)
 headers:                      # the missing headers this table stands in for (regular expressions on the include name)
   - '^stm32[a-z0-9]+xx_hal\.h$'
   - '^stm32[a-z0-9]+xx\.h$'
-pins:
-  port_pattern: '^GPIO([A-K])$'              # GPIOA is port 0
-  main_h_pin: '^\s*#define\s+(\w+)_Pin\s+GPIO_PIN_(\d+)\b'
-  main_h_port: '^\s*#define\s+(\w+)_GPIO_Port\s+GPIO([A-K])\b'
+pins:                         # how the board logic of page 2 names a pin (MCU.<name>); GPIOA is port 0
+  port_pin: 'P([A-K])(\d+)'                                         # MCU.PA5
+  pin_define: '^[ \t]*#[ \t]*define[ \t]+(\w+)_Pin[ \t]+GPIO_PIN_(\d+)\b'   # MCU.PWR_HOLD from PWR_HOLD_Pin ...
+  port_define: '^[ \t]*#[ \t]*define[ \t]+{name}_GPIO_Port[ \t]+GPIO([A-K])\b'   # ... and PWR_HOLD_GPIO_Port
 pin_events:                   # what an edge of a pin calls: the first entry whose header pattern matches a missing
                               # header. The HAL's EXTI handler calls the rising and falling callbacks on the families
                               # with separate pending bits, HAL_GPIO_EXTI_Callback on the others; a callback the

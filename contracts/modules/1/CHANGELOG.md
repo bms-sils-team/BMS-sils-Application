@@ -26,7 +26,9 @@ CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang �
 2026-11-27에 펌웨어가 제조사 라이브러리에서 쓰는 함수·타입·상수·구조체 멤버를 함께 넣은 clang의 진단으로 읽고, 호스트
 빌드에서 뺄 파일을 규칙으로 정하는 `bms_core/adapter_surface.py`를 DUT 모듈의 파일로 등록했습니다. 같은 날 플랫폼 표
 (`dut/adapter_tables`)와 팀 행 표로 제조사 라이브러리의 대역 헤더와 대역 함수를 모델 없이 쓰는 `bms_core/adapter_rules.py`를
-DUT 모듈의 파일로 등록했습니다.
+DUT 모듈의 파일로 등록했습니다. 같은 날 펌웨어의 main 파일을 시작부와 무한 루프 한 바퀴로 나눈 사본을 만드는
+`bms_core/adapter_split.py`와, ② 화면의 보드 논리를 읽어 계약 진입 함수를 쓰는 `bms_core/adapter_board.py`를 DUT 모듈의
+파일로 등록했습니다.
 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
 
 ## 1, addition of 2026-11-27 (additive)
@@ -40,6 +42,10 @@ DUT 모듈의 파일로 등록했습니다.
   headers and stand-in functions of a vendor library for a host adapter, written from the platform tables in
   `dut/adapter_tables` (covered by `dut/**`) and the team's rows of the PC, without a model. It imports nothing from
   `bms_core`. Nothing is built and nothing is sent.
+- New files `bms_core/adapter_split.py` and `bms_core/adapter_board.py` with the owner DUT (`files`, and the `today`
+  list of DUT): the copy of a firmware's main file split into its start-up and one pass of its endless loop (from
+  the syntax tree of the bundled clang), and the board logic of page 2 with the entry of the contract it writes.
+  Neither imports anything from `bms_core`. Nothing is built and nothing is sent.
 - No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, change of 2026-11-24: the names of the removed fault form leave the map
