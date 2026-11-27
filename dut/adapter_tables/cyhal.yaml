@@ -1,0 +1,358 @@
+# Platform table "cyhal": rows that generate the stand-ins of the Infineon HAL (cyhal, ModusToolbox) for a host
+# adapter (bms_core/adapter_rules.py; docs/ai_adapter.md, "Adapters from the platform's tables").
+#
+# The declarations are the platform's own minimal text, written from the public API of cyhal; nothing is copied from
+# the vendor's headers. A pin of this table is (port << 8) | pin; firmware uses the names (P1_0, ...), so only this
+# table and its stand-ins depend on the encoding. A row may use only its own parameters, the names this table
+# declares, its helpers and the placeholders of its operation, so no row can hold protection logic. Changes to this
+# file go through a pull request; rows a person picks on page 2 go to the team table of the PC instead.
+
+schema: bms_sils.adapter_table/1
+sdk: cyhal
+title: Infineon HAL (cyhal, ModusToolbox)
+headers:
+  - '^cyhal\.h$'
+  - '^cybsp\.h$'
+  - '^cy_pdl\.h$'
+  - '^cy_result\.h$'
+pins:
+  name_pattern: '^P(\d+)_(\d+)$'             # P8_2 is port 8, pin 2
+  port_shift: 8
+pin_events:                   # what an edge of a pin calls: the callback the firmware registered for that pin. The
+                              # edges of sim_mcu have the values of cyhal_gpio_event_t (1 rise, 2 fall).
+  - header: '.*'
+    any: SilCyhal_PinEvent
+    argument: 'port, pin, edge'
+    helper: pin_callbacks
+
+declarations:
+  - id: base
+    always: true
+    provides: ['NULL', size_t, bool, 'true', 'false', uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t,
+               int64_t]
+    text: |
+      #include <stdbool.h>
+      #include <stddef.h>
+      #include <stdint.h>
+  - id: result
+    provides: [cy_rslt_t, CY_RSLT_SUCCESS, CY_RSLT_TYPE_INFO, CY_RSLT_TYPE_WARNING, CY_RSLT_TYPE_ERROR,
+               CY_RSLT_TYPE_FATAL, CY_RSLT_MODULE_MIDDLEWARE_BASE, CY_RSLT_CREATE, SIL_CYHAL_RSLT_ERROR]
+    text: |
+      typedef uint32_t cy_rslt_t;
+      #define CY_RSLT_SUCCESS                 ((cy_rslt_t)0x00000000U)
+      #define CY_RSLT_TYPE_INFO               (0U)
+      #define CY_RSLT_TYPE_WARNING            (1U)
+      #define CY_RSLT_TYPE_ERROR              (2U)
+      #define CY_RSLT_TYPE_FATAL              (3U)
+      #define CY_RSLT_MODULE_MIDDLEWARE_BASE  (0x0A00U)
+      #define CY_RSLT_CREATE(type, module, code) \
+          ((cy_rslt_t)((((uint32_t)(type) & 0x3U) << 30) | (((uint32_t)(module) & 0x3FFFU) << 16) | \
+                       ((uint32_t)(code) & 0xFFFFU)))
+      #define SIL_CYHAL_RSLT_ERROR            CY_RSLT_CREATE(CY_RSLT_TYPE_ERROR, 0x0100U, 1U)
+  - id: gpio
+    provides: [cyhal_gpio_t, NC, cyhal_gpio_direction_t, CYHAL_GPIO_DIR_INPUT, CYHAL_GPIO_DIR_OUTPUT,
+               CYHAL_GPIO_DIR_BIDIRECTIONAL, cyhal_gpio_drive_mode_t, CYHAL_GPIO_DRIVE_NONE, CYHAL_GPIO_DRIVE_ANALOG,
+               CYHAL_GPIO_DRIVE_PULLUP, CYHAL_GPIO_DRIVE_PULLDOWN, CYHAL_GPIO_DRIVE_OPENDRAINDRIVESLOW,
+               CYHAL_GPIO_DRIVE_OPENDRAINDRIVESHIGH, CYHAL_GPIO_DRIVE_STRONG, CYHAL_GPIO_DRIVE_PULLUPDOWN,
+               CYHAL_GPIO_DRIVE_PULL_NONE, cyhal_gpio_event_t, CYHAL_GPIO_IRQ_NONE, CYHAL_GPIO_IRQ_RISE,
+               CYHAL_GPIO_IRQ_FALL, CYHAL_GPIO_IRQ_BOTH, cyhal_gpio_event_callback_t, cyhal_gpio_callback_data_t]
+    text: |
+      typedef uint32_t cyhal_gpio_t;
+      #define NC ((cyhal_gpio_t)0xFFFFFFFFU)
+      typedef enum { CYHAL_GPIO_DIR_INPUT = 0, CYHAL_GPIO_DIR_OUTPUT = 1, CYHAL_GPIO_DIR_BIDIRECTIONAL = 2 } cyhal_gpio_direction_t;
+      typedef enum {
+          CYHAL_GPIO_DRIVE_NONE = 0, CYHAL_GPIO_DRIVE_ANALOG = 1, CYHAL_GPIO_DRIVE_PULLUP = 2,
+          CYHAL_GPIO_DRIVE_PULLDOWN = 3, CYHAL_GPIO_DRIVE_OPENDRAINDRIVESLOW = 4, CYHAL_GPIO_DRIVE_OPENDRAINDRIVESHIGH = 5,
+          CYHAL_GPIO_DRIVE_STRONG = 6, CYHAL_GPIO_DRIVE_PULLUPDOWN = 7, CYHAL_GPIO_DRIVE_PULL_NONE = 8
+      } cyhal_gpio_drive_mode_t;
+      typedef enum { CYHAL_GPIO_IRQ_NONE = 0, CYHAL_GPIO_IRQ_RISE = 1, CYHAL_GPIO_IRQ_FALL = 2, CYHAL_GPIO_IRQ_BOTH = 3 } cyhal_gpio_event_t;
+      typedef void (*cyhal_gpio_event_callback_t)(void *callback_arg, cyhal_gpio_event_t event);
+      typedef struct cyhal_gpio_callback_data_s {
+          cyhal_gpio_event_callback_t callback;
+          void *callback_arg;
+          struct cyhal_gpio_callback_data_s *next;
+          cyhal_gpio_t pin;
+      } cyhal_gpio_callback_data_t;
+  - id: pin_name
+    pattern: '^P(\d+)_(\d+)$'
+    text: |
+      #define {0} ((cyhal_gpio_t)((((uint32_t){1}U) << 8) | ((uint32_t){2}U)))
+    needs: [gpio]
+  - id: clock
+    provides: [cyhal_clock_t]
+    text: |
+      typedef struct cyhal_clock_s { uint32_t sil_unused; } cyhal_clock_t;
+  - id: i2c
+    provides: [cyhal_i2c_t, cyhal_i2c_cfg_t]
+    needs: [gpio, clock]
+    text: |
+      typedef struct { uint32_t sil_open; uint32_t sil_configured; } cyhal_i2c_t;
+      typedef struct {
+          bool is_slave;
+          uint16_t address;
+          uint32_t frequencyhal_hz;
+      } cyhal_i2c_cfg_t;
+  - id: timer
+    provides: [cyhal_timer_t, cyhal_timer_cfg_t, cyhal_timer_direction_t, CYHAL_TIMER_DIR_UP, CYHAL_TIMER_DIR_DOWN,
+               CYHAL_TIMER_DIR_UP_DOWN, cyhal_timer_event_t, CYHAL_TIMER_IRQ_NONE, CYHAL_TIMER_IRQ_TERMINAL_COUNT,
+               CYHAL_TIMER_IRQ_CAPTURE_COMPARE, CYHAL_TIMER_IRQ_ALL, cyhal_timer_event_callback_t]
+    needs: [gpio, clock]
+    text: |
+      typedef enum { CYHAL_TIMER_DIR_UP = 0, CYHAL_TIMER_DIR_DOWN = 1, CYHAL_TIMER_DIR_UP_DOWN = 2 } cyhal_timer_direction_t;
+      typedef enum {
+          CYHAL_TIMER_IRQ_NONE = 0, CYHAL_TIMER_IRQ_TERMINAL_COUNT = 1, CYHAL_TIMER_IRQ_CAPTURE_COMPARE = 2,
+          CYHAL_TIMER_IRQ_ALL = 3
+      } cyhal_timer_event_t;
+      typedef void (*cyhal_timer_event_callback_t)(void *callback_arg, cyhal_timer_event_t event);
+      typedef struct {
+          bool is_continuous;
+          cyhal_timer_direction_t direction;
+          bool is_compare;
+          uint32_t period;
+          uint32_t compare_value;
+          uint32_t value;
+      } cyhal_timer_cfg_t;
+      typedef struct {
+          uint32_t sil_period;
+          uint32_t sil_hz;
+          cyhal_timer_event_callback_t sil_callback;
+          void *sil_argument;
+          uint32_t sil_events;
+          int sil_timer;               /* the timer of sim_mcu + 1; 0: none */
+      } cyhal_timer_t;
+  - id: cmsis_intrinsics
+    provides: [__disable_irq, __enable_irq, __NOP, __WFI, CY_ASSERT, CY_UNUSED_PARAMETER]
+    text: |
+      #define __disable_irq() do { } while (0)
+      #define __enable_irq() do { } while (0)
+      #define __NOP() do { } while (0)
+      #define __WFI() do { } while (0)
+      #define CY_ASSERT(x) do { if (!(x)) { SimMcu_Halt(); } } while (0)
+      #define CY_UNUSED_PARAMETER(x) ((void)(x))
+      void SimMcu_Halt(void);
+
+helpers:                      # platform code of sil_stubs.c, written when a function of "for" is used
+  - id: pin_callbacks
+    for: [cyhal_gpio_register_callback]
+    start: SilCyhal_ClearPinCallbacks();
+    text: |
+      static cyhal_gpio_callback_data_t *s_sil_cyhal_pin_callbacks[SIM_MCU_PORTS][SIM_MCU_PINS];
+
+      static void SilCyhal_SetPinCallback(uint32_t port, uint32_t pin, cyhal_gpio_callback_data_t *data)
+      {
+          if ((port < SIM_MCU_PORTS) && (pin < SIM_MCU_PINS)) {
+              s_sil_cyhal_pin_callbacks[port][pin] = data;
+          }
+      }
+
+      static void SilCyhal_ClearPinCallbacks(void)
+      {
+          uint32_t port;
+          uint32_t pin;
+          for (port = 0U; port < SIM_MCU_PORTS; ++port) {
+              for (pin = 0U; pin < SIM_MCU_PINS; ++pin) {
+                  s_sil_cyhal_pin_callbacks[port][pin] = NULL;
+              }
+          }
+      }
+
+      static void SilCyhal_PinEvent(uint32_t port, uint32_t pin, uint32_t edge)
+      {
+          cyhal_gpio_callback_data_t *data;
+          if ((port >= SIM_MCU_PORTS) || (pin >= SIM_MCU_PINS)) {
+              return;
+          }
+          data = s_sil_cyhal_pin_callbacks[port][pin];
+          if ((data != NULL) && (data->callback != NULL)) {
+              data->callback(data->callback_arg, (cyhal_gpio_event_t)edge);
+          }
+      }
+  - id: timer_trampoline
+    for: [cyhal_timer_start]
+    text: |
+      static void SilCyhal_TimerTrampoline(void *argument, uint32_t event)
+      {
+          cyhal_timer_t *obj = (cyhal_timer_t *)argument;
+          if ((obj != NULL) && (obj->sil_callback != NULL) && ((obj->sil_events & event) != 0U)) {
+              obj->sil_callback(obj->sil_argument, (cyhal_timer_event_t)event);
+          }
+      }
+
+functions:
+  - name: cybsp_init
+    prototype: 'cy_rslt_t cybsp_init(void)'
+    kind: constant
+    returns: CY_RSLT_SUCCESS
+    needs: [result]
+  - name: cyhal_system_delay_ms
+    prototype: 'cy_rslt_t cyhal_system_delay_ms(uint32_t milliseconds)'
+    kind: constant
+    returns: CY_RSLT_SUCCESS
+    needs: [result]
+    note: a wait of the firmware takes no simulated time; one control period stands for one pass of its loop
+  - name: cyhal_system_delay_us
+    prototype: 'void cyhal_system_delay_us(uint16_t microseconds)'
+    kind: constant
+  - name: cyhal_gpio_init
+    prototype: 'cy_rslt_t cyhal_gpio_init(cyhal_gpio_t pin, cyhal_gpio_direction_t direction, cyhal_gpio_drive_mode_t drive_mode, bool init_val)'
+    kind: translate
+    op: pin_config
+    requires: ['pin != NC']
+    error: SIL_CYHAL_RSLT_ERROR
+    port: '(pin >> 8)'
+    pin: '(pin & 0xFFU)'
+    output: '(direction != CYHAL_GPIO_DIR_INPUT)'
+    edges: '0U'
+    initial: 'init_val'
+    returns: CY_RSLT_SUCCESS
+    needs: [result, gpio]
+  - name: cyhal_gpio_free
+    prototype: 'void cyhal_gpio_free(cyhal_gpio_t pin)'
+    kind: constant
+    needs: [gpio]
+  - name: cyhal_gpio_write
+    prototype: 'void cyhal_gpio_write(cyhal_gpio_t pin, bool value)'
+    kind: translate
+    op: pin_write
+    requires: ['pin != NC']
+    port: '(pin >> 8)'
+    pin: '(pin & 0xFFU)'
+    level: 'value'
+    needs: [gpio]
+  - name: cyhal_gpio_read
+    prototype: 'bool cyhal_gpio_read(cyhal_gpio_t pin)'
+    kind: translate
+    op: pin_read
+    requires: ['pin != NC']
+    error: 'false'
+    port: '(pin >> 8)'
+    pin: '(pin & 0xFFU)'
+    returns: '(sil_level != 0)'
+    needs: [gpio]
+  - name: cyhal_gpio_toggle
+    prototype: 'void cyhal_gpio_toggle(cyhal_gpio_t pin)'
+    kind: translate
+    op: pin_toggle
+    requires: ['pin != NC']
+    port: '(pin >> 8)'
+    pin: '(pin & 0xFFU)'
+    needs: [gpio]
+  - name: cyhal_gpio_register_callback
+    prototype: 'void cyhal_gpio_register_callback(cyhal_gpio_t pin, cyhal_gpio_callback_data_t *callback_data)'
+    kind: callback
+    op: call
+    requires: ['pin != NC']
+    call: 'SilCyhal_SetPinCallback((uint32_t)(pin >> 8), (uint32_t)(pin & 0xFFU), callback_data)'
+    needs: [gpio]
+  - name: cyhal_gpio_enable_event
+    prototype: 'void cyhal_gpio_enable_event(cyhal_gpio_t pin, cyhal_gpio_event_t event, uint8_t intr_priority, bool enable)'
+    kind: callback
+    op: pin_edges
+    requires: ['pin != NC']
+    port: '(pin >> 8)'
+    pin: '(pin & 0xFFU)'
+    edges: '(enable ? (uint32_t)event : 0U)'
+    needs: [gpio]
+  - name: cyhal_i2c_init
+    prototype: 'cy_rslt_t cyhal_i2c_init(cyhal_i2c_t *obj, cyhal_gpio_t sda, cyhal_gpio_t scl, const cyhal_clock_t *clk)'
+    kind: constant
+    requires: ['obj != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    sets: ['obj->sil_open = 1U', 'obj->sil_configured = 0U']
+    returns: CY_RSLT_SUCCESS
+    needs: [result, i2c]
+  - name: cyhal_i2c_free
+    prototype: 'void cyhal_i2c_free(cyhal_i2c_t *obj)'
+    kind: constant
+    needs: [i2c]
+  - name: cyhal_i2c_configure
+    prototype: 'cy_rslt_t cyhal_i2c_configure(cyhal_i2c_t *obj, const cyhal_i2c_cfg_t *cfg)'
+    kind: constant
+    requires: ['obj != NULL', 'cfg != NULL', '!cfg->is_slave']
+    error: SIL_CYHAL_RSLT_ERROR
+    sets: ['obj->sil_configured = 1U']
+    returns: CY_RSLT_SUCCESS
+    needs: [result, i2c]
+  - name: cyhal_i2c_master_mem_read
+    prototype: 'cy_rslt_t cyhal_i2c_master_mem_read(cyhal_i2c_t *obj, uint16_t address, uint16_t mem_addr, uint16_t mem_addr_size, uint8_t *data, uint16_t size, uint32_t timeout)'
+    kind: translate
+    op: bus_read
+    requires: ['obj != NULL', 'data != NULL', '(uint32_t)mem_addr_size == 1U', '(uint32_t)mem_addr <= 0xFFU']
+    address7: 'address'
+    command: 'mem_addr'
+    data: 'data'
+    size: 'size'
+    ok: CY_RSLT_SUCCESS
+    error: SIL_CYHAL_RSLT_ERROR
+    needs: [result, i2c]
+  - name: cyhal_i2c_master_mem_write
+    prototype: 'cy_rslt_t cyhal_i2c_master_mem_write(cyhal_i2c_t *obj, uint16_t address, uint16_t mem_addr, uint16_t mem_addr_size, const uint8_t *data, uint16_t size, uint32_t timeout)'
+    kind: translate
+    op: bus_write
+    requires: ['obj != NULL', 'data != NULL', '(uint32_t)mem_addr_size == 1U', '(uint32_t)mem_addr <= 0xFFU']
+    address7: 'address'
+    command: 'mem_addr'
+    data: 'data'
+    size: 'size'
+    ok: CY_RSLT_SUCCESS
+    error: SIL_CYHAL_RSLT_ERROR
+    needs: [result, i2c]
+  - name: cyhal_timer_init
+    prototype: 'cy_rslt_t cyhal_timer_init(cyhal_timer_t *obj, cyhal_gpio_t pin, const cyhal_clock_t *clk)'
+    kind: constant
+    requires: ['obj != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    sets: ['obj->sil_period = 0U', 'obj->sil_hz = 0U', 'obj->sil_callback = NULL', 'obj->sil_argument = NULL',
+           'obj->sil_events = 0U', 'obj->sil_timer = 0']
+    returns: CY_RSLT_SUCCESS
+    needs: [result, timer]
+  - name: cyhal_timer_configure
+    prototype: 'cy_rslt_t cyhal_timer_configure(cyhal_timer_t *obj, const cyhal_timer_cfg_t *cfg)'
+    kind: constant
+    requires: ['obj != NULL', 'cfg != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    sets: ['obj->sil_period = cfg->period']
+    returns: CY_RSLT_SUCCESS
+    needs: [result, timer]
+  - name: cyhal_timer_set_frequency
+    prototype: 'cy_rslt_t cyhal_timer_set_frequency(cyhal_timer_t *obj, uint32_t hz)'
+    kind: constant
+    requires: ['obj != NULL', 'hz != 0U']
+    error: SIL_CYHAL_RSLT_ERROR
+    sets: ['obj->sil_hz = hz']
+    returns: CY_RSLT_SUCCESS
+    needs: [result, timer]
+  - name: cyhal_timer_register_callback
+    prototype: 'void cyhal_timer_register_callback(cyhal_timer_t *obj, cyhal_timer_event_callback_t callback, void *callback_arg)'
+    kind: constant
+    requires: ['obj != NULL']
+    sets: ['obj->sil_callback = callback', 'obj->sil_argument = callback_arg']
+    needs: [timer]
+  - name: cyhal_timer_enable_event
+    prototype: 'void cyhal_timer_enable_event(cyhal_timer_t *obj, cyhal_timer_event_t event, uint8_t intr_priority, bool enable)'
+    kind: constant
+    requires: ['obj != NULL']
+    sets: ['obj->sil_events = (enable ? (uint32_t)event : 0U)']
+    needs: [timer]
+  - name: cyhal_timer_start
+    prototype: 'cy_rslt_t cyhal_timer_start(cyhal_timer_t *obj)'
+    kind: callback
+    op: timer_start
+    requires: ['obj != NULL', 'obj->sil_hz != 0U']
+    error: SIL_CYHAL_RSLT_ERROR
+    period_us: '(uint32_t)((((uint64_t)obj->sil_period + 1U) * 1000000U) / (uint64_t)obj->sil_hz)'
+    trampoline: SilCyhal_TimerTrampoline
+    argument: 'obj'
+    event: 'CYHAL_TIMER_IRQ_TERMINAL_COUNT'
+    store: 'obj->sil_timer'
+    returns: CY_RSLT_SUCCESS
+    needs: [result, timer]
+  - name: cyhal_timer_stop
+    prototype: 'cy_rslt_t cyhal_timer_stop(cyhal_timer_t *obj)'
+    kind: callback
+    op: timer_stop
+    requires: ['obj != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    store: 'obj->sil_timer'
+    returns: CY_RSLT_SUCCESS
+    needs: [result, timer]
