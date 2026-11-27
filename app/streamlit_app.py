@@ -232,6 +232,23 @@ DUT_REASON = {"build_failed": "DUT_BUILD_FAILED", "toolchain_missing": "DUT_BUIL
 # where a host MCU adapter is drafted (bms_core.adapter_ai.backend_by_name)
 ADAPTER_BACKENDS = {"Claude on this PC (the command line tool that is logged in here; no API key)": "cli",
                     "Claude API (an API key in ANTHROPIC_API_KEY)": "api"}
+#: page ②, "Simulation slots" (2026-11-27): the team tables of this PC (bms_core.adapter_rules), and what each slot of the
+#: MCU library does in the simulation
+ADAPTER_ROWS_DIR = UI_DIR / "adapter_rows"
+LIBRARY_SLOT_TEXT = {
+    "Virtual_gpio_write": "a pin the firmware drives; the board reads its level",
+    "Virtual_gpio_read": "a pin the board drives, from the board logic below",
+    "Virtual_pin_config": "the direction and the edges of a pin",
+    "Virtual_i2c_read": "a read of the gauge over the bus: the bytes of the virtual gauge",
+    "Virtual_i2c_write": "a write to the gauge over the bus",
+    "Virtual_tick": "the time of the MCU in ms: one control period per step",
+    "Virtual_delay": "a wait: takes no simulated time",
+    "Virtual_timer_callback": "a periodic timer: its callback runs as the time moves on",
+    "Virtual_pin_event": "an edge of a pin: the callback the firmware set up for it",
+    "Body of the team": "a function whose C body a person gave or marked right",
+    "No effect": "set-up, clocks and interrupts: success, and nothing changes",
+    "Not in the table": "a name without a row of the tables",
+}
 BUILD_STEPS = {   # status -> (build: compile + link, interface: signature + export)
     "ok": ("passed", "passed"),
     "build_failed": ("failed", "not reached"),
@@ -464,7 +481,7 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
-              "switch_", "adapter_use_approved_")                                                               # buttons
+              "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_")      # buttons
 KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
                  "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
@@ -2420,11 +2437,11 @@ def _team_firmware() -> None:
         _section_bar("4")
         st.info("No team firmware attached yet.")
         # what the page offers once a folder is attached, so that it can be found before one is
-        st.subheader("Host MCU adapter (drafted by a language model)")
+        st.subheader("Host MCU adapter")
         st.caption("For firmware written for a microcontroller, which does not build on this PC as it is: it includes "
                    f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
-                   "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval "
-                   "(docs/ai_adapter.md).")
+                   "Attach its folder above; the page then fills the simulation slots and offers the draft of an adapter, "
+                   "from the platform's tables or by a language model, its mapping and the approval (docs/ai_adapter.md).")
         _fw_steps(steps, states)
         return
     sha12 = fw["content_sha256"][:12]
@@ -2543,16 +2560,25 @@ def _adapter_work(fw: dict) -> Path:
 
 
 def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None,
-                   progress=None) -> dict:
+                   progress=None, rules: dict | None = None) -> dict:
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
     (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
     {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
     encoding (_source_flags). With APP_TOOLCHAIN "clang" (the standalone build) every build of the adapter is made
     with the bundled clang; else with MSVC, called as before. ``progress`` is called with every step the draft says
-    (one line of text, as the command line prints it)."""
+    (one line of text, as the command line prints it). ``backend_name`` "rules" drafts from the platform's tables
+    (bms_core.adapter_rules) with the board of ``rules`` ({"board", "series_cells", "charger_voltage_v"}): nothing is
+    sent, and no document goes with it."""
     try:
         from bms_core import adapter_ai as aa
-        record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
+        if backend_name == "rules":
+            from bms_core import adapter_rules
+            backend = adapter_rules.RulesBackend(folder=Path(fw["src"]), team_dir=ADAPTER_ROWS_DIR,
+                                                 period_ms=int(round(period_ms)), **(rules or {}))
+            documents = None
+        else:
+            backend = aa.backend_by_name(backend_name)
+        record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), backend, consent=backend_name != "rules",
                                   control_period_ms=period_ms, notes=notes or None, documents=documents or None,
                                   flags=_source_flags(fw), progress=progress,
                                   **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
@@ -2622,11 +2648,13 @@ def _draft_event(job: dict, text: str) -> None:
     job["events"].append(event)
 
 
-def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, documents: list | None) -> dict:
+def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, documents: list | None,
+                 rules: dict | None = None) -> dict:
     """Start the draft of an adapter for the copy in a thread and return its job; when a draft of this copy already
     runs (started in another session of this server), that job, and nothing is started. A job is a plain dict that the
     thread fills and the pages read: {"work", "started", "attempts", "documents", "events", "done", "ended", "result",
-    "thread"}; "result" is what _draft_adapter returns."""
+    "thread"}; "result" is what _draft_adapter returns. ``rules``: the board of a draft from the tables (backend
+    "rules", one attempt)."""
     from bms_core import adapter_ai as aa
     registry = _draft_registry()
     work = str(_adapter_work(fw))
@@ -2635,13 +2663,14 @@ def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, docu
         job = registry["jobs"].get(work)
         if job is not None:
             return job
-        job = {"work": work, "started": time.time(), "attempts": int(aa.DEFAULT_ATTEMPTS), "documents": len(documents or []),
-               "events": [], "done": False, "ended": None, "result": None, "thread": None}
+        job = {"work": work, "started": time.time(),
+               "attempts": 1 if backend_name == "rules" else int(aa.DEFAULT_ATTEMPTS), "documents": len(documents or []),
+               "events": [], "done": False, "ended": None, "result": None, "thread": None, "rules": backend_name == "rules"}
 
         def run() -> None:
             try:
                 job["result"] = _draft_adapter(fw, backend_name, period_ms, notes, documents,
-                                               progress=lambda text: _draft_event(job, text))
+                                               progress=lambda text: _draft_event(job, text), rules=rules)
             finally:
                 job["ended"] = time.time()
                 with registry["lock"]:
@@ -2702,6 +2731,11 @@ def _draft_progress(work: str) -> None:
         st.dataframe(pd.DataFrame([{"step before": s["step"] + (f": {s['reason']}" if s["reason"] else ""),
                                     "took": "" if s["reason"] else _elapsed(s["seconds"])} for s in steps[:-1]]),
                      hide_index=True, width="stretch")
+    if job.get("rules"):
+        st.caption("A draft from the platform's tables asks no model and takes about half a minute: the scan of the "
+                   "firmware, the split of its main file, the build and the probes. The draft goes on while you use the "
+                   "other pages, and this tab shows it when you come back.")
+        return
     st.caption("No percentage is shown: how long the model takes is not known beforehand. An attempt takes minutes, "
                "sometimes more than ten, and a draft has up to "
                f"{job['attempts']} attempts. The draft goes on while you use the other pages, and this tab shows it when "
@@ -2974,9 +3008,13 @@ def _show_adapter(record: dict, work: Path, ic=None) -> None:
                    + " and ".join(x for x in (f"{len(registers)} register(s)" if registers else "",
                                               f"{len(settings)} setting(s)" if settings else "") if x)
                    + ") is shown in part 3 · IC, above.")
-    for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
+    by_rules = (record.get("backend") or {}).get("backend") == "rules"
+    whose = "of the draft" if by_rules else "of the model"
+    for title, key in ((f"Assumptions {whose}", "assumptions"), (f"Open questions {whose}", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
+    if record.get("probes"):
+        _probes_block(record["probes"])
     items = record.get("review_items") or []
     st.markdown(f"**Lines to read first: {len(items)}** (a comparison in a drafted C file that names a contract input, the "
                 "thresholds or the delays; an adapter must hold no protection logic. The scan finds candidates and proves "
@@ -2992,7 +3030,9 @@ def _show_adapter(record: dict, work: Path, ic=None) -> None:
                 st.code(p.read_text(encoding="ascii"), language="c")
             except (OSError, UnicodeDecodeError) as e:
                 st.warning(f"{_rel(p)} cannot be shown ({e}).")
-    st.caption(f"Record: {_rel(work / 'adapter_record.json')}; every answer of the model: {_rel(work)}/attempt_<n>.json.")
+    st.caption(f"Record: {_rel(work / 'adapter_record.json')}; "
+               + (f"the draft from the tables: {_rel(work)}/attempt_01.json." if by_rules
+                  else f"every answer of the model: {_rel(work)}/attempt_<n>.json."))
 
 
 def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
@@ -3090,17 +3130,375 @@ def _adapter_toolchain(record: dict) -> str:
         return "msvc"
 
 
+def _slot_analysis(fw: dict) -> dict:
+    """What the platform's tables give for the copy: the scan of bms_core.adapter_surface looked up in the table of its
+    library and in the team table of this PC (bms_core.adapter_rules). Kept in the copy's state while the copy, the
+    tables and the team tables are the same: {"key", "error", "sdk", "title", "slots", "red", "pins", "pins_spec",
+    "functions", "missing_headers", "team", "seconds"} (never raises)."""
+    from bms_core import adapter_board
+    from bms_core import adapter_rules as ar
+    from bms_core import adapter_surface
+    try:
+        tables = ar.platform_tables()
+    except ar.RulesError as e:
+        return {"key": None, "error": f"a table of the platform cannot be read: {e}", "slots": [], "red": []}
+    team = sorted(ADAPTER_ROWS_DIR.glob("*.yaml")) if ADAPTER_ROWS_DIR.is_dir() else []
+    key = hashlib.sha256("|".join([fw["content_sha256"]] + [t.sha256 for t in tables]
+                                  + [hashlib.sha256(p.read_bytes()).hexdigest() for p in team]).encode("ascii")).hexdigest()
+    kept = fw.get("slot_analysis")
+    if kept and kept.get("key") == key:
+        return kept
+    started = time.monotonic()
+    root = Path(fw["src"])
+    texts = ar.firmware_texts(root)
+    out = {"key": key, "error": "", "sdk": None, "title": None, "slots": [], "red": [], "pins": {}, "pins_spec": {},
+           "functions": {}, "missing_headers": [], "team": [], "seconds": 0.0}
+    try:
+        scan = adapter_surface.scan_copy(root, texts)
+    except adapter_surface.SurfaceError as e:
+        out["error"] = f"the copy could not be read with clang: {e}"
+        fw["slot_analysis"] = out
+        return out
+    needs = scan["needs"]
+    out["missing_headers"] = list(needs["missing_headers"])
+    out["entry"] = scan["entry"]
+    table = ar.choose_table(needs["missing_headers"], tables)
+    if table is None:
+        out["error"] = ("no table of the platform stands in for the vendor headers of this copy ("
+                        + (", ".join(needs["missing_headers"]) or "none") + "): its draft stays with the model")
+    else:
+        try:
+            table = ar.with_team_rows(table, ar.team_table_path(ADAPTER_ROWS_DIR, table.sdk))
+        except ar.RulesError as e:
+            out["error"] = f"the team table of {table.sdk} cannot be read: {e}"
+        res = ar.resolve(needs, table)
+        out.update(sdk=table.sdk, title=table.title, slots=ar.simulation_slots(res, texts), red=res.red,
+                   pins=adapter_board.pin_names(table.pins, texts), pins_spec=dict(table.pins),
+                   functions=adapter_board.functions_without_arguments(texts),
+                   team=list((table.team or {}).get("rows") or []))
+    out["seconds"] = round(time.monotonic() - started, 1)
+    fw["slot_analysis"] = out
+    return out
+
+
+def _library_slots(analysis: dict) -> None:
+    """Page ②, simulation slots 1: every function of the MCU library the copy uses, by the slot of the simulation it
+    fills, with its places; a name without a row of the tables in red."""
+    slots = analysis.get("slots") or []
+    from bms_core.adapter_rules import LIBRARY_SLOTS
+    rows = []
+    for slot in LIBRARY_SLOTS:
+        here = [s for s in slots if s["slot"] == slot]
+        if slot == "No effect" and here:
+            platform = [s for s in here if s["source"] == "platform" or s["kind"] == "declaration"]
+            if platform:
+                names = ", ".join(f"`{s['function']}`" for s in platform[:8]) + (
+                    f" and {len(platform) - 8} more" if len(platform) > 8 else "")
+                rows.append([f"`{slot}`", f"{len(platform)} function(s): {names}", "return success, change nothing"])
+            here = [s for s in here if s not in platform]          # rows of the team: each with its mark, below
+            if not here:
+                continue
+        if slot == "Not in the table":
+            if not here:
+                rows.append([f"`{slot}`", ":green[none]", "every name has a row of the tables"])
+            for s in here:
+                rows.append([f":red[`{slot}`]", f":red[`{s['function']}`]",
+                             f":red[{s['calls']} call(s) · {', '.join(s['where'][:2])}]"])
+            continue
+        if not here:
+            rows.append([f"`{slot}`", "not used by this firmware", "—"])
+        for s in here:
+            source = "" if s["source"] in ("platform", "firmware") else f" · team row, marked {s['review']}"
+            where = (f"{s['calls']} call(s) · {', '.join(s['where'][:2])}" if s["calls"] else s["why"] or "—") + source
+            rows.append([f"`{slot}`", f"`{s['prototype']}`", where])
+    st.markdown(_md_table(["Slot", "Your firmware's function", "Where from"], rows))
+    red = [r for r in analysis.get("red") or [] if r["what"] != "function"]
+    for r in red:
+        st.markdown(f":red[**{r['what']} `{r['name']}`**: {r['why']}]" + (f" ({', '.join(r['where'][:2])})" if r["where"] else ""))
+
+
+#: what a function the tables lack may do (page ②, a red slot): the kind and the operation of its row of the team table
+RED_KINDS = {
+    "returns a value and changes nothing": ("constant", None),
+    "the time of the MCU in ms": ("translate", "tick_ms"),
+    "writes a pin": ("translate", "pin_write"),
+    "reads a pin": ("translate", "pin_read"),
+    "toggles a pin": ("translate", "pin_toggle"),
+    "sets a pin up": ("translate", "pin_config"),
+    "reads the gauge over the bus": ("translate", "bus_read"),
+    "writes the gauge over the bus": ("translate", "bus_write"),
+    "its C body (yours, or one a language model writes)": ("body", None),
+}
+
+
+def _ask_body(table, prototype: str, where: list, fw: dict) -> tuple[str, str]:
+    """The body of one function from the command line tool of this PC that is logged in (the account's subscription;
+    never an API key): (body, why not). Sent: the prototype, the lines around its calls and the two part headers."""
+    from bms_core import adapter_ai as aa
+    from bms_core import adapter_rules as ar
+    backend = aa.backend_by_name("cli")
+    problem = backend.problem()
+    if problem:
+        return "", problem
+    try:
+        answer, _info = backend.draft(ar.BODY_SYSTEM, ar.body_request(table, prototype, where, ar.firmware_texts(fw["src"])),
+                                      ar.BODY_SCHEMA)
+    except (aa.BackendError, ar.RulesError) as e:
+        return "", str(e)
+    return str((answer or {}).get("body") or "").strip("\n"), ""
+
+
+def _red_slots(fw: dict, analysis: dict) -> None:
+    """Page ②, simulation slots 1, the red names: for each function a row of the team table of this PC (its prototype,
+    what it does, the fields that a platform row of the same types suggests, or its body), and declarations for the
+    other names, kept with the review mark of the person (bms_core.adapter_rules). A row marked unsure is used; a body
+    counts only once it is marked right."""
+    from bms_core import adapter_rules as ar
+    red = analysis.get("red") or []
+    if not red or not analysis.get("sdk"):
+        return
+    path = ar.team_table_path(ADAPTER_ROWS_DIR, analysis["sdk"])
+    try:
+        table = ar.with_team_rows(ar.load_table(analysis["sdk"]), path)
+    except ar.RulesError as e:
+        st.error(f"The team table cannot be read: {e}.")
+        return
+    sha12 = fw["content_sha256"][:12]
+    st.markdown(f"**Fill the red slots** with rows of the team table of this PC ({_rel(path)}): what each function does "
+                "in the simulation, with your review mark. A row the platform should have for everyone goes into "
+                "dut/adapter_tables by a pull request.")
+    who = st.text_input("Your name (kept with every row you give)", key=f"redby_{sha12}")
+
+    def now() -> str:
+        return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    for r in [x for x in red if x["what"] == "function"]:
+        name = r["name"]
+        k = f"{sha12}_{name}"
+        with st.expander(f"{name} · {', '.join(r['where'][:2]) or 'used by the firmware'}", expanded=True):
+            proto = st.text_input("Its prototype, as the vendor's header declares it", key=f"redproto_{k}",
+                                  placeholder=f"HAL_StatusTypeDef {name}(void *handle, uint32_t value)")
+            what = st.selectbox("What it does in the simulation", list(RED_KINDS), key=f"redkind_{k}")
+            kind, op = RED_KINDS[what]
+            if not proto.strip():
+                st.caption("Give its prototype first: the row is checked against it.")
+                continue
+            try:
+                suggested = ar.suggest_row(table, proto, kind, op)
+            except ar.RulesError as e:
+                st.error(f"{e}.")
+                continue
+            row = {"name": suggested["name"], "prototype": suggested["prototype"], "kind": kind,
+                   **({"op": op} if op else {}), "needs": suggested.get("needs") or []}
+            if kind == "body":
+                if st.checkbox(f"I agree that the prototype and the lines of the firmware around the calls of {name} are "
+                               "sent to Anthropic through the claude command line tool of this PC", key=f"redconsent_{k}") \
+                        and st.button("Ask a language model for this body", key=f"redask_{k}"):
+                    with st.spinner("asking the claude command line tool of this PC..."):
+                        body, why = _ask_body(table, proto, r["where"], fw)
+                    if why:
+                        st.error(f"No body: {why}.")
+                    else:
+                        st.session_state[f"redbody_{k}"] = body
+                        st.session_state[f"redorigin_{k}"] = "model"
+                body_text = st.text_area("Its body (the statements between the braces)", key=f"redbody_{k}", height=140)
+                row["body"] = body_text
+                origin = st.session_state.get(f"redorigin_{k}", "picked")
+                if origin == "model":
+                    st.caption("A language model wrote this body: it counts only once you mark it right, after reading it.")
+            else:
+                origin = "picked"
+                for field, value in suggested.items():
+                    if field in ("name", "prototype", "kind", "op", "needs"):
+                        continue
+                    st.session_state.setdefault(f"redfield_{field}_{k}_{op}",
+                                                "; ".join(value) if isinstance(value, list) else str(value))
+                    typed = st.text_input(field, key=f"redfield_{field}_{k}_{op}")
+                    row[field] = [x.strip() for x in typed.split(";") if x.strip()] if isinstance(value, list) else typed
+            review = st.radio("Your review of this row", ["unsure", "right"], horizontal=True, key=f"redreview_{k}")
+            if st.button("Keep this row in the team table", key=f"redkeep_{k}", disabled=not who.strip()):
+                try:
+                    ar.record_team_row(path, table, row, review=review, by=who, utc=now(), origin=origin)
+                except ar.RulesError as e:
+                    st.error(f"Not kept: {e}.")
+                else:
+                    fw.pop("slot_analysis", None)
+                    st.rerun()
+    others = [x for x in red if x["what"] != "function"]
+    if others:
+        st.markdown("**Names without a declaration**: " + ", ".join(f"`{x['name']}` ({x['what']})" for x in others))
+        text = st.text_area("C declarations for them (typedef, struct, enum, #define; no function)",
+                            key=f"reddecltext_{sha12}", height=100)
+        if st.button("Keep these declarations in the team table", key=f"reddeclkeep_{sha12}",
+                     disabled=not who.strip() or not text.strip()):
+            try:
+                ar.record_team_declaration(path, table, ident=f"team_{sha12}_{len(table.declarations)}", text=text,
+                                           by=who, utc=now())
+            except ar.RulesError as e:
+                st.error(f"Not kept: {e}.")
+            else:
+                fw.pop("slot_analysis", None)
+                st.rerun()
+
+
+def _protection_slots(rs) -> None:
+    """Page ②, simulation slots 2: the thresholds and delays the virtual gauge of an adapter runs its protections with,
+    as page ③ holds them (from a gauge settings file there, or from the requirement set)."""
+    params = _dut_params()
+    if params is None:
+        st.caption("No DUT configuration yet: page ③ derives one from the requirement set or takes a gauge settings file "
+                   "(.gg.csv). The virtual gauge runs its protections with it.")
+        return
+    ms = 1000.0 * float(params.get("ts_s") or rs.ts_s)
+    units = {"COV": "V", "CUV": "V", "OCC": "A", "OCD": "A", "OT": "°C", "UT": "°C"}
+    rows = [[f"**{ch}**", f"{params['thresholds'][2 * i]:g} {units.get(ch, '')}", f"{params['delays'][2 * i] * ms:g} ms",
+             f"{params['thresholds'][2 * i + 1]:g} {units.get(ch, '')}", f"{params['delays'][2 * i + 1] * ms:g} ms"]
+            for i, ch in enumerate(CHANNELS_V2)]
+    st.markdown(_md_table(["", "Trip threshold", "Trip delay", "Recovery threshold", "Recovery delay"], rows))
+    gauge = params.get("gauge_file") or {}
+    st.caption((f"From the gauge settings file {gauge['file']} ({gauge.get('slots_from_file')} of 24 values from the file). "
+                if gauge else f"{_params_caption(params)} ")
+               + "Page ③ sets these values (\"Gauge IC settings (.gg.csv)\"); no file of the adapter holds one of them.")
+
+
+def _board_slots(fw: dict, analysis: dict) -> dict:
+    """Page ②, simulation slots 3: the board logic, slot by slot, checked by bms_core.adapter_board while it is typed.
+    Returns {"text", "board" (None while a line is not taken), "problem", "charger_voltage_v", "series_cells"}."""
+    from bms_core import adapter_board as ab
+    sha12 = fw["content_sha256"][:12]
+    ns = int(st.session_state.pack["ns"])
+    pins = analysis.get("pins") or {}
+    funcs = analysis.get("functions") or {}
+    # the defaults go into the session, not into the widgets: a kept value handed back must not meet a value=
+    st.session_state.setdefault(f"slot_charger_v_{sha12}", round(4.2 * ns, 2))
+    st.session_state.setdefault(f"slot_charger_{sha12}", "Cmd.CHARGER_PRESENT")
+    if pins:
+        st.caption("Pins your firmware names: " + ", ".join(f"`{n}` (port {p}, pin {q})" for n, (p, q) in sorted(pins.items()))
+                   + ". Signals: `Cmd.<command>`, `GaugeIC.<CHG, DSG, SDM, SDV, EMSHUT, PF, ShutDown, Valid>`, "
+                   "`MCU.<pin>`; `AND`, `OR`, `NOT`, `= Low`, `= High`, `rise(x)`, `fall(x)`.")
+    c1, c2 = st.columns(2)
+    c1.markdown(f"**Series cells:** {ns} (page ①)")
+    charger_v = c2.number_input("Charger voltage at the pack terminal [V]", min_value=0.0, max_value=100.0, step=0.1,
+                                key=f"slot_charger_v_{sha12}")
+    names = st.text_area("Names of your own (optional; one per line, name := condition)", key=f"slot_names_{sha12}",
+                         height=68, placeholder="held := MCU.PWR_HOLD = High")
+    power_off = st.text_input("MCU_Power_off := (the MCU has no supply)", key=f"slot_power_off_{sha12}",
+                              placeholder="MCU.PWR_HOLD = Low")
+    wake = st.text_input("MCU_Wake := (the supply comes back; empty: the supply follows MCU_Power_off)",
+                         key=f"slot_wake_{sha12}", placeholder="rise(Cmd.BUTTON) OR rise(Cmd.CHARGER_PRESENT)")
+    inputs = st.text_area("Input pins the board drives (one per line, MCU.<pin> := condition)", key=f"slot_inputs_{sha12}",
+                          height=68, placeholder="MCU.SHUTDN := NOT Cmd.BUTTON")
+    c3, c4 = st.columns(2)
+    fault = c3.selectbox("FAULT_RESET", ["none", "restart"], key=f"slot_fault_{sha12}",
+                         format_func=lambda v: "restart the MCU (its start-up again)" if v == "restart" else "no effect")
+    shutdown = c4.selectbox("SHUTDOWN_REQUEST", ["none"] + [f"call {f}()" for f in sorted(funcs)],
+                            key=f"slot_shutdown_{sha12}",
+                            help="A function of your firmware's headers that takes nothing, called once when the command "
+                                 "goes from 0 to 1.")
+    charger = st.text_input("CHARGER := (a charger is at the pack terminal)", key=f"slot_charger_{sha12}")
+    lines = [ln.strip() for ln in names.splitlines() if ln.strip()]
+    if power_off.strip():
+        lines.append(f"MCU_Power_off := {power_off.strip()}")
+    if wake.strip():
+        lines.append(f"MCU_Wake := {wake.strip()}")
+    lines += [ln.strip() for ln in inputs.splitlines() if ln.strip()]
+    lines += [f"FAULT_RESET := {fault}", f"SHUTDOWN_REQUEST := {shutdown}"]
+    if charger.strip():
+        lines.append(f"CHARGER := {charger.strip()}")
+    text = "\n".join(lines)
+    try:
+        board = ab.parse_board(text, pins=pins, pins_spec=analysis.get("pins_spec") or {}, functions=sorted(funcs))
+        problem = ""
+    except ab.BoardError as e:
+        board, problem = None, str(e)
+        bad = re.match(r"line (\d+): ", problem)
+        if bad and 0 < int(bad.group(1)) <= len(lines):
+            problem = f"`{lines[int(bad.group(1)) - 1]}`: {problem.split(': ', 1)[1]}"
+    if board is not None:
+        supply = ("latched: MCU_Wake gives it back, MCU_Power_off takes it at the end of a period" if board.latched
+                  else "a level: the MCU has its supply while MCU_Power_off does not hold")
+        st.success(f"Checked: {len(board.given)} slot(s) given, {len(board.inputs)} input pin(s); the MCU supply is {supply}.")
+    else:
+        st.error(f"Not taken: {problem}.")
+    return {"text": text, "board": board, "problem": problem, "charger_voltage_v": float(charger_v), "series_cells": ns}
+
+
+def _simulation_slots(fw: dict, rs) -> dict:
+    """Page ②, "Simulation slots": everything the simulation connects to the firmware, filled as files are attached
+    (the sample the lead approved on 2026-11-27). Returns what a draft from the tables needs: {"ready", "why",
+    "rules"} with "rules" = {"board", "series_cells", "charger_voltage_v"} for bms_core.adapter_rules.RulesBackend."""
+    st.markdown('<div style="background:#16202E;color:#FFFFFF;padding:8px 14px;margin:10px 0 8px;border-radius:3px">'
+                '<b>Simulation slots</b> &nbsp; everything the simulation connects to your firmware; filled as you attach '
+                'files</div>', unsafe_allow_html=True)
+    with st.spinner("reading the copy with the bundled clang..."):
+        analysis = _slot_analysis(fw)
+    st.markdown(f"**1 · MCU library → simulation** · "
+                + (f"the table {analysis['sdk']} ({analysis['title']}); read by the compiler in {analysis['seconds']:g} s"
+                   if analysis.get("sdk") else "no table"))
+    if analysis.get("error"):
+        st.warning(f"{analysis['error']}.")
+    if analysis.get("slots") or analysis.get("red"):
+        _library_slots(analysis)
+        _red_slots(fw, analysis)
+    st.markdown("**2 · Protection settings → DUT configuration**")
+    _protection_slots(rs)
+    st.markdown("**3 · Board logic** · what the sources do not say: you type it, the platform checks every name and turns "
+                "it into C")
+    board = _board_slots(fw, analysis)
+    red = len(analysis.get("red") or [])
+    why = ""
+    if not analysis.get("sdk"):
+        why = analysis.get("error") or "no table of the platform for this copy"
+    elif not analysis.get("entry"):
+        why = "the copy defines neither main nor hal_entry: there is no start-up and loop to run"
+    elif red:
+        why = f"{red} name(s) of the firmware have no row of the tables (in red above)"
+    elif board["board"] is None:
+        why = f"the board logic is not taken ({board['problem']})"
+    if why:
+        st.info(f"A draft from the platform's tables is not possible yet: {why}. The draft with a language model below "
+                "stays possible.")
+    else:
+        st.info(f"Every slot is filled: {len(analysis['slots'])} function(s) of the library have a row, and the board logic "
+                "is checked. The draft can be made from the platform's tables: no language model, nothing is sent.")
+    return {"ready": not why, "why": why, "rules": {"board": board["text"], "series_cells": board["series_cells"],
+                                                    "charger_voltage_v": board["charger_voltage_v"]}}
+
+
+def _probes_block(probes: dict) -> None:
+    """What a draft from the tables checked of itself before the approval (record "probes"): information, no verdict."""
+    if probes.get("error"):
+        st.warning(f"Probes before the approval: not run ({probes['error']}).")
+        return
+    t = probes.get("table") or {}
+    st.markdown(f"**Probes before the approval**: {t.get('probed')} of {t.get('rows')} stand-in(s) probed, "
+                f"{t.get('passed')} as their table says.")
+    rows = [["✓" if c["ok"] else "✗", c["what"], c["detail"]] for c in (probes.get("system") or {}).get("checks") or []]
+    rows += [["✓" if r["ok"] else "✗", f"`{r['function']}`", r["says"]] for r in probes.get("rows") or []]
+    if rows:
+        st.markdown(_md_table(["", "Probe", "Result"], rows))
+    bus = probes.get("bus") or []
+    if bus:
+        st.warning("The firmware sends commands the virtual gauge does not answer (a notice, not a verdict): "
+                   + "; ".join((f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"])
+                               + (f" ({', '.join(b['places'])})" if b.get("places") else "") for b in bus)
+                   + ". For the firmware such a transfer fails, as with a gauge that does not answer.")
+
+
 def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
-    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person. ``ic`` is
-    the place of part 3 of the page: the notes, the documents and what a draft read of the IC are drawn there (here
-    when no place is given). ``form_lines`` are the lines the form of part 3 adds to the notes of the request
-    (bms_core.adapter_intake.form_notes); without them the request is asked with what the person typed, as before."""
-    st.subheader("Host MCU adapter (drafted by a language model)")
+    """Page 2: a host MCU adapter for the attached copy, drafted from the platform's tables (the simulation slots) or
+    by a language model, and approved by a person. ``ic`` is the place of part 3 of the page: the notes, the documents
+    and what a draft read of the IC are drawn there (here when no place is given). ``form_lines`` are the lines the
+    form of part 3 adds to the notes of the request (bms_core.adapter_intake.form_notes); without them the request is
+    asked with what the person typed, as before."""
+    st.subheader("Host MCU adapter")
     st.caption("For firmware that does not build on this PC as it is: it includes headers of the MCU vendor's library (HAL, "
-               "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. A language "
-               "model drafts stand-in headers and a bridge to the contract entry. It never changes your files and it judges "
-               "nothing: the verdicts come from the same deterministic checks as for any other DUT. You read the mapping and "
-               "approve; from then on every run of this firmware names the adapter (docs/ai_adapter.md).")
+               "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. An "
+               "adapter adds stand-in headers and a bridge to the contract entry, in one of two ways: from the platform's "
+               "tables (the simulation slots below: no model, nothing is sent), or by a language model (further below). "
+               "It never changes your files and it judges nothing: the verdicts come from the same deterministic checks "
+               "as for any other DUT. You read the mapping and approve; from then on every run of this firmware names the "
+               "adapter (docs/ai_adapter.md).")
     try:
         from bms_core import adapter_ai as aa
     except ImportError as e:
@@ -3110,6 +3508,14 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     work = _adapter_work(fw)
     state = fw.setdefault("adapter", {"record": None, "error": ""})
     job = _draft_job(fw)
+    slots = _simulation_slots(fw, _reqset())
+    rules_ready = slots["ready"] and APP_TOOLCHAIN in ("msvc", "clang")
+    if st.button("Draft with the platform rules (no model)", type="primary", key=f"adapter_rules_{sha12}",
+                 disabled=not rules_ready or job is not None) and job is None:
+        st.session_state.setdefault("adapter_drafts", {})[str(work)] = _start_draft(
+            fw, "rules", 1000.0 * float(_reqset().ts_s), "", None, rules=slots["rules"])
+        st.rerun()
+    st.markdown("**Or a draft by a language model**")
     if job is not None:
         if not job["done"] and _draft_waits():
             job["thread"].join()                        # nothing draws the steps again here: this run shows the end

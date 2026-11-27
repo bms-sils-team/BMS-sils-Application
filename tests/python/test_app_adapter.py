@@ -121,7 +121,7 @@ def test_nothing_is_drafted_before_the_person_agreed(tmp_path, ui, msvc, monkeyp
     backend = Canned([_draft()])
     monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: backend)
     at = _attached(tmp_path)
-    assert "Host MCU adapter (drafted by a language model)" in _texts(at.subheader)
+    assert "Host MCU adapter" in _texts(at.subheader)
     assert list(at.radio(key=f"adapter_backend_{_sha12(at)}").options)[0] == CLI_CHOICE
     assert _button(at, "Draft an adapter").disabled
     assert "are sent to Anthropic" in at.checkbox(key=f"adapter_consent_{_sha12(at)}").label
