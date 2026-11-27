@@ -1046,6 +1046,14 @@ python -m bms_core adapter-approve <work folder> --by <name>
   the supply hold only, the model adapters read voltages and the state of charge from a structure of the firmware.
   The bus log of both names the commands the firmware sends and the virtual gauge does not answer (0x0E, 0x17, 0x4F,
   0x77 and six blocks of 0x44), as for the model adapters.
+- After a person approved both drafts, the runs of the platform on the approved builds, under the conditions of
+  2026-11-24 (4S4P, 25 degC, FETs off at the start, the response rule of the low-voltage shutdown), gave scenario by
+  scenario the verdicts of the approved model adapters: the Tier A suite of 174 scenarios 109 PASS, 57 FAIL and 8
+  INCONCLUSIVE for both versions (the FAILs are places where the policy of the firmware differs from the requirement
+  set, as on 2026-11-24); the closed loop of `SCN-SP-CL-LOWBAT-SHUTDOWN-01` with the Python engine PASS with the same
+  nine checks, its `signals.csv` and `plant.csv` byte for byte those of the model adapters; and the eleven
+  closed-loop scenarios of the FET cut-off matrix 8 PASS and 3 INCONCLUSIVE (by design), each the verdict of the
+  model adapter of the same version.
 
 ## Limits
 
