@@ -75,6 +75,7 @@ def _start() -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     assert not at.exception, at.exception
@@ -132,6 +133,7 @@ def test_a_pack_that_starts_off_goes_to_the_closed_loop_with_its_deadline(ui_dir
 @needs_builtin_dlls
 def test_a_tier_a_suite_of_the_app_declares_the_start_condition_of_page_1(ui_dir):
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "④ Scenarios")
     at.multiselect[0].set_value(["THR"]).run()

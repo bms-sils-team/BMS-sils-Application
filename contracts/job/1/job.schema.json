@@ -28,6 +28,11 @@
       }
     }
   },
+  "not": {
+    "description": "A charger stops by itself when the charge FET refuses its current; pack.regeneration declares a source that does not. A job declares one of them at most (third addition of 2026-11-24).",
+    "required": ["pack", "stimulus"],
+    "properties": {"pack": {"required": ["regeneration"]}, "stimulus": {"required": ["charger"]}}
+  },
   "$defs": {
     "response_rule": {
       "type": "object",
@@ -119,6 +124,40 @@
           "maxItems": 32,
           "description": "Optional response rules of the pack (addition of 2026-11-18): what its enables do, and by when, after a command from outside or a pack condition. Declared by the person who runs the pack; run_job.m does not read them, the judge does (bms_core/oracle/responses.py). The writer checks them and writes them only when the scenario has some.",
           "items": {"$ref": "#/$defs/response_rule"}
+        },
+        "body_diode": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["forward_voltage_v", "max_power_w", "for_s"],
+          "description": "Optional body diode limit of a pack whose charge and discharge FET are back to back (addition of 2026-11-24). Declared by the person who runs the pack, from the data sheet of the FET; run_job.m does not read it, the judge does (bms_core/oracle/body_diode.py, CHK-BODY-DIODE). The writer checks it and writes it only when the scenario declares it.",
+          "properties": {
+            "forward_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 5, "description": "Forward voltage of the body diode in V."},
+            "max_power_w": {"type": "number", "exclusiveMinimum": 0, "description": "The largest power a body diode may dissipate, in W."},
+            "for_s": {"type": "number", "minimum": 0, "description": "For how long the power may be above the limit, in s. The writer writes 0 when the scenario names no time."}
+          }
+        },
+        "fet_arrangement": {
+          "enum": ["series", "parallel"],
+          "description": "Optional (eighth addition of 2026-11-24): how the charge FET and the discharge FET of the pack are arranged. series: back to back in one path, where the body diode of the FET that is off carries the current the other one lets through. parallel: a charge path and a discharge path of their own, where no body diode carries the pack current; such a run names no body diode and gets no CHK-BODY-DIODE, and the writer refuses it together with body_diode. Absent: as before the key existed. run_job.m does not read it; the judge and the picture do."
+        },
+        "regeneration": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["bus_capacitance_f", "max_fet_voltage_v"],
+          "description": "Optional (addition of 2026-11-24): the source of the charge current of the run does not stop by itself when the charge FET refuses its current (a load that regenerates). Declared by the person who runs the pack; run_job.m does not read it, the judge does (bms_core/oracle/refused_charge.py, CHK-REFUSED-CHARGE). The writer checks it and writes it only when the scenario declares it.",
+          "properties": {
+            "bus_capacitance_f": {"type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Capacitance between the pack terminals on the load side of the FETs, in F."},
+            "max_fet_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 2000, "description": "The largest voltage the open charge FET takes between drain and source, in V."}
+          }
+        },
+        "board_current_a": {
+          "description": "Optional (sixth addition of 2026-11-24): the current the board of the pack (MCU, regulator, gauge) draws from its own cells, in A. It is drawn while the firmware holds its supply (the supply hold of its telemetry in the tick before; a firmware that does not report one holds it always) and does not pass the FETs: the pack current is the current of the FET path less this current, the firmware is given the pack current, and plant.csv has both (i_pack_a, i_cmd_a). One number, or a schedule {t, i_a} held from each breakpoint. Read by the Python engine (bms_core/pyengine/board.py); run_job.m does not model it, and bms_core/tier_b.py:run_tier_b does not start the MATLAB engine for such a job. The rule is that of board_current_a of a long run (bms_core/long_run.py).",
+          "oneOf": [
+            {"type": "number", "minimum": 0},
+            {"type": "object", "required": ["t", "i_a"], "additionalProperties": false,
+             "properties": {"t": {"$ref": "#/$defs/profile_values"},
+                            "i_a": {"type": "array", "minItems": 1, "items": {"type": "number", "minimum": 0}}}}
+          ]
         },
         "thermal": {
           "type": "object",
@@ -224,6 +263,27 @@
           "additionalProperties": true,
           "properties": {"t": {"$ref": "#/$defs/profile_values"}, "c": {"$ref": "#/$defs/profile_values"}}
         },
+        "charger": {
+          "description": "Optional (third addition of 2026-11-24): a charger with a voltage setting, one object. Fourth addition of 2026-11-24: an object can name from_s and until_s (a charger that is there for a part of the run), and the key can hold a list of such objects, in the order of time and without an overlap (only the last one may be without until_s). In a tick without a charger a charge request is a current source, as in a job without the key. The writer writes a charger of the whole run as the one object without a time, and every other declaration as a list whose objects name from_s.",
+          "oneOf": [
+            {"$ref": "#/$defs/charger"},
+            {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/charger"}}
+          ]
+        },
+        "bus_lost": {
+          "type": "array",
+          "description": "Optional (seventh addition of 2026-11-24): the times in which the bus between the host MCU and its IC is lost, for a DUT whose simulation part has the fault entry bms_dut_bus_lost_v2 (dut/interface/bms_dut_v2_bus.h). A time holds from the first tick at or after from_s to the last tick before until_s, and to the end of the run without until_s; times may overlap. Only the Python engine takes the bus away; the MATLAB engine is not given such a job. The writer leaves the key out for a scenario that declares none.",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "required": ["from_s"],
+            "additionalProperties": false,
+            "properties": {
+              "from_s": {"type": "number", "minimum": 0, "description": "The bus is lost from the first tick at or after this time, in s."},
+              "until_s": {"type": "number", "exclusiveMinimum": 0, "description": "The bus is back from the first tick at or after this time, in s; above from_s. Absent: lost to the end of the run."}
+            }
+          }
+        },
         "commands": {
           "type": "object",
           "description": "Optional (addition of 2026-11-14): what reaches the pack from outside, for a DUT with the command entry. Zero-order hold from each breakpoint; a command the job does not name has its default (bms_core.dut_build.COMMAND_DEFAULTS). A DUT without the command entry is not given it.",
@@ -243,12 +303,25 @@
       },
       "allOf": [
         {"if": {"properties": {"mode": {"const": "plant"}}, "required": ["mode"]}, "then": {"required": ["request"]}},
-        {"if": {"properties": {"mode": {"const": "synthetic"}}, "required": ["mode"]}, "then": {"required": ["synthetic"]}}
+        {"if": {"properties": {"mode": {"const": "synthetic"}}, "required": ["mode"]}, "then": {"required": ["synthetic"]}},
+        {"if": {"required": ["charger"]}, "then": {"properties": {"mode": {"const": "plant"}}}}
       ]
+    },
+    "charger": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["group_voltage_v"],
+      "description": "A charger with a voltage setting (stimulus.charger). The positive part of the requested current is then the current setting of a charger that also holds group_voltage_v times pack.ns at the pack terminals: it gives the smaller of the request and the current that brings the terminal voltage (the sum of the group voltages) to that setting, never less than 0, through the charge FET permission of the tick before (constant current, then constant voltage). The negative part of the request stays a current source. Read in plant mode by the Python engine (bms_core/pyengine/charger.py). run_job.m does not model it: an engine that does not model the charger refuses the job, and bms_core/tier_b.py:run_tier_b does not start the MATLAB engine for such a job. The writer checks it and writes it only when the scenario declares it; it refuses a job that also declares pack.regeneration.",
+      "properties": {
+        "group_voltage_v": {"type": "number", "exclusiveMinimum": 0, "maximum": 10, "description": "Voltage setting of the charger per series group, in V (4.2 for a pack charged to 4.2 V per cell). The charger holds this times pack.ns at the pack terminals."},
+        "cutoff_a": {"type": "number", "minimum": 0, "description": "Optional, in A: once the current of the charger in its voltage-limited phase is at or below this value the charger stops, until the request has been 0 and rises again (a new charge). Absent: the charger goes on holding its voltage."},
+        "from_s": {"type": "number", "minimum": 0, "description": "Optional (fourth addition of 2026-11-24), in s: the charger is there from the first tick whose time is at or after this value, the hold of every profile of a job. Absent: from the first tick."},
+        "until_s": {"type": "number", "exclusiveMinimum": 0, "description": "Optional (fourth addition of 2026-11-24), in s, after from_s: the charger is there in the ticks before this time. Absent: to the end of the run."}
+      }
     },
     "fault": {
       "type": "object",
-      "description": "One sensor fault in the engine form, active while t0_s <= t < t1_s. The writer translates a scenario Fault: signal names to vmax | vmin | i | temp, ticks to seconds, dropout_nan to nan_dropout; noise gets sigma and seed, quantize gets step, every other type gets value; intermittent is refused.",
+      "description": "One sensor fault in the engine form, active while t0_s <= t < t1_s. Several entries for one signal (fifth addition of 2026-11-24): the Python engine composes them in the order of the list, each inside its own time; run_job.m applies the last one, so such a job is refused for the MATLAB engine (bms_core/tier_b.py:engine_refusal). The writer translates a scenario Fault: signal names to vmax | vmin | i | temp, ticks to seconds, dropout_nan to nan_dropout; noise gets sigma and seed, quantize gets step, every other type gets value; intermittent is refused.",
       "required": ["signal", "type", "t0_s", "t1_s"],
       "additionalProperties": false,
       "properties": {

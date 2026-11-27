@@ -41,6 +41,7 @@ files:   # default owner of every Python file
   bms_core/standalone.py: CLI                       # added 2026-11-22: the launcher of the standalone bundle
   bms_core/adapter_ai.py: DUT                       # added 2026-11-16: host adapter drafted by a language model
   bms_core/adapter_docs.py: DUT                     # added 2026-11-18: documents of an adapter request as text (pure)
+  bms_core/adapter_intake.py: DUT                   # added 2026-11-24: the library calls of a firmware by a scan of names, and the form of page 2 as notes (pure)
   bms_core/adapters/**: LOOP
   bms_core/cli.py: CLI
   bms_core/dut_build.py: DUT
@@ -59,8 +60,9 @@ files:   # default owner of every Python file
   bms_core/pack_host.py: PHOST                      # added 2026-11-19 (planned for S3d): the reader of layout files (pure)
   bms_core/pack_thermal.py: PHOST                   # added 2026-11-16: layout and heat numbers of the pack (pure)
   bms_core/pyengine/**: RUN                         # added 2026-11-22: the Python closed-loop engine (chosen by name only)
+  bms_core/recovery.py: RUN                         # added 2026-11-24: recovery advice of a run folder and the trial of a level
   bms_core/recommend.py: SAF
-  bms_core/report/**: RPT
+  bms_core/report/**: RPT                           # 2026-11-24: holds reaction.py too (what the logs show after a fault switch, pure)
   bms_core/requirements.py: REQ
   bms_core/run_ids.py: EVD
   bms_core/safety.py: SAF
@@ -130,7 +132,6 @@ names:   # top-level names of mixed files that belong to another module than the
           _run_tier_a]
     PHOST: [_deviation_matrices, _pack_section, _pack_text, _pack_differences, _same_values]
     INIT: [_group_socs, _as_matrix]
-    FLT: [FAULT_SIGNALS, FAULT_TYPES, FAULT_VALUE, FAULT_LIMIT, _fault_problems, _fault_text, _effective_faults]
     DCFG: [_conditions_of, _sync_dut_params, _dut_params, GAUGE_EXAMPLE, _gauge_settings,   # the last two added 2026-11-16
            _gauge_draft_settings]                                                           # added 2026-11-18
     DUT: [DUT_CHOICES, TEAM_DUT, DUT_OPTIONS, ENTRY, INTERFACE_HEADER, INTERFACE_DIR, FW_DIR, FW_EXTENSIONS,
@@ -151,7 +152,6 @@ split:   # names with one current owner (above) whose code goes to several modul
   - {name: "bms_core/cli.py:cmd_suite_b", owner: RUN, parts: {EVD: Tier B suite builder and .jsonl writer}, debt: DEBT-08}
   - {name: "bms_core/cli.py:cmd_coverage", owner: CLI, parts: {LOOP: the MATLAB process (use the adapters)}, debt: DEBT-08}
   - {name: "app/streamlit_app.py:_pack_section", owner: PHOST, parts: {INIT: initial-state part}, debt: DEBT-07}
-  - {name: "app/streamlit_app.py:_closed_loop_spec", owner: RUN, parts: {FLT: fault merge (merge)}, debt: DEBT-07}
 
 modules:
   CON:   {name: contracts, owner: lead, repo: platform, today: ["contracts/**"],
@@ -187,7 +187,7 @@ modules:
   FLT:   {name: fault injection, owner: lead, repo: platform,
           today: ["bms_core/scenarios.py: Fault, duty_ticks", "bms_core/tier_b.py: HARNESS_SIGNAL, HARNESS_FAULT",
                   "engine/+bms_engine/run_job.m: run_job l.186-223", engine/+bms_engine/injector_code.m,
-                  "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340", "app/streamlit_app.py: the FLT names above"],
+                  "engine/+bms_engine/build_harness.m: build_model l.301, l.304, l.319-340"],   # until 2026-11-24 also the FLT names of the app (its fault form, removed)
           target: ["bms_core/faults/**", contracts/testvectors/faults.json, "engine/+bms_engine/+loop/injector_v1.m"], allowed: [CON]}
   DCFG:  {name: DUT configuration, owner: lead, repo: platform,
           today: [bms_core/dut_config.py, "bms_core/gauge_gg.py (gauge data flash export -> DUT configuration, pure)",
@@ -197,6 +197,7 @@ modules:
           today: ["dut/**", bms_core/dut_build.py, "bms_core/dut_build_clang.py (the clang build of the same contract, chosen by name)",
                   "bms_core/adapter_ai.py (host adapter drafted by a language model, approved by a person)",
                   "bms_core/adapter_docs.py (documents of an adapter request as text or as the pages of a PDF, pure)",
+                  "bms_core/adapter_intake.py (what is known before a draft without a model: the library functions a firmware calls, sorted by name, and the form of page 2 as notes of the request; pure)",
                   "bms_core/harness_a/**", tools/build_dut_dll.ps1, "tools/*.def", "tools/mutants/**",
                   "tools/regression/compiler_parity.py (what the two DUT builds refuse, measured)",
                   "tests/unit/**", tests/test_bms_protection.c, "the DUT names of evidence/suite.py, tier_b.py, cli.py and the app (above)",
@@ -250,6 +251,7 @@ modules:
           today: ["bms_core/tier_b.py (default owner)", "bms_core/evidence/suite.py: evaluate_scenario, run_suite", "bms_core/evidence/kill_matrix.py: run_kill_matrix",
                   "bms_core/cli.py: the RUN names above", "bms_core/settings.py: generated_specs, tier2_specs, tier2_pass, prepare", "app/streamlit_app.py: the RUN names above",
                   "bms_core/long_run.py (long runs of the host runner, not judged)",
+                  "bms_core/recovery.py (recovery advice and body diode use of a run folder, a trial of a recovery level)",
                   "bms_core/pyengine/** (the Python closed-loop engine, chosen by name only)", "tools/regression/compare_engines.py",
                   "tools/standalone/** (reference export of the Python engine)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],

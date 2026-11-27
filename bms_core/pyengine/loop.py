@@ -4,18 +4,29 @@ The order of a tick is the one of the Simulink harness (bms_engine.build_harness
 
 1. the current of tick k: the request of the tick (+charge), its charge part times the charge enable and its discharge
    part times the discharge enable of tick k - 1 (the unit delays "CE delay" and "DE delay"; 1 at the start, 0 with
-   ``pack.initial_fets`` "off");
-2. the plant with that current at t_k: the group voltages (the current of the tick is already in them);
+   ``pack.initial_fets`` "off"). With ``stimulus.charger`` (job/1, addition of 2026-11-24) the charge part is what a
+   charger with that voltage setting gives for the states of the pack at the tick (bms_core/pyengine/charger.py): the
+   request at most, less when its voltage limits it. A charger can be there for a part of the run only; in a tick
+   without one the charge part is the request. The MATLAB engine has no such charger. That is the current of the
+   FET path. With ``pack.board_current_a`` (job/1, sixth addition of 2026-11-24) the pack current, what leaves the
+   cells, is that current less what the board of the pack draws while the firmware of the tick before held its
+   supply (bms_core/pyengine/board.py); without the key the two are the same number;
+2. the plant with the pack current at t_k: the group voltages (the current of the tick is already in them);
 3. the DUT inputs: the largest and the smallest group voltage, the pack current and the temperature of the job's
    profile (or the synthetic profiles of a job in synthetic mode), each through its fault injector, logged as doubles,
    and handed to the firmware as float32;
 4. the firmware tick (stepper.Firmware);
-5. the plant advances to the next tick with the current of tick k.
+5. the plant advances to the next tick with the pack current of tick k.
 
 The run writes the files of bms_engine.run_job: signals.csv (the tick log), telemetry.csv, commands.csv and report.csv
-(for the entries the job names), plant.csv (the group voltages and the pack current on a grid of ts / 2, i.e. 0.05 s
-for the 0.1 s tick; with ``pack.thermal`` also every cell temperature and the air), live.csv for a run in pieces, and
-result.json, with the facts of this engine in ``kernel`` and ``solver``. The heat model (bms_core/pyengine/thermal.py)
+(for the entries the job names), plant.csv (the group voltages, the pack current ``i_pack_a`` and the current of the
+FET path ``i_cmd_a`` on a grid of ts / 2, i.e. 0.05 s for the 0.1 s tick; with ``pack.thermal`` also every cell
+temperature and the air), live.csv for a run in pieces, and
+result.json, with the facts of this engine in ``kernel`` and ``solver``. A run in pieces also takes a change between
+two pieces (``_Live``), with every state kept: what asks the pack for current from the next tick on, or a fault
+switch that goes on or off (NaN: every DUT input is NaN; HOST LOST, BUTTON, SHUTDOWN REQ: their command is forced
+whatever the schedule of the job says, and the schedule holds again when the switch goes off).
+The heat model (bms_core/pyengine/thermal.py)
 advances with the losses the group solver counts; the firmware's temperature then comes from it. A job that wants
 coverage (``sim.coverage``) gets the ``coverage`` block of bms_core/pyengine/coverage.py: LLVM coverage when the DLL
 was built with clang for coverage, else the reason why there is none.
@@ -37,12 +48,14 @@ import numpy as np
 
 from . import KERNEL_NAME, KERNEL_VERSION, kernel_sources_sha256
 from .cells import CellError, load_cell
+from .board import BoardError, board_profile, holds_supply
+from .charger import ChargerError, ChargerSchedule
 from .coverage import measure as measure_coverage
 from .csvout import write_table
 from .faults import injectors
 from .grid import colon, hold_profile, sub_grid
 from .pack import DT_MAX_S, Pack, PackError, job_matrix
-from .stepper import Firmware, FirmwareError
+from .stepper import BUS_ENTRY, Firmware, FirmwareError
 from .thermal import LOSSES, HeatError, HeatModel
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -60,6 +73,16 @@ REPORT_NAMES = ("charge_voltage_v", "charge_current_a", "charge_limit_a", "disch
                 "spare_12", "spare_13", "spare_14", "spare_15")
 NONE_BELOW = -1.0e29
 OPTIONAL_ENTRIES = ("reset_entry", "telemetry_entry", "command_entry", "report_entry")
+
+
+def bus_lost_mask(windows, tgrid: np.ndarray) -> np.ndarray:
+    """By tick: whether the bus between the host MCU and its IC is lost. ``windows`` are (from_s, until_s or None)
+    pairs (bms_core.scenarios.bus_lost_windows). A window holds from the first tick at or after from_s to the last tick
+    before until_s, and to the end of the run without one: as a breakpoint of a profile does (hold_profile)."""
+    mask = np.zeros(len(tgrid), dtype=bool)
+    for a, b in windows:
+        mask |= (tgrid >= a) if b is None else ((tgrid >= a) & (tgrid < b))
+    return mask
 
 
 class EngineError(RuntimeError):
@@ -144,7 +167,14 @@ def _live_number(v) -> str:
 
 class _Live:
     """A run in pieces (bms_engine.run_job live): rows appended to live.csv after every piece, stop.request looked for,
-    the clock paced."""
+    the clock paced.
+
+    Between two pieces this engine also looks for a change of the run (``change.request`` in the run folder, written
+    by the page that shows the run; bms_core/adapters/live.py): ``{"seq": N, "source": {...}}``, the source that asks
+    the pack for current from the next tick on (bms_core/scenarios.py:source_change), or ``{"seq": N, "switch":
+    {"name": ..., "on": true | false}}``, a fault switch (switch_change). Every request is answered with one line of
+    ``change.applied``: the tick from which it holds, or the sentence that says why it changed nothing. The changes
+    that were applied are in result.json (``live.changes``)."""
 
     def __init__(self, out_dir: Path, live: dict, ts: float, ns: int, has_cells: bool = False):
         self.path = out_dir / "live.csv"
@@ -156,6 +186,12 @@ class _Live:
         self.pieces = 0
         self.t0 = time.perf_counter()
         self.ns = ns
+        self.ts = ts
+        self.change_file = out_dir / "change.request"
+        self.applied_file = out_dir / "change.applied"
+        self.change_seen: Optional[bytes] = None    # the request this run has answered, as it was written
+        self.change_seq = 0                          # and its number: a later request has a larger one
+        self.changes: list = []                      # the changes that were applied, for result.json
         # the columns of bms_engine.run_job append_live (LF line ends, %.10g)
         cols = (["t", "max_group_voltage_v", "min_group_voltage_v", "pack_current_a", "temperature_c", "charge_enable",
                  "discharge_enable", "fault_mask"] + [f"v_group_{k + 1}" for k in range(ns)] + ["i_pack_a", "i_cmd_a"]
@@ -182,6 +218,34 @@ class _Live:
             if wait > 0:
                 time.sleep(wait)
         return False
+
+    def change_request(self) -> Optional[dict]:
+        """A request for a change that this run has not answered yet, as it was written (None: there is none). A file
+        that holds no JSON object is a request too (an empty one), so that it gets its answer."""
+        try:
+            raw = self.change_file.read_bytes()
+        except OSError:
+            return None
+        if raw == self.change_seen:
+            return None
+        self.change_seen = raw
+        try:
+            asked = json.loads(raw.decode("utf-8-sig"))
+        except ValueError:
+            asked = None
+        return asked if isinstance(asked, dict) else {}
+
+    def answer(self, seq, tick: int, change: Optional[dict], reason: str = "") -> None:
+        """One line of change.applied for the request ``seq``: applied from ``tick`` on (``change``: what holds from
+        there), or refused with ``reason`` (nothing changed)."""
+        line = {"seq": seq, "accepted": change is not None, "tick": int(tick), "t_s": round(tick * self.ts, 9)}
+        if change is not None:
+            line.update(change)
+            self.changes.append({k: v for k, v in line.items() if k != "accepted"})
+        else:
+            line["reason"] = str(reason)
+        with self.applied_file.open("ab") as fh:
+            fh.write((json.dumps(line, allow_nan=False) + "\n").encode("utf-8"))
 
 
 def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: str = "msvc",
@@ -253,6 +317,15 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             syn = {name: hold_profile(s["t"], s[name], tgrid) for name in ("vmax", "vmin", "i", "temp")}
         else:
             raise EngineError("bms_pyengine:mode", f"stimulus.mode '{mode}' is unknown (plant | synthetic)")
+        chargers = None                          # the chargers of the run by tick; None for a run without one
+        if st.get("charger") is not None:        # a charger with a voltage setting: the charge current is its current
+            if mode != "plant":
+                raise EngineError("bms_pyengine:charger", "stimulus.charger needs the mode 'plant': a charger gives the "
+                                  "requested current of the pack, and a synthetic run has none")
+            try:
+                chargers = ChargerSchedule(st["charger"], ns, ts, tgrid)
+            except ChargerError as e:
+                raise EngineError("bms_pyengine:charger", str(e)) from None
         dut = job["dut"]
         has_command, has_telemetry, has_report = (bool(dut.get("command_entry")), bool(dut.get("telemetry_entry")),
                                                   bool(dut.get("report_entry")))
@@ -268,6 +341,19 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                         raise EngineError("bms_pyengine:commands", f"stimulus.commands names '{name}', which is no command")
                     cmd[:, COMMAND_NAMES.index(name)] = hold_profile(sc["t"], values, tgrid)
         inj, noise_notes = injectors(job.get("faults") or [], n, noise_override)
+        board = None                             # by tick: what the board of the pack draws from the cells, A
+        if pk.get("board_current_a") is not None:
+            try:
+                board = board_profile(pk["board_current_a"], tgrid)
+            except BoardError as e:
+                raise EngineError("bms_pyengine:boardCurrent", str(e)) from None
+        bus_lost = None                          # by tick: the bus between the host MCU and its IC is lost
+        if st.get("bus_lost") is not None:
+            from bms_core.scenarios import bus_lost_windows
+            try:
+                bus_lost = bus_lost_mask(bus_lost_windows(st["bus_lost"]), tgrid)
+            except ValueError as e:
+                raise EngineError("bms_pyengine:busLost", f"stimulus.{e}") from None
 
         # ---- firmware and plant
         try:
@@ -281,6 +367,11 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         if want_coverage:
             fw.coverage_start()                  # before the reset entry, which is code of the firmware too
         fw.reset()
+        if bus_lost is not None and bus_lost.any() and not fw.has_bus:
+            raise EngineError("bms_pyengine:busLost", "stimulus.bus_lost takes the bus between a host MCU and its IC "
+                              f"away, and this DUT has no such bus that the platform can take away (its DLL does not "
+                              f"export {BUS_ENTRY}, dut/interface/bms_dut_v2_bus.h)", "dut_interface")
+        fw.bus_lost(False)                       # a run starts with the bus there; nothing for a DUT without the entry
         try:
             plant = Pack(cell, ns, np_, soc0=soc, hyst0=hyst0, deviation=dev,
                          temperature_k=float(pk["temperature_c"]) + 273.15, dt_max=dt_max)
@@ -295,8 +386,8 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         sig_rows, tlm_rows, cmd_rows, rpt_rows, plant_rows, live_rows = [], [], [], [], [], []
         span = {"min": None, "max": None}
 
-        def plant_row(t_row: float, vg_row, i_row: float) -> None:
-            row = [t_row, *[float(v) for v in vg_row], i_row, i_row]
+        def plant_row(t_row: float, vg_row, i_row: float, i_fet: float) -> None:
+            row = [t_row, *[float(v) for v in vg_row], i_row, i_fet]       # the pack current, the current of the FET path
             if heat is not None:
                 cells = heat.cells_c()
                 lo, hi = min(cells), max(cells)
@@ -305,25 +396,139 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                 row += [*cells, heat.air_c(t_row)]
             plant_rows.append(row)
 
+        def take_change(k: int) -> None:
+            """A run in pieces, at the end of the piece that ends with tick k: a change the page asks for is applied
+            from tick k + 1 on and answered with that tick. A request that cannot be applied changes nothing and is
+            answered with the reason."""
+            nonlocal chargers, no_data, board, bus_lost, bus_plan
+            asked = live_run.change_request()
+            if asked is None:
+                return
+            from bms_core.scenarios import (BUS_SWITCH, STRIP_SWITCHES, SWITCHES, source_change, source_command,
+                                            source_request_a, switch_change)
+
+            seq, first = asked.get("seq"), k + 1
+            try:
+                if isinstance(seq, bool) or not isinstance(seq, int) or seq <= live_run.change_seq:
+                    seq_given, seq = seq, None
+                    raise ValueError(f"the request needs a whole number seq above {live_run.change_seq} (the requests of "
+                                     f"a run are numbered upwards), not {seq_given!r}")
+                live_run.change_seq = seq
+                unknown = sorted(str(key) for key in asked if key not in ("seq", "source", "switch", "board_current_a"))
+                if unknown:
+                    raise ValueError(f"the request names {', '.join(unknown)}; it holds seq and one of source, switch and "
+                                     f"board_current_a")
+                if sum(key in asked for key in ("source", "switch", "board_current_a")) > 1:
+                    raise ValueError("the request holds more than one of source, switch and board_current_a; a request "
+                                     "is one change")
+                if "board_current_a" in asked:
+                    amps = asked["board_current_a"]
+                    if isinstance(amps, bool) or not isinstance(amps, (int, float)) or not np.isfinite(amps) or amps < 0:
+                        raise ValueError(f"board_current_a must be a number of amperes at or above 0, not {amps!r}")
+                    if board is None:
+                        board = np.zeros(n)
+                    board[first:] = float(amps)
+                    live_run.answer(seq, first, {"board_current_a": float(amps)})
+                    return
+                if "switch" in asked:
+                    switch = switch_change(asked["switch"])
+                    label = STRIP_SWITCHES[switch["name"]]
+                    _, command, value = SWITCHES.get(switch["name"], (label, None, None))
+                    if switch["on"] == (switch["name"] in switches_on):
+                        raise ValueError(f"{label} is {'on already' if switch['on'] else 'not on'}")
+                    if switch["name"] == BUS_SWITCH:  # the host MCU does not reach its IC; the IC itself goes on
+                        if not fw.has_bus:
+                            raise ValueError(f"the DUT of this run has no bus between a host MCU and its IC that the "
+                                             f"platform can take away (its DLL does not export {BUS_ENTRY}), so {label} "
+                                             f"cannot be switched")
+                        if bus_lost is None:
+                            bus_lost = np.zeros(n, dtype=bool)
+                        if bus_plan is None:         # what the job itself says about the bus
+                            bus_plan = bus_lost.copy()
+                        bus_lost[first:] = True if switch["on"] else bus_plan[first:]
+                    elif command is None:            # NaN: the measurement is not valid while it is on
+                        if no_data is None:
+                            no_data = np.zeros(n, dtype=bool)
+                        no_data[first:] = switch["on"]
+                    else:
+                        if cmd is None:
+                            raise ValueError(f"the firmware of this run has no command entry, so {label} (the command "
+                                             f"{command}) cannot reach it")
+                        column = COMMAND_NAMES.index(command)
+                        if column not in cmd_plan:   # what the schedule of the job says for this command
+                            cmd_plan[column] = cmd[:, column].copy()
+                        cmd[first:, column] = value if switch["on"] else cmd_plan[column][first:]
+                    (switches_on.add if switch["on"] else switches_on.discard)(switch["name"])
+                    live_run.answer(seq, first, {"switch": switch})
+                    return
+                if mode != "plant":
+                    raise ValueError("this run is in the mode synthetic: it asks the pack for no current, so it has no "
+                                     "source to change")
+                source = source_change(asked.get("source"))
+                if source["kind"] == "charger" and pk.get("regeneration"):
+                    raise ValueError("the pack of this run declares a source that does not stop by itself "
+                                     "(pack.regeneration); a charger, which does, cannot be connected in the same run")
+                if source.get("tell_firmware") and cmd is None:
+                    raise ValueError("the firmware of this run has no command entry, so it cannot be told that a charger "
+                                     "is connected: send the charger without tell_firmware")
+                declared = ({key: source[key] for key in ("group_voltage_v", "cutoff_a") if key in source}
+                            if source["kind"] == "charger" else None)
+                if declared is not None or chargers is not None:
+                    if chargers is None:
+                        chargers = ChargerSchedule(None, ns, ts, tgrid)
+                    chargers.change(first, declared)
+            except ValueError as e:              # ChargerError is one: nothing was changed
+                live_run.answer(seq, first, None, str(e))
+                return
+            req[first:] = source_request_a(source)
+            if cmd is not None:
+                cmd[first:, COMMAND_NAMES.index("charger_present")] = source_command(source)
+            live_run.answer(seq, first, {"source": source})
+
+        hold_prev = True                         # the firmware held its supply in the tick before (the board draws)
+        board_ticks, board_as, board_last = 0, 0.0, None
+        no_data = None                           # by tick: NaN is switched on (a run in pieces, take_change)
+        bus_plan = None                          # the bus by tick as the job has it, once a switch has changed it
+        bus_now, bus_ticks = False, 0            # the level the DUT has, and the ticks that ran with the bus lost
+        switches_on: set = set()
+        cmd_plan: dict = {}                      # the schedule of the job for a command a switch has forced
         t_sim = time.perf_counter()
         last = n - 1
         for k in range(n):
             t = k * ts
             i_req = float(req[k])
-            i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
-            vg, _ic, _s = plant.group_out(i_cmd)
-            plant_row(t, vg, i_cmd)
+            charger = None if chargers is None else chargers.by_tick[k]
+            if charger is None:
+                i_cmd = max(i_req, 0.0) * ce_prev + min(i_req, 0.0) * de_prev
+            else:
+                try:
+                    i_charge = charger.current(i_req, plant, ce_prev != 0, k)
+                except ChargerError as e:
+                    raise EngineError("bms_pyengine:charger", f"tick {k}: {e}") from None
+                i_cmd = i_charge * ce_prev + min(i_req, 0.0) * de_prev
+            i_pack = i_cmd                       # what leaves the cells; with a board that draws, less its current
+            if board is not None and hold_prev and board[k] > 0.0:
+                i_pack = i_cmd - float(board[k]) + 0.0
+                board_ticks, board_as, board_last = board_ticks + 1, board_as + float(board[k]) * ts, k
+            vg, _ic, _s = plant.group_out(i_pack)
+            plant_row(t, vg, i_pack, i_cmd)
             if syn is None:
                 t_dut = float(temp[k]) if heat is None else heat.dut_temperature_c(float(temp[k]))
-                raw = (float(np.max(vg)), float(np.min(vg)), i_cmd, t_dut)
+                raw = (float(np.max(vg)), float(np.min(vg)), i_pack, t_dut)
             else:
                 raw = (float(syn["vmax"][k]), float(syn["vmin"][k]), float(syn["i"][k]), float(syn["temp"][k]))
             x = [inj[s](raw[j], t, k) for j, s in enumerate(("vmax", "vmin", "i", "temp"))]
+            if no_data is not None and no_data[k]:
+                x = [float("nan")] * 4          # NaN is on: it has the last word over every fault of the job
             f32 = [float(np.float32(v)) for v in x]
             commands = None
             if has_command:
                 commands = [float(np.float32(v)) for v in cmd[k]]
                 cmd_rows.append([t, *[float("nan") if v < NONE_BELOW else float(v) for v in cmd[k]]])
+            if bus_lost is not None and bool(bus_lost[k]) != bus_now:
+                bus_now = bool(bus_lost[k])
+                fw.bus_lost(bus_now)             # before the entries of the tick: its transfers fail, or work again
+            bus_ticks += bus_now
             fw.tick(*f32, commands=commands)
             trip = [int(fw.tripped_out[i]) for i in range(6)]
             cnt = [int(fw.count_out[i]) for i in range(6)]
@@ -334,7 +539,7 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
             if has_report:
                 rpt_rows.append([t, *[float("nan") if v < NONE_BELOW else float(v) for v in fw.report_buffer]])
             if live_run is not None:
-                lrow = [t, *x, ce, de, mask, *[float(v) for v in vg], i_cmd, i_cmd]
+                lrow = [t, *x, ce, de, mask, *[float(v) for v in vg], i_pack, i_cmd]
                 if heat is not None:
                     cells = heat.cells_c()
                     lrow += [max(cells), min(cells)]
@@ -345,15 +550,19 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
                     if stop_here:
                         last = k
                         break
+                    if k < n - 1:
+                        take_change(k)
             ce_prev, de_prev = ce, de
+            if has_telemetry:                    # a firmware without the telemetry entry holds its supply always
+                hold_prev = holds_supply(float(fw.telemetry_buffer[TELEMETRY_NAMES.index("fw_supply_hold")]))
             if k < last:
                 for j in range(1, m + 1):
-                    plant.advance(i_cmd, h)
+                    plant.advance(i_pack, h)
                     if heat is not None:
                         heat.advance(plant.take_heat() / h, h, t + (j - 1) * h)
                     if j < m:
-                        vg2, _, _ = plant.group_out(i_cmd)
-                        plant_row(t + j * h, vg2, i_cmd)
+                        vg2, _, _ = plant.group_out(i_pack)
+                        plant_row(t + j * h, vg2, i_pack, i_cmd)
         sim_wall = time.perf_counter() - t_sim
         stop_time = last * ts if live_run is not None and last < n - 1 else stop_time
 
@@ -396,9 +605,18 @@ def run_job_file(job_file: Path, out_dir: Path, dll_path: Path, *, toolchain: st
         result["kernel"] = {"name": KERNEL_NAME, "version": KERNEL_VERSION, "sources_sha256": src_sha,
                             "dut_dll": {"path": str(dll_path), "sha256": fw.sha256, "toolchain": toolchain},
                             "noise": noise_notes, "heat_losses": LOSSES[heat.losses] if heat is not None else None}
+        if board is not None:                    # only for a run with a board current: every other result keeps its keys
+            result["kernel"]["board"] = {"ticks": board_ticks, "charge_ah": board_as / 3600.0,
+                                         "until_s": None if board_last is None else round(board_last * ts, 9)}
+        if bus_ticks:                            # only for a run in which the bus was lost: every other result keeps its keys
+            result["kernel"]["bus_lost"] = {"entry": BUS_ENTRY, "ticks": int(bus_ticks)}
+        if chargers is not None and chargers.windows:    # only for a run in which a charger was there: every other result keeps its keys
+            result["kernel"]["charger"] = chargers.facts()
         if live_run is not None:
             result["live"] = {"chunk_s": live_run.chunk_s, "pace": live_run.pace, "pieces": live_run.pieces,
                               "stop_time_requested_s": float(st["stop_time_s"]), "stopped_on_request": last < n - 1}
+            if live_run.changes:                 # only for a run that was changed while it went on
+                result["live"]["changes"] = live_run.changes
         if want_coverage:
             result["coverage"] = measure_coverage(fw, Path(dll_path), out_dir, result["dut"]["sources"], toolchain)
     except EngineError as e:

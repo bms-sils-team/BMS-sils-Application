@@ -15,8 +15,68 @@ PHOST 모듈의 파일로 옮겼습니다(예정 파일 → 파일). 2026-11-22�
 같은 날 번들 clang으로 펌웨어를 빌드하는 `bms_core/dut_build_clang.py`를 DUT 모듈의 파일로 등록했습니다. 또 같은 날
 MATLAB 없이 도는 실행 파일 묶음의 런처 `bms_core/standalone.py`와 그 진입·라이선스·점검 스크립트(`tools/standalone/*.py`)를
 CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang 빌드가 각각 무엇을 거부하는지 재는 도구
-`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 허용 목록,
-계층, 기존 파일의 담당은 바뀌지 않았습니다.
+`tools/regression/compiler_parity.py`를 DUT 모듈의 파일로 등록했습니다. 2026-11-24에 어댑터 초안을 요청하기 전에
+모델 없이 알 수 있는 것을 뽑는 코드 `bms_core/adapter_intake.py`(펌웨어가 부르는 라이브러리 함수를 이름으로 분류하는
+스캔, ② 화면 양식의 답을 요청 메모의 줄로 바꾸는 함수)를 DUT 모듈의 파일로 등록했습니다. 같은 날 새 파일
+`bms_core/recovery.py`(실행 폴더의 복귀 조언과 바디 다이오드 사용, 복귀 전압을 바꿔 다시 돌리는 시험의 입력)를 RUN
+모듈의 파일로 등록했습니다. 같은 날 결함 스위치를 켠 뒤 로그에 무엇이 바뀌었는지를 읽는
+`bms_core/report/reaction.py`(⑤·⑥ 화면의 "펌웨어가 한 일" 칸의 계산, 순수 함수)를 RPT 모듈의 파일로 등록했습니다.
+같은 날 앱 ④ 화면의 결함 주입 양식을 없애면서, 그 양식의 이름 일곱 개(FLT 담당)와 `_closed_loop_spec`의 나눔 항목을 지도에서
+뺐습니다(추가가 아니라 없어진 코드의 이름을 빼는 변경입니다).
+허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, change of 2026-11-24: the names of the removed fault form leave the map
+
+- `app/streamlit_app.py` no longer has the form of page 4 that added sensor faults to the closed-loop runs it queued
+  (the tab "Fault injection", removed on 2026-11-24 at the lead's request). The names of that form were the FLT names
+  of the app, and they leave `names` together with their code: `FAULT_SIGNALS`, `FAULT_TYPES`, `FAULT_VALUE`,
+  `FAULT_LIMIT`, `_fault_problems`, `_fault_text`, `_effective_faults`. The boundary test fails on a listed name
+  without code (rule R-A2), so the entry cannot stay.
+- The `split` entry `app/streamlit_app.py:_closed_loop_spec` (owner RUN, part FLT: the fault merge) is removed. The
+  function no longer merges faults, so no part of it belongs to another module. Its owner stays RUN.
+- `today` of FLT no longer names the app.
+- Not changed: every allowance (the one of the UI for `FAULT_TYPES` and `problems` of FLT included), every layer, the
+  owner of every file, and all twenty debts. DEBT-07 stays, because the app still holds RUN, PHOST, INIT, DCFG and DUT
+  names; its text still names FLT and the fault rules, and is left for the lead to change (a debt changes only on the
+  lead's decision).
+- This entry is not an addition. The scenario contract, the fault field of a scenario and the faults of a job are not
+  touched: a scenario carries its sensor faults in its file as before.
+
+## 1, addition of 2026-11-24 (additive)
+
+- New file `bms_core/adapter_intake.py` with the owner DUT (`files`, and the `today` list of DUT): what is known about
+  a firmware before a host MCU adapter is drafted, found without a language model. `library_scan` lists the functions
+  a firmware calls inside its function bodies and does not define, sorted by their names into the operations of an
+  adapter; `form_notes` writes the answers of the form of page 2 as lines of the notes of an adapter request. It
+  imports nothing from bms_core.
+- `app/streamlit_app.py` (UI by default, DEBT-07) calls it from the team firmware part of page 2.
+- No allowance, layer, owner of an existing file or debt changes.
+
+## 1, addition of 2026-11-24 (additive): recovery advice
+
+- New file `bms_core/recovery.py` with the owner RUN (`files`, and the `today` list of RUN): it works the recovery
+  advice and the body diode use of a judged closed-loop run folder out, writes them as recovery_advice.json
+  (`contracts/recovery_advice/1/`), gives the sentences every reader shows, and makes the inputs of a second run with
+  another recovery level (a copy of a requirement set with one level changed, the DUT configuration with that level
+  in its slot). It imports ORC (`bms_core.oracle.recovery_advice`, `body_diode`, `checks`, `physical`), REQ and, for
+  a run that was ended on request, SCN and `bms_core.tier_b`, all of which RUN may.
+- New file `bms_core/oracle/recovery_advice.py` under the glob `bms_core/oracle/**` (ORC): it imports only names of
+  its own package. The allow-list of ORC is unchanged.
+- `bms_core/tier_b.py:run_tier_b` (RUN) calls it after a run was judged, `bms_core/cli.py:cmd_run_b` (RUN) prints its
+  lines, `app/streamlit_app.py` (UI) shows it on page ⑥ and calls RUN for the trial; `bms_core/report/render.py` (RPT)
+  reads the file and imports nothing for it.
+- No allowance, layer, owner of an existing file or debt changes.
+
+## 1, addition of 2026-11-24 (additive)
+
+- New file `bms_core/report/reaction.py` with the owner RPT. It is a file of `bms_core/report/**`, which `files` and
+  the `today` list of RPT already give to RPT, so it gets no line of its own (a file has exactly one owner, and a
+  second line for it would be a second one); the comment at that line names it. It holds what the logs of a run
+  show after a fault switch went on, for the panel "What the firmware
+  did about it" of pages 5 and 6 (`switch_windows`, `reaction`, `asked_for`). It is pure: it reads a view of
+  `bms_core/report/circuit.py` (RPT) and a list of faults and commands, imports only that module and numpy, reads
+  no file and produces no verdict.
+- No allowance, layer or owner of an existing file changes.
 
 ## 1, addition of 2026-11-23 (additive)
 

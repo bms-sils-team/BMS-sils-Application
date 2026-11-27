@@ -120,6 +120,7 @@ def test_a_rule_for_a_condition_of_the_pack_has_a_threshold_and_a_time(ui_dir, r
 @needs_builtin_dlls
 def test_a_tier_a_suite_of_the_app_declares_the_rules_of_page_3(ui_dir):
     at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     _page(at, "④ Scenarios")
     at.multiselect[0].set_value(["THR"]).run()

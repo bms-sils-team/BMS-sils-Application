@@ -101,6 +101,7 @@ def _team_folder(base: Path) -> Path:
 
 def _attached(tmp_path, folder: Path | None = None) -> AppTest:
     at = AppTest.from_file(str(APP), default_timeout=240)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = []
     at.run()
     assert not at.exception, at.exception

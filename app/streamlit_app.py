@@ -69,7 +69,7 @@ from bms_core.report import build_report  # noqa: E402
 from bms_core.report.render import plot_run, reqset_context  # noqa: E402
 from bms_core.requirements import load_requirement_set, oracle_view  # noqa: E402
 from bms_core.report.circuit import circuit_svg, first_change, live_view, load_run_view, state_at  # noqa: E402
-from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, Fault, ScenarioSpec, load_commands, load_request,  # noqa: E402
+from bms_core.scenarios import (LOAD_COMMANDS, LOAD_SHAPES, ScenarioSpec, load_commands, load_request,  # noqa: E402
                                 load_scenario)
 
 st.set_page_config(page_title="BMS SILS", page_icon="🔋", layout="wide")
@@ -210,7 +210,11 @@ DUT_CHOICES = {
         "dll": _example_dll(ROOT / "build" / "dut_gauge_host_smbus" / "bms_dut_v2.dll")},
 }
 TEAM_DUT = "team firmware (your C sources and headers)"
-DUT_OPTIONS = list(DUT_CHOICES) + [TEAM_DUT]
+#: the second option of the choice of page ②: it opens the list of the shipped examples (DUT_CHOICES). The examples are
+#: for a first try and as a reference; the DUT a person brings is team firmware, which is the choice a session starts
+#: with (asked for by the lead on 2026-11-24)
+SHIPPED_DUT = "a shipped example (for a first try, and as a reference)"
+DUT_OPTIONS = [TEAM_DUT] + list(DUT_CHOICES)       # every value the DUT choice of a session can have; the first is its start
 BADGE = {"PASS": "🟢 PASS", "FAIL": "🔴 FAIL", "INCONCLUSIVE": "🟡 INCONCLUSIVE"}
 ENTRY = "bms_dut_step_v2"
 INTERFACE_HEADER = "dut/interface/bms_dut_v2.h"
@@ -271,22 +275,6 @@ def _build_failure(b: dict) -> tuple[str, str, str, str]:
         reason = reason[len(lead):].strip()
     return title, reason or "no reason given", advice, tier_b
 
-# sensor faults of the closed loop (page 4); the harness injects at most one fault per signal
-FAULT_SIGNALS = {"max_group_voltage_v": "V", "min_group_voltage_v": "V", "pack_current_a": "A", "temperature_c": "°C"}
-FAULT_TYPES = {
-    "offset": "adds the value to what the DUT sees",
-    "frozen": "what the DUT sees stays at its value at 'from' until 'to'",
-    "dropout_nan": "the DUT sees NaN, an invalid input: it must go fail-safe",
-    "quantize": "what the DUT sees is rounded to multiples of the step",
-    "noise": "adds Gaussian noise of the given sigma; the seed makes it repeatable",
-}
-FAULT_VALUE = {   # type -> (input label, default per unit)
-    "offset": ("offset", {"V": 0.05, "A": 10.0, "°C": 10.0}),
-    "quantize": ("quantisation step (> 0)", {"V": 0.1, "A": 25.0, "°C": 5.0}),
-    "noise": ("noise sigma (> 0)", {"V": 0.02, "A": 3.0, "°C": 2.0}),
-}
-FAULT_LIMIT = {"V": 10.0, "A": 1000.0, "°C": 300.0}
-
 
 # ----------------------------------------------------------------------------- background Tier B worker
 class JobRunner:
@@ -334,6 +322,23 @@ class JobRunner:
                 elif j["status"] == "QUEUED":
                     j["status"] = "CANCELLED"
 
+    def change(self, job_id: str, change: dict) -> int | None:
+        """Asks the running job in pieces for a change while it goes on (bms_core.adapters.live.request_change):
+        ``{"source": {...}}``, what asks the pack for current from the next tick the engine reaches. The job keeps what
+        was asked (``changes``: [{"seq", "source"}]); the engine answers in the run folder. Returns the number of the
+        request, or None when no such job runs in pieces with a run folder."""
+        from bms_core.adapters.live import request_change
+
+        with self.lock:
+            for j in self.jobs:
+                if j["id"] == job_id and j["status"] == "RUNNING" and j.get("live") and j.get("out_dir") is not None:
+                    asked = j.setdefault("changes", [])
+                    seq = len(asked) + 1
+                    request_change(j["out_dir"], seq, change)
+                    asked.append({"seq": seq, **change})
+                    return seq
+        return None
+
     def _worker(self) -> None:
         while True:
             with self.lock:
@@ -377,6 +382,28 @@ def get_runner() -> JobRunner:
 
 
 # ----------------------------------------------------------------------------- helpers
+#: pages ④ and ⑤ of a session that had faults applied with the form page ④ had until 2026-11-24 ({what}: their names)
+FORM_FAULTS_NOTE = ("This session had sensor faults applied with the form that page ④ had until 2026-11-24 ({what}). The "
+                    "form is removed, and those faults are in no run that is queued from now on. A scenario carries its "
+                    "sensor faults in its file (`faults`).")
+
+
+def _drop_form_faults(s) -> None:
+    """A session that still holds faults of the form page ④ had until 2026-11-24 lets them go, because no page could
+    show or remove them any more, and keeps their names for the note of pages ④ and ⑤ (_form_faults_note). The
+    values of the fields of the form that such a session may hold are left alone: nothing reads them."""
+    gone = s.pop("ui_faults", None)
+    if isinstance(gone, dict) and gone:
+        s["form_faults_gone"] = sorted(f"{f.get('type')}@{f.get('signal')}" if isinstance(f, dict) else str(key)
+                                       for key, f in gone.items())
+
+
+def _form_faults_note() -> None:
+    gone = st.session_state.get("form_faults_gone")
+    if gone:
+        st.warning(FORM_FAULTS_NOTE.format(what=", ".join(str(g) for g in gone)))
+
+
 def _init_state() -> None:
     s = st.session_state
     s.setdefault("reqset_path", ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml")
@@ -397,9 +424,149 @@ def _init_state() -> None:
     s.setdefault("dut_params_note", "")        # why the configuration was last re-derived or cleared
     s.setdefault("selected_specs", [])
     s.setdefault("suite_results", [])
-    s.setdefault("ui_faults", {})              # signal -> applied sensor fault of the closed loop (one per signal)
+    _drop_form_faults(s)                       # what a session still holds of the fault form page ④ had until 2026-11-24
     s.setdefault("team_fw", None)              # the attached team firmware copy and its last build
     s.setdefault("gauge_flash", None)          # the gauge export whose data flash the builds with a virtual gauge use (page ③)
+
+
+# ----------------------------------------------------------------------------- the settings of one cycle are kept
+# Streamlit keeps the value of a widget only while the widget is drawn. At the end of every run it forgets the widgets
+# that the run did not draw (another page was shown, or a part of this page was not), and such a widget starts from
+# its default when it is drawn again: the notes typed on page ②, a load of page ④ or the engine chosen on page ⑤ were
+# gone after a look at another page. _keep_settings and _hand_back_settings keep them, for every text, number, choice
+# and tick widget that has a key, in two steps. Both use st.session_state as its documentation describes it; nothing
+# inside Streamlit is read.
+#
+#   1. At the end of a run _keep_settings assigns every such value to itself (st.session_state[key] = value). For a
+#      widget that the run drew, Streamlit refuses the assignment, because the value is the widget's own: this is how
+#      the keys of widgets are told from the other entries of the session. For a widget that the run did not draw,
+#      the assignment makes the value an entry of the session like any other, and the clean-up at the end of the run
+#      takes only what belongs to widgets. The key is noted as absent.
+#   2. At the top of a run, before the page draws anything, _hand_back_settings assigns the absent values of that
+#      page to themselves once more. A widget that is drawn in a run in which its key was assigned takes that value
+#      and tells the browser to show it; without this step the script could get the kept value while the browser
+#      showed the default. A widget that stays on the page is handed nothing, so nothing is written over what is
+#      being typed, and what belongs to another page waits in the session until that page is shown.
+#
+# Left alone on purpose:
+#   - buttons, uploads and table editors (KEPT_NEVER). Streamlit refuses a value for them, a button that looked
+#     pressed again would be wrong, and a browser upload is gone with its field: the pages say that the file has to be
+#     chosen again (_upload_note) and do not pretend to hold it;
+#   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ①, the DUT choice and the
+#     form of page ②, the requirement set of page ③. The model brings their value back already, and a kept widget
+#     value would win over a model that another page or a file changed meanwhile.
+# A new session has nothing to hand back, so it starts with the defaults, and a run that is queued without a change
+# gets what it got before. When a page fails in a run in which values were handed back to it, those of the widgets it
+# had not drawn yet are dropped and not handed back again in this session: a value that a widget no longer takes must
+# not stop the page for good. The kept values of the other pages are not touched by that.
+KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapter_docs_", "gauge_file",       # uploads
+              "dut_editor_", "ex_editor",                                                                       # table editors
+              "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
+              "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
+              "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
+              "switch_", "adapter_use_approved_")                                                               # buttons
+KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
+                 "run_board_ma")
+KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
+#                                 "absent", "back" and "refused", sets of keys
+RUN_NUMBER = "_run_number"      # session entry: the number of this run of the whole script (not of a part drawn again)
+
+
+def _kept_value(key, value) -> bool:
+    """True for an entry of the session that _keep_settings may keep: a text, a number or a tick, or a list of them
+    (the choices of a multiselect), under a key that is neither one of this mechanism nor in KEPT_NEVER or
+    KEPT_BY_MODEL. An upload, the edits of a table and "nothing chosen" (None) are no such value."""
+    if not isinstance(key, str) or key.startswith("_") or key.startswith(KEPT_NEVER) or key.startswith(KEPT_BY_MODEL):
+        return False
+    if isinstance(value, (list, tuple)):
+        return all(isinstance(x, (str, int, float, bool)) for x in value)
+    return isinstance(value, (str, int, float, bool))
+
+
+def _hand_back_settings(page: str) -> None:
+    """Step 2 of the comment above, at the top of a run, when the page is known and before it draws anything: hand the
+    values of the widgets of this page that the last run did not draw back to their keys, so that a widget that is
+    drawn in this run takes its value and shows it. Only this page's: what belongs to another page waits in the
+    session until that page is shown."""
+    s = st.session_state
+    s[RUN_NUMBER] = int(s.get(RUN_NUMBER, 0)) + 1
+    kept = s.setdefault(KEPT_STATE, {"known": {}, "absent": set(), "back": set(), "refused": set()})
+    back = set()
+    for key in sorted(kept["absent"] - kept["refused"]):
+        if kept["known"].get(key) != page:
+            continue
+        try:
+            s[key] = s[key]
+            back.add(key)
+        except (KeyError, st.errors.StreamlitAPIException):
+            pass                                    # the entry is gone, or a part of the page holds the widget already
+    kept["back"] = back
+
+
+def _keep_settings(page: str, failed: bool = False) -> None:
+    """Step 1 of the comment above, at the end of a run of ``page`` (``failed``: the page raised an error): save the
+    values of the widgets that this run did not draw from the clean-up, note their keys for _hand_back_settings, and
+    note for every widget that was drawn that it belongs to this page."""
+    s = st.session_state
+    kept = s.get(KEPT_STATE)
+    if not isinstance(kept, dict):
+        return
+    drawn = st.errors.StreamlitAPIException            # what an assignment to the key of a drawn widget raises
+    try:
+        if failed:
+            for key in sorted(kept["back"]):
+                try:
+                    s[key] = s[key]
+                except drawn:
+                    continue                            # drawn before the page failed: the value is the widget's again
+                except KeyError:
+                    pass
+                else:
+                    del s[key]
+                kept["refused"].add(key)
+        absent = set()
+        for key in list(s.keys()):
+            if key in kept["refused"]:
+                continue
+            try:
+                value = s[key]
+            except KeyError:
+                continue
+            if not _kept_value(key, value):
+                continue
+            try:
+                s[key] = value
+            except drawn:
+                kept["known"][key] = page
+                continue
+            if key in kept["known"]:
+                absent.add(key)
+        kept["absent"] = absent
+    except Exception:  # noqa: BLE001 - keeping a setting must never be what stops a page
+        kept["absent"] = set()
+
+
+def _upload_note(key: str, files, also: str = "", kept_as: str | None = None) -> None:
+    """One line under an upload field that is empty now and held a file when it was last drawn, unless that was in the
+    run before this one (the person took the file out then). A browser upload is not kept while its field is not
+    drawn, and nothing else keeps it, so the page says that it has to be chosen again. ``also`` is what follows from
+    it on this page. ``kept_as`` is the name of a file the app holds itself by now (the copy made of a zip, the gauge
+    file in use): an upload of that name needs no choosing again, and nothing is said."""
+    seen = st.session_state.setdefault("uploads_seen", {})
+    run = int(st.session_state.get(RUN_NUMBER, 0))
+    held = files if isinstance(files, (list, tuple)) else ([] if files is None else [files])
+    if held:
+        seen[key] = {"names": [str(f.name) for f in held], "run": run}
+        return
+    last = seen.get(key)
+    if last is None:
+        return
+    if last["run"] >= run - 1 or last["names"] == [kept_as]:
+        del seen[key]                                   # taken out by hand one run ago, or held by the app itself
+        return
+    names = ", ".join(last["names"])
+    st.caption(f"Choose {names} again to use {'it' if len(last['names']) == 1 else 'them'}: an uploaded file is not kept "
+               f"while its field is not shown.{' ' + also if also else ''}")
 
 
 @st.cache_resource(show_spinner=False)
@@ -549,6 +716,15 @@ def _pack_section(pack: dict) -> dict:
     # the response rules of the pack (page ③): in the section only when there are some, for the same reason
     if _response_rules(pack):
         sec["responses"] = _response_rules(pack)
+    # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
+    if _body_diode(pack):
+        sec["body_diode"] = _body_diode(pack)
+    # separate charge and discharge paths (page ①): the section says so, and the run then names no body diode
+    if _fet_arrangement(pack) == "parallel":
+        sec["fet_arrangement"] = "parallel"
+    # a load that regenerates and does not stop by itself (page ①): in the section only when it is declared
+    if _regeneration(pack):
+        sec["regeneration"] = _regeneration(pack)
     return sec
 
 
@@ -603,6 +779,157 @@ def _start_state_input(p: dict) -> None:
     else:
         st.caption("Both FETs conduct from the first tick, and every tick of a run is judged against that. Choose Off for "
                    "firmware that keeps its FETs off after a reset until it has decided to connect.")
+
+
+# what the three inputs of the body diode limit hold before a person has typed the values of the FET: placeholders, no
+# data of any FET
+BODY_DIODE_DEFAULTS = {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
+
+
+#: the two arrangements of the charge FET and the discharge FET a person chooses between on page ① (the value of
+#: pack.fet_arrangement of a job, bms_core/oracle/body_diode.py), with the words of the choice. A pack starts with
+#: neither chosen: nothing is declared and nothing is checked until a person chooses
+FET_ARRANGEMENT_LABELS = {
+    "series": "In series, back to back: one path with both FETs (their body diodes are checked)",
+    "parallel": "In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)"}
+
+
+def _fet_arrangement(pack: dict) -> str | None:
+    """How the two FETs of the pack of page ① are arranged: "series", "parallel", or None while nobody has chosen. A
+    pack that was kept before the choice existed had a box "back to back": ticked is "series", not ticked is not
+    chosen (it never said that the paths are parallel)."""
+    chosen = pack.get("fet_arrangement")
+    if chosen in FET_ARRANGEMENT_LABELS:
+        return chosen
+    return "series" if pack.get("back_to_back") else None
+
+
+def _body_diode(pack: dict) -> dict:
+    """The body diode limit as page ① holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
+    pack whose arrangement is not chosen, and for one with separate charge and discharge paths, which has no body
+    diode in the path of its current."""
+    if _fet_arrangement(pack) != "series":
+        return {}
+    return {key: float(pack.get(f"body_diode_{key}", default)) for key, default in BODY_DIODE_DEFAULTS.items()}
+
+
+def _body_diode_check_text(pack: dict) -> str:
+    """Whether the closed-loop runs of this pack get the body diode check, in a few words: for the box of page ⑤."""
+    limit = _body_diode(pack)
+    if _fet_arrangement(pack) == "parallel":
+        return "off (separate charge and discharge paths in parallel, page ①: no body diode carries the pack current)"
+    if not limit:
+        return "not chosen on page ① (nothing is checked)"
+    return (f"on, limit {limit['max_power_w']:g} W at {limit['forward_voltage_v']:g} V"
+            + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
+            + " (FETs in series, back to back, page ①)")
+
+
+def _body_diode_input(p: dict) -> None:
+    """Page ①: how the charge FET and the discharge FET of the pack are arranged, a choice of two, and for FETs in
+    series what a body diode takes, typed by the person from the data sheet of the FET. It goes to every closed-loop
+    run of the app through the pack section: FETs in series declare the limit (_body_diode) and the judge adds
+    CHK-BODY-DIODE; separate paths declare pack.fet_arrangement "parallel", and the run names no body diode."""
+    st.subheader("Body diodes of the FETs")
+    st.caption("Choose how the charge FET and the discharge FET of the pack are arranged. In series, back to back: their "
+               "body diodes are checked against the limit below. In parallel: no body diode carries the pack current, "
+               "nothing is checked and the picture of a run shows none. Until one is chosen nothing is checked.")
+    labels = list(FET_ARRANGEMENT_LABELS.values())
+    before = _fet_arrangement(p)
+    chosen = st.radio("How the charge FET and the discharge FET are arranged", labels,
+                      index=None if before is None else list(FET_ARRANGEMENT_LABELS).index(before), key="pack_fet_arrangement",
+                      help="In series, back to back: with one FET off and the other one on, the current in the direction "
+                           "the open FET does not block passes that FET through its body diode (a discharge after an "
+                           "over-voltage trip, a charge after an under-voltage trip), and a run FAILs when that takes more "
+                           "than the limit below. In parallel: each direction has a path of its own, no body diode "
+                           "carries the pack current, and nothing about one is drawn, said or checked.")
+    p["fet_arrangement"] = next((key for key, label in FET_ARRANGEMENT_LABELS.items() if label == chosen), None)
+    p.pop("back_to_back", None)                 # the box of before the choice: read once (_fet_arrangement), then gone
+    on = p["fet_arrangement"] == "series"
+    c1, c2, c3 = st.columns(3)
+    p["body_diode_forward_voltage_v"] = c1.number_input(
+        "Forward voltage of the body diode [V]", 0.05, 5.0, float(p.get("body_diode_forward_voltage_v", BODY_DIODE_DEFAULTS["forward_voltage_v"])),
+        step=0.05, key="pack_body_diode_forward_voltage_v", disabled=not on,
+        help="From the data sheet of the FET: the forward voltage of its source-drain diode (often written V_SD).")
+    p["body_diode_max_power_w"] = c2.number_input(
+        "Largest power in a body diode [W]", 0.01, 2000.0, float(p.get("body_diode_max_power_w", BODY_DIODE_DEFAULTS["max_power_w"])),
+        step=0.5, key="pack_body_diode_max_power_w", disabled=not on,
+        help="Your limit from the data sheet of the FET: the power its package takes with the cooling it has on your board.")
+    p["body_diode_for_s"] = c3.number_input(
+        "May be above it for [s]", 0.0, 3600.0, float(p.get("body_diode_for_s", BODY_DIODE_DEFAULTS["for_s"])), step=0.5,
+        key="pack_body_diode_for_s", disabled=not on, help="0: no tick may be above the limit.")
+    if on:
+        limit = _body_diode(p)
+        st.caption(f"The power in a body diode is taken as forward voltage times current: at {limit['forward_voltage_v']:g} V the "
+                   f"limit of {limit['max_power_w']:g} W is {limit['max_power_w'] / limit['forward_voltage_v']:.2f} A. A "
+                   "closed-loop run then gets CHK-BODY-DIODE: FAIL when a FET that is off carried more than that through its "
+                   "body diode" + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
+                   + ", and its reason names the current and for how long it flowed. The three numbers are yours: the fields "
+                   "start with placeholders, not with data of a FET. The pack model has no diode, so the forward voltage is the "
+                   "number typed here and no heat of a FET is simulated. Tier A runs have no pack current of their own and are "
+                   "not checked.")
+    elif p["fet_arrangement"] == "parallel":
+        st.caption("Not checked: with a charge path and a discharge path of their own no body diode carries the pack "
+                   "current. The pictures and the results of a run then name no body diode, and no run gets "
+                   "CHK-BODY-DIODE.")
+    else:
+        st.caption("Not chosen: nothing is checked. A run still names a current that passes a body diode, without its "
+                   "heat.")
+
+
+# what the two inputs of a load that regenerates hold before a person has typed the values: placeholders, no data of
+# any load or FET
+REGENERATION_DEFAULTS = {"bus_capacitance_uf": 1000.0, "max_fet_voltage_v": 40.0}
+
+
+def _regeneration(pack: dict) -> dict:
+    """What page ① declares about a load that regenerates, in the form of a pack section
+    (bms_core/oracle/refused_charge.py; the capacitance in farads): {} for a pack that does not declare it."""
+    if not pack.get("regenerates"):
+        return {}
+    cap_uf = float(pack.get("regeneration_bus_capacitance_uf", REGENERATION_DEFAULTS["bus_capacitance_uf"]))
+    return {"bus_capacitance_f": cap_uf / 1e6,
+            "max_fet_voltage_v": float(pack.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"]))}
+
+
+def _regeneration_input(p: dict) -> None:
+    """Page ①: whether the load of the pack can push current back without stopping by itself, and if so the capacitance
+    at the pack terminals and the voltage the open charge FET takes, typed by the person. It goes to every closed-loop
+    run of the app through the pack section (_regeneration); the judge then adds CHK-REFUSED-CHARGE."""
+    st.subheader("Regeneration into an open charge FET")
+    p["regenerates"] = st.checkbox("The load regenerates and does not stop by itself: check what a refused charge current does",
+                                   value=bool(p.get("regenerates", False)), key="pack_regenerates",
+                                   help="With the charge FET off, a current in the charge direction has no way into the "
+                                        "pack. A charger then holds its voltage. A motor drive that brakes goes on: its "
+                                        "current charges the capacitance at the pack terminals, and the voltage across "
+                                        "the open charge FET climbs. Leave the box empty for a run with a charger: then "
+                                        "nothing is checked.")
+    on = p["regenerates"]
+    c1, c2 = st.columns(2)
+    p["regeneration_bus_capacitance_uf"] = c1.number_input(
+        "Capacitance at the pack terminals [µF]", 0.001, 10_000_000.0,
+        float(p.get("regeneration_bus_capacitance_uf", REGENERATION_DEFAULTS["bus_capacitance_uf"])), step=100.0,
+        key="pack_regeneration_bus_capacitance_uf", disabled=not on,
+        help="On the load side of the FETs: the input capacitors of the load (the DC link of a motor drive).")
+    p["regeneration_max_fet_voltage_v"] = c2.number_input(
+        "Largest voltage across the open charge FET [V]", 0.1, 2000.0,
+        float(p.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"])), step=1.0,
+        key="pack_regeneration_max_fet_voltage_v", disabled=not on,
+        help="Your limit from the data sheet of the FET: its drain-source voltage (often written V_DSS).")
+    if on:
+        limit = _regeneration(p)
+        cap_uf, volt = limit["bus_capacitance_f"] * 1e6, limit["max_fet_voltage_v"]
+        st.caption(f"A refused charge current I raises the voltage at the terminals with dV/dt = I / C: at {cap_uf:g} µF a "
+                   f"refused 10 A is {volt:g} V above the pack after {limit['bus_capacitance_f'] * volt / 10.0 * 1000.0:.3g} ms. "
+                   "A closed-loop run then gets CHK-REFUSED-CHARGE: FAIL when the scenario asks to charge while the charge "
+                   "FET is off and that current would take the terminals above the limit, and its reason names the current, "
+                   "for how long it was refused and how soon the limit is reached. The two numbers are yours: the fields "
+                   "start with placeholders, not with data of a load or a FET. The pack model has no bus, so this is an "
+                   "estimate of the case in which nothing else takes the current: no voltage limit of the source, no brake "
+                   "resistor, no suppressor diode. Tier A runs have no requested pack current and are not checked.")
+    else:
+        st.caption("Not checked. Tick the box for a load that can push current back into the pack and does not stop by "
+                   "itself (a motor drive that brakes), and type the two numbers.")
 
 
 def _thermal_options(pack: dict) -> dict:
@@ -755,7 +1082,7 @@ def _thermal_inputs(p: dict) -> None:
         now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
         t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
             "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
-            help="The sensor faults of page ④ act on this signal either way.")]
+            help="The sensor faults of a scenario act on this signal either way.")]
         c1, c2 = st.columns([1, 3])
         varying = c1.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
                               key="pack_ambient_profile_on")
@@ -843,6 +1170,10 @@ def _layout_file_section(p: dict) -> None:
     c1, c2 = st.columns(2)
     up = c1.file_uploader("Layout file (.layout.json)", type=["json"], key="pack_layout_file")
     up_net = c2.file_uploader("Thermal network file (.thermal.json, optional)", type=["json"], key="pack_thermal_network_file")
+    with c1:
+        _upload_note("pack_layout_file", up)
+    with c2:
+        _upload_note("pack_thermal_network_file", up_net)
     st.session_state.pop("pack_layout_upload", None)
     if up is None:
         if up_net is not None:
@@ -1576,95 +1907,15 @@ def _short_basis(text: str) -> str:
     return f"{head} (full text below)"
 
 
-# ----------------------------------------------------------------------------- closed-loop sensor faults
-def _fault_problems(ftype: str, t0: float, t1: float, value: float, ts: float) -> list[str]:
-    """Why a fault cannot be applied (empty when it can)."""
-    probs = []
-    k0, k1 = round(t0 / ts), round(t1 / ts)
-    if not t1 > t0:
-        probs.append(f"'to' ({t1:g} s) must be later than 'from' ({t0:g} s)")
-    elif k1 <= k0:
-        probs.append(f"the window {t0:g}..{t1:g} s is shorter than one tick of {ts:g} s (ticks {k0}..{k1})")
-    if ftype == "quantize" and not value > 0:
-        probs.append("the quantisation step must be greater than 0 (a step of 0 turns every sample into NaN, another fault)")
-    if ftype == "noise" and not value > 0:
-        probs.append("the noise sigma must be greater than 0")
-    if ftype == "offset" and value == 0:
-        probs.append("an offset of 0 changes nothing")
-    return probs
-
-
-def _fault_text(f: dict) -> str:
-    unit = FAULT_SIGNALS[f["signal"]]
-    val = {"offset": f" {f['value']:+g} {unit}", "quantize": f" step {f['value']:g} {unit}",
-           "noise": f" sigma {f['value']:g} {unit}, seed {f['seed']}"}.get(f["type"], "")
-    return (f"{f['type']}{val} on {f['signal']} from {f['t0_s']:g} s to {f['t1_s']:g} s "
-            f"(ticks {f['t0_tick']}..{f['t1_tick']})")
-
-
-def _effective_faults(spec: ScenarioSpec) -> list[Fault]:
-    """A closed-loop scenario's faults with the applied UI faults: one per signal, a UI fault replaces the scenario's own
-    fault on that signal. Tier A scenarios keep their own faults."""
-    ui = st.session_state.ui_faults
-    if spec.tier != "B" or not ui:
-        return list(spec.faults)
-    own = [f for f in spec.faults if f.signal not in ui]
-    return own + [Fault(f["type"], f["signal"], int(f["t0_tick"]), int(f["t1_tick"]), value=float(f["value"]),
-                        seed=int(f["seed"])) for f in ui.values()]
-
-
+# ----------------------------------------------------------------------------- the scenario of a queued run
 def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
+    """The scenario a closed-loop run of the app is queued with: the scenario with the pack of page ① and the board
+    current of page ⑤. Its sensor faults are the ones the scenario itself has (the ``faults`` of its file). The form
+    of page ④ that added faults to every queued run was removed on 2026-11-24 at the lead's request."""
     out = ScenarioSpec.from_dict(spec.to_dict())
     out.pack = _pack_section(st.session_state.pack)
-    out.faults = _effective_faults(out)
+    _declare_board_current(out)
     return out
-
-
-def _fault_tab(rs) -> None:
-    ts = rs.ts_s
-    faults: dict = st.session_state.ui_faults
-    st.caption("Sensor faults for the selected closed-loop (Tier B) scenarios. The harness injects at most one fault per "
-               "signal, so each signal holds one fault (applying another one replaces it) and several signals can be faulted at "
-               "once; a fault here replaces a scenario's own fault on that signal. Applied faults stay until you remove them and "
-               "go into every closed-loop run queued on page ⑤. Tier A sensor faults are generated by the SENS family.")
-    c1, c2, c3, c4 = st.columns(4)
-    ftype = c1.selectbox("Fault type", list(FAULT_TYPES), key="fault_type")
-    fsig = c2.selectbox("Signal", list(FAULT_SIGNALS), key="fault_signal")
-    t0 = c3.number_input("From [s]", 0.0, 600.0, 2.0, step=ts, format="%.2f", key="fault_from")
-    t1 = c4.number_input("To [s]", 0.0, 600.0, 10.0, step=ts, format="%.2f", key="fault_to")
-    unit = FAULT_SIGNALS[fsig]
-    value, seed = 0.0, 0
-    if ftype in FAULT_VALUE:
-        label, defaults = FAULT_VALUE[ftype]
-        lo = -FAULT_LIMIT[unit] if ftype == "offset" else 0.0
-        value = st.number_input(f"{label} [{unit}]", lo, FAULT_LIMIT[unit], defaults[unit], key=f"fault_value_{ftype}_{unit}")
-    if ftype == "noise":
-        seed = int(st.number_input("Noise seed", 0, 2 ** 32 - 1, 1, step=1, key="fault_seed"))
-    st.caption(f"{ftype}: {FAULT_TYPES[ftype]}. Seconds become ticks of {ts:g} s by rounding: "
-               f"{t0:g} s -> tick {round(t0 / ts)}, {t1:g} s -> tick {round(t1 / ts)}.")
-    if st.button("Apply fault"):
-        probs = _fault_problems(ftype, float(t0), float(t1), float(value), ts)
-        if probs:
-            st.error("Fault not applied: " + "; ".join(probs) + ".")
-        else:
-            entry = {"type": ftype, "signal": fsig, "t0_s": float(t0), "t1_s": float(t1), "t0_tick": int(round(t0 / ts)),
-                     "t1_tick": int(round(t1 / ts)), "value": float(value) if ftype in FAULT_VALUE else 0.0, "seed": seed}
-            old = faults.get(fsig)
-            faults[fsig] = entry
-            st.success(f"Applied: {_fault_text(entry)}" + (f" (replaces {old['type']} on {fsig})" if old else ""))
-    if not faults:
-        st.caption("No sensor fault applied.")
-        return
-    st.markdown(f"**Applied sensor faults ({len(faults)})**")
-    for sig in list(faults):
-        ca, cb = st.columns([6, 1])
-        ca.write(_fault_text(faults[sig]))
-        if cb.button("Remove", key=f"remove_fault_{sig}"):
-            del faults[sig]
-            st.rerun()
-    if st.button("Remove all faults"):
-        faults.clear()
-        st.rerun()
 
 
 # ----------------------------------------------------------------------------- pages
@@ -1751,6 +2002,8 @@ def page_pack() -> None:
     _hysteresis_input(p, stage_plant)
     _soc_table(p)
     _start_state_input(p)
+    _body_diode_input(p)
+    _regeneration_input(p)
     c1, c2, c3, c4, c5 = st.columns(5)
     p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
     p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
@@ -1868,6 +2121,10 @@ def _show_build(b: dict) -> None:
         note = _internal_state_note(b.get("record"), "build")
         if note:
             st.warning(note)
+        from bms_core.dut_build import warn_only_note
+        note = warn_only_note(b.get("record"))      # firmware with a drafted adapter: its own files as they are
+        if note:
+            st.info(note)
     else:
         title, reason, advice, _tier_b = _build_failure(b)
         st.error(f"{title}: {reason}. Runs of this firmware are INCONCLUSIVE ({code}), never PASS or FAIL, until it builds: "
@@ -1910,6 +2167,188 @@ def _show_build(b: dict) -> None:
                    f"<scenario> --reqset <set> --dut-desc {_rel(desc_file)}` (closed loop).")
 
 
+#: page ②, team firmware: the four parts a person goes through, as (number, title, what it is about)
+FW_SECTIONS = (("1", "Structure", "which electronics the firmware runs in"),
+               ("2", "Host MCU", "what your firmware asks of the MCU library"),
+               ("3", "IC", "what your firmware and the gauge IC or AFE say to each other"),
+               ("4", "Check and build", "the draft of the adapter, your approval and the builds"))
+#: the fields of the form of part 3: key of bms_core.adapter_intake.FORM_FIELDS -> (label, an example of an answer)
+FW_FORM_LABELS = {
+    "bus_address": ("Bus address of the IC", "for example 0x0B"),
+    "chg_state": ("CHG FET state: where the firmware reads it (command and bit)", "for example command 0x54, bit 2"),
+    "dsg_state": ("DSG FET state: where the firmware reads it (command and bit)", "for example command 0x54, bit 1"),
+    "chg_switch": ("How the firmware switches the CHG FET (command and bit, or the pin of the MCU)", "for example pin PB3"),
+    "dsg_switch": ("How the firmware switches the DSG FET (command and bit, or the pin of the MCU)", "for example pin PB4"),
+    "all_off": ("Command that turns every FET off", "for example 0x0010 written to command 0x00"),
+    "all_off_then": ("What the IC does after that command, and when", "for example FETs off after 10 s, the IC off after 20 s"),
+}
+FW_SORT_SHOWN = 8          # library functions that no name rule placed: so many get a field of their own
+FW_NAMES_SHOWN = 6         # function names a row of the table of part 2 shows before it says "and n more"
+
+
+def _section_bar(number: str) -> None:
+    """The bar that opens one of the four parts of the team firmware page. Its text is fixed text of this file: nothing
+    a person typed and nothing of a file goes into it."""
+    title, said = next((t, s) for n, t, s in FW_SECTIONS if n == number)
+    st.markdown('<div style="background:#16202E;color:#FFFFFF;padding:8px 14px;margin:10px 0 8px;border-radius:3px;'
+                'display:flex;justify-content:space-between;align-items:baseline;gap:16px">'
+                f'<span style="font-weight:700;letter-spacing:0.08em">{number} · {title.upper()}</span>'
+                f'<span style="font-size:0.85rem;opacity:0.85">{said}</span></div>', unsafe_allow_html=True)
+
+
+def _fw_steps(slots, states: dict) -> None:
+    """The line of the four parts at the top of the team firmware page, each with where it stands."""
+    for slot, (number, title, _said) in zip(slots, FW_SECTIONS):
+        with slot:
+            st.markdown(f"**{number} · {title}**")
+            st.caption(states.get(number, ""))
+
+
+def _fw_scan(fw: dict) -> dict:
+    """The scan by name of an attached copy (bms_core.adapter_intake.library_scan), made once per copy and kept with it
+    for the session: {"scan", "error"} (never raises). The files are read as text; a byte that is no UTF-8 is replaced,
+    which does not touch a name."""
+    if "scan" not in fw:
+        try:
+            from bms_core.adapter_intake import library_scan
+            src = Path(fw["src"])
+            fw["scan"] = {"scan": library_scan({f["path"]: (src / f["path"]).read_text(encoding="utf-8", errors="replace")
+                                                for f in fw["files"]}), "error": ""}
+        except Exception as e:  # noqa: BLE001 - the scan is an aid: whatever stops it is said, and nothing depends on it
+            fw["scan"] = {"scan": None, "error": f"{type(e).__name__}: {e}"}
+    return fw["scan"]
+
+
+def _names_text(functions: list) -> str:
+    """The names of a row of the table of part 2, with how often each is called."""
+    shown = [f"`{f['name']}`" + (f" ×{f['calls']}" if f["calls"] > 1 else "") for f in functions[:FW_NAMES_SHOWN]]
+    return ", ".join(shown) + (f" and {len(functions) - FW_NAMES_SHOWN} more" if len(functions) > FW_NAMES_SHOWN else "")
+
+
+def _md_table(header: list, rows: list) -> str:
+    """A table as markdown text (the tables of part 2: plain text of names and counts, drawn without a grid widget)."""
+    def cell(x) -> str:
+        return str(x).replace("|", "\\|").replace("\n", " ")
+    return "\n".join(["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
+                     + ["| " + " | ".join(cell(c) for c in row) + " |" for row in rows])
+
+
+def _mcu_panel(fw: dict, form: dict) -> tuple[dict, str]:
+    """Part 2 below the intake: the vendor library the copy names, when the firmware runs, and the library functions it
+    calls, sorted by their names into the operations of a host MCU adapter (bms_core.adapter_intake). Returns
+    ({library function: the operation a person chose for it}, where the part stands)."""
+    from bms_core import adapter_intake as intake
+    res = _fw_scan(fw)
+    period = 1000.0 * float(_reqset().ts_s)
+    scan = res["scan"]
+    if not scan:
+        st.warning(f"The scan of the copied sources stopped ({res['error']}). Nothing depends on it: the draft reads the "
+                   "sources itself.")
+        st.markdown(f"**When it runs:** one call of the contract entry is one control period of {period:g} ms (the tick of "
+                    "the requirement set, page ③).")
+        return {}, "the scan of the sources stopped"
+    libs = scan["libraries"]
+    if libs:
+        found = "; ".join(f"{lib['name']} (from " + ", ".join(f"`{h}`" for h in lib["headers"][:3])
+                          + (f" and {len(lib['headers']) - 3} more" if len(lib["headers"]) > 3 else "") + ")" for lib in libs)
+    elif scan["missing_headers"]:
+        found = ("not recognised. The copy names headers it does not hold: "
+                 + ", ".join(f"`{h}`" for h in scan["missing_headers"][:6])
+                 + (f" and {len(scan['missing_headers']) - 6} more" if len(scan["missing_headers"]) > 6 else ""))
+    else:
+        found = "none named: the copy holds every header it includes"
+    st.markdown(f"**Library found:** {found}")
+    sched = scan["schedule"]
+    if not sched["main"]:
+        runs = "The copy defines no `main()`."
+    elif sched["loop_found"]:
+        runs = (f"`main()` ({sched['main']}) calls " + (", ".join(f"`{n}()`" for n in sched["start"]) or "nothing")
+                + " before its loop and " + (", ".join(f"`{n}()`" for n in sched["loop"]) or "nothing") + " in it.")
+    else:
+        runs = (f"`main()` ({sched['main']}) has no endless loop the scan knows; it calls "
+                + (", ".join(f"`{n}()`" for n in sched["start"]) or "nothing") + ".")
+    st.markdown(f"**When it runs:** one call of the contract entry is one control period of {period:g} ms (the tick of the "
+                f"requirement set, page ③). {runs}")
+    rows, n_sorted, unsorted = [], 0, []
+    for o in scan["operations"]:
+        fns = o["functions"]
+        if o["operation"] == intake.NOT_SORTED:
+            unsorted = [f["name"] for f in fns]
+            state = f"{len(fns)} to sort" if fns else "none"
+        elif o["operation"] == intake.NO_EFFECT:
+            state = "listed" if fns else "none"
+            n_sorted += len(fns)
+        else:
+            state = "found" if fns else "not used"
+            n_sorted += len(fns)
+        # no-break spaces: the two narrow columns keep each of their cells on one line
+        rows.append([f"**{o['operation']}**".replace(" ", chr(0xA0)), _names_text(fns) if fns else "—",
+                     state.replace(" ", chr(0xA0))])
+    st.markdown(_md_table(["Operation", "Found in your firmware", "State"], rows))
+    st.caption(f"A scan by name of the {scan['files']} copied file(s), made without a language model: the functions that are "
+               "called inside a function body and that the copy does not define, sorted by what their names say. It reads "
+               "no vendor header and compiles nothing, so a row can be wrong, and a name it cannot place is left to you. "
+               "\"Event\" also lists the interrupt handlers and library callbacks the copy defines. \"No effect\" is "
+               "set-up, clocks, power modes, watchdogs and CAN, UART and USB: CAN is not modelled. The draft of the "
+               "adapter does not use this table; it reads the sources itself.")
+    if scan["c_library"]:
+        st.caption("Also called, and provided by the compiler of this PC (C library): "
+                   + ", ".join(f"`{n}`" for n in scan["c_library"][:12])
+                   + (f" and {len(scan['c_library']) - 12} more" if len(scan["c_library"]) > 12 else "") + ".")
+    every = [[f"`{f['name']}`", o["operation"], f["calls"] or "defined here", ", ".join(f["where"]), f["why"]]
+             for o in scan["operations"] for f in o["functions"]]
+    if every:
+        with st.expander(f"Every function of the table with its places ({len(every)})"):
+            st.markdown(_md_table(["Function", "Operation", "Calls", "First places", "What the name says"], every))
+    chosen: dict = {}
+    if unsorted:
+        sha12 = fw["content_sha256"][:12]
+        kept = form.setdefault("sorted", {}).setdefault(sha12, {})
+        with st.expander(f"Not sorted: {len(unsorted)} function(s). Say what they are", expanded=True):
+            for name in unsorted[:FW_SORT_SHOWN]:
+                options = ["not sorted"] + list(intake.SORT_CHOICES)
+                cur = kept.get(name, "not sorted")
+                pick = st.selectbox(f"`{name}` is", options, index=options.index(cur) if cur in options else 0,
+                                    key=f"fw_sort_{sha12}_{name}")
+                kept[name] = pick
+                if pick != "not sorted":
+                    chosen[name] = pick
+            if len(unsorted) > FW_SORT_SHOWN:
+                st.caption(f"{len(unsorted) - FW_SORT_SHOWN} more are in the list of every function above; write what they "
+                           "are into the notes of part 3.")
+            st.caption("What you choose here goes into the notes the draft is asked with, one line per function.")
+    return chosen, (f"{n_sorted} library function(s) sorted by name" + (f", {len(unsorted) - len(chosen)} not sorted" if unsorted else ""))
+
+
+def _ic_form(form: dict, structure: str | None) -> tuple[dict, list | None, str]:
+    """Part 3, the form: what the firmware and the IC say to each other, in a few fields instead of sentences
+    (bms_core.adapter_intake.FORM_FIELDS). Returns (the answers, the protections the IC runs or None without a
+    structure, where the part stands). Nothing is asked before a structure is chosen in part 1."""
+    from bms_core import adapter_intake as intake
+    if not structure:
+        st.caption("Choose the structure in part 1. This part then asks, in a few fields, what the firmware and the IC say "
+                   "to each other, and each filled field becomes one line of the notes the draft is asked with. Until "
+                   "then the draft is asked with what you type below, as before.")
+        return {}, None, "choose the structure first"
+    ns = int(st.session_state.pack["ns"])
+    st.markdown(f"**Cells in series:** {ns} (the pack of page ①; not asked again)")
+    answers = form.setdefault("answers", {})
+    asked = [key for key, (_line, by) in intake.FORM_FIELDS.items() if structure in by]
+    for key in asked:
+        label, example = FW_FORM_LABELS[key]
+        answers[key] = st.text_input(label, value=str(answers.get(key, "")), key=f"fw_form_{key}", placeholder=example)
+    kept = form.setdefault("ic_protections", {})
+    chosen = st.multiselect("Protections the IC runs by itself (the firmware runs the others)", list(intake.PROTECTIONS),
+                            default=kept.get(structure, intake.default_ic_protections(structure)),
+                            key=f"fw_form_protections_{structure}")
+    kept[structure] = list(chosen)
+    filled = sum(1 for key in asked if str(answers.get(key, "")).strip())
+    st.caption("Each filled field becomes one line of the notes the draft is asked with (\"name: value\"), together with "
+               "the structure, the cells in series and who runs the protections. An empty field asks nothing: the model "
+               "then works that point out from the sources and the documents, as before.")
+    return {key: answers.get(key, "") for key in asked}, list(chosen), f"{filled} of {len(asked)} fields filled"
+
+
 def _team_firmware() -> None:
     st.subheader("Team firmware")
     st.caption("Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy is "
@@ -1925,25 +2364,50 @@ def _team_firmware() -> None:
     if not allowed:
         st.warning(f"Team firmware cannot be attached or built from this browser: {not_here}.")
         return
-    kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
-    # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
-    # everything after it, and the browser then opens the first tab again instead of the one the person was on.
-    if kind == "folder on this PC":
-        path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
-        copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
-        with st.container():
-            if copy_now:
-                _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
-    else:
-        up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
-        copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
-        with st.container():
-            if copy_now and up is not None:
-                data = up.getvalue()
-                _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
-                                                            "sha256": hashlib.sha256(data).hexdigest()})
+    from bms_core import adapter_intake as intake
+    # what a person chose and typed in parts 1 to 3: kept for the session, so that it is still there after another page
+    form = st.session_state.setdefault("fw_form", {"structure": None, "answers": {}, "ic_protections": {}, "sorted": {}})
+    steps = [c.container(border=True) for c in st.columns(len(FW_SECTIONS))]     # filled at the end, when every part is known
+    states = {"1": "choose one of the two", "2": "attach the firmware", "3": "waits for the firmware",
+              "4": "waits for the firmware"}
+    _section_bar("1")
+    keys = list(intake.STRUCTURES)
+    structure = st.radio("Structure of the pack electronics (one of the two)", keys,
+                         index=keys.index(form["structure"]) if form.get("structure") in keys else None,
+                         format_func=lambda k: intake.STRUCTURES[k][0], captions=[intake.STRUCTURES[k][1] for k in keys],
+                         horizontal=True, key="fw_structure")
+    form["structure"] = structure
+    if structure:
+        states["1"] = intake.STRUCTURES[structure][0]
+    col_mcu, col_ic = st.columns(2)
+    with col_mcu:
+        _section_bar("2")
+        kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
+        # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
+        # everything after it, and the browser then opens the first tab again instead of the one the person was on.
+        if kind == "folder on this PC":
+            path = st.text_input("Folder (absolute, or relative to the repository)", key="fw_folder")
+            copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
+            with st.container():
+                if copy_now:
+                    _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+        else:
+            up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
+            made_from = (st.session_state.team_fw or {}).get("origin") or {}
+            _upload_note("fw_zip", up, kept_as=made_from.get("name") if made_from.get("kind") == "zip" else None)
+            copy_now = st.button("Copy the .c and .h files of this zip", disabled=up is None)
+            with st.container():
+                if copy_now and up is not None:
+                    data = up.getvalue()
+                    _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
+                                                                "sha256": hashlib.sha256(data).hexdigest()})
     fw = st.session_state.team_fw
     if fw is None:
+        with col_ic:
+            _section_bar("3")
+            st.caption("Attach the firmware in part 2 first. This part then asks what the firmware and the IC say to each "
+                       "other and takes the documents of the IC.")
+        _section_bar("4")
         st.info("No team firmware attached yet.")
         # what the page offers once a folder is attached, so that it can be found before one is
         st.subheader("Host MCU adapter (drafted by a language model)")
@@ -1951,11 +2415,21 @@ def _team_firmware() -> None:
                    f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
                    "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval "
                    "(docs/ai_adapter.md).")
+        _fw_steps(steps, states)
         return
     sha12 = fw["content_sha256"][:12]
     origin = fw.get("origin") or {}
-    st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
-                f"`{origin.get('name') or origin.get('path') or ''}`")
+    with col_mcu:
+        st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
+                    f"`{origin.get('name') or origin.get('path') or ''}`")
+        sorted_by_hand, states["2"] = _mcu_panel(fw, form)
+    with col_ic:
+        _section_bar("3")
+        ic_place = st.container()           # the form now; the notes, the documents and what a draft read of the IC later
+        with ic_place:
+            answers, ic_protections, states["3"] = _ic_form(form, structure)
+    form_lines = intake.form_notes(structure, answers, series_cells=int(st.session_state.pack["ns"]) if structure else None,
+                                   ic_protections=ic_protections, sorted_by_hand=sorted_by_hand)
     prop = fw.get("proposal") or {}
     raw = {} if prop.get("error") else (prop.get("raw") or {})
     c_files = [f["path"] for f in fw["files"] if f["path"].lower().endswith(".c")]
@@ -1967,6 +2441,7 @@ def _team_firmware() -> None:
         + [str(n) for n in raw.get("notes") or [] if "MCU headers" in str(n)]
     plain_ok = (fw.get("build") or {}).get("status") == "ok" and not (fw.get("build") or {}).get("adapter")
     adapter_first = bool(why_adapter) and not plain_ok
+    _section_bar("4")
     if adapter_first:
         st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
                 "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
@@ -2033,7 +2508,23 @@ def _team_firmware() -> None:
                 st.warning(b["origin_note"])
             _show_build(b)
     with tabs["Host MCU adapter"]:
-        _adapter_section(fw)
+        _adapter_section(fw, ic=ic_place, form_lines=form_lines)
+    record = (fw.get("adapter") or {}).get("record") or {}
+    build = fw.get("build") or {}
+    if str(_adapter_work(fw)) in st.session_state.get("adapter_drafts", {}):
+        states["4"] = "a draft is being made"
+    elif record.get("status") == "approved":
+        states["4"] = (f"approved by {record['approval']['by']}"
+                       + ("" if build.get("adapter") else "; not built in this session yet"))
+    elif record.get("status") == "draft_built":
+        states["4"] = "a draft built: read it, then approve it"
+    elif record:
+        states["4"] = "no adapter: the draft did not build"
+    elif build.get("status") == "ok":
+        states["4"] = "built as it is"
+    else:
+        states["4"] = "no draft and no build yet"
+    _fw_steps(steps, states)
 
 
 def _adapter_work(fw: dict) -> Path:
@@ -2041,21 +2532,170 @@ def _adapter_work(fw: dict) -> Path:
     return Path(fw["folder"]) / "adapter_ai"
 
 
-def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None) -> dict:
+def _draft_adapter(fw: dict, backend_name: str, period_ms: float, notes: str = "", documents: list | None = None,
+                   progress=None) -> dict:
     """bms_core.adapter_ai.draft_adapter on the copy, with the consent the page asked for, the notes the person typed
     (rule 13 of the request; "" for none) and the documents the person attached (rule 14; None for none); returns
     {"record", "error"} (never raises). The builds of the adapter get the compiler flags the copy needs for its
     encoding (_source_flags). With APP_TOOLCHAIN "clang" (the standalone build) every build of the adapter is made
-    with the bundled clang; else with MSVC, called as before."""
+    with the bundled clang; else with MSVC, called as before. ``progress`` is called with every step the draft says
+    (one line of text, as the command line prints it)."""
     try:
         from bms_core import adapter_ai as aa
         record = aa.draft_adapter(Path(fw["src"]), _adapter_work(fw), aa.backend_by_name(backend_name), consent=True,
                                   control_period_ms=period_ms, notes=notes or None, documents=documents or None,
-                                  flags=_source_flags(fw), **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
+                                  flags=_source_flags(fw), progress=progress,
+                                  **({"toolchain": "clang"} if APP_TOOLCHAIN == "clang" else {}))
     except Exception as e:  # noqa: BLE001 - whatever stops the draft is shown as the reason, never as a verdict
         known = type(e).__name__ in ("AdapterError", "BackendError", "ConsentRequired")
         return {"record": None, "error": str(e) if known else f"the drafting stopped with {type(e).__name__}: {e}"}
     return {"record": record, "error": ""}
+
+
+# A draft takes minutes: every attempt asks the model once and builds its answer, and there are up to DEFAULT_ATTEMPTS
+# attempts. So it runs in a thread of this server, beside the page, and the page shows the step it is in and the time
+# that has passed. It shows no percentage: how long the model takes is not known. The steps are the ones
+# bms_core.adapter_ai.draft_adapter says through its ``progress`` (the lines the command line prints).
+DRAFT_WAIT_ENV = "BMS_SILS_DRAFT_WAIT"
+DRAFT_FIRST_STEP = "getting the files of the copy ready"
+DRAFT_STEP_WORDS = {"building the firmware alone": "building the firmware alone (what it lacks on a PC goes into the request)"}
+
+
+@st.cache_resource(show_spinner=False)
+def _draft_registry() -> dict:
+    """The drafts that run on this server, by the work folder they write: {"lock", "jobs"}. One at a time for a
+    folder, whichever session asks: a second one would write the same files."""
+    return {"lock": threading.Lock(), "jobs": {}}
+
+
+def _draft_waits() -> bool:
+    """True when a page run that finds a draft running waits for its end instead of drawing its steps. Without a
+    browser connection (AppTest, a script that runs inside a process) nothing draws a fragment again, so that run is
+    the only one that can show the end. BMS_SILS_DRAFT_WAIT=0 or 1 says it outright (the tests of the steps)."""
+    said = os.environ.get(DRAFT_WAIT_ENV, "").strip()
+    return said == "1" if said in ("0", "1") else CLIENT["where"] == "none"
+
+
+def _elapsed(seconds: float) -> str:
+    """A time that has passed, in words: '42 s', '3 min 05 s', '1 h 02 min'."""
+    s = max(0, int(seconds))
+    if s < 60:
+        return f"{s} s"
+    if s < 3600:
+        return f"{s // 60} min {s % 60:02d} s"
+    return f"{s // 3600} h {s % 3600 // 60:02d} min"
+
+
+def _attempt_reason(work: Path, number: int) -> str:
+    """Why attempt ``number`` of a draft was not accepted, from <work>/attempt_NN.json, which draft_adapter writes
+    before it says so: what the check of the answer lacked, or how the build with the draft ended. One line of at most
+    300 characters; "" when the file cannot be read or says nothing."""
+    try:
+        attempt = json.loads((work / f"attempt_{number:02d}.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    build = attempt.get("build") or {}
+    text = str(attempt.get("check") or "")
+    if not text and build:
+        text = f"the build with the draft ended with status {build.get('status')}: {build.get('reason')}"
+    line = " ".join(text.split())
+    return line if len(line) <= 300 else line[:297] + "..."
+
+
+def _draft_event(job: dict, text: str) -> None:
+    """One step of a draft as draft_adapter says it, kept with its time. It is called in the thread of the draft and
+    touches nothing of Streamlit. An attempt that was not accepted gets its reason."""
+    event = {"t": time.time(), "text": str(text), "reason": ""}
+    refused = re.match(r"attempt (\d+): not accepted$", event["text"])
+    if refused:
+        event["reason"] = _attempt_reason(Path(job["work"]), int(refused.group(1)))
+    job["events"].append(event)
+
+
+def _start_draft(fw: dict, backend_name: str, period_ms: float, notes: str, documents: list | None) -> dict:
+    """Start the draft of an adapter for the copy in a thread and return its job; when a draft of this copy already
+    runs (started in another session of this server), that job, and nothing is started. A job is a plain dict that the
+    thread fills and the pages read: {"work", "started", "attempts", "documents", "events", "done", "ended", "result",
+    "thread"}; "result" is what _draft_adapter returns."""
+    from bms_core import adapter_ai as aa
+    registry = _draft_registry()
+    work = str(_adapter_work(fw))
+    _source_flags(fw)                               # worked out here: the thread reads the copy and writes nothing into it
+    with registry["lock"]:
+        job = registry["jobs"].get(work)
+        if job is not None:
+            return job
+        job = {"work": work, "started": time.time(), "attempts": int(aa.DEFAULT_ATTEMPTS), "documents": len(documents or []),
+               "events": [], "done": False, "ended": None, "result": None, "thread": None}
+
+        def run() -> None:
+            try:
+                job["result"] = _draft_adapter(fw, backend_name, period_ms, notes, documents,
+                                               progress=lambda text: _draft_event(job, text))
+            finally:
+                job["ended"] = time.time()
+                with registry["lock"]:
+                    registry["jobs"].pop(work, None)
+                job["done"] = True
+
+        job["thread"] = threading.Thread(target=run, name="adapter-draft", daemon=True)
+        registry["jobs"][work] = job
+        job["thread"].start()
+    return job
+
+
+def _draft_job(fw: dict) -> dict | None:
+    """The draft that runs for the copy, or that has ended and whose result this session has not taken yet; None when
+    there is none. A session keeps the jobs it watches by work folder, so the draft is found again after another page
+    was shown; a draft that another session of this server started for the same copy is taken up too."""
+    watched = st.session_state.setdefault("adapter_drafts", {})
+    work = str(_adapter_work(fw))
+    job = watched.get(work) or _draft_registry()["jobs"].get(work)
+    if job is not None:
+        watched[work] = job
+    return job
+
+
+def _draft_steps(job: dict, now: float) -> list[dict]:
+    """The steps of a draft so far, oldest first: {"step", "seconds", "reason"}; the last one is the step it is in. The
+    first step is what draft_adapter does before it says anything (it reads the copy, empties the work folder and
+    writes the documents); the others are what it says, an attempt k as "attempt k of n"."""
+    def words(text: str) -> str:
+        attempt = re.match(r"attempt (\d+): (.*)$", text)
+        if attempt:
+            return f"attempt {attempt.group(1)} of {job['attempts']}: {attempt.group(2)}"
+        return DRAFT_STEP_WORDS.get(text, text)
+
+    first = DRAFT_FIRST_STEP + (f" (with {job['documents']} document(s))" if job["documents"] else "")
+    marks = [(job["started"], first, "")] + [(e["t"], words(e["text"]), e["reason"]) for e in list(job["events"])]
+    end = job["ended"] or now
+    return [{"step": text, "reason": reason, "seconds": max(0.0, (marks[k + 1][0] if k + 1 < len(marks) else end) - t)}
+            for k, (t, text, reason) in enumerate(marks)]
+
+
+@st.fragment(run_every=1)
+def _draft_progress(work: str) -> None:
+    """Page ②, part 4: the draft that runs for this copy, as it is now: the step in words, the attempt, the time since
+    the start and since the step began, and the steps before it. Drawn again every second while the page is shown; when
+    the draft has ended the whole page is drawn again, with the draft or with the reason there is none."""
+    job = (st.session_state.get("adapter_drafts") or {}).get(work)
+    if job is None:
+        return
+    if job["done"]:
+        st.rerun()
+    now = time.time()
+    steps = _draft_steps(job, now)
+    started = datetime.fromtimestamp(job["started"]).strftime("%H:%M:%S")
+    st.info(f"**A draft is being made.** Started at {started}, {_elapsed(now - job['started'])} ago.  \n"
+            f"Now: {steps[-1]['step']} (for {_elapsed(steps[-1]['seconds'])}).")
+    if len(steps) > 1:
+        st.dataframe(pd.DataFrame([{"step before": s["step"] + (f": {s['reason']}" if s["reason"] else ""),
+                                    "took": "" if s["reason"] else _elapsed(s["seconds"])} for s in steps[:-1]]),
+                     hide_index=True, width="stretch")
+    st.caption("No percentage is shown: how long the model takes is not known beforehand. An attempt takes minutes, "
+               "sometimes more than ten, and a draft has up to "
+               f"{job['attempts']} attempts. The draft goes on while you use the other pages, and this tab shows it when "
+               "you come back; a draft that has started cannot be stopped from here.")
 
 
 def _approve_adapter(fw: dict, by: str) -> dict:
@@ -2080,6 +2720,35 @@ def _approve_adapter(fw: dict, by: str) -> dict:
         "descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(out_dir), "dll": str(built.dll),
         "record_path": str(built.record_path), "record": dict(built.record or {}), "log_tail": str(built.log_tail or ""),
         "status": "ok", "reason": "", "reason_code": None, "built_local": datetime.now().isoformat(timespec="seconds"),
+        "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
+                    "model": record["backend"]["model"], "note": note}}}
+
+
+def _approved_adapter_again(fw: dict) -> dict:
+    """The build of an adapter that a person approved in an earlier session, for this session
+    (bms_core.adapter_ai.approved_build_of), in the form of _build_team: {"build", "error"} (never raises). Nothing is
+    approved and nothing is built: the record must say approved, nothing may have changed since, and the DLL must be
+    the file the record names."""
+    try:
+        from bms_core import adapter_ai as aa
+        work = _adapter_work(fw)
+        record, srcs, incs, dll = aa.approved_build_of(work)
+        desc = {"name": f"team firmware {fw['content_sha256'][:12]} with a drafted adapter", "entry": ENTRY,
+                "sources": [_rel(s) for s in srcs], "include_dirs": [_rel(i) for i in incs] + [INTERFACE_DIR]}
+        if record.get("flags"):
+            desc["flags"] = [str(f) for f in record["flags"]]
+        dsha = hashlib.sha256(json.dumps(desc, sort_keys=True).encode("utf-8")).hexdigest()
+        rec_path = dll.parent / "build_record.json"
+        build_record = json.loads(rec_path.read_text(encoding="utf-8")) if rec_path.is_file() else {}
+        note = aa.adapter_note(dll)
+    except Exception as e:  # noqa: BLE001
+        known = type(e).__name__ == "AdapterError"
+        return {"build": None, "error": str(e) if known else f"reading the approval stopped with {type(e).__name__}: {e}"}
+    return {"error": "", "build": {
+        "descriptor": desc, "descriptor_sha256": dsha, "build_dir": str(dll.parent), "dll": str(dll),
+        "record_path": str(rec_path), "record": dict(build_record), "log_tail": "",
+        "status": "ok", "reason": "", "reason_code": None,
+        "built_local": datetime.fromtimestamp(dll.stat().st_mtime).isoformat(timespec="seconds"),
         "adapter": {"work": str(work), "approved_by": record["approval"]["by"], "backend": record["backend"]["backend"],
                     "model": record["backend"]["model"], "note": note}}}
 
@@ -2159,6 +2828,9 @@ def _adapter_changes(build: dict) -> list[str]:
         from bms_core.adapter_ai import AdapterError, changes_since_draft, read_record
     except ImportError as e:
         return [f"the adapter module bms_core.adapter_ai is not available ({e})"]
+    if str(Path(build["adapter"]["work"])) in _draft_registry()["jobs"]:
+        # a draft that runs has emptied the folder and fills it again: the record of the folder comes at its end
+        return ["the adapter is being drafted again at this moment, and nobody approved what its folder will hold,"]
     try:
         record = read_record(build["adapter"]["work"])
         if record.get("status") != "approved" or not (record.get("approval") or {}).get("approved"):
@@ -2170,8 +2842,10 @@ def _adapter_changes(build: dict) -> list[str]:
         return [str(e)]
 
 
-def _show_adapter(record: dict, work: Path) -> None:
-    """What a person reads before approving: the mapping the model chose, what it left out, and its files."""
+def _show_adapter(record: dict, work: Path, ic=None) -> None:
+    """What a person reads before approving: the mapping the model chose, what it left out, and its files. ``ic`` is the
+    place of part 3 of the page: what the draft read of the IC (its registers, its settings) is drawn there, and here
+    when no place is given."""
     status = record.get("status")
     draft = record.get("draft") or {}
     n = len(record.get("attempts") or [])
@@ -2237,10 +2911,15 @@ def _show_adapter(record: dict, work: Path) -> None:
     parts = draft.get("platform_parts") or []
     if parts:
         names = ", ".join(p["name"] for p in parts)
-        st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
-                "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
-                "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
-                "platform's (docs/ai_adapter.md, 'Platform parts').")
+        from bms_core.adapter_ai import parts_note, uses_virtual_afe
+        if uses_virtual_afe(record):
+            # the virtual AFE decides nothing: what it does and what it leaves out, in the words of the record's module
+            st.info(parts_note(record))
+        else:
+            st.info(f"Built with platform code, not with a model the adapter wrote: {names}. The virtual gauge runs the six "
+                    "channel protections with the DUT configuration of page ③ (the thresholds and delays, for example from a "
+                    "gauge settings file) and the firmware reads it over its own bus calls. Its files are copies of the "
+                    "platform's (docs/ai_adapter.md, 'Platform parts').")
         st.dataframe(pd.DataFrame([{"part": p["name"], "file": f["path"], "copied from": f["from"], "sha256": f["sha256"][:12]}
                                    for p in parts for f in p["files"]]), hide_index=True, width="stretch")
         from bms_core.adapter_ai import platform_parts_note
@@ -2248,26 +2927,43 @@ def _show_adapter(record: dict, work: Path) -> None:
         if behind:
             st.warning(behind)
     registers = m.get("gauge_registers") or []
-    if registers:
-        st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
-        st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The adapter "
-                   "translates these registers onto the virtual gauge and decides nothing: a status bit is a piece of the "
-                   "state of the virtual gauge. Read every row against the document it names. An address, a bit position or "
-                   "a scale that is wrong here reaches the firmware as a wrong value, and a run cannot tell that from a "
-                   "fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
-        st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
-                     hide_index=True, width="stretch")
+    from bms_core.adapter_ai import firmware_warnings_note, uses_virtual_afe as _afe_part
     settings = m.get("gauge_settings") or []
-    if settings:
-        st.markdown(f"**Settings read from the export of the gauge IC: {len(settings)} of 24 slots**")
-        st.caption("The model read these thresholds and delays from the attached export of the settings, with the pages that "
-                   "say how it is read. No file of the adapter holds one of them, and nothing uses them yet. Compare every "
-                   "row with the export: the value, its unit and the conversion. After the approval, page ③ offers them as "
-                   "the DUT configuration (\"Settings of another gauge IC\"). A slot that is missing here keeps the value "
-                   "derived from the requirement set; the open questions say why it is missing.")
-        st.dataframe(pd.DataFrame([{"slot": s["slot"], "value": s["value"], "unit": s["unit"],
-                                    "in the export": f"{s['parameter']} = {s['raw']}", "how": s["how"], "source": s["source"]}
-                                   for s in settings]), hide_index=True, width="stretch")
+    with (ic if ic is not None else st.container()):       # what a draft read of the IC belongs to part 3 of the page
+        if registers and _afe_part(record):
+            st.markdown(f"**Register front of the AFE: {len(registers)} register(s)**")
+            st.caption("The platform's virtual AFE has no register map. The adapter translates the registers of the "
+                       "firmware's IC onto it and decides nothing: a measurement register is a value of the part as the raw "
+                       "count of the document, a FET bit is handed to the part, a data-ready bit is its flag, and a bit that "
+                       "reports a protection of the IC itself reads as inactive, because no protection of the IC is modelled. "
+                       "Read every row against the document it names. An address, a bit position or a scale that is wrong "
+                       "here reaches the firmware as a wrong value, and a run cannot tell that from a fault of the firmware "
+                       "(docs/ai_adapter.md, 'Reference documents').")
+        elif registers:
+            st.markdown(f"**Register front of the gauge IC: {len(registers)} register(s)**")
+            st.caption("The firmware talks to a gauge IC with another register map than the platform's virtual gauge. The "
+                       "adapter translates these registers onto the virtual gauge and decides nothing: a status bit is a "
+                       "piece of the state of the virtual gauge. Read every row against the document it names. An address, a "
+                       "bit position or a scale that is wrong here reaches the firmware as a wrong value, and a run cannot "
+                       "tell that from a fault of the firmware (docs/ai_adapter.md, 'Reference documents').")
+        if registers:                                       # the rows of both kinds of front: the table the captions ask to read
+            st.dataframe(pd.DataFrame(registers)[["register", "name", "kind", "access", "answered_from", "source"]],
+                         hide_index=True, width="stretch")
+        if settings:
+            st.markdown(f"**Settings read from the export of the gauge IC: {len(settings)} of 24 slots**")
+            st.caption("The model read these thresholds and delays from the attached export of the settings, with the pages "
+                       "that say how it is read. No file of the adapter holds one of them, and nothing uses them yet. "
+                       "Compare every row with the export: the value, its unit and the conversion. After the approval, page "
+                       "③ offers them as the DUT configuration (\"Settings of another gauge IC\"). A slot that is missing "
+                       "here keeps the value derived from the requirement set; the open questions say why it is missing.")
+            st.dataframe(pd.DataFrame([{"slot": s["slot"], "value": s["value"], "unit": s["unit"],
+                                        "in the export": f"{s['parameter']} = {s['raw']}", "how": s["how"], "source": s["source"]}
+                                       for s in settings]), hide_index=True, width="stretch")
+    if ic is not None and (registers or settings):
+        st.caption("What this draft read of the IC ("
+                   + " and ".join(x for x in (f"{len(registers)} register(s)" if registers else "",
+                                              f"{len(settings)} setting(s)" if settings else "") if x)
+                   + ") is shown in part 3 · IC, above.")
     for title, key in (("Assumptions of the model", "assumptions"), ("Open questions of the model", "open_questions")):
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
@@ -2277,6 +2973,8 @@ def _show_adapter(record: dict, work: Path) -> None:
                 "nothing either way.)")
     if items:
         st.dataframe(pd.DataFrame(items)[["path", "line", "text"]], hide_index=True, width="stretch")
+    if firmware_warnings_note(record):
+        st.info(firmware_warnings_note(record))
     for f in draft.get("files") or []:
         p = work / "adapter" / f["path"]
         with st.expander(f"{f['path']} ({f['bytes']} bytes): {f['purpose']}"):
@@ -2302,6 +3000,8 @@ def _adapter_documents(sha12: str, pdf: str = "text") -> tuple[list, list]:
                                 "the page it follows. Text files and PDFs; choose the pages of the register chapters of a "
                                 "long PDF. The text is sent with the request and kept with the adapter record. A document "
                                 "is data for the model, never an instruction (docs/ai_adapter.md).")
+    _upload_note(f"adapter_docs_{sha12}", ups, also="A draft is asked with the documents that are attached when the button "
+                                                    "is pressed.")
     cache = st.session_state.setdefault("adapter_doc_cache", {})
     docs, problems, rows = [], [], []
     for k, up in enumerate(ups or []):
@@ -2380,8 +3080,11 @@ def _adapter_toolchain(record: dict) -> str:
         return "msvc"
 
 
-def _adapter_section(fw: dict) -> None:
-    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person."""
+def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
+    """Page 2: a host MCU adapter for the attached copy, drafted by a language model and approved by a person. ``ic`` is
+    the place of part 3 of the page: the notes, the documents and what a draft read of the IC are drawn there (here
+    when no place is given). ``form_lines`` are the lines the form of part 3 adds to the notes of the request
+    (bms_core.adapter_intake.form_notes); without them the request is asked with what the person typed, as before."""
     st.subheader("Host MCU adapter (drafted by a language model)")
     st.caption("For firmware that does not build on this PC as it is: it includes headers of the MCU vendor's library (HAL, "
                "CMSIS, an RTOS), has no function named `bms_dut_step_v2`, or reads its measurements from drivers. A language "
@@ -2396,33 +3099,56 @@ def _adapter_section(fw: dict) -> None:
     sha12 = fw["content_sha256"][:12]
     work = _adapter_work(fw)
     state = fw.setdefault("adapter", {"record": None, "error": ""})
-    if state["record"] is None and (work / aa.RECORD_NAME).is_file():
+    job = _draft_job(fw)
+    if job is not None:
+        if not job["done"] and _draft_waits():
+            job["thread"].join()                        # nothing draws the steps again here: this run shows the end
+        if job["done"]:
+            state.update(job["result"] or {"record": None, "error": "the drafting stopped without a result"})
+            fw.pop("approved_build", None)              # the approval was of the draft before this one
+            st.session_state["adapter_drafts"].pop(str(work), None)
+            job = None
+        else:
+            state.update(record=None, error="")         # the draft before this one is gone from the folder
+            fw.pop("approved_build", None)
+    if job is None and state["record"] is None and (work / aa.RECORD_NAME).is_file():
         try:
             state["record"] = aa.read_record(work)      # a draft of an earlier session of this copy
         except aa.AdapterError:
             pass
+    place = ic if ic is not None else st.container()
     label = st.radio("Where the draft is made", list(ADAPTER_BACKENDS), key=f"adapter_backend_{sha12}")
     backend = aa.backend_by_name(ADAPTER_BACKENDS[label])
     problem = backend.problem()
     if problem:
         st.warning(f"This choice cannot be used now: {problem}.")
     n_bytes = sum(int(f["size"]) for f in fw["files"])
-    notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
-                         help="Choices where the rules of the request leave one open: the voltage of a charger, the number of "
-                              "cells in series, the wiring of the board around the MCU, or how a command (a shutdown request, "
-                              "a fault reset) reaches firmware that has no input for it. The notes are sent with the request "
-                              "and kept in the adapter record. A note lifts no rule: the adapter still holds no protection "
-                              "logic and changes no firmware file (docs/ai_adapter.md).")
-    pdf_as = _adapter_pdf_mode(backend, sha12)
-    documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
-    pdf_pages = _adapter_pdf_pages(documents)
-    pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
-    pdf_limit = getattr(backend, "max_pdf_bytes", None)
-    if pdf_limit is not None and pdf_bytes > pdf_limit:
-        # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
-        doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice takes "
-                            f"at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
-        st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
+    with place:
+        st.markdown("**Anything else**")
+        notes = st.text_area("Notes for the draft (optional)", key=f"adapter_notes_{sha12}", height=120,
+                             help="Choices where the rules of the request leave one open: the voltage of a charger, the number "
+                                  "of cells in series, the wiring of the board around the MCU, or how a command (a shutdown "
+                                  "request, a fault reset) reaches firmware that has no input for it. The notes are sent with "
+                                  "the request and kept in the adapter record. A note lifts no rule: the adapter still holds "
+                                  "no protection logic and changes no firmware file (docs/ai_adapter.md).")
+        pdf_as = _adapter_pdf_mode(backend, sha12)
+        documents, doc_problems = _adapter_documents(sha12) if pdf_as == "text" else _adapter_documents(sha12, pdf_as)
+        pdf_pages = _adapter_pdf_pages(documents)
+        pdf_bytes = sum(d["bytes"] for d in documents if d.get("kind") == "pdf_pages")
+        pdf_limit = getattr(backend, "max_pdf_bytes", None)
+        if pdf_limit is not None and pdf_bytes > pdf_limit:
+            # what bms_core.adapter_ai.draft_adapter would refuse, said before the button
+            doc_problems.append(f"the PDFs that would be sent as their pages hold {pdf_bytes / 1e6:.1f} MB, and this choice "
+                                f"takes at most {pdf_limit / 1e6:.1f} MB with one request: choose fewer pages")
+            st.warning(f"These documents cannot be sent as they are: {doc_problems[-1]}.")
+        st.caption("Levels and delays of the protections the IC runs are not typed here: a gauge settings file (.gg.csv) sets "
+                   "them on page ③, \"Gauge IC settings (.gg.csv)\".")
+    from bms_core.adapter_intake import join_notes
+    notes_all = join_notes(list(form_lines), notes)
+    if form_lines:
+        with st.expander(f"What the draft is asked with from parts 1 to 3 ({len(form_lines)} line(s) of the form"
+                         + (" and what you typed" if (notes or "").strip() else "") + ")"):
+            st.code(notes_all, language=None)
     if documents and pdf_pages:
         # the pages of a PDF go as they are: the consent names them, and what they cost is said before they are sent
         doc_bytes = sum(d["bytes"] for d in documents)
@@ -2443,16 +3169,22 @@ def _adapter_section(fw: dict) -> None:
     else:
         consent = st.checkbox(f"I agree that the {len(fw['files'])} .c and .h file(s) of this copy ({n_bytes / 1024:.0f} kB) "
                               "are sent to Anthropic through this choice.", key=f"adapter_consent_{sha12}")
-    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems)):
-        with st.spinner("asking the model and building its draft (one to three minutes; longer with documents)..."):
-            state.update(_draft_adapter(fw, ADAPTER_BACKENDS[label], 1000.0 * float(_reqset().ts_s), notes, documents))
-        fw.pop("approved_build", None)          # the approval was of the draft before this one
+    # The draft runs beside the page (_start_draft). While one runs for this copy the button is greyed, and a click that
+    # still arrives starts nothing; the steps are drawn in place of the draft, which is no longer in the folder.
+    if st.button("Draft an adapter", disabled=bool(problem) or not consent or bool(doc_problems) or job is not None) \
+            and job is None:
+        st.session_state["adapter_drafts"][str(work)] = _start_draft(fw, ADAPTER_BACKENDS[label],
+                                                                     1000.0 * float(_reqset().ts_s), notes_all, documents)
+        st.rerun()                              # the page again: it finds the draft, greys the button and draws the steps
+    if job is not None:
+        _draft_progress(str(work))
+        return
     if state.get("error"):
         st.error(f"No draft: {state['error']}.")
     record = state.get("record")
     if record is None:
         return
-    _show_adapter(record, work)
+    _show_adapter(record, work, ic=ic)
     if record.get("status") not in ("draft_built", "approved"):
         return
     built_with = _adapter_toolchain(record)
@@ -2473,19 +3205,35 @@ def _adapter_section(fw: dict) -> None:
                 state.update(record=aa.read_record(work), error="")
                 st.rerun()
     drafted = (record.get("draft") or {}).get("mapping") or {}
-    if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
-        st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and delays "
-                   "of page ③. The draft read them from the export of the settings (the table above); once the adapter is "
-                   "approved, page ③ offers them as the DUT configuration (\"Settings of another gauge IC\").")
-    elif aa.uses_virtual_gauge(record) and drafted.get("gauge_registers"):
-        st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and no code of the platform "
-                   "reads the settings export of that IC. Its protections run in the virtual gauge with the thresholds and "
-                   "delays of page ③: enter the values of that IC in the table \"DUT configuration\" there, or attach the "
-                   "export and the pages that say how it is read to the draft, which then lists the values it read.")
-    elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
-        st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and the "
-                   "data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
-                   "(.gg.csv)\".")
+    with place:
+        if aa.uses_virtual_gauge(record) and drafted.get("gauge_settings"):
+            st.caption("Gauge settings: the protections of this gauge IC run in the virtual gauge with the thresholds and "
+                       "delays of page ③. The draft read them from the export of the settings (the table above); once the "
+                       "adapter is approved, page ③ offers them as the DUT configuration (\"Settings of another gauge IC\").")
+        elif aa.uses_virtual_gauge(record) and drafted.get("gauge_registers"):
+            st.caption("Gauge settings: this adapter is for a gauge IC with another register map, and no code of the platform "
+                       "reads the settings export of that IC. Its protections run in the virtual gauge with the thresholds "
+                       "and delays of page ③: enter the values of that IC in the table \"DUT configuration\" there, or attach "
+                       "the export and the pages that say how it is read to the draft, which then lists the values it read.")
+        elif aa.uses_virtual_gauge(record) and not (fw.get("build") or {}).get("gauge_flash"):
+            st.caption("Gauge settings: the virtual gauge of this adapter runs with the thresholds and delays of page ③ and "
+                       "the data flash of its header. A gauge settings file (.gg.csv) sets both: page ③, \"Gauge IC settings "
+                       "(.gg.csv)\".")
+    if record.get("status") == "approved" and not fw.get("approved_build"):
+        # an approval of an earlier session: this session can take its build as it is, without a new approval
+        a = record.get("approval") or {}
+        st.info(f"This adapter was approved by {a.get('by')} on {str(a.get('utc'))[:10]}, and this session has not taken its "
+                "build yet. Using it again approves nothing: the firmware, the drafted files and the platform parts must be "
+                "the ones of that approval, and the DLL must be the file that was built then.")
+        if st.button("Use the approved adapter again (no new approval)", key=f"adapter_use_approved_{sha12}"):
+            res = _approved_adapter_again(fw)
+            if res["error"]:
+                st.error(f"Not taken: {res['error']}.")
+            else:
+                fw["build"] = fw["approved_build"] = res["build"]
+                with st.spinner("building with the data flash of the gauge..."):
+                    _sync_gauge_flash(fw)       # a gauge export in use on page ③: the runs use the adapter built with it
+                st.rerun()
     by = st.text_input("Approved by (the person who read the mapping and the files)", key=f"adapter_by_{sha12}")
     if st.button("Approve and build with the adapter", type="primary", disabled=not by.strip()):
         with st.spinner("building with clang..." if built_with == "clang" else "building with MSVC..."):
@@ -2544,7 +3292,14 @@ def page_firmware() -> None:
             st.markdown(f"**{title}**")
             st.caption(text)
     cur = st.session_state.dut_choice
-    choice = st.radio("DUT under test", DUT_OPTIONS, index=DUT_OPTIONS.index(cur) if cur in DUT_OPTIONS else 0, key="dut_radio")
+    # team firmware first; the shipped examples behind one option that opens their list. Both widgets are drawn from
+    # the DUT choice of the session, so a session that was kept with an example comes back with that example
+    kind = st.radio("DUT under test", [TEAM_DUT, SHIPPED_DUT], index=1 if cur in DUT_CHOICES else 0, key="dut_radio")
+    if kind == SHIPPED_DUT:
+        examples = list(DUT_CHOICES)
+        choice = st.radio("Shipped example", examples, index=examples.index(cur) if cur in DUT_CHOICES else 0, key="dut_example")
+    else:
+        choice = TEAM_DUT
     st.session_state.dut_choice = choice
     if choice == TEAM_DUT:
         _team_firmware()
@@ -2585,6 +3340,9 @@ def page_requirements() -> None:
     st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
                 "[Gauge IC settings (.gg.csv)](#gauge-ic-settings) · [Responses of the pack](#responses-of-the-pack)")
     files = _selectable_reqsets()
+    held = _session_levels()
+    if held:
+        files = files + [Path(held["path"])]        # the session's own copy (page ⑥) is a choice while it is in use
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
     sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0,
@@ -2592,7 +3350,11 @@ def page_requirements() -> None:
     st.caption("Tier-2 safety calibration profiles derived from a tier-1 set (for example REQSET-M50T-3S4P-SAFETY-V0) "
                "are not listed: they run as the tier-2 pass of the safety flow, not as a stand-alone oracle source.")
     if files[names.index(sel)] != Path(st.session_state.reqset_path):
-        st.session_state.reqset_path = files[names.index(sel)]
+        if held and files[names.index(sel)] == Path(held["base"]):
+            _session_levels_back()                  # the set the copy was made from: the chosen levels go back
+        else:
+            st.session_state.reqset_path = files[names.index(sel)]
+    _session_levels_note()
     rs = _reqset()
     ctx = reqset_context(Path(st.session_state.reqset_path))
     summ = rs.summary()
@@ -2841,6 +3603,7 @@ def _gauge_file_section(rs, params: dict) -> None:
     with st.container():
         _gauge_flash_state()
         up = st.file_uploader("Data flash export (.gg.csv)", type=["csv"], key="gauge_file")
+        _upload_note("gauge_file", up, kept_as=(st.session_state.get("gauge_flash") or {}).get("name"))
         recent, picked = _gauge_recent(), None
         if recent:
             labels = ["(none)"] + [f"{i['name']} · used {i['used_local'].replace('T', ' ')} · {i['sha256'][:12]}" for i in recent]
@@ -3002,10 +3765,10 @@ def _gauge_draft_section(rs, params: dict) -> None:
 
 def page_scenarios() -> None:
     st.header("④ Scenarios")
+    _form_faults_note()
     rs = _reqset()
     p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Fault injection",
-                    "Load settings (your own closed-loop run)"])
+    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Load settings (your own closed-loop run)"])
     with tabs[0]:
         ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
         specs = [ScenarioSpec.load(f) for f in ex]
@@ -3017,7 +3780,8 @@ def page_scenarios() -> None:
         # (a scenario of the load tab has the family LOAD, so it stays selected here)
         st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     with tabs[1]:
-        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"])
+        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"],
+                              key="scenario_families")
         if st.button("Generate from the requirement set"):
             trips = rs.applicable_trips(temperature_c=p["temperature_c"], np_cells=p["np"], tier="A")
             reqs = [oracle_view(r) for r in trips] + [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "fail_safe"]
@@ -3026,15 +3790,13 @@ def page_scenarios() -> None:
             st.session_state.selected_specs = others + gen
             st.success(f"{len(gen)} scenarios generated and selected")
     with tabs[2]:
-        _fault_tab(rs)
-    with tabs[3]:
         _load_tab(rs)
     sel = st.session_state.selected_specs
     st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
     if sel:
         rows = []
         for s in sel:
-            faults = _effective_faults(s)
+            faults = list(s.faults)             # the faults of the scenario itself (its file, or its generated family)
             notes = []
             stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
             for f in faults:
@@ -3108,6 +3870,197 @@ def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list,
     return keep, left_out
 
 
+#: what asks the pack for current on the load tab, with the sentence under each choice (sample approved 2026-11-24)
+LOAD_SOURCE, CHARGER_SOURCE = "Load", "Charger (CC-CV)"
+LOAD_SOURCES = {
+    LOAD_SOURCE: "A current source: the pack gives the current the load draws, whatever its voltage. A drive can return a "
+                 "part of it when it brakes.",
+    CHARGER_SOURCE: "A charger with a current setting and a voltage setting: constant current first, then constant "
+                    "voltage with a current that falls by itself.",
+}
+CHARGER_ENGINE_NOTE = ("**Python engine.** The MATLAB engine does not model the charger yet: a run with a charger is refused "
+                       "there, not run as a plain current source.")
+
+
+def _load_braking(direction: str, amount: float) -> tuple[bool, float]:
+    """Page ④, a square load: whether the drive brakes in the rest of every period and returns current, and that
+    current (A, into the pack). It is typed as a part of the load current and cannot be more than all of it: a drive
+    returns at most the current it drew (bms_core.scenarios.load_scenario, regeneration_within_load)."""
+    if direction != "discharge":
+        return False, 0.0
+    if not st.checkbox("The drive brakes in the rest of the period and returns current (regeneration)", key="load_regen"):
+        return False, 0.0
+    c1, c2 = st.columns([3, 2])
+    percent = c1.slider("Returned current [% of the load current]", 0, 100, 30, step=5, key="load_regen_pct")
+    back = round(float(amount) * percent / 100.0, 6)
+    c2.metric("Returned current", f"+{back:g} A", f"{percent} % of {amount:g} A", delta_color="off")
+    st.caption("The slider ends at 100 %: a drive returns at most the current it drew. A scenario file written by hand that "
+               "asks for more still runs, and its run record says so. The load stays a current source. To have a refused "
+               "regeneration judged (the voltage on the open charge FET), declare the bus capacitance and the FET voltage "
+               "on page ①, as today.")
+    return True, back
+
+
+def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
+    """Page ④: the warning for a charger whose voltage per series group is at or above the over-voltage (COV) trip level
+    of the requirement set of the session; "" when the voltage lies below every such level. A charger holds equal
+    groups exactly on its voltage, so the trip condition lasts for as long as the constant-voltage part does, and the
+    charge ends in a COV trip (docs/charger_model.md; with REQSET-M50T-3S4P-V0 and 4.20 V the trip comes 4.9 s after
+    the voltage limit begins, with 4.19 V it does not). A warning, not a refusal: a person may want exactly that run."""
+    levels = []
+    for r in rs.requirements:
+        if r.usable and r.kind == "trip" and str(r.channel) == "COV":
+            try:
+                levels.append(float(r.data["condition"]["threshold"]["value"]))
+            except (KeyError, TypeError, ValueError):
+                pass
+    if not levels or group_voltage_v < min(levels) - 1e-9:
+        return ""
+    return (f"The charger's voltage ({group_voltage_v:.2f} V per group) is at or above the COV level of the requirement "
+            f"set ({min(levels):.2f} V): a charge that reaches this voltage will end in a COV trip. Lower the voltage, or "
+            "use a requirement set whose COV level is above it.")
+
+
+def _charger_form(rs, ts: float) -> None:
+    """Page ④, the load tab with a charger: a closed-loop scenario that charges the pack of page ① with a CC-CV charger
+    (bms_core.scenarios.charge_scenario: the request is the current setting, ``stimulus.charger`` the voltage per
+    series group and the optional cut-off). With the checkbox the scenario also tells the firmware that a charger is
+    connected, from the start of the charge (the command ``charger_present``)."""
+    from bms_core.scenarios import charge_request, charge_scenario
+
+    pack = st.session_state.pack
+    ns, np_cells = int(pack["ns"]), int(pack["np"])
+    capacity = _cell_capacity_ah(pack)
+    pack_ah = capacity * np_cells if capacity else None
+    c1, c2, c3 = st.columns(3)
+    current = c1.number_input("Charge current [A]", 0.1, 2000.0, round(0.5 * pack_ah, 1) if pack_ah else 5.0, step=0.5,
+                              key="charge_current", help="The current setting of the charger: what it gives while the "
+                                                         "pack is below its voltage (constant current).")
+    if pack_ah:
+        c1.caption(f"{current / pack_ah:.2g} C of the pack of page ① ({pack_ah:.1f} Ah)")
+    volts = c2.number_input("Voltage per series group [V]", 0.1, 10.0, 4.20, step=0.01, format="%.2f", key="charge_group_voltage",
+                            help="The voltage setting of the charger, for one series group: the charger holds this times "
+                                 "the number of groups in series at the pack terminals (constant voltage).")
+    c2.caption(f"**{volts * ns:.2f} V** at the terminals of the {ns}S pack of page ①")
+    start = c3.number_input("The charge starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="charge_start")
+    over = _charger_over_voltage_note(rs, volts)
+    if over:
+        st.warning(over)
+    c1, c2, c3 = st.columns(3)
+    cutoff = c1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
+                             help="Optional. Once the current of the charger in its constant-voltage part is at or below "
+                                  "this value the charger stops, until a new charge starts.")
+    c1.caption("0: it stays at its voltage until the run ends")
+    until_stop = c2.checkbox("Run until I press Stop", value=True, key="charge_until_stop",
+                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                  "longest time below.")
+    if until_stop:
+        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 240.0, step=5.0, key="charge_cap_min")
+    else:
+        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 3600.0, step=10.0, key="charge_duration")
+    trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
+    channels = sorted({str(r.channel) for r in trips})
+    expect_choice = c3.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="charge_expect",
+                                 help="none: every trip requirement of the set is verified, and the run passes when no "
+                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                      "trip requirements are verified, and a run in which its condition is never met is "
+                                      "INCONCLUSIVE, not a pass.")
+    if expect_choice == LOAD_EXPECT_NONE:
+        wanted, expect = trips, "no_trip"
+    else:
+        wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
+    tell = st.checkbox("Tell the firmware that a charger is connected", value=True, key="charge_tell")
+    st.caption("The command `charger_present` is 1 from the start of the charge. Firmware that waits for a charger before it "
+               "closes its charge FET needs it. A run with a command that leaves its default is judged on the part before "
+               "that command, unless the pack of page ① declares how it answers a charger (its response rules).")
+    changes = ([{"t_s": float(start), "command": "charger_present", "value": 1}] if tell else []) + _load_command_changes()
+    if st.session_state.get("charge_id") is None:
+        st.session_state["charge_id"] = "SCN-CHARGE-CC-CV-01"
+    scenario_id = st.text_input("Scenario id", key="charge_id").strip().upper()
+    try:
+        request = charge_request(current_a=current, stop_time_s=stop_time, ts_s=ts, start_s=start)
+        commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    applies, left_out = _load_applicable(wanted, request, stop_time)
+    verifies = [r.id for r in applies]
+    if not verifies:
+        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                 + (": " + " ".join(left_out) if left_out else "."))
+        return
+    try:
+        spec = charge_scenario(scenario_id, verifies=verifies, expect=expect, current_a=current, stop_time_s=stop_time, ts_s=ts,
+                               group_voltage_v=volts, cutoff_a=cutoff if cutoff > 0 else None, start_s=start,
+                               title=f"CC-CV charge of page ④, {current:g} A to {volts:g} V per group"
+                               + (", until Stop" if until_stop else ""), commands=commands or None)
+    except ValueError as e:
+        st.error(f"No scenario from these settings: {e}.")
+        return
+    shown = min(stop_time, max(30.0, 4.0 * start))
+    xs, ys = [0.0], [float(request["i_a"][0])]
+    for tk, ik in zip(request["t"][1:], request["i_a"][1:]):         # the held curve: a corner at every breakpoint
+        if tk > shown:
+            break
+        xs += [tk, tk]
+        ys += [ys[-1], float(ik)]
+    xs.append(shown)
+    ys.append(ys[-1])
+    st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
+    st.caption(f"The first {shown:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
+               f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
+               "itself (constant voltage). Where that happens is found by the run, not typed. "
+               f"Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+    if left_out:
+        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                   + " ".join(left_out))
+    st.caption("The charge ends when the charger stops, the run ends, or the pack opens its charge FET. With the charge FET "
+               "open the charger gives 0 A.")
+    st.warning(CHARGER_ENGINE_NOTE)
+    if st.button("Add this run to the selection", type="primary", key="charge_add"):
+        others = [s for s in st.session_state.selected_specs if s.id != spec.id]
+        st.session_state.selected_specs = others + [spec]
+        st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
+
+
+BOARD_CURRENT_KEY = "run_board_ma"          # the field of page ⑤; its value is kept for the session under BOARD_CURRENT_KEPT
+BOARD_CURRENT_KEPT = "board_current_ma"
+
+
+def _board_current_input(specs: list, engine: str) -> None:
+    """Page ⑤, before a closed-loop run is queued: the current the board of the pack draws from its own cells (MCU,
+    regulator, gauge), in mA. It is drawn from the cells while the firmware holds its supply and does not pass the
+    FETs (job/1 ``pack.board_current_a``; the rule of a long run). 0, the value it starts with, declares nothing and
+    queues the run it was."""
+    ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(st.session_state.setdefault(BOARD_CURRENT_KEPT, 0.0)), step=5.0,
+                         key="run_board_ma",                # BOARD_CURRENT_KEY, as a text for the guard of the kept settings
+                         help="What the electronics of the pack draw from its own cells. Drawn while the firmware holds its "
+                              "supply, whatever the FETs do; it ends when the firmware lets go of its supply. 0: not declared.")
+    st.session_state[BOARD_CURRENT_KEPT] = float(ma)        # a field that is not drawn loses its value: this one is kept
+    if ma > 0:
+        st.caption(f"The board draws {ma:g} mA from the cells while the firmware holds its supply. It does not pass the FETs: "
+                   "the picture shows it as a tap into the firmware box, and it can be changed while a live run goes on.")
+        if engine != "python" and specs:
+            st.warning("A board current is typed. The MATLAB engine does not draw it and refuses such a run, so it would end "
+                       "without a simulation. Choose the Python engine above, or set the board current to 0.")
+
+
+def _declare_board_current(spec: ScenarioSpec) -> None:
+    """The board current of page ⑤ in the pack of a scenario that is queued (A); nothing for 0."""
+    ma = float(st.session_state.get(BOARD_CURRENT_KEPT) or 0.0)
+    if ma > 0:
+        spec.pack = {**(spec.pack or {}), "board_current_a": round(ma / 1000.0, 9)}
+
+
+def _charger_engine_note(specs: list, engine: str) -> None:
+    """Page ⑤, before a run is queued: the MATLAB engine refuses a scenario that declares a charger."""
+    named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
+    if named and engine != "python":
+        st.warning(f"{', '.join(named)}: the scenario declares a charger (CC-CV). The MATLAB engine does not model the "
+                   "charger and refuses such a run, so it would end without a simulation. Choose the Python engine above "
+                   "for it.")
+
+
 def _load_tab(rs) -> None:
     """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
     pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
@@ -3115,19 +4068,27 @@ def _load_tab(rs) -> None:
                "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
                "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
     ts = float(rs.ts_s)
+    source = st.radio("What asks the pack for current?", list(LOAD_SOURCES), key="load_source", horizontal=True,
+                      captions=list(LOAD_SOURCES.values()))
+    if source == CHARGER_SOURCE:
+        _charger_form(rs, ts)
+        return
     c1, c2, c3 = st.columns(3)
     shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
     direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
     sign = -1.0 if direction == "discharge" else 1.0
     amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
     base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
+    regenerates = False
     if shape == "step":
         start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
     elif shape == "square":
         c1, c2, c3 = st.columns(3)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
         duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
-        base = sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_base")
+        regenerates, back = _load_braking(direction, amount)
+        base = back if regenerates else sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0,
+                                                                step=1.0, key="load_base")
     elif shape == "sine":
         c1, c2 = st.columns(2)
         frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
@@ -3172,9 +4133,11 @@ def _load_tab(rs) -> None:
                  + (": " + " ".join(left_out) if left_out else "."))
         return
     try:
+        # a load that brakes is held to the rule of the builder: it returns at most the current it draws
         spec = load_scenario(scenario_id, verifies=verifies, expect=expect, request=request, stop_time_s=stop_time, shape=shape,
-                             title=f"{shape} {direction} load of page ④" + (", until Stop" if until_stop else ""),
-                             commands=commands)
+                             title=f"{shape} {direction} load of page ④" + (", regenerating" if regenerates else "")
+                             + (", until Stop" if until_stop else ""),
+                             commands=commands, **({"regeneration_within_load": True} if regenerates else {}))
     except ValueError as e:
         st.error(f"No scenario from these settings: {e}.")
         return
@@ -3336,8 +4299,16 @@ def _pack_text(pack: dict, sec: dict) -> str:
              if sec.get("initial_fets") == "off" else "")
     n_rules = len(sec.get("responses") or [])
     rules = f", {n_rules} response rule{'' if n_rules == 1 else 's'} of page ③" if n_rules else ""
+    diode = sec.get("body_diode")
+    diode = (f", body diode limit {diode['max_power_w']:g} W at {diode['forward_voltage_v']:g} V"
+             + (f" for longer than {diode['for_s']:g} s" if diode["for_s"] > 0 else "")) if diode else ""
+    if sec.get("fet_arrangement") == "parallel":
+        diode = ", charge and discharge paths in parallel (no body diode)"
+    regen = sec.get("regeneration")
+    regen = (f", regenerating load ({regen['bus_capacitance_f'] * 1e6:g} µF at the terminals, {regen['max_fet_voltage_v']:g} V "
+             "across the open charge FET)") if regen else ""
     return (f"{sec['ns']}S{sec['np']}P, cell stage {sec['cell_stage']}, {sec['temperature_c']:g} °C, initial SOC per group "
-            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}")
+            f"{soc}, deviation seed {pack.get('seed')}{heat}{start}{rules}{diode}{regen}")
 
 
 def _as_matrix(x, ns: int, np_: int):
@@ -3482,6 +4453,85 @@ def _run_tier_a(specs: list, rs, params: dict, dut: dict) -> None:
         st.warning(note)
 
 
+# The load tab of page ④ ends the title of a scenario that was made with "Run until I press Stop" with these words
+# (_load_tab); nothing else of a scenario says so. Its stop time is then the longest it runs.
+LOAD_UNTIL_STOP = ", until Stop"
+
+
+def _length_text(seconds: float) -> str:
+    """The length of a run in words: '120 s', '3600 s (60 min)'."""
+    s = float(seconds)
+    return f"{s:g} s" + (f" ({s / 60.0:g} min)" if s >= 600.0 else "")
+
+
+def _runs_until_stop(spec: ScenarioSpec) -> bool:
+    """True for a scenario of the load tab that was made with "Run until I press Stop": its title ends with
+    LOAD_UNTIL_STOP, and its stop time is the longest it runs."""
+    return str(spec.title or "").endswith(LOAD_UNTIL_STOP)
+
+
+def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list, live_on: bool) -> None:
+    """Page ⑤, above the button that queues: what the closed-loop queue will run, from what the page already knows.
+    The pack (Ns x Np and the state of charge it starts with), the DUT and whether it is built, the engine, and every
+    selected closed-loop scenario with its length and a button that takes it out of the selection. The notes are
+    facts of this page and nothing else: more than one scenario is selected, a scenario runs until Stop, the DUT is
+    not built."""
+    with st.container(border=True):
+        st.markdown("**What the queue will run**")
+        soc = [100.0 * float(x) for x in _soc_values(pack)]
+        if max(soc) - min(soc) < 0.05:
+            soc_text = f"{soc[0]:.3g} % in every group"
+        elif len(soc) <= 8:
+            soc_text = ", ".join(f"{x:.3g} %" for x in soc) + " (group 1 first)"
+        else:
+            soc_text = f"{min(soc):.3g} % to {max(soc):.3g} % over the {len(soc)} groups"
+        build = dut.get("build") or {}
+        not_built = ""
+        if dut["tier_b"] == "run":
+            if dut["kind"] != "team":
+                built = "an example of the repository (the run compiles its sources)"
+            elif build.get("adapter"):
+                built = f"built, with the adapter approved by {build['adapter']['approved_by']}"
+            else:
+                built = "built"
+        elif dut["kind"] == "team" and build.get("status") != "ok":
+            built, not_built = "not built", f"The DUT is not built: {dut['tier_b_why']}."
+        else:
+            built, not_built = "no run of it can start", f"No run of this DUT can start: {dut['tier_b_why']}."
+        engine_text = next(label for label, name in ENGINE_CHOICES.items() if name == engine)
+        if engine == "python":
+            engine_text += ", firmware DLL built with " + next(label for label, name in TOOLCHAIN_CHOICES.items()
+                                                               if name == toolchain)
+        st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
+                    f"- DUT: {dut['label']}: {built}\n"
+                    f"- Engine: {engine_text}\n"
+                    f"- Body diode check: {_body_diode_check_text(pack)}\n"
+                    + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
+                       "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
+        notes = []
+        if len(tier_b) > 1:
+            notes.append(f"{len(tier_b)} scenarios are selected: the button queues {len(tier_b)} runs, one after the other.")
+        for spec in tier_b:
+            stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+            until_stop = _runs_until_stop(spec)
+            c1, c2 = st.columns([5, 2])
+            c1.markdown(f"`{spec.id}` · " + (f"until Stop, at the longest {_length_text(stop)}" if until_stop else _length_text(stop)))
+            if c2.button("Take out", key=f"run_take_out_{spec.id}",
+                         help="Takes this scenario out of the selection. Page ④ selects it again."):
+                st.session_state.selected_specs = [x for x in st.session_state.selected_specs if x.id != spec.id]
+                st.rerun()
+            if until_stop and live_on:
+                notes.append(f"`{spec.id}` has no end of its own: it runs until Stop is pressed on this page, or for "
+                             f"{_length_text(stop)} at the longest.")
+            elif until_stop:
+                notes.append(f"`{spec.id}` was made to run until Stop, and Live is off, so there is no Stop for it: it runs "
+                             f"its whole {_length_text(stop)}.")
+        if not_built:
+            notes.append(not_built)
+        if notes:
+            st.markdown("Notes:\n" + "\n".join(f"- {note}" for note in notes))
+
+
 def page_run() -> None:
     st.header("⑤ Run")
     rs = _reqset()
@@ -3539,8 +4589,9 @@ def page_run() -> None:
             if diffs:
                 st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
                            "scenario's notes and expected numbers describe its own pack.")
-        if st.session_state.ui_faults:
-            st.caption("sensor faults (page ④): " + "; ".join(_fault_text(f) for f in st.session_state.ui_faults.values()))
+        _form_faults_note()
+        _charger_engine_note(tier_b, engine)
+        _board_current_input(tier_b, engine)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -3554,6 +4605,7 @@ def page_run() -> None:
                               help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
                                    "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
         speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
+        _before_run(pack, dut, engine, toolchain, tier_b, live_on)
         if st.button("Queue closed-loop selection",
                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)
                      or bool(engine_problem)):
@@ -3666,6 +4718,501 @@ def _live_chart(name: str, frame: pd.DataFrame):
                     color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=3))))
 
 
+# what the three typed values of the picture hold before a person types one: nothing is shown for a zero
+PICTURE_VALUES = {"wire_mohm": 0.0, "pchg_ohm": 0.0, "pdsg_ohm": 0.0}
+
+
+def _picture_values(where: str) -> dict:
+    """Three numbers a person types for the picture of the closed loop: the resistance of the wire between the pack and
+    its terminals, and the resistors of the precharge and the predischarge path. The plant has none of them: the
+    picture writes them where they sit and works out the voltage at the terminals with the wire
+    (bms_core.report.circuit.circuit_svg). They are kept for the session, so pages ⑤ and ⑥ show the same ones;
+    ``where`` keeps the widget keys of the two pages apart."""
+    kept = st.session_state.setdefault("picture_values", dict(PICTURE_VALUES))
+    with st.expander("Circuit values of the picture (typed, not simulated)"):
+        c1, c2, c3 = st.columns(3)
+        kept["wire_mohm"] = c1.number_input(
+            "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"picture_{where}_wire_mohm",
+            help="Between the pack and its terminals. The picture then shows the voltage at the terminals as the pack "
+                 "voltage plus current times this resistance; the run itself does not change.")
+        kept["pchg_ohm"] = c2.number_input(
+            "PCHG resistor [Ω]", 0.0, 100000.0, float(kept["pchg_ohm"]), step=1.0, key=f"picture_{where}_pchg_ohm",
+            help="The resistor of the precharge path, written next to its name in the picture.")
+        kept["pdsg_ohm"] = c3.number_input(
+            "PDSG resistor [Ω]", 0.0, 100000.0, float(kept["pdsg_ohm"]), step=1.0, key=f"picture_{where}_pdsg_ohm",
+            help="The resistor of the predischarge path. With a capacitance at the terminals that the run declares, the "
+                 "picture also names their time constant.")
+        st.caption("0: not shown. These are values of the picture only. The pack model has no wire resistance, and the "
+                   "firmware interface has no signal for a precharge or a predischarge FET, so those two paths never "
+                   "switch in a run.")
+    return {"wire_mohm": float(kept["wire_mohm"]), "pchg_ohm": float(kept["pchg_ohm"]) or None, "pdsg_ohm": float(kept["pdsg_ohm"]) or None}
+
+
+# ----------------------------------------------------------------------------- page 5: the source of a running job
+SOURCE_PANEL_TITLE = "Change the source while the run goes on"
+SOURCE_KINDS = {"Load": "load", CHARGER_SOURCE: "charger", "Nothing connected": "none"}
+SOURCE_APPLY = "Apply from the next tick the engine reaches"
+SOURCE_SAVED_NOTE = ("The run is saved with these changes as its scenario: it can be run again in one piece with the same "
+                     "logs, and it is judged as that scenario. A requirement whose range a new current leaves is judged up "
+                     "to the change. The run verifies the requirements its scenario was made with: a protection that trips "
+                     "after a change and has no requirement among them (over-voltage after a load became a charger) is "
+                     "reported as a trace mismatch, also when the firmware did what the requirement set asks.")
+SOURCE_ENGINE_NOTE = "**Python engine first.** The MATLAB engine keeps its fixed schedule until the same reader is built there."
+SOURCE_NOT_MATLAB = ("The source of this run cannot be changed and no fault can be switched while it goes on: it runs on "
+                     "the MATLAB engine, which keeps its fixed schedule until the same reader is built there. Queue the run "
+                     "with the Python engine to change its source or to switch a fault.")
+SOURCE_NOT_ONE_PIECE = ("{id} runs in one piece (the choice \"Live\" was off when it was queued), so its source cannot be "
+                        "changed and no fault can be switched while it goes on: the engine looks for a change only between "
+                        "the pieces of a live run.")
+SWITCH_STRIP_TITLE = "Switch a fault on or off"
+#: what a switch of the strip means, under its name while it is off (the names in the order of the strip:
+#: bms_core.scenarios.STRIP_SWITCHES; the commands: bms_core.scenarios.SWITCHES)
+SWITCH_TEXTS = {"no_data": "the measurement is not valid (sensing)", "bus_lost": "the host MCU does not reach its IC (bus)",
+                "host_lost": "the system controller is not heard", "button": "the button of the pack is pressed",
+                "shutdown_request": "the system asks the pack to shut down"}
+#: under COM BUS LOST for a DUT without the bus fault entry (dut/interface/bms_dut_v2_bus.h): the switch is off
+SWITCH_NO_BUS = "not for this DUT: it has no bus fault entry"
+#: under NaN for a DUT with a gauge IC or an AFE between the cells and its host MCU: the switch is off (agreed with the
+#: lead on 2026-11-24). NaN does not say which measurement fails or why, and what such an IC does then would be an
+#: assumption of the platform, not a function read from the documents of the chip
+SWITCH_NO_NAN = "not for a DUT with a gauge IC or an AFE"
+SWITCH_NO_NAN_NOTE = ("NaN is offered only for a DUT that reads its measurements itself. For a DUT with a gauge IC or an AFE "
+                      "it is switched off: NaN does not say which measurement of the IC fails or why, and what the IC does "
+                      "then would be an assumption of the platform, not a function read from the documents of the chip. The "
+                      "fault of such a DUT in this strip is COM BUS LOST.")
+SWITCH_NOTE = ("NaN: the measurement is not valid (sensing), every input of the firmware is NaN. Behind a gauge IC the gauge stops "
+               "answering and the bus calls of the firmware fail. COM BUS LOST: the host MCU does not reach its IC. Every bus "
+               "transfer of the firmware fails, so no FET command of the firmware arrives, and the IC itself goes on "
+               "measuring and protecting. The other three are the commands of the status board, "
+               "switched by hand. Each switch is one or zero: no values to type. While a switch is on it has the last word "
+               "over what the scenario says for that command or input; switched off, the scenario holds again.")
+SWITCH_SAVED_NOTE = ("The run is saved with its switches: after the firmware is changed, the same run comes again with the "
+                     "fault at the same tick.")
+
+
+def _piece_s(pace: float) -> float:
+    """Simulated seconds per piece of a live run at a pace: the options page ⑤ queues such a run with."""
+    return 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace))
+
+
+def _source_hint(live: dict) -> str:
+    """When the engine takes a change of a run in pieces, with the lengths of a piece of this run and of every speed."""
+    chunk, pace = float(live.get("chunk_s") or 0.0), float(live.get("pace") or 0.0)
+    clock = f" ({chunk / pace:g} s on the clock)" if pace > 0 else ""
+    speeds = ", ".join(f"{_piece_s(v):g} s at " + ("full speed" if v <= 0 else "real time" if v == 1 else f"{v:g} times real time")
+                       for v in LOAD_SPEEDS.values())
+    return (f"The engine takes a change at the end of the piece it is in: this run goes in pieces of {chunk:g} s of simulated "
+            f"time{clock}, so within {chunk:g} s. A piece is {speeds}. The pack, the gauge and the firmware keep their "
+            "state: nothing is started again.")
+
+
+def _source_text(source: dict) -> str:
+    """A source a person set while a run went on (bms_core.scenarios.source_change), as the table of changes names it."""
+    if source.get("kind") == "none":
+        return "Nothing connected"
+    if source.get("kind") == "load":
+        return f"Load · {float(source.get('current_a') or 0):g} A"
+    return (f"Charger · {float(source.get('current_a') or 0):g} A, {float(source.get('group_voltage_v') or 0):.2f} V per group"
+            + (f" · stops below {float(source['cutoff_a']):g} A" if source.get("cutoff_a") is not None else "")
+            + (" · charger_present 1" if source.get("tell_firmware") else ""))
+
+
+def _scenario_source_text(spec: ScenarioSpec) -> str:
+    """What asks the pack for current in a scenario as it was queued, in a few words (the first row of the table of
+    changes): its charger with the current setting, its load with the currents it draws and returns, or nothing."""
+    stimulus = spec.stimulus or {}
+    request = stimulus.get("request") or {}
+    try:
+        levels = [float(v) for v in request.get("i_a") or []]
+        times = [float(v) for v in request.get("t") or []]
+    except (TypeError, ValueError):
+        levels, times = [], []
+    draws, charges = max((-v for v in levels if v < 0), default=0.0), max((v for v in levels if v > 0), default=0.0)
+    charger = stimulus.get("charger")
+    if isinstance(charger, dict) and charges:
+        told = any(float(v) for v in ((stimulus.get("commands") or {}).get("values") or {}).get("charger_present") or [])
+        try:
+            volts = f", {float(charger.get('group_voltage_v')):.2f} V per group"
+        except (TypeError, ValueError):
+            volts = ""
+        return f"Charger · {charges:g} A{volts}" + (" · charger_present 1" if told else "") + (
+            f" · with a load of {draws:g} A" if draws else "")
+    shape = str((spec.generator or {}).get("variant") or "") if (spec.generator or {}).get("family") == "LOAD" else ""
+    if draws:
+        text = "Load · " + (f"{shape} " if shape else "") + f"−{draws:g} A" + (f" / +{charges:g} A" if charges else "")
+        if shape == "square" and len(times) >= 3 and times[2] > times[0]:
+            text += f", {1.0 / (times[2] - times[0]):g} Hz"
+        return text
+    if charges:
+        return f"Charge current source · +{charges:g} A, no voltage limit"
+    return "Nothing connected"
+
+
+def _change_text(change: dict) -> str:
+    """A change a person made while a run went on, as the table of changes names it: a source, or a fault switch that
+    went on or off ("NaN on")."""
+    if change.get("board_current_a") is not None and "source" not in change and "switch" not in change:
+        return f"Board current · {float(change['board_current_a']) * 1000.0:g} mA"
+    switch = change.get("switch")
+    if isinstance(switch, dict):
+        from bms_core.scenarios import STRIP_SWITCHES
+
+        return f"{STRIP_SWITCHES.get(switch.get('name'), str(switch.get('name')))} {'on' if switch.get('on') else 'off'}"
+    return _source_text(change.get("source") or {})
+
+
+def _switch_states(job: dict) -> dict:
+    """The fault switches of a running job as the engine has them: for each the time since which it is on, None while
+    it is off (from the answers of the engine, in the order of their ticks)."""
+    from bms_core.scenarios import STRIP_SWITCHES
+
+    states = {name: None for name in STRIP_SWITCHES}
+    for answer in sorted((a for a in _change_answers(job).values() if a.get("accepted") and isinstance(a.get("switch"), dict)),
+                         key=lambda a: a.get("tick") or 0):
+        if answer["switch"].get("name") in states:
+            states[answer["switch"]["name"]] = float(answer.get("t_s") or 0.0) if answer["switch"].get("on") else None
+    return states
+
+
+def _fault_switches(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, right under the live picture of a run in pieces of the Python engine: five fault switches, each with its
+    state and a button that switches it (decision of the lead of 2026-11-24: on or off, nothing to type). A switch is
+    a change of the run like a change of its source: the engine applies it from the next tick it reaches, answers with
+    that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes). A command
+    switch of a firmware without the command entry, and COM BUS LOST of a DUT without the bus fault entry, are shown
+    switched off with the sentence that says why."""
+    from bms_core.scenarios import BUS_SWITCH, STRIP_SWITCHES, SWITCHES
+
+    jid = job["id"]
+    answers = _change_answers(job)
+    waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+    states = _switch_states(job)
+    from bms_core.report.circuit import dut_ic
+
+    takes, has_bus = _job_takes_commands(job), _job_has_bus(job)
+    has_ic = dut_ic(_job_dut(job)) is not None          # False while the job file is not there: the engine answers then
+    chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
+    ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+    with st.container(border=True):
+        st.markdown(f"**{SWITCH_STRIP_TITLE}** · it takes effect at the next tick the engine reaches (at most {chunk:g} s)")
+        for col, (name, label) in zip(st.columns(len(STRIP_SWITCHES)), STRIP_SWITCHES.items()):
+            command = SWITCHES[name][1] if name in SWITCHES else None
+            since = states[name]
+            no_bus = name == BUS_SWITCH and has_bus is False
+            no_nan = name == "no_data" and has_ic and since is None      # a NaN that is on can still be switched off
+            no_entry = no_bus or no_nan or (command is not None and takes is False)
+            with col:
+                st.markdown(f"**{label}**")
+                if any((c.get("switch") or {}).get("name") == name for c in waiting):
+                    st.caption("waits for the engine")
+                elif since is not None:
+                    st.caption(f"ON since {since:.1f} s")
+                else:
+                    st.caption(SWITCH_NO_BUS if no_bus else SWITCH_NO_NAN if no_nan else
+                               "no command entry in this firmware" if no_entry else SWITCH_TEXTS[name])
+                if st.button("Switch off" if since is not None else "Switch on", key=f"switch_{name}_{jid}",
+                             type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
+                    if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
+                        st.error("Not asked for: the run has ended.")
+        st.caption(SWITCH_NOTE)
+        if has_ic:
+            st.caption(SWITCH_NO_NAN_NOTE)
+
+
+def _job_ts_s(job: dict) -> float:
+    """The tick period of a queued job: that of its scenario when it pins one, else that of its requirement set (the
+    rule of bms_core.tier_b.scenario_to_job)."""
+    if "ts_s" not in job:
+        own = (job["spec"].stimulus or {}).get("ts_s")
+        job["ts_s"] = float(own) if own else float(load_requirement_set(job["reqset"]).ts_s)
+    return job["ts_s"]
+
+
+def _job_takes_commands(job: dict) -> bool | None:
+    """Whether the firmware of a running job has the command entry, from the job file of its run folder; None while
+    that file is not there."""
+    if job.get("takes_commands") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut") or {}
+        except (OSError, ValueError):
+            return None
+        job["takes_commands"] = bool(dut.get("command_entry"))
+    return job.get("takes_commands")
+
+
+def _job_dut(job: dict) -> dict | None:
+    """The DUT section of the job file of a running job (its sources and the entries it names), for the live picture:
+    it says whether the DUT has an IC between the cells and its host MCU and whether its firmware reports what it
+    holds (bms_core.report.circuit.live_view). None while that file is not there."""
+    if job.get("dut_section") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut")
+        except (OSError, ValueError):
+            return None
+        job["dut_section"] = dut if isinstance(dut, dict) else {}
+    return job.get("dut_section")
+
+
+def _job_has_bus(job: dict) -> bool | None:
+    """Whether the DUT of a running job has a bus between a host MCU and its IC that the platform can take away: the
+    bus fault entry of dut/interface/bms_dut_v2_bus.h, looked for in the sources the job file of its run folder names
+    (the job names no entry for it; the engine looks for it in the DLL). None while that file is not there."""
+    if job.get("has_bus") is None and job.get("out_dir") is not None:
+        try:
+            dut = json.loads((Path(job["out_dir"]) / "job.json").read_text(encoding="utf-8")).get("dut") or {}
+        except (OSError, ValueError):
+            return None
+        from bms_core.dut_build import fault_entries_defined
+
+        def there(paths) -> list:
+            return [p if p.is_absolute() else ROOT / p for p in (Path(str(x)) for x in paths or [])]
+
+        job["has_bus"] = "bus" in fault_entries_defined(there(dut.get("sources")), there(dut.get("include_dirs")))
+    return job.get("has_bus")
+
+
+def _change_answers(job: dict) -> dict:
+    """The answers of the engine to the changes this page asked a running job for, by the number of the request."""
+    if job.get("out_dir") is None or not job.get("changes"):
+        return {}
+    from bms_core.adapters.live import read_change_answers
+
+    return {a.get("seq"): a for a in read_change_answers(job["out_dir"])}
+
+
+def _spec_now(job: dict) -> ScenarioSpec:
+    """The scenario of a running job as it is now: its scenario with the changes the engine has applied so far (its
+    source, its fault switches, its board current; bms_core.scenarios.with_changes), for the live picture."""
+    spec = job["spec"]
+    applied = [a for a in _change_answers(job).values() if a.get("accepted")]
+    if not applied:
+        return spec
+    from bms_core.scenarios import with_changes
+
+    try:
+        return with_changes(spec, sorted(applied, key=lambda a: a.get("tick") or 0), _job_ts_s(job))
+    except (ValueError, KeyError, TypeError):
+        return spec
+
+
+def _board_now_ma(job: dict) -> float:
+    """What the board of a running job draws now, mA: the last value a person set while the run went on, else the one
+    the run was queued with (0 for none)."""
+    from bms_core.scenarios import board_points
+
+    return 1000.0 * board_points((_spec_now(job).pack or {}).get("board_current_a"))[-1][1]
+
+
+def _source_panel_absent(runner: JobRunner) -> None:
+    """Page ⑤, while a closed-loop job runs in one piece: why its source cannot be changed."""
+    job = next((j for j in runner.jobs if j["status"] == "RUNNING" and not j.get("live")), None)
+    if job is not None:
+        st.caption(SOURCE_NOT_ONE_PIECE.format(id=job["spec"].id))
+
+
+def _source_fields(job: dict, kind: str) -> dict:
+    """The fields of the panel for one kind of source; what they hold as a source (not checked yet)."""
+    jid, pack = job["id"], job["spec"].pack or {}
+    ns, np_cells = int(pack.get("ns") or 1), int(pack.get("np") or 1)
+    cell_ah = _cell_capacity_ah(pack)
+    half_c = round(0.5 * cell_ah * np_cells, 1) if cell_ah else 5.0
+    if kind == "none":
+        st.caption("No current is asked for. The FETs stay as the firmware has them.")
+        return {"kind": "none"}
+    if kind == "load":
+        levels = ((job["spec"].stimulus or {}).get("request") or {}).get("i_a") or []
+        try:
+            drawn = max((-float(v) for v in levels if float(v) < 0), default=0.0)
+        except (TypeError, ValueError):
+            drawn = 0.0
+        amps = st.number_input("Load current [A]", 0.0, 2000.0, float(drawn or half_c), step=1.0, key=f"source_load_a_{jid}",
+                               help="The load draws this current as a current source, through the discharge FET.")
+        return {"kind": "load", "current_a": float(amps)}
+    c1, c2 = st.columns(2)
+    amps = c1.number_input("Charge current [A]", 0.0, 2000.0, float(half_c), step=0.5, key=f"source_charge_a_{jid}",
+                           help="The current setting of the charger (CC).")
+    volts = c2.number_input("Voltage per series group [V]", 0.0, 10.0, 4.20, step=0.01, format="%.2f",
+                            key=f"source_group_v_{jid}", help="The charger holds this times the number of series groups (CV).")
+    st.caption(f"{volts * ns:.2f} V at the terminals of the {ns}S pack")
+    cutoff = st.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key=f"source_cutoff_a_{jid}",
+                             help="0: it stays at its voltage until the next change or the end of the run.")
+    takes = _job_takes_commands(job)
+    tell = st.checkbox("Tell the firmware that a charger is connected (`charger_present`)", value=True,
+                       key=f"source_tell_{jid}", disabled=takes is False)
+    if takes is False:
+        st.caption("The firmware of this run has no command entry, so it cannot be told.")
+    source = {"kind": "charger", "current_a": float(amps), "group_voltage_v": float(volts),
+              "tell_firmware": bool(tell) and takes is not False}
+    if cutoff > 0:
+        source["cutoff_a"] = float(cutoff)
+    return source
+
+
+def _source_panel(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, next to the live picture of a run in pieces of the Python engine: what asks the pack for current from the
+    next tick the engine reaches (a load, a charger, nothing). The engine applies a change between two pieces and keeps
+    every state; the run is then recorded as the scenario that holds the changes (bms_core.tier_b.run_tier_b)."""
+    from bms_core.scenarios import source_change
+
+    jid = job["id"]
+    with st.container(border=True):
+        st.markdown(f"**{SOURCE_PANEL_TITLE}**")
+        kind = SOURCE_KINDS[st.radio("The source from the next tick on", list(SOURCE_KINDS), key=f"source_kind_{jid}",
+                                     horizontal=True, label_visibility="collapsed")]
+        raw = _source_fields(job, kind)
+        answers = _change_answers(job)
+        waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+        ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+        if st.button(SOURCE_APPLY, type="primary", key=f"source_apply_{jid}", disabled=not ready, width="stretch"):
+            try:
+                seq = runner.change(jid, {"source": source_change(raw)})
+            except ValueError as e:
+                st.error(f"Not asked for: {e}.")
+            else:
+                if seq is None:
+                    st.error("Not asked for: the run has ended.")
+        st.caption(_source_hint(job.get("live") or {}))
+        st.divider()
+        ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(round(_board_now_ma(job), 6)), step=5.0,
+                             key=f"source_board_ma_{jid}",
+                             help="What the board of the pack draws from the cells while the firmware holds its supply; it "
+                                  "does not pass the FETs. Applied from the next tick the engine reaches.")
+        if st.button("Set the board current", key=f"source_board_apply_{jid}", disabled=not ready, width="stretch"):
+            if runner.change(jid, {"board_current_a": round(float(ma) / 1000.0, 9)}) is None:
+                st.error("Not asked for: the run has ended.")
+        st.caption(SOURCE_ENGINE_NOTE)
+
+
+def _source_changes_table(job: dict) -> None:
+    """Page ⑤, under the live picture: the source of the scenario and every change a person made while this run went
+    on, with the tick time from which the engine applied it. A request the engine has not answered yet is in the table
+    as one that waits; one it refused shows its reason and is no row."""
+    asked = job.get("changes") or []
+    answers = _change_answers(job)
+    rows = [{"t [s]": "0.0", "source": _scenario_source_text(job["spec"]), "set by": "scenario"}]
+    if (job["spec"].pack or {}).get("board_current_a") is not None:
+        from bms_core.scenarios import board_points
+
+        rows.append({"t [s]": "0.0", "source": f"Board current · {1000.0 * board_points(job['spec'].pack['board_current_a'])[0][1]:g} mA",
+                     "set by": "scenario"})
+    for c in asked:
+        answer = answers.get(c["seq"])
+        if answer is None:
+            rows.append({"t [s]": "…", "source": _change_text(c) + " (waiting for the engine)", "set by": "you"})
+        elif answer.get("accepted"):
+            rows.append({"t [s]": f"{float(answer.get('t_s') or 0):.10g}", "source": _change_text({**c, **answer}),
+                         "set by": "you"})
+    made = sum(1 for r in rows if r["set by"] == "you" and r["t [s]"] != "…")
+    st.markdown(f"**Changes of this run** · {made} made by hand")
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    last = answers.get(asked[-1]["seq"]) if asked else None
+    if last is not None and not last.get("accepted"):
+        st.error(f"Not applied, and nothing was changed: {last.get('reason')}.")
+    st.caption(SOURCE_SAVED_NOTE)
+    st.caption(SWITCH_SAVED_NOTE)
+
+
+REACTION_TITLE = "What the firmware did about it"
+
+
+def _reaction_panel(view: dict | None, windows: list, pack: dict, *, finished: bool = False) -> None:
+    """Pages ⑤ and ⑥: for every fault switch the scenario of the shown run has had on (by hand, or written into the
+    scenario), what its logs show after it: the head line, every change with the time after the switch went on, one
+    summary line, for a switch that went off again what the log shows after that until the pack is back as it was,
+    and what asks for a reaction in this session. Facts of the logs (bms_core.report.reaction); "No reaction so far"
+    is shown as a warning, never as an error: nothing judges a run that goes on."""
+    from bms_core.report.reaction import asked_for, reaction
+
+    found = [r for r in (reaction(view, w) for w in windows) if r is not None] if view is not None else []
+    if not found:
+        return
+    fail_safe = [(r.id, str(r.data.get("title") or "") + ("; left open in this set" if r.data.get("status") == "undefined" else ""))
+                 for r in _reqset().requirements if r.kind == "fail_safe"]
+    with st.container(border=True):
+        st.markdown(f"**{REACTION_TITLE}**")
+        for r in found:
+            first, _, rest = r["head"].partition(",")
+            st.markdown(f"**{first}**,{rest}")
+            if r["rows"]:                       # a table that wraps its text: a cell of a data frame cuts a long line
+                st.table(pd.DataFrame([{"after": f"{row['after_s']:.1f} s", "what happened": row["what"]} for row in r["rows"]])
+                         .set_index("after"))
+            (st.warning if r["summary"]["kind"] == "no_reaction" else st.info)(r["summary"]["text"])
+            if r.get("note"):                   # what the fault itself is, where the facts of the log need it
+                st.caption(r["note"])
+            after = r.get("after")
+            if after:                           # the switch went off: what the log shows until the pack is back as it was
+                st.markdown(f"After {r['label']} was switched off")
+                if after["rows"]:
+                    st.table(pd.DataFrame([{"after": f"{row['after_s']:.1f} s", "what happened then": row["what"]}
+                                           for row in after["rows"]]).set_index("after"))     # after the switch went off
+                st.caption(after["text"])
+            st.caption(asked_for(r["name"], fail_safe=fail_safe, responses=(pack or {}).get("responses"), finished=finished))
+
+
+def _reaction_of_a_finished_run(view: dict | None, rec: dict) -> None:
+    """Page ⑥: the panel of a saved run whose scenario carries fault switches, read from its logs to their end."""
+    from bms_core.report.reaction import switch_windows
+
+    scenario = rec.get("scenario") or {}
+    windows = switch_windows(scenario.get("faults"), (scenario.get("stimulus") or {}).get("commands"),
+                             ts_s=(rec.get("harness") or {}).get("ts_s"),
+                             bus_lost=(scenario.get("stimulus") or {}).get("bus_lost"))
+    _reaction_panel(view, windows, scenario.get("pack") or {}, finished=True)
+
+
+def _switch_windows_now(job: dict) -> list:
+    """The times the scenario of a running job has a fault switch on, as it is now (bms_core.report.reaction)."""
+    from bms_core.report.reaction import switch_windows
+
+    now = _spec_now(job)
+    return switch_windows(now.faults, (now.stimulus or {}).get("commands"), ts_s=_job_ts_s(job),
+                          bus_lost=(now.stimulus or {}).get("bus_lost"))
+
+
+def _diode_caption(view: dict | None) -> None:
+    """Pages ⑤ and ⑥, under the picture: a run in which a current passed a body diode and whose pack declares no diode
+    says once how to get the heat of that current into the picture and judged (bms_core.report.circuit.diode_advice);
+    a run whose pack has separate charge and discharge paths says why its picture names no body diode
+    (bms_core.report.circuit.paths_note)."""
+    from bms_core.report.circuit import diode_advice, paths_note
+
+    said = diode_advice(view) or paths_note(view)
+    if said:
+        st.caption(said)
+
+
+def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:
+    """Page ⑤: the live picture with the table of the changes of the run under it and, at their right, the panel that
+    changes the source. Both are for a run in pieces of the Python engine; a run of the MATLAB engine gets the picture
+    over the whole width and the sentence that says why it has no panel. ``view`` is the view the picture was drawn
+    from, for the sentence about a body diode that is not declared."""
+    if (job.get("engine_kw") or {}).get("adapter") != "python":
+        st.image(picture, width="stretch")
+        _diode_caption(view)
+        _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
+        st.caption(SOURCE_NOT_MATLAB)
+        return
+    left, right = st.columns([5, 2])
+    with right:                                   # first: a change asked for in this run of the page is in the table at once
+        _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
+        _source_panel(runner, job)
+    with left:
+        st.image(picture, width="stretch")
+        _diode_caption(view)
+        _fault_switches(runner, job)
+        _source_changes_table(job)
+
+
+def _changes_by_hand_caption(rec: dict) -> None:
+    """Page ⑥: a finished run whose source was changed while it went on says so, with every change."""
+    live = (rec.get("engine") or {}).get("live")
+    changes = [c for c in (live.get("changes") or []) if isinstance(c, dict)] if isinstance(live, dict) else []
+    if changes:
+        said = "; ".join(f"{float(c.get('t_s') or 0):.10g} s: {_change_text(c)}" for c in changes)
+        st.caption(f"This run was changed by hand while it went on ({said}). It is recorded and judged as the "
+                   "scenario that holds these changes: job.json in the run folder gives these logs again in one piece.")
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
     """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
@@ -3673,6 +5220,7 @@ def _live_panel() -> None:
     runner = get_runner()
     job = next((j for j in runner.jobs if j["status"] == "RUNNING" and j.get("live")), None)
     if job is None:
+        _source_panel_absent(runner)
         return
     st.subheader(f"Live: {job['spec'].id}")
     out_dir = job.get("out_dir")
@@ -3680,8 +5228,10 @@ def _live_panel() -> None:
     if out_dir is not None:
         from bms_core.adapters import read_live
         rows = read_live(out_dir)
-    pack = job["spec"].pack or {}
-    view = live_view(rows, pack, _cell_capacity_ah(pack))
+    now = _spec_now(job)
+    pack, stimulus = now.pack or {}, now.stimulus or {}
+    view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
+                     charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"), dut=_job_dut(job))
     stopping = job["stop"].is_set()
     c1, c2 = st.columns([1, 3])
     if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
@@ -3696,7 +5246,8 @@ def _live_panel() -> None:
     state = state_at(view, -1)
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
-    st.image(circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running"), width="stretch")
+    typed = _picture_values("live")
+    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), view)
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):
         cols = st.columns(2)
@@ -3705,7 +5256,9 @@ def _live_panel() -> None:
     st.caption("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
                "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
                "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
-               "log it.")
+               "log it. The status board under the circuit marks what is set: the protection lamps hold their last valid "
+               "state while the firmware gives no valid data (NO DATA), and the lamps the firmware reports about itself "
+               "(shut down, sleep, MCU off, fault pin) get their values when the run has ended.")
 
 
 @st.cache_data(show_spinner=False)
@@ -3731,9 +5284,15 @@ def _show_circuit(run_dir: Path, rec: dict) -> None:
                        help="Starts at the first moment at which a FET permission or a protection channel changes; "
                             "at the end of the run when nothing changes.")
     state = state_at(view, int(round(moment / ts)))
-    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}"), width="stretch")
+    typed = _picture_values("result")
+    st.image(circuit_svg(state, title=f"{rec['scenario']['id']} · {run_dir.name}", **typed), width="stretch")
+    _diode_caption(view)
+    _reaction_of_a_finished_run(view, rec)
     st.caption("Logged values at that tick: the group voltages and the pack current of the plant, what the firmware saw "
-               "and the permissions and trips it gave. The state of charge is counted from the pack current with equal "
+               "and the permissions and trips it gave. The status board marks what is set and since when: the protection "
+               "channels (they hold their last valid state while the firmware gives no valid data, which is the lamp NO "
+               "DATA), what the firmware reports about itself, and the commands from outside; a lamp the logs have no "
+               "value for says so. The state of charge is counted from the pack current with equal "
                "sharing among the Np cells; the plant does not log it. A picture is not a check: the verdict is the table "
                "below.")
 
@@ -3827,6 +5386,390 @@ def _show_heat(run_dir: Path, heat: dict) -> None:
                                   f"({max(max(r) for r in temperatures):.2f} °C)")
 
 
+# ----------------------------------------------------------------------------- page ⑥: recovery advice and body diode use
+RECOVERY_SIGNAL_LABEL = {"min_group_voltage_v": "lowest cell voltage [V]", "max_group_voltage_v": "highest cell voltage [V]"}
+RECOVERY_CHART_POINTS = 1500        # the most points of the chart of a card (a long run is thinned for it)
+RECOVERY_TRIAL_NOTE = ("The value is used for that one run only: the DUT configuration of the run gets it in the slot of the "
+                       "channel, and judging uses a copy of the run's requirement set with this one level changed, marked "
+                       "as a trial. No file is changed: not the requirement set, not a gauge settings file. If the second "
+                       "run shows no change, the firmware may not take this level from the DUT configuration (a constant "
+                       "of its own code).")
+
+
+def _run_key(run_dir) -> str:
+    """A run folder as one text to tell it from another: its full path (two folders of the same name are two runs)."""
+    try:
+        return str(Path(run_dir).resolve())
+    except OSError:
+        return str(run_dir)
+
+
+def _job_of_run(run_dir: Path) -> dict | None:
+    """The finished job of this session that wrote ``run_dir`` (the runner keeps its scenario, its DUT and its
+    requirement set), or None for a run of another session or of the command line."""
+    here = _run_key(run_dir)
+    for j in get_runner().jobs:
+        out = j.get("out_dir")
+        if out is not None and j.get("status") == "DONE" and _run_key(out) == here:
+            return j
+    return None
+
+
+def _session_return(req_id: str, up: bool, shown: tuple) -> dict | None:
+    """What the signal of ``req_id`` returned to by itself after a trip cut a current, over the closed-loop runs of this
+    session and the run on the page (``shown``: (run folder, scenario id, advice entry)): the one furthest on the
+    recovery side, as {"value", "cut_current_a", "run", "scenario"}; None when no run shows one."""
+    from bms_core import recovery
+    found = []
+    seen = {_run_key(shown[0])}
+    candidates = [(Path(shown[0]).name, shown[1], shown[2])]
+    for j in get_runner().jobs:
+        out = j.get("out_dir")
+        if out is None or j.get("status") != "DONE" or _run_key(out) in seen:
+            continue
+        seen.add(_run_key(out))
+        doc = recovery.read_advice(out)
+        candidates.append((Path(out).name, str((doc or {}).get("scenario_id") or ""), recovery.entry_of(doc, req_id)))
+    for run, scenario, entry in candidates:
+        back = (entry or {}).get("return")
+        if back:
+            found.append({"value": float(back["value"]), "cut_current_a": float(back["cut_current_a"]), "run": run,
+                          "scenario": scenario})
+    if not found:
+        return None
+    return max(found, key=lambda f: f["value"]) if up else min(found, key=lambda f: f["value"])
+
+
+def _recovery_chart(run_dir: Path, entry: dict, tried: float | None) -> None:
+    """The signal of one advice entry over the run with its trip level, its recovery level and the level that is tried."""
+    try:
+        log = pd.read_csv(run_dir / "signals.csv", usecols=["t", entry["signal"]])
+    except (OSError, ValueError):
+        return
+    step = max(1, len(log) // RECOVERY_CHART_POINTS)
+    log = log.iloc[::step]
+    name = RECOVERY_SIGNAL_LABEL.get(entry["signal"], entry["signal"])
+    unit = entry.get("unit") or ""
+    frame = pd.DataFrame({"t [s]": log["t"].to_numpy(), name: log[entry["signal"]].to_numpy(),
+                          f"recovery level {entry['recovery']['level']:g} {unit}": entry["recovery"]["level"],
+                          f"trip level {entry['trip']['level']:g} {unit}": entry["trip"]["level"]})
+    if tried is not None:
+        frame[f"tried level {tried:g} {unit}"] = tried
+    import altair as alt
+
+    # the y axis on the range of the curves, as the live charts of page ⑤ (a chart that starts at 0 shows them flat)
+    long = frame.rename(columns={"t [s]": "t"}).melt(id_vars="t", var_name="curve", value_name="value")
+    chart = (alt.Chart(long, height=280).mark_line(clip=True)
+             .encode(x=alt.X("t:Q", title="t [s]", scale=alt.Scale(zero=False, nice=False)),
+                     y=alt.Y("value:Q", title=None, scale=alt.Scale(domain=_live_domain(frame, 0.02), zero=False, nice=False)),
+                     color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=2))))
+    st.altair_chart(chart, width="stretch")
+
+
+def _recovery_card(run_dir: Path, rec: dict, entry: dict, judged: dict | None = None) -> None:
+    """One protection that tripped in the run: what it did, the other recovery levels, and a trial of one of them.
+    ``judged``: the requirement set of the advice document; in the card of a run that was itself a trial of this
+    channel's recovery level, the level can be made the session's own."""
+    from bms_core import recovery
+    text = entry.get("text") or recovery.sentences(entry)
+    req_id, unit = entry["req_id"], entry.get("unit") or ""
+    up = entry["recovery"]["operator"] == ">="
+    st.markdown(f"**{text['title']}** · `{req_id}`")
+    for col, figure in zip(st.columns(3), text["figures"]):
+        col.metric(figure["name"], figure["value"])
+    for line in text["diode"]:
+        st.write(line)
+    key = f"{run_dir.name}_{req_id}"
+    tried = st.session_state.get(f"recovery_trial_level_{key}", _recovery_trial_start(entry))
+    left, right = st.columns([3, 2])
+    with left:
+        st.dataframe(pd.DataFrame(entry.get("table") or recovery.level_rows(entry)), hide_index=True, width="stretch")
+        if text["levels"]:
+            st.write(text["levels"])
+    with right:
+        _recovery_chart(run_dir, entry, float(tried) if tried is not None else None)
+    side = "below" if up else "above"
+    seen = _session_return(req_id, up, (run_dir, str(rec["scenario"].get("id") or ""), entry))
+    if seen:
+        st.warning(f"The other side. A recovery level {side} the value the cell returns to after its current is cut makes "
+                   f"the pack switch on and off by itself. The {'highest' if up else 'lowest'} such return seen in the runs of "
+                   f"this session: {seen['value']:.3f} {unit} after {abs(seen['cut_current_a']):.2f} A was cut by "
+                   f"{entry['channel']} ({seen['scenario'] or 'scenario not recorded'}, {seen['run']}). Keep the recovery "
+                   f"level {'above' if up else 'below'} it.")
+    else:
+        st.caption(f"The other side: a recovery level too near the trip level is reached again as soon as the trip has cut "
+                   f"the current, and the pack switches on and off by itself. No run of this session shows what the cell "
+                   f"returns to after {entry['channel']} cut a current; run such a scenario before choosing a level near the "
+                   "trip level.")
+    if text["other_side"]:
+        st.caption(text["other_side"])
+    if text["trips"]:
+        st.caption(text["trips"])
+    if (judged or {}).get("trial") and f"{recovery.TRIAL_MARK}{entry['channel']}-REC-" in str(judged.get("id")):
+        _recovery_keep(req_id, entry["channel"], float(entry["recovery"]["level"]), unit, str(judged["id"]), key, run_dir.name)
+    _recovery_trial(run_dir, rec, entry, key)
+
+
+def _recovery_trial_start(entry: dict) -> float:
+    """The level a trial starts with: the level furthest from the trip level at which the run would have recovered
+    (the highest one for CUV, the lowest one for COV), else the nearest level of the table that was reached, else the
+    present level."""
+    reached = [r["level"] for r in entry.get("levels") or [] if r.get("reached") and not r.get("present")]
+    start = entry.get("highest_level_shown")
+    return float(start if start is not None else (reached[0] if reached else entry["recovery"]["level"]))
+
+
+def _recovery_trial(run_dir: Path, rec: dict, entry: dict, key: str) -> None:
+    """The trial of another recovery level for one card: the level, the button that queues the same scenario with it,
+    and the runs of such trials next to the run on the page."""
+    from bms_core import recovery
+    req_id, unit = entry["req_id"], entry.get("unit") or ""
+    runner = get_runner()
+    job, here = _job_of_run(run_dir), _run_key(run_dir)
+    trials = [j for j in runner.jobs if (j.get("trial") or {}).get("of") == here and j["trial"].get("req_id") == req_id]
+    c1, c2 = st.columns([1, 2])
+    level = c1.number_input(f"Try a recovery level of [{unit}]", value=_recovery_trial_start(entry), step=0.01, format="%.3f",
+                            key=f"recovery_trial_level_{key}")
+    if job is None:
+        c2.caption("A trial needs the scenario, the DUT and the requirement set of this run, which the app keeps for the "
+                   "runs it started in this session: queue the scenario on page ⑤ and open that run here.")
+    elif c2.button("Run this scenario again with it", key=f"recovery_trial_run_{key}"):
+        try:
+            trial = recovery.trial_inputs(job["reqset"], job["dut_params"], req_id, float(level),
+                                          UI_DIR / "trial" / run_dir.name, of_run=run_dir.name)
+        except ValueError as e:
+            st.error(f"No trial was queued: {e}.")
+        else:
+            new = runner.submit(recovery.trial_spec(job["spec"], rec), trial["reqset_path"], job["dut_desc"], trial["dut_params"],
+                                job["out_root"], live=None, engine=job.get("engine_kw") or None)
+            new["trial"] = {"of": here, "run": run_dir.name, "req_id": req_id, "level": float(level),
+                            "reqset_id": trial["reqset_id"]}
+            trials.append(new)
+            st.success(f"Queued: the same scenario with a recovery level of {float(level):g} {unit} for {req_id} "
+                       f"(requirement set {trial['reqset_id']}, a trial copy). Page ⑤ lists the job; this page shows the two "
+                       "runs next to each other when it is done.")
+    st.caption(RECOVERY_TRIAL_NOTE)
+    pairs, waiting, ended, finished = [(f"{run_dir.name} (this run)", entry)], [], [], []
+    for j in trials:
+        what, status = f"the trial with {j['trial']['level']:g} {unit}", str(j.get("status"))
+        if status == "DONE" and j.get("out_dir") is not None:
+            other = recovery.entry_of(recovery.read_advice(j["out_dir"]), req_id)
+            if other is None:
+                ended.append(f"{what} ({Path(j['out_dir']).name}) has no advice for {req_id}: open that run to see what it did")
+            else:
+                pairs.append((f"{Path(j['out_dir']).name} (trial)", other))
+                finished.append((Path(j["out_dir"]).name, other, str(j["trial"].get("reqset_id") or "")))
+        elif status in ("QUEUED", "RUNNING"):
+            waiting.append(f"{what} is {status.lower()}")
+        else:
+            why = f": {j['error']}" if j.get("error") else ""
+            ended.append(f"{what} did not run to its end ({status.lower()}{why}); page ⑤ lists the job")
+    if len(pairs) > 1:
+        st.markdown("**This run and its trials**")
+        st.dataframe(pd.DataFrame(recovery.comparison_rows(pairs)), hide_index=True, width="stretch")
+        for name, other, set_id in finished:
+            _recovery_keep(req_id, entry["channel"], float(other["recovery"]["level"]), unit, set_id, f"{name}_{req_id}", name)
+    if waiting:
+        st.caption("; ".join(waiting) + ". Open this page again to see it when it is done.")
+    if ended:
+        st.caption("; ".join(ended) + ".")
+
+
+RECOVERY_KEEP_NOTE = ("It is a level a person chose in this session: not a requirement that was decided, and nothing here says "
+                      "that the level is right.")
+
+
+def _session_levels() -> dict | None:
+    """What the session holds about its own recovery levels (page ⑥, "Use ... as the ... recovery level of this
+    session"): {"path": the copy the session runs with, "base": the set it is a copy of, "base_id", "base_version",
+    "base_sha256", "changes": the levels that differ from the base, "dut_slots": {slot: the value of the session's DUT
+    configuration before a level was chosen}, "log": what was chosen, in order}. None when the session runs with a set
+    as it is; forgotten as soon as the session's set is no longer that copy."""
+    s = st.session_state
+    held = s.get("reqset_session")
+    if held and Path(s.reqset_path) == Path(held["path"]):
+        return held
+    if held:
+        s["reqset_session"] = None
+    return None
+
+
+def _session_levels_back() -> None:
+    """The way back from the session's copy to the set it was made from: the session's requirement set is that set
+    again, and the slots of the DUT configuration that got a chosen level get the values they had before."""
+    from bms_core import recovery
+    s = st.session_state
+    held = s.get("reqset_session")
+    if not held:
+        return
+    try:
+        s.dut_params = recovery.session_back(held["base"], s.dut_params, held["dut_slots"])
+    except (ValueError, OSError):
+        s.dut_params, s.dut_params_for = None, None       # the base set no longer loads: the page that reads it says so
+    s.reqset_path = Path(held["base"])
+    s["reqset_session"] = None
+    s["reqset_session_left"] = {"base_id": held["base_id"], "copy": Path(held["path"]).stem}
+
+
+def _session_levels_back_click() -> None:
+    """The button "Back to <base set>" of page ③ (a callback, so that the choice of the set shows the base set in the
+    same run)."""
+    held = st.session_state.get("reqset_session")
+    _session_levels_back()
+    if held:
+        st.session_state["reqset_select"] = Path(held["base"]).name
+
+
+def _session_levels_note() -> None:
+    """Page ③, under the choice of the requirement set: says that the session runs with a copy, what the copy is, and
+    how to go back."""
+    from bms_core import recovery
+    left = st.session_state.pop("reqset_session_left", None)
+    if left:
+        st.info(f"The session runs with {left['base_id']} again. The levels chosen on page ⑥ are no longer in use, and the "
+                f"slots of the DUT configuration that had them have their earlier values (the copy {left['copy']} stays in "
+                "the app's own folder).")
+    held = _session_levels()
+    if not held:
+        return
+    changes = held["changes"]
+    runs = ", ".join(dict.fromkeys(str(e["of_run"]) for e in held["log"] if e.get("of_run")))
+    st.info(f"This session runs with a copy of a requirement set. {Path(held['path']).stem} is {held['base_id']} "
+            f"v{held['base_version']} (sha256 {held['base_sha256'][:12]}) in which "
+            + "; ".join(recovery.level_change_text(c) for c in changes) + ". "
+            + ("These levels were" if len(changes) > 1 else "This level was") + " chosen on page ⑥ in this session"
+            + (f" (tried in {runs})" if runs else "") + ". " + RECOVERY_KEEP_NOTE + f" The copy is {_rel(held['path'])}; no file of "
+            "the repository was changed. To go back, choose a requirement set above or press the button.")
+    st.button(f"Back to {held['base_id']}", key="recovery_keep_back", on_click=_session_levels_back_click)
+
+
+def _recovery_keep_apply(req_id: str, level: float, of_run: str) -> dict | None:
+    """Makes ``level`` the recovery level of ``req_id`` for this session: the session's requirement set becomes a copy
+    of the set it started from with that level (and the levels chosen before), and the session's DUT configuration
+    gets it in the slot of the channel (bms_core.recovery.session_inputs). Sets what the app itself reads: reqset_path
+    and dut_params of the session. Returns what session_inputs gave, or None after an error box."""
+    from bms_core import recovery
+    s = st.session_state
+    held = _session_levels()
+    base = Path(held["base"]) if held else Path(s.reqset_path)
+    try:
+        res = recovery.session_inputs(base, held["changes"] if held else [], s.dut_params, req_id, float(level),
+                                      UI_DIR / "session")
+    except (ValueError, OSError) as e:
+        st.error(f"Not used: {e}.")
+        return None
+    slots = dict(held["dut_slots"]) if held else {}
+    if res["slot_changed"]:
+        slots.setdefault(res["slot"], res["slot_was"])
+    log = (list(held["log"]) if held else []) + [{"req_id": req_id, "level": float(level), "of_run": of_run,
+                                                  "at": datetime.now().isoformat(timespec="seconds")}]
+    s.reqset_path = Path(res["reqset_path"])
+    s["reqset_session"] = None
+    if res["is_copy"]:
+        s["reqset_session"] = {"path": Path(res["reqset_path"]), "base": base, "base_id": res["base"]["id"],
+                               "base_version": res["base"]["version"], "base_sha256": res["base"]["sha256"],
+                               "changes": res["changes"], "dut_slots": slots, "log": log}
+    if res["dut_params"] is not None:
+        s.dut_params, s.dut_params_note = res["dut_params"], ""
+    return res
+
+
+def _recovery_keep_said(res: dict) -> None:
+    """What the step changed and what it did not, right after it."""
+    from bms_core import recovery
+    unit, ch = res["unit"], res["channel"]
+    if res["is_copy"]:
+        what = (f"the requirement set of this session is {res['reqset_id']} ({_rel(res['reqset_path'])}), a copy of "
+                f"{res['base']['id']} in which " + "; ".join(recovery.level_change_text(c) for c in res["changes"]))
+    else:
+        what = f"the requirement set of this session is {res['reqset_id']} again, the file as it is"
+    if res["dut_params"] is None:
+        dut = " The session has no DUT configuration for this pack, so no slot was changed."
+    elif res["slot_changed"]:
+        what += (f"; slot {res['slot']} of the session's DUT configuration (the {ch} recovery level) is {res['level']:g} {unit} "
+                 f"instead of {res['slot_was']:g} {unit}")
+        dut = ""
+    else:
+        dut = f" The DUT configuration of the session was left as it is: {res['slot_unchanged_because']}."
+    st.success(f"Changed: {what}. The next runs queued on pages ④ and ⑤ use both.{dut}")
+    gauge = (st.session_state.dut_params or {}).get("gauge_file") or {}
+    st.caption((f"The DUT configuration in use took its values from the gauge settings file {gauge.get('file')}: that file is "
+                "not changed, only the slot of the configuration. " if gauge else "")
+               + f"Not changed: no file of the repository ({res['base']['id']} is the file it was), no gauge settings file "
+               "and no firmware. A firmware that has this level as a constant of its own code, or takes it from a gauge "
+               "settings file, does not follow the DUT configuration: its next runs are then judged against a level it "
+               "does not use. " + RECOVERY_KEEP_NOTE + " Page ③ shows the copy and goes back.")
+
+
+def _recovery_keep(req_id: str, channel: str, level: float, unit: str, judged_with: str, key: str, of_run: str) -> None:
+    """The step from a trial to the session, for one trial run: a button that makes the level the run was tried with
+    the recovery level of the session. ``judged_with``: the id of the trial copy that run was judged with; the level
+    goes into the session's set only when that copy was made from it (or from the set it is itself a copy of)."""
+    from bms_core import recovery
+
+    def first_of(set_id: str) -> str:
+        return str(set_id).split(recovery.TRIAL_MARK)[0].split(recovery.SESSION_MARK)[0]
+
+    rs = _reqset()
+    if first_of(judged_with) != first_of(rs.id):
+        st.caption(f"{level:.3f} {unit} was tried with a copy of {first_of(judged_with)}, and this session runs with {rs.id}: "
+                   f"choose {first_of(judged_with)} on page ③ to make it the {channel} recovery level of the session.")
+        return
+    try:
+        now = float(rs.by_id(req_id).data["recovery"]["condition"]["threshold"]["value"])
+    except (KeyError, TypeError, ValueError):
+        now = None
+    if now is not None and abs(now - level) < 1e-12:
+        st.caption(f"This session runs with {level:.3f} {unit} as the {channel} recovery level ({rs.id}).")
+        return
+    if st.button(f"Use {level:.3f} {unit} as the {channel} recovery level of this session", key=f"recovery_keep_{key}"):
+        res = _recovery_keep_apply(req_id, level, of_run)
+        if res is not None:
+            _recovery_keep_said(res)
+    else:
+        st.caption(f"The session's requirement set then becomes a copy with this level (now {now:g} {unit}), and the "
+                   f"session's DUT configuration gets it in the {channel} recovery slot, so the next runs queued on pages ④ "
+                   "and ⑤ use it. No file of the repository changes, and page ③ goes back. " + RECOVERY_KEEP_NOTE
+                   if now is not None else RECOVERY_KEEP_NOTE)
+
+
+def _show_recovery(run_dir: Path, rec: dict) -> None:
+    """Page ⑥: the recovery advice and the body diode use of a closed-loop run (bms_core/recovery.py; the file
+    recovery_advice.json of its folder, or worked out from its logs for a run of before 2026-11-24). Information for a
+    person who chooses a recovery level or a FET: it is no check and changes no verdict."""
+    from bms_core import recovery
+    doc = recovery.advice_of_folder(run_dir, rec)
+    if not doc:
+        return
+    entries, use = doc.get("advice") or [], doc.get("body_diode_use") or {}
+    if doc.get("error"):
+        st.caption(f"Recovery advice: not worked out for this run ({doc['error']}).")
+    if entries:
+        st.subheader("Recovery advice")
+        st.caption("Information, not a verdict: one card for every verified voltage protection that tripped in the run. "
+                   "The times of the other levels are read from this run and are exact for it up to that recovery; what "
+                   "follows a recovery would have been another run.")
+        if (doc.get("reqset") or {}).get("trial"):
+            st.caption(f"This run is a trial: it was judged with {doc['reqset'].get('id')}, a copy of a requirement set with "
+                       "one recovery level changed. Nothing of it was saved to the set of the session.")
+        for entry in entries:
+            _recovery_card(run_dir, rec, entry, doc.get("reqset"))
+    lines = use.get("text") or recovery.diode_use_lines(use)
+    if lines:
+        st.subheader("Body diodes in this run")
+        st.caption("Information, not a verdict: a current that passed the body diode of a FET that was off, also in a run "
+                   "that declares no diode.")
+        for line in lines:
+            st.write(line)
+        changes = use.get("changes") or recovery.diode_change_lines(use, entries)
+        if changes:                                         # the declared limit was exceeded (CHK-BODY-DIODE is the verdict)
+            st.markdown("**What can be changed**")
+            st.caption("Built from the numbers of this run. It is not a verdict (CHK-BODY-DIODE of this run is), no place is "
+                       "called the right one, and nothing is promised.")
+            st.markdown("\n".join(f"- {line}" for line in changes[:-1]))
+            st.caption(changes[-1])
+
+
 def _show_run() -> None:
     """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance."""
     runs = _run_dirs()
@@ -3883,10 +5826,13 @@ def _show_run() -> None:
         st.caption(f"This run was ended with Stop at {float((rec.get('engine') or {}).get('stop_time_s') or 0):g} s; it could "
                    f"have gone on to {float(ended.get('stop_time_requested_s') or 0):g} s. It is recorded and judged as the "
                    "run of the same scenario with its stop time there: job.json in the run folder gives these logs again.")
+    _changes_by_hand_caption(rec)
     st.dataframe(pd.DataFrame([{"check": c["check_id"], "requirement": c["req_id"], "verdict": BADGE.get(c["verdict"], c["verdict"]),
                                 "reason": c["reason_code"], "detail": c.get("reason", ""), "expected": json.dumps(c.get("expected"), default=str)[:120],
                                 "measured": json.dumps(c.get("measured"), default=str)[:120]} for c in rec["results"]["checks"]]),
                  hide_index=True, width="stretch")
+    if rec.get("tier") == "B":
+        _show_recovery(run_dir, rec)              # what a tripped protection and the body diodes did: information
     # engine run information (result.json from 2026-11-02 on; absent in older records), never a verdict
     from bms_core.adapters import engine_notes
     notes = engine_notes(rec.get("engine"))
@@ -3979,6 +5925,11 @@ def _sidebar_summary() -> None:
     s = st.session_state
     p = s.pack
     st.write(f"**Requirement set:** {Path(s.reqset_path).stem}")
+    held = _session_levels()
+    if held:
+        st.caption(f"A copy of this session: {held['base_id']} with "
+                   + ", ".join(f"{c['channel']} recovery {c['level']:g} {c['unit']} (was {c['was']:g} {c['unit']})"
+                               for c in held["changes"]) + ", chosen on page ⑥. Page ③ goes back.")
     st.write(f"**DUT:** {_dut_short()}")
     st.write(f"**Pack:** {p['ns']}S{p['np']}P @ {p['temperature_c']:g} °C")
     st.write(f"**{_params_caption(s.dut_params)}**")
@@ -3987,9 +5938,6 @@ def _sidebar_summary() -> None:
     if s.get("gauge_flash"):
         st.write(f"**Gauge settings:** {s.gauge_flash['name']}")
     st.write(f"**Selected scenarios:** {len(s.selected_specs)}")
-    if s.ui_faults:
-        applied = ", ".join(f"{f['type']}@{f['signal']}" for f in s.ui_faults.values())
-        st.write(f"**Sensor faults:** {applied}")
 
 
 def _sidebar_network() -> None:
@@ -4016,9 +5964,17 @@ _sidebar_network()
 page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
 st.sidebar.markdown("---")
 summary = st.sidebar.container()        # filled after the page, so it shows what the page changed in this run
+_hand_back_settings(page)               # before the page draws anything ("the settings of one cycle are kept", above)
 _sync_dut_params()
-{PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
- PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+page_failed = False
+try:
+    {PAGES[0]: page_pack, PAGES[1]: page_firmware, PAGES[2]: page_requirements, PAGES[3]: page_scenarios,
+     PAGES[4]: page_run, PAGES[5]: page_results, PAGES[6]: page_report}[page]()
+except Exception:
+    page_failed = True
+    raise
+finally:
+    _keep_settings(page, page_failed)   # also when the page stopped or asked for a rerun: those are no Exception
 _sync_dut_params()                      # page ① may have changed Np or the temperature in this run
 with summary:
     _sidebar_summary()

@@ -8,12 +8,21 @@ in one call with stimulus.stop_time_s at the time the run ended (engine/tests/te
 
 live.csv is a view of the run while it runs. Nothing reads it for a verdict: the verdict comes from signals.csv and
 plant.csv when the run has ended, as for every run.
+
+A run in pieces of the Python engine also takes a change between two pieces (bms_core/pyengine/loop.py): the file
+``change.request`` asks for it (``request_change``), and the engine answers every request with one line of
+``change.applied`` (``read_change_answers``): the tick from which the change holds, or why it changed nothing. The run
+is then recorded as the scenario that holds these changes (bms_core/scenarios.py:with_source_changes), whose run in
+one piece gives the same logs. The MATLAB engine does not read the file.
 """
 
 from __future__ import annotations
 
 import io
+import json
 import math
+import os
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -21,6 +30,8 @@ import numpy as np
 
 LIVE_CSV = "live.csv"
 STOP_REQUEST = "stop.request"
+CHANGE_REQUEST = "change.request"   # asks the run in pieces of the folder for a change (the Python engine reads it)
+CHANGE_APPLIED = "change.applied"   # the answers of the engine, one JSON object per line
 DEFAULT_CHUNK_S = 2.0          # simulated seconds per piece: a pause costs about 0.07 s, so short pieces slow a run
 DEFAULT_PACE = 0.0             # simulated seconds per second of the clock; 0: as fast as this PC simulates
 
@@ -56,8 +67,9 @@ def matlab_struct(options: dict) -> str:
 
 
 def clear_live_files(out_dir) -> None:
-    """Removes a stop request and the rows of an earlier run of this folder: a new run must not end on an old request."""
-    for name in (STOP_REQUEST, LIVE_CSV):
+    """Removes a stop request, a change request with its answers and the rows of an earlier run of this folder: a new
+    run must not end on an old request, and must not take an old change."""
+    for name in (STOP_REQUEST, LIVE_CSV, CHANGE_REQUEST, CHANGE_APPLIED):
         try:
             (Path(out_dir) / name).unlink()
         except FileNotFoundError:
@@ -71,6 +83,45 @@ def request_stop(out_dir) -> Path:
     if not p.exists():
         p.write_text("", encoding="ascii")
     return p
+
+
+def request_change(out_dir, seq: int, change: dict) -> Path:
+    """Asks the run in pieces of this folder for a change: ``change`` (``{"source": {...}}``,
+    bms_core/scenarios.py:source_change) with the number ``seq``, which is above that of every request before it. The
+    engine takes it at the end of the piece it is in and answers in ``change.applied``. The file is put in place in
+    one step, so the engine never reads half of it; a request the engine has not read yet is replaced."""
+    p = Path(out_dir) / CHANGE_REQUEST
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(p.name + ".new")
+    tmp.write_text(json.dumps({"seq": int(seq), **change}, allow_nan=False), encoding="utf-8")
+    for attempt in range(40):                   # the engine may hold the file open for the moment it reads it
+        try:
+            os.replace(tmp, p)
+            return p
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(0.025)
+    return p
+
+
+def read_change_answers(out_dir) -> list:
+    """The answers the engine has given to the change requests of this run, in their order: each ``{"seq", "accepted",
+    "tick", "t_s"}`` with what was applied (``"source"``) or the ``"reason"`` why nothing changed. [] when there is
+    none. A last line that the engine is still writing is left out."""
+    try:
+        text = (Path(out_dir) / CHANGE_APPLIED).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return []
+    out = []
+    for line in text.split("\n")[:-1]:          # what follows the last line end is not complete yet
+        try:
+            answer = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(answer, dict):
+            out.append(answer)
+    return out
 
 
 def read_live(out_dir) -> Optional[dict]:

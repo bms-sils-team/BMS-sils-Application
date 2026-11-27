@@ -55,9 +55,23 @@ Rules
   controller, a button, a charger, a heartbeat), ``bms_dut_telemetry_v2`` (what the firmware has measured or read)
   and ``bms_dut_report_v2`` (what the firmware sends out). The record names each in a block of its own
   (``command``, ``telemetry``, ``report``); a definition in another form is ``interface_failed``.
+* A simulation part with a bus between a host MCU and its IC can define the optional fault entry
+  ``bms_dut_bus_lost_v2`` (``dut/interface/bms_dut_v2_bus.h``, :data:`FAULT_ENTRIES`), with which the platform takes
+  the bus away during a run. It is no entry of the firmware, so it has a table of its own. An export file written
+  for the build lists it after the optional entries, and the record names it in the block ``bus``, which only the
+  record of a DLL that exports it has.
 * A DUT with an optional entry is linked with an export file written for that build (``<name>.def`` in the output
   folder: the step entry and the optional entries the sources define); a DUT without one keeps the platform's
   ``tools/bms_dut_v2.def``.
+* The build of firmware with a drafted adapter (``bms_core.adapter_ai``) names the folder of the firmware's own
+  files (``warn_only``; decision of the lead, 2026-11-24). That firmware was written for an MCU compiler and is
+  under test as it is, so a source under that folder is compiled with the same flags without ``/WX``: its warnings
+  are counted (block ``warn_only`` of the record: in all, per file and per code) and do not stop the build.
+  Everything else stays as above. Every other source (the drafted files, a platform part) is compiled with ``/WX``.
+  A warning that the compile of a firmware source reports in a file outside that folder (a drafted header) stops
+  the build. A warning that says the entry is defined in the old style or contradicts the interface header is
+  ``interface_failed`` whatever file defines the entry, and the interface probe reads every source. No other build
+  has this rule: neither the command line of this module nor a DUT descriptor can ask for it.
 
 MSVC on this laptop prints Korean messages (no English language pack), so the one-line reason is rebuilt in
 English from the diagnostic code (``C1083``, ``C4028``, ``LNK2019`` ...); ``build.log`` keeps the compiler's own
@@ -112,7 +126,7 @@ PLATFORM_FLAGS = ("/W4", "/WX", "/TC")
 RECORD_NAME = "build_record.json"
 LOG_NAME = "build.log"
 RECORD_SCHEMA = "bms_sils.dut_build_record/1"
-BUILDER_VERSION = "1.5.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
+BUILDER_VERSION = "1.6.0"           # 1.1.0 (2026-11-09): pragma-proof interface probe, record "interface_probe";
 #                                     1.2.0 (2026-11-09): an old-style (K&R) definition of the entry is interface_failed;
 #                                     1.3.0 (2026-11-13): record "internal_state" (the variables that keep state between
 #                                     calls, read from the object files) and the optional reset entry bms_dut_reset_v2
@@ -121,6 +135,13 @@ BUILDER_VERSION = "1.5.0"           # 1.1.0 (2026-11-09): pragma-proof interface
 #                                     1.5.0 (2026-11-13): the optional entries bms_dut_command_v2 and bms_dut_report_v2,
 #                                     records "command" and "report"; the export file of a DUT with an optional
 #                                     entry is written per build
+#                                     1.6.0 (2026-11-24): the firmware's own files of an adapter build are compiled
+#                                     without /WX and their warnings are counted, record "warn_only"; every other
+#                                     build is what it was (same flags, same bytes, same record keys)
+#                                     (lead/demo-next: two branches both named their builder 1.6.0, the lines above and
+#                                     below; the one that reaches main second has to take the next number)
+#                                     1.6.0 (2026-11-24): the optional fault entry bms_dut_bus_lost_v2 of a simulation
+#                                     part (FAULT_ENTRIES), exported like an optional entry, record "bus"
 RESET_ENTRY = "bms_dut_reset_v2"    # optional: firmware with internal state defines it (dut/interface/bms_dut_v2_reset.h)
 RESET_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_reset.h"
 TELEMETRY_ENTRY = "bms_dut_telemetry_v2"    # optional: what the firmware has (dut/interface/bms_dut_v2_telemetry.h)
@@ -158,6 +179,16 @@ OPTIONAL_ENTRIES = {
     "report": {"symbol": REPORT_ENTRY, "header": REPORT_HEADER,
                "form": f"void {REPORT_ENTRY}(float values[{len(REPORT_NAMES)}])",
                "pattern": r"void\s+%s\s*\(\s*float" + _ARRAY_OF + r"\)\s*\{", "values": REPORT_NAMES},
+}
+BUS_ENTRY = "bms_dut_bus_lost_v2"           # optional, of a simulation part with a bus (bms_dut_v2_bus.h)
+BUS_HEADER = ROOT / "dut" / "interface" / "bms_dut_v2_bus.h"
+#: the optional fault entries of the v2 interface: a fault of the simulation that the platform switches during a run.
+#: A simulation part defines one (the platform's virtual gauge defines the bus entry), never the firmware under test,
+#: so they are not among OPTIONAL_ENTRIES. An export file lists them after the optional entries, and the record names
+#: an exported one in the block of its key ("bus": {"entry": ...})
+FAULT_ENTRIES = {
+    "bus": {"symbol": BUS_ENTRY, "header": BUS_HEADER, "form": f"void {BUS_ENTRY}(int32_t lost)",
+            "pattern": r"void\s+%s\s*\(\s*int32_t\s+[A-Za-z_]\w*\s*\)\s*\{"},
 }
 ENV_VCVARS = "BMS_VCVARS64"
 VC_COMPONENT = "Microsoft.VisualStudio.Component.VC.Tools.x86.x64"
@@ -489,6 +520,12 @@ _LNK_STOPWORDS = {"unresolved", "external", "symbol", "referenced", "in", "funct
 _ENTRY_CONFLICT_CODES = {"C2371", "C2373", "C2375", "C4026", "C4028", "C4029", "C4030", "C4031", "C4211", "C4273"}
 # the code that reports an old-style (K&R) definition with an identifier list: 'uses old-style declarator' (level 4)
 _OLD_STYLE_CODES = {"C4131"}
+#: Warnings in the firmware's own files of an adapter build (``warn_only``) that a person reads before the others:
+#: the compiler guessed a declaration or a type (a call of a function that no header declares, arguments that do not
+#: fit the declaration, an int where a pointer is meant), a pointer does not fit an integer of the PC (64 bits, where
+#: the MCU has 32), or a value is used before it is set. Such a warning can change what the firmware does on the PC,
+#: or shows a stand-in that declares less than the firmware calls. They are counted like every other warning.
+WARNINGS_TO_READ_FIRST = ("C4013", "C4020", "C4021", "C4024", "C4047", "C4133", "C4311", "C4312", "C4700", "C4715", "C4716")
 
 
 def parse_diagnostics(text: str) -> list[Diagnostic]:
@@ -543,6 +580,37 @@ def _blank(s: str) -> str:
 
 def _normalise_newlines(text: str) -> str:
     return text.replace("\r\n", "\n").replace("\r", "\n")
+
+
+def _texts_with_included_sources(sources, include_dirs) -> list:
+    """The text of every source without its comments, and of every .c file a source includes by name (the data flash
+    file of a virtual gauge includes virtual_gauge.c, bms_core.gauge_gg): looked for next to the source and then in
+    the include folders. A file that cannot be read is left out."""
+    texts = []
+    for src in sources:
+        try:
+            raw = Path(src).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        texts.append(strip_c_comments(raw))
+        named = re.findall(r'^[ \t]*#[ \t]*include[ \t]*"([^"\n]+\.[cC])"', strip_c_comments(raw, keep_literals=True), flags=re.M)
+        for name in named:
+            for folder in (Path(src).parent, *[Path(d) for d in include_dirs]):
+                try:
+                    texts.append(strip_c_comments((folder / name).read_text(encoding="utf-8", errors="replace")))
+                except OSError:
+                    continue
+                break
+    return texts
+
+
+def fault_entries_defined(sources, include_dirs=()) -> list:
+    """The keys of FAULT_ENTRIES whose entry the sources define in the form of its header, read from their text and
+    from the .c files they include by name. It is what a caller without a built DLL can know (the page of a run that
+    offers a fault switch); a build says it in its record, in the block of the key, once the DLL exports the entry."""
+    texts = _texts_with_included_sources(sources, include_dirs)
+    return [key for key, entry in FAULT_ENTRIES.items()
+            if any(re.search(r"(?<![A-Za-z0-9_])" + entry["pattern"] % entry["symbol"], text) for text in texts)]
 
 
 def strip_c_comments(text: str, *, keep_literals: bool = False) -> str:
@@ -1053,7 +1121,9 @@ def _out_dir_lock(out_dir: Path, wait_s: float = 600.0, stale_s: float = 900.0):
 
 
 class _Builder:
-    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, flags):
+    read_first_codes = WARNINGS_TO_READ_FIRST
+
+    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, flags, warn_only=None):
         self.out_dir = out_dir
         self.name = name
         self.entry = entry
@@ -1078,10 +1148,15 @@ class _Builder:
         self.machine = 0
         self.symbols: Optional[tuple] = None
         self.optional: list[str] = []                # keys of OPTIONAL_ENTRIES the sources define
+        self.fault_entries: list[str] = []           # keys of FAULT_ENTRIES the sources define
         descriptor = {"name": name, "entry": entry, "sources": [_posix(s) for s in self.sources],
                       "include_dirs": [_posix(d) for d in self.user_includes]}
         self.compile_flags = ["/nologo", *PLATFORM_FLAGS, *self.opt] + ([f"/FI{self.ih}"] if self.ih else [])
         self.link_flags = ["/LD", "/link"] + ([f"/DEF:{self.df}"] if self.df else []) + ["/Brepro"]
+        # the build of firmware with a drafted adapter: the folder of the firmware's own files (module docstring)
+        self.warn_only_dir = Path(os.path.abspath(warn_only)) if warn_only is not None else None
+        self.warn_only = [s for s in self.sources if self._own(s)]
+        self.own_warnings: list = []    # (compiled source, file of the warning, Diagnostic), compile with the interface header
         self.rec: dict = {
             "schema": RECORD_SCHEMA, "status": None, "created_utc": datetime.now(timezone.utc).isoformat(),
             "name": name, "entry": entry,
@@ -1097,6 +1172,77 @@ class _Builder:
             "descriptor": descriptor, "descriptor_sha256": descriptor_sha256(descriptor), "inputs_sha256": None,
             "notes": [], "builder": {"module": "bms_core.dut_build", "version": BUILDER_VERSION},
         }
+        if self.warn_only_dir is not None:          # no other build has this block
+            self.rec["warn_only"] = {"folder": _posix(self.warn_only_dir), "sources": [_posix(s) for s in self.warn_only],
+                                     "flags": " ".join(self.own_flags(self.compile_flags)[1:] + ["/LD"]),
+                                     "warnings": 0, "by_code": {}, "by_file": [], "read_first": {}}
+
+    # -- the firmware's own files of an adapter build -----------------------------------------------------
+    def _own(self, path) -> bool:
+        """Whether ``path`` lies under the folder of the firmware's own files (``warn_only``)."""
+        if self.warn_only_dir is None or not path:
+            return False
+        base = os.path.normcase(str(self.warn_only_dir)).rstrip("\\/") + os.sep
+        return os.path.normcase(os.path.abspath(str(path))).startswith(base)
+
+    def own_flags(self, flags: list) -> list:
+        """The compile flags of a firmware source of an adapter build: the same without /WX."""
+        return [f for f in flags if f != "/WX"]
+
+    def _count_own(self, src: Path, found: list, record: bool) -> tuple:
+        """The diagnostics of one firmware source of an adapter build as (those that still stop the build, whether one
+        of its warnings does). A warning is counted (``record``: in the compile with the interface header) and taken
+        out of the list. A warning in a file outside the folder of the firmware (a drafted header, a file of a platform
+        part) stays and stops the build, as it does in every other source."""
+        keep, stop = [], False
+        for d in found:
+            if d.severity != "warning":
+                keep.append(d)
+                continue
+            path = os.path.abspath(d.file) if d.file and os.path.isabs(d.file) else ""
+            if path and os.path.isfile(path) and not self._own(path):
+                keep.append(d)
+                stop = True
+            elif record:
+                self.own_warnings.append((src, Path(path) if path and self._own(path) else src, d))
+        return keep, stop
+
+    def note_own_warnings(self) -> None:
+        """Fill the block ``warn_only`` of the record: the warnings of the firmware's own files in all, per code and
+        per file. A line of a header that several sources include is counted once."""
+        if self.warn_only_dir is None:
+            return
+        first_seen, by_file, by_code = {}, {}, {}
+        for src, path, d in self.own_warnings:
+            key = (os.path.normcase(str(path)), d.line, d.code, d.message)
+            if first_seen.setdefault(key, src) != src:
+                continue                    # the same line of a header, reported again in the compile of another source
+            by_file.setdefault(_posix(path), {})
+            by_file[_posix(path)][d.code] = by_file[_posix(path)].get(d.code, 0) + 1
+            by_code[d.code] = by_code.get(d.code, 0) + 1
+        self.rec["warn_only"].update(
+            warnings=sum(by_code.values()), by_code=dict(sorted(by_code.items())),
+            by_file=[{"path": p, "warnings": sum(c.values()), "by_code": dict(sorted(c.items()))}
+                     for p, c in sorted(by_file.items())],
+            read_first={c: n for c, n in sorted(by_code.items()) if c in self.read_first_codes})
+
+    def own_entry_problem(self) -> Optional[tuple]:
+        """interface_failed when a warning of a firmware source of an adapter build says that the entry is defined in
+        the old style or contradicts the interface header. Without /WX such a warning does not stop the compile, and
+        the signature check must not depend on which file defines the entry."""
+        if self.ih is None or not self.own_warnings:
+            return None
+        diags = [d for _src, _path, d in self.own_warnings]
+        spans = self._entry_spans()
+        old = self._entry_diagnostics(diags, _OLD_STYLE_CODES, spans)
+        if old:
+            return self.old_style_failure(_where(old[0].file, old[0].line))
+        conflicts = self._entry_conflicts(diags, spans)
+        if conflicts:
+            return (STATUS_INTERFACE_FAILED,
+                    f"interface check failed: the definition of {self.entry} does not match its declaration in the "
+                    f"platform interface header {self.ih.name}: {english_diagnostic(conflicts[0])}", DUT_INTERFACE)
+        return None
 
     # -- steps -----------------------------------------------------------------------------------------
     def previous_record_dll_stems(self) -> list[str]:
@@ -1211,10 +1357,15 @@ class _Builder:
         ok, diags, objs = True, [], []
         for i, src in enumerate(self.sources):
             obj = objdir / f"{i:02d}_{src.stem}.obj"
-            args = [self.tc.cl, *flags, "/showIncludes", *incs, "/LD", "/c", str(src), f"/Fo{obj}"]
+            own = src in self.warn_only            # a firmware source of an adapter build: warnings counted, no /WX
+            args = [self.tc.cl, *(self.own_flags(flags) if own else flags), "/showIncludes", *incs, "/LD", "/c", str(src),
+                    f"/Fo{obj}"]
             rc, out = self.run_tool(args, objdir, f"compile {src.name}" + ("" if force_include else " without /FI"))
-            diags += parse_diagnostics(out)
-            if rc != 0 or not obj.is_file():
+            found, stop = parse_diagnostics(out), False
+            if own:
+                found, stop = self._count_own(src, found, force_include)
+            diags += found
+            if rc != 0 or not obj.is_file() or stop:
                 ok = False
             objs.append(obj)
         return ok, diags, objs
@@ -1283,7 +1434,9 @@ class _Builder:
     def classify_compile_failure(self, diags_fi: list[Diagnostic]) -> tuple:
         if self.ih is not None:
             spans = self._entry_spans()
-            old = self._entry_diagnostics(diags_fi, _OLD_STYLE_CODES, spans)
+            # the counted warnings of the firmware's own files of an adapter build are read for the entry too
+            about_entry = diags_fi + [d for _src, _path, d in self.own_warnings]
+            old = self._entry_diagnostics(about_entry, _OLD_STYLE_CODES, spans)
             if old:
                 return self.old_style_failure(_where(old[0].file, old[0].line))
             # a pragma can hide C4131, and an old-style entry can fail for another reason (C4026 for '()', C4244 in the
@@ -1291,7 +1444,7 @@ class _Builder:
             where = self.old_style_in_sources()
             if where:
                 return self.old_style_failure(where)
-            conflicts = self._entry_conflicts(diags_fi, spans)
+            conflicts = self._entry_conflicts(about_entry, spans)
             if conflicts:
                 return (STATUS_INTERFACE_FAILED,
                         f"interface check failed: the definition of {self.entry} does not match its declaration in the "
@@ -1344,8 +1497,10 @@ class _Builder:
     def check_optional_entries(self) -> Optional[tuple]:
         """The optional entries the sources define (OPTIONAL_ENTRIES): each must have external linkage and the form of
         its header. Sets self.optional and the record blocks "command", "telemetry" and "report" (the reset entry is
-        named in "internal_state")."""
+        named in "internal_state"). The fault entries of a simulation part (FAULT_ENTRIES) are checked the same way
+        and set self.fault_entries; their definition may be in a .c file that a source includes by name."""
         self.optional = []
+        self.fault_entries = []
         if self.symbols is None:
             return None
         defined, static, _ = self.symbols
@@ -1366,18 +1521,44 @@ class _Builder:
             self.optional.append(key)
             if entry["values"] is not None:
                 self.rec[key] = {"entry": symbol, "values": list(entry["values"])}
+        with_included = None
+        for key, entry in FAULT_ENTRIES.items():
+            symbol = entry["symbol"]
+            if symbol in static and symbol not in defined:
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: {symbol} is defined static (file scope "
+                        f"only), so the platform cannot call it", DUT_INTERFACE)
+            if symbol not in defined:
+                continue
+            if with_included is None:
+                with_included = _texts_with_included_sources(self.sources, self.includes)
+            form = re.compile(r"(?<![A-Za-z0-9_])" + entry["pattern"] % symbol)
+            if not any(form.search(text) for text in with_included):
+                return (STATUS_INTERFACE_FAILED, f"interface check failed: the {key} fault entry must be defined as "
+                        f"'{entry['form']}' ({entry['header'].name})", DUT_INTERFACE)
+            self.fault_entries.append(key)
         return None
 
+    def record_fault_entries(self) -> None:
+        """After the link: the record names every fault entry the DLL exports, in the block of its key. A caller's own
+        export file may leave one out; the platform then does not offer that fault for this DLL, and the record has
+        no such block."""
+        for key in self.fault_entries:
+            symbol = FAULT_ENTRIES[key]["symbol"]
+            if symbol in self.exports:
+                self.rec[key] = {"entry": symbol}
+
     def write_export_file(self) -> Optional[tuple]:
-        """A DUT with an optional entry is linked with an export file written for this build: the step entry and the
-        optional entries the sources define. Only when the build uses the platform's own export file."""
-        if not self.optional or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
+        """A DUT with an optional entry or a fault entry is linked with an export file written for this build: the
+        step entry, the optional entries and the fault entries the sources define. Only when the build uses the
+        platform's own export file."""
+        if not (self.optional or self.fault_entries) or self.df is None or not _same_file(self.df, DEFAULT_DEF_FILE):
             return None
         path = self.out_dir / f"{self.name}.def"
         lines = ["; Export list written by bms_core/dut_build.py for this build: the step entry of the v2 interface",
                  "; and the optional entries the sources define (dut/interface/bms_dut_v2_*.h).",
                  f"LIBRARY {self.name}", "EXPORTS", f"    {self.entry}",
-                 *[f"    {OPTIONAL_ENTRIES[key]['symbol']}" for key in self.optional]]
+                 *[f"    {OPTIONAL_ENTRIES[key]['symbol']}" for key in self.optional],
+                 *[f"    {FAULT_ENTRIES[key]['symbol']}" for key in self.fault_entries]]
         try:
             path.write_text("\n".join(lines) + "\n", encoding="ascii", newline="\n")
         except OSError as e:
@@ -1486,6 +1667,8 @@ class _Builder:
                 # an export file written for this build lies in the output folder: its content counts, not its place
                 inputs["def_file"] = {"sha256": inputs["def_file"]["sha256"], "generated": True}
                 inputs["link_flags"] = inputs["link_flags"].replace(str(self.df), self.df.name)
+            if self.warn_only_dir is not None:      # which sources were compiled without /WX is an input of the build
+                inputs["warn_only"] = list(self.rec["warn_only"]["sources"])
             self.rec["inputs_sha256"] = _sha256_bytes(_canonical(inputs | {"compiler": self.tc.version}))
         tail = self.tool_output[-40:]
         self.rec.update(status=status, reason=_one_line(reason), reason_code=reason_code,
@@ -1527,9 +1710,10 @@ class _Builder:
                                        DUT_INTERFACE)
             self.tmp = Path(tempfile.mkdtemp(prefix=".dut_build_tmp_", dir=str(self.out_dir)))
             ok, diags, objs = self.compile_all(True, self.tmp / "obj")
+            self.note_own_warnings()
             if not ok:
                 return self.finish(*self.classify_compile_failure(diags))
-            problem = self.check_entry_defined(objs)
+            problem = self.own_entry_problem() or self.check_entry_defined(objs)
             if problem:
                 return self.finish(*problem)
             self.rec["internal_state"] = self.find_internal_state(objs)
@@ -1558,6 +1742,7 @@ class _Builder:
                     return self.finish(STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
                                        f"{key} entry {symbol} (exports: {', '.join(self.exports) or 'none'}){hint}",
                                        DUT_INTERFACE)
+            self.record_fault_entries()
             note = internal_state_note(state, where="build")
             if note:
                 self.notes.append(note)
@@ -1595,7 +1780,8 @@ def build_dut(sources: Sequence[Union[str, Path]], include_dirs: Sequence[Union[
               name: str = DEFAULT_NAME, entry: str = DEFAULT_ENTRY,
               interface_header: Union[str, Path, None] = DEFAULT_INTERFACE_HEADER,
               def_file: Union[str, Path, None] = DEFAULT_DEF_FILE,
-              flags: Union[str, Sequence[str], None] = None) -> BuildResult:
+              flags: Union[str, Sequence[str], None] = None,
+              warn_only: Union[str, Path, None] = None) -> BuildResult:
     """Build ``sources`` into ``<out_dir>/<name>.dll`` under the platform rules (module docstring).
 
     ``include_dirs`` are searched in order; the folder of ``interface_header`` is appended so that sources
@@ -1606,6 +1792,11 @@ def build_dut(sources: Sequence[Union[str, Path]], include_dirs: Sequence[Union[
     ``<out_dir>/build_record.json``; returns a :class:`BuildResult` (``dll`` only when ``status == "ok"``). Raises
     ValueError for bad arguments (name, entry, flags, an output path that exists and is not a folder) before the
     output folder is touched.
+
+    ``warn_only`` is for the build of firmware with a drafted adapter only (bms_core.adapter_ai names it): the folder
+    of the firmware's own files. A source under it is compiled without ``/WX`` and its warnings are counted in the
+    block ``warn_only`` of the record (module docstring, :func:`warn_only_note`). None, the default, is every other
+    build: all sources with ``/WX``, and a record without that block.
     """
     stem = _check_name(name)
     if not re.fullmatch(r"[A-Za-z_]\w*", entry or ""):
@@ -1615,12 +1806,37 @@ def build_dut(sources: Sequence[Union[str, Path]], include_dirs: Sequence[Union[
                          f"{_posix(DEFAULT_INTERFACE_HEADER)} (its signature check); interface_header=None is only "
                          f"for other entries")
     opt = _opt_flags(flags)
+    if warn_only is not None and not Path(warn_only).is_dir():
+        raise ValueError(f"warn_only names the folder of the firmware's own files; {_posix(warn_only)} is no folder")
     out = Path(os.path.abspath(out_dir))
     if out.exists() and not out.is_dir():
         raise ValueError(f"the output folder {_posix(out)} exists and is not a folder")
     out.mkdir(parents=True, exist_ok=True)
     with _out_dir_lock(out):
-        return _Builder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt).run()
+        return _Builder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt, warn_only=warn_only).run()
+
+
+def warn_only_note(record: Optional[dict], *, files: int = 6) -> Optional[str]:
+    """What a build record says about the warnings in the firmware's own files of an adapter build (its block
+    ``warn_only``), as sentences for a person: how many, of which codes, in which files (at most ``files`` of them by
+    name), and which of them to read first. None for a build without such files and for one whose files gave no
+    warning."""
+    block = (record or {}).get("warn_only")
+    if not isinstance(block, dict) or not block.get("warnings"):
+        return None
+    n = int(block["warnings"])
+    codes = ", ".join(f"{c} x{k}" for c, k in (block.get("by_code") or {}).items())
+    named = [f"{Path(str(f.get('path'))).name} {f.get('warnings')}" for f in block.get("by_file") or []]
+    where = ", ".join(named[:files]) + (f" and {len(named) - files} more file(s)" if len(named) > files else "")
+    text = (f"The firmware's own files gave {n} compiler warning{'' if n == 1 else 's'} ({codes}; {where}). In the build "
+            "of an adapter they are counted and do not stop the build, because the firmware is under test as it is. The "
+            "drafted files and the platform part were compiled with warnings as errors.")
+    first = block.get("read_first") or {}
+    if first:
+        text += (f" Read these in build.log before anything else: {', '.join(f'{c} x{k}' for c, k in first.items())}. There "
+                 "the compiler guessed a declaration or a type, a pointer does not fit an integer of the PC, or a value is "
+                 "used before it is set: such a warning can change what the firmware does on the PC.")
+    return text
 
 
 # ---------------------------------------------------------------------------------------------- record checks

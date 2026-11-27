@@ -146,6 +146,38 @@ Addition of 2026-11-18: `pack.responses` holds the response rules of the pack, a
 condition. A scenario without them is run and judged as before: up to its first command, and recorded after it. A
 Tier A scenario has no pack section: there the rules are conditions declared for the run (`--responses FILE`).
 
+Addition of 2026-11-24: `stimulus.charger` (`group_voltage_v`, optional `cutoff_a`) declares a charger with a voltage
+setting (job/1, section `stimulus.charger`): the positive part of the request is then the current setting of a
+charger that goes from constant current to constant voltage. A scenario without it charges with the requested
+current as it is, as before. `bms_core/scenarios.py:charge_scenario` makes such a scenario from settings
+(`generator.family` `CHARGE`, `variant` `cc-cv`), and `load_scenario` takes a charger for the charge part of a load
+profile. Only the Python engine runs such a scenario.
+
+Second addition of 2026-11-24: a charger can be there for a part of the run (`from_s`, `until_s`), and
+`stimulus.charger` can hold a list of such chargers (job/1, fourth addition of 2026-11-24). It is how a run whose
+source was changed while it went on is written down: `bms_core/scenarios.py:with_source_changes` gives the scenario
+that holds the changes (the request, the chargers and the command `charger_present` from each change on), with a
+title and notes that say it was changed by hand. Its run in one piece gives the logs of the changed run.
+
+Third addition of 2026-11-24: the same function (`with_changes`) also writes down the fault switches of a run that
+went on: HOST LOST, BUTTON and SHUTDOWN REQ as breakpoints of `stimulus.commands` (the forced value while the switch
+was on, the scenario's own value again from the tick it went off), NaN as one `dropout_nan` fault per input
+(`max_group_voltage_v`, `min_group_voltage_v`, `pack_current_a`, `temperature_c`) for each time it was on, after
+the scenario's own faults. A Tier B scenario can therefore hold several faults for one input; the Python engine
+composes them in the order of the list (job/1, fifth addition of 2026-11-24), and the MATLAB engine is not given
+such a job.
+
+Fourth addition of 2026-11-24: `pack.board_current_a` (one number, A, or a schedule `{t, i_a}`) declares what the
+board of the pack draws from its own cells while the firmware holds its supply (job/1, section
+`pack.board_current_a`). A scenario without it is run as before. `with_changes` writes a board current that was
+changed while a run went on into the scenario as a schedule. Only the Python engine runs such a scenario.
+
+Fifth addition of 2026-11-24: `stimulus.bus_lost` (a list of `{from_s, until_s}` objects) declares the times in which
+the bus between the host MCU and its IC is lost: every bus transfer of the firmware fails and the model of the IC goes
+on (job/1, section `stimulus.bus_lost`). It needs a DUT with the bus fault entry (`dut/interface/bms_dut_v2_bus.h`;
+the platform's virtual gauge has it) and the Python engine. A scenario without it is run as before. `with_changes`
+writes the times the switch COM BUS LOST was on while a run went on into this key.
+
 The same keys and meanings as the pack section (C06 configuration, C07 initial state) and the stimulus (C08) of job/1:
 [`../../job/1/README.md`](../../job/1/README.md). `scenario_to_job` fills what a scenario leaves out (the pack defaults
 of `tier_b.DEFAULT_PACK`, `stimulus.ts_s` from the requirement set, `stimulus.mode` `plant`) and passes unknown keys

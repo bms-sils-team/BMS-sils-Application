@@ -109,6 +109,18 @@ class Pack:
         ic = (v[:, None] - e) / r0
         return v, ic, s
 
+    def terminal_line(self) -> tuple[float, float]:
+        """The voltage at the pack terminals (the sum of the group voltages) at the present states as a line in the
+        pack current: ``(volts at 0 A, ohm)``, so that the terminal voltage with the current i is volts + ohm * i.
+        It is ``group_out`` summed over the groups, and like it changes no state. A charger that holds a voltage
+        solves it for its current (bms_core/pyengine/charger.py)."""
+        s = self.q / self.Q
+        y, _ = self._lookup(s)
+        e = y[..., 0] * self.f_ocv + self.v1 + self.v2 + self.h * (self.hy * y[..., 6])
+        r0 = y[..., 1] * self.f_r0
+        g = np.sum(1.0 / r0, axis=1)
+        return float(np.sum(np.sum(e / r0, axis=1) / g)), float(np.sum(1.0 / g))
+
     # -- a span with one current -------------------------------------------------------------------------------
     def advance(self, current_a: float, span_s: float) -> None:
         """Advance every cell over ``span_s`` seconds with the pack current ``current_a`` held over the span."""

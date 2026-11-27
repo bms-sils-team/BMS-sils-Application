@@ -98,6 +98,7 @@ def _firmware_page(selected=()) -> AppTest:
     from bms_core.scenarios import ScenarioSpec
 
     at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / f"{s}.yaml") for s in selected]
     at.run()
     assert not at.exception, at.exception
@@ -258,7 +259,8 @@ def test_page_text_makes_no_false_claims(ui):
     text = _texts(at.info) + _texts(at.caption) + _texts(at.markdown)
     assert "build it with the same script" not in text and "add a descriptor JSON" not in text
     assert "INCONCLUSIVE" in _texts(at.info)
-    at.radio(key="dut_radio").set_value("native v2 example (dut/examples/protection_v2)").run()
+    at.radio(key="dut_radio").set_value("a shipped example (for a first try, and as a reference)").run()          # the examples stand behind one choice since 2026-11-24
+    at.radio(key="dut_example").set_value("native v2 example (dut/examples/protection_v2)").run()
     assert not at.exception
     labels = [m.label for m in at.metric]
     assert "entry `bms_dut_step_v2` found" not in labels and "Tier A DLL" in labels      # no text search any more
@@ -279,8 +281,9 @@ def test_page_2_offers_the_two_host_examples_with_their_descriptors(ui, label):
     chosen on page 2 like the native example. Their closed-loop runs take the example's descriptor, and their Tier A
     DLL is the one tools/build_dut_dll.ps1 writes (the button on the page runs it)."""
     at = _firmware_page()
-    assert label in at.radio(key="dut_radio").options
-    at.radio(key="dut_radio").set_value(label).run()
+    at.radio(key="dut_radio").set_value("a shipped example (for a first try, and as a reference)").run()          # the examples stand behind one choice since 2026-11-24
+    assert label in at.radio(key="dut_example").options
+    at.radio(key="dut_example").set_value(label).run()
     assert not at.exception, at.exception
     metrics = {m.label: m.value for m in at.metric}
     assert metrics["sources present"] == "yes"

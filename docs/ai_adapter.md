@@ -56,6 +56,14 @@ without touching the firmware. This page describes the adapter that a language m
 - **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 "Host MCU adapter" 탭에서(그대로는 빌드되지 않을 펌웨어면 이 탭이
   맨 앞에 옵니다) 동의 → 초안 → 매핑과 파일
   검토 → 이름을 적고 승인. 명령줄은 `adapter-draft <폴더> --send-sources` 다음 `adapter-approve <작업 폴더> --by <이름>`.
+- **② 화면의 네 부분(2026-11-24)**: 팀 펌웨어 화면을 번호가 붙은 네 부분으로 나눴습니다. ① 구성(Gauge IC + Host MCU 또는
+  AFE + Host MCU 중 하나), ② Host MCU(펌웨어 첨부, 찾은 제조사 라이브러리, 실행 시점, 펌웨어가 부르는 라이브러리 함수를
+  이름으로 분류한 표), ③ IC(버스 주소, CHG·DSG FET 상태를 읽는 곳, 모든 FET을 끄는 명령, 여섯 보호를 IC가 하는지 펌웨어가
+  하는지를 적는 짧은 양식과 기존 메모·문서 첨부), ④ 확인·빌드(초안, 승인, 빌드: 전과 같음). ②의 표는 모델 없이 소스의
+  이름만 본 스캔이라 틀릴 수 있고, 분류하지 못한 이름은 짐작하지 않고 "Not sorted"로 둡니다. CAN·UART·USB 함수는
+  "No effect"에 넣습니다(CAN은 모델하지 않음). ③의 답은 채운 칸마다 "이름: 값" 한 줄로 요청자 메모 앞에 붙어 초안
+  요청에 들어가고, 보내기 전에 화면에 그대로 보입니다. 빈칸은 아무것도 묻지 않습니다. 초안은 여전히 모델이 쓰고 사람이
+  승인합니다: 이 답만으로 모델 없이 어댑터를 만드는 기능은 아직 없습니다.
 - **2026-11-16에 확인한 것**(실제 모델 호출, `cli` 경로): 저장소의 두 시험용 펌웨어에서 첫 시도에 빌드되는 초안이
   나왔습니다. 계약 함수가 없는 펌웨어는 어댑터를 붙여 Tier A 스위트 174건에서 167 PASS / 7 INCONCLUSIVE / 0 FAIL(기준
   펌웨어와 같은 수), 제조사 헤더를 포함한 펌웨어는 어댑터를 붙여 폐루프 1건(`SCN-CL-OCC-STEP-01`) PASS였습니다.
@@ -164,6 +172,22 @@ without touching the firmware. This page describes the adapter that a language m
 - **가상 게이지로 확인한 것(2026-11-16)**: 게이지를 읽는 작은 호스트 펌웨어(준비한 답안, 모델 호출 없음)가 Tier A
   스위트 174건에서 FAIL 없이 판정됐습니다. 실제 호스트 펌웨어 프로젝트(응용 파일 17개, 저장소 밖)에는 실제 모델
   호출로 첫 시도에 빌드되는 초안이 나왔습니다(9분). 이 초안은 사람의 승인 전이라 아직 실행하지 않았습니다.
+- **AFE + 호스트 MCU 구조(2026-11-24)**
+  - 가상 게이지는 보호를 스스로 판단하고 FET를 스스로 끕니다. AFE는 측정만 하고 호스트가 쓴 대로 FET를 여닫습니다.
+    그래서 호스트가 직접 판단하는 펌웨어에는 가상 게이지가 맞지 않고, 두 번째 플랫폼 부품 `virtual_afe`를 더했습니다
+    (`dut/parts/virtual_afe`). 초안은 두 부품 중 **하나만** 씁니다. 펌웨어가 보호를 게이지 IC에 맡기면
+    `virtual_gauge`, 펌웨어가 판단하고 IC를 통해 FET를 여닫으면 `virtual_afe`입니다.
+  - 이 부품은 아무것도 판단하지 않습니다. 제어 주기마다 받은 측정값(셀 전압, 스택 전압, 전류, 온도)을 SI 단위로
+    들고 있고, 호스트가 쓴 FET 요청 두 개를 그대로 FET 핀으로 내주며, "새 측정값" 플래그와 ALERT 핀 수준을
+    가집니다. 임계값·지연·보호가 없고, **AFE 칩이 하드웨어로 가진 보호(과전압, 저전압, 과전류, 단락)는 모델에
+    없습니다.** 레지스터 맵도 없습니다. 실제 IC의 레지스터(주소, 원시 카운트, 게인과 오프셋, 비트 위치)는 초안이
+    데이터시트를 보고 이 부품 위에 씁니다(게이지의 레지스터 번역층과 같은 방식).
+  - **펌웨어 자체 파일의 경고**: 다른 회사의 펌웨어는 MCU 컴파일러에 맞춰 쓴 것이라 `/W4 /WX`를 통과하지 못하는
+    경우가 많고, 펌웨어 파일은 고칠 수 없습니다. 그래서 어댑터를 붙인 빌드에서는 펌웨어 자체 파일의 경고를 오류로
+    보지 않고 세어서 기록합니다(빌드 기록의 `warn_only`: 전체, 파일별, 코드별). 초안 파일과 플랫폼 부품은 지금처럼
+    경고가 곧 오류입니다. 펌웨어 단독 빌드와 그 밖의 모든 빌드는 그대로이고, 명령줄 옵션이나 DUT 설명 파일로는 이
+    규칙을 켤 수 없습니다. 컴파일러가 선언을 추측한 경고처럼 PC에서 동작을 바꿀 수 있는 것은 "먼저 읽을 것"으로
+    따로 적습니다.
 - **한계**: 두 시험용 펌웨어는 파일 하나짜리입니다. 드라이버가 여러 개인 실제 프로젝트에서는 아직 돌려 보지
   않았습니다. 모델의 답은 부를 때마다 다를 수 있으므로 초안은 파일로 고정하고 해시로 묶습니다. 빌드되고 스위트도
   통과하지만 매핑이 틀린 어댑터가 있을 수 있습니다. 그래서 매핑 검토와 승인이 사람의 일입니다. HTML 리포트는
@@ -210,6 +234,12 @@ its own code for this (rule 11 of the request):
 | part | what it is | files |
 |---|---|---|
 | `virtual_gauge` | the virtual gauge IC of the example `dut/examples/gauge_host_smbus`: register map, command codes and bit positions of the TI BQ41Z50, the six channel protections of the contract, two FET pins, an SMBus target with seven words, six blocks and the ManufacturerAccess commands for the manual FET control, the shutdown and the manual permanent failure | `sim/virtual_gauge.h`, `sim/virtual_gauge.c` |
+| `virtual_afe` (2026-11-24) | the core of an analog front end that measures and obeys its host: the measurement of each control period in SI units, the two FET requests the host wrote, a new-measurement flag with a period and the level of an alert pin. No threshold, no delay, no protection, no register map | `dut/parts/virtual_afe/virtual_afe_core.h`, `virtual_afe_core.c` |
+
+A draft builds with one part at most (`check_draft` refuses an answer that names both). Who decides the protections
+says which one: firmware that leaves them and the FETs to a gauge IC gets the virtual gauge, firmware that compares
+the measurements with its own limits and switches the FETs by writing to its IC gets the virtual AFE (section
+"The virtual AFE" below).
 
 A draft names a part in `platform_parts`. The platform then copies the files of the part into `<work>/platform/`
 and compiles them with the drafted files; the copies and their SHA-256 are in the record
@@ -281,6 +311,94 @@ firmware of page ② and its adapter. The thresholds and delays of the run act i
 For a command that the firmware needs and the gauge does not acknowledge, the adapter may answer a measurement
 register from the contract inputs in the gauge's units and must list it in `assumptions`. It never answers a
 status, safety or protection register.
+
+### The virtual AFE (2026-11-24)
+
+The virtual gauge decides: it runs the six channel protections and switches its FET pins itself. An analog front
+end does neither. It measures, and it switches a FET when its host writes the bit. Host firmware of such a pack
+reads the cell voltages, compares them with its own limits and writes the FET bits; behind the virtual gauge that
+firmware would be overruled by protections it does not have. A draft for it that named no part could not answer the
+status register of its IC at all (a data-ready bit, the FET bits), because a status register needs the state of a
+platform part behind it. In the first real request for AFE firmware of a third party (2026-11-24) one answer was
+refused because it answered the status register of its IC without a part, and the next one named the virtual gauge,
+the wrong part. So the platform got a second part.
+
+`dut/parts/virtual_afe/virtual_afe_core.h` is the complete description, and the request shows it to the model:
+
+- **It measures.** `VAfeCore_Measure` takes the four inputs of the contract and the control period once per call of
+  the entry and holds them in SI units. The contract gives the highest and the lowest group voltage only: cell 1
+  reads the highest, cell 2 the lowest and every further cell their mean (the rule of the virtual gauge and of
+  `dut/examples/afe_host_i2c`), and the stack voltage is their sum. `VAfeCore_SetSeriesCells` sets the number of
+  cells (1 to 32).
+- **It obeys.** `VAfeCore_SetChargeFet` and `VAfeCore_SetDischargeFet` take what the host wrote, and
+  `VAfeCore_ChargeFetOn` and `VAfeCore_DischargeFetOn`, the FET permissions of the contract, give it back. After a
+  power-on both are off. No measurement changes them.
+- **It says when a measurement is new.** An IC converts with a period of its own (`VAfeCore_SetMeasurementPeriod`).
+  The part sets a flag with the first valid measurement at or after the end of each period, the host clears it
+  (`VAfeCore_ClearNewMeasurement`), and `VAfeCore_AlertPin` is high while it is set. A register front serves a
+  data-ready bit and an alert pin from it.
+- **It says whether the measurement was valid.** An input of the contract that is not finite or out of its range is
+  not held, sets no flag and makes `VAfeCore_MeasurementValid` 0; the register front then does not acknowledge a
+  read of a measurement register, which the firmware sees as a failed transfer.
+- **It decides nothing.** It has no threshold, no delay and no protection, and it compares a measured value only
+  with the bounds of a valid input. **The protections that an AFE has in hardware (over-voltage, under-voltage,
+  over-current in discharge, short circuit) are not modelled**: a bit that reports one reads as inactive, always,
+  and a run shows what the firmware does, not what the IC would do on its own.
+- **It has no register map.** The registers of the firmware's IC (addresses, raw counts, gain and offset, bit
+  positions, registers that only keep what the host wrote) are a register front that the draft writes on top of the
+  part from the document of the IC, listed in `mapping.gauge_registers` like the front of a gauge IC (rule 14).
+  Without a document the draft writes no front, and the transfers of the firmware fail.
+
+The protections are the firmware's own. Where the firmware takes its limits from a configuration, the thresholds
+and delays of the run go there; firmware whose limits are constants of its code keeps them, the mapping says so,
+and the DUT configuration of page ③ then has no effect on it. A requirement set for such firmware is written from
+what the firmware is specified to do, not from the shipped set of the demo pack.
+
+`dut/parts/virtual_afe/example/` is the example the request shows (`example_board.c`): the register front of an
+invented four-cell monitor, the board functions and the contract entries, around a small made-up host firmware
+(`example_fw.c`, which is the file with the protection logic). `tests/python/test_adapter_afe_part.py` builds it as
+a prepared draft and calls the part directly.
+
+`dut/examples/afe_host_i2c` keeps its own model of one IC (the TI BQ76952, with its subcommands and data memory).
+The part shares no code with it, and neither changed with the other.
+
+## The firmware's own files are compiled as they are (2026-11-24)
+
+Every source of a DUT is compiled with `/W4 /WX`, and the flags that would switch a warning off are refused. That
+is right for firmware written for this platform. Firmware of a third party was written for an MCU compiler, cannot
+be edited (an adapter never changes a firmware file) and usually has warnings at `/W4`: the first one tried had
+thirteen, most of them conversions without a cast. Under the old rule no draft for it could build.
+
+So the build of firmware **with a drafted adapter** names the folder of the firmware's own files
+(`warn_only` of `bms_core.dut_build.build_dut` and of the clang builder; `bms_core.adapter_ai` passes it for each
+draft, the approval, a refresh of the parts and a build with the data flash of a gauge):
+
+- a source under that folder is compiled with the same flags without `/WX`. Its warnings are counted in the build
+  record (`warn_only`: the folder, the sources, their flags, the count in all, per code and per file) and in the
+  adapter record (`build.firmware_warnings`), and pages ② and the command line say the sentence of
+  `bms_core.dut_build.warn_only_note` wherever they show such a build. A warning of a header that several sources
+  include is counted once;
+- the drafted files and the platform part are compiled with warnings as errors, as before. So is a warning that the
+  compile of a firmware file reports in a file outside the firmware folder (a stand-in header of the adapter);
+- the signature check of the entry does not depend on the rule: a warning that says the entry is defined in the
+  old style or contradicts the contract header is `interface_failed` whatever file defines it, and the interface
+  probe reads every source;
+- leaving out `/WX` changes no code: firmware without a warning gives the same DLL, byte for byte, with and without
+  the rule (a test compares);
+- some warnings can change what the firmware does on a PC: the compiler guessed a declaration or a type (a call of
+  a function that no header declares, which also shows a stand-in that declares less than the firmware calls), a
+  pointer does not fit an integer of the PC, a value is used before it is set. They are counted like the others and
+  named to be read first (`WARNINGS_TO_READ_FIRST`);
+- the clang builder does the same with its own flags (`OWN_WARNING_FLAGS`): the warnings are reported and none is
+  an error, including those that clang makes errors by itself and MSVC only warns about.
+
+Nothing else has the rule. The firmware alone ("Build as it is", the first build of a draft) is compiled with
+`/W4 /WX` as before, and so is every shipped DUT; their flags, their DLLs and the keys of their records are what
+they were. The command line of the builder has no word for the rule and a DUT descriptor cannot ask for it. The
+closed loop builds the sources of a descriptor with the rule only when the adapter record of the work folder
+vouches for them (`bms_core.adapter_ai.warn_only_folder`: a drafted file among the sources lies in the adapter
+folder of a work folder whose record names the firmware folder). The MATLAB engine compiles the same sources with
+its own settings, as it always did.
 
 ## Notes of the requester
 
@@ -514,11 +632,61 @@ keeps its name, pages, size and SHA-256 with the kind `pdf_pages`, and `<work>/d
 
 ## Use
 
-On page ② of the app: attach the team firmware, then in the tab "Host MCU adapter" (it comes first for a copy that
-will not build as it is: a vendor header, or no entry of the contract) choose where the draft is
-made, write notes if the firmware needs a choice the rules leave open, tick the consent, press "Draft an adapter",
-read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press "Approve
-and build with the adapter". The run page then names the adapter.
+On page ② of the app, with "team firmware" chosen, the page has four numbered parts (since 2026-11-24):
+
+1. **Structure**: one of "Gauge IC + Host MCU" (the IC measures, protects and switches the FETs; the MCU reads it and
+   sends commands) and "AFE + Host MCU" (the IC measures; the MCU protects and switches the FETs). Nothing is chosen
+   at first, and a draft can be asked for without a choice.
+2. **Host MCU**: attach the firmware (a folder or a zip). The page then names the vendor library from the headers the
+   copy does not hold, says when the firmware runs (one call of the contract entry per tick of the requirement set;
+   what `main()` calls before and inside its loop) and lists the library functions the firmware calls, sorted by
+   their names into bus read, bus write, pin write, pin read, time, delay, SPI transfer, analog read, event, no
+   effect and not sorted. A function no rule placed can be sorted by hand.
+3. **IC**: with a structure chosen, a short form: the bus address of the IC, where the firmware reads the state of
+   the CHG and of the DSG FET, which command turns every FET off and what the IC does after it, and which of the six
+   protections the IC runs by itself (all six for a gauge IC, none for an AFE, until the person says otherwise). An
+   AFE also gets the two fields of how the firmware switches the FETs. The cells in series are those of page ① and
+   are not asked again. Below the form: the free notes as before, the documents of the IC, and, once a draft is
+   there, the registers and settings it read.
+4. **Check and build**: the tab "Host MCU adapter" (it comes first for a copy that will not build as it is: a vendor
+   header, or no entry of the contract): choose where the draft is made, tick the consent, press "Draft an adapter",
+   read the mapping, the stand-ins, the lines to read first and the drafted files, write your name and press
+   "Approve and build with the adapter". The run page then names the adapter. The tabs "Build as it is" and "Copied
+   files" are there as before.
+
+   The draft runs beside the page. While it runs, the tab shows the step it is in, in the words of the command line
+   (the files of the copy are got ready, the firmware alone is built, attempt k of n asks the model, the firmware is
+   built with the draft, an attempt was not accepted, with the reason), the time since the start and since the step
+   began, and the steps before. It shows no percentage: how long the model takes is not known beforehand. The other
+   pages can be used meanwhile, and the tab shows the draft again when you come back. No second draft of the same
+   copy can be started while one runs, and the runs of a build approved before are blocked from the moment the new
+   draft starts, because it empties the folder the closed loop compiles from. A draft that has started cannot be
+   stopped from the page.
+
+What parts 2 and 3 are, and what they are not (`bms_core/adapter_intake.py`):
+
+- The table of part 2 is a scan by name of the copied sources, made without a language model: the names that are
+  called inside a function body and that the copy does not define, a prototype not counted, a name in a comment or a
+  string not counted. It reads no vendor header and compiles nothing. A row can be wrong, and a name it cannot place
+  is listed as not sorted, never guessed. "No effect" holds set-up, clocks, power modes, watchdogs and CAN, UART and
+  USB functions: CAN is not modelled. The draft does not use the table: the model reads the sources itself.
+- The answers of part 3 reach the draft only as notes of the requester (rule 13): one line "name: value" per filled
+  field, in front of what the person typed below the form. The page shows these lines before anything is sent, and
+  the adapter record keeps them. An empty field asks nothing. For example:
+
+  ```
+  structure: Gauge IC + Host MCU (the IC measures, protects and switches the FETs; the MCU reads it and sends commands)
+  cells in series: 4
+  bus address of the IC: 0x0B
+  CHG FET state is read from: command 0x54, bit 2
+  command that turns every FET off: 0x0010 written to command 0x00
+  protections done by the IC: COV, CUV, OCC, OCD, OT, UT
+  protections done by the firmware: none
+  library function BSP_Board_Rev: no effect
+  ```
+
+- A note lifts no rule, and neither does a line of the form. No adapter is made from these answers without a model
+  yet: the draft is still written by the model and approved by a person, exactly as before.
 
 From the command line:
 
@@ -783,6 +951,19 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
   of the virtual gauge). A draft lists such a value as the export has it, and the virtual gauge takes it since
   2026-11-18. Firmware that runs its own protections may refuse it, as the example firmware does; page ③ and
   `adapter-settings` say both before a run.
+- The virtual AFE models no protection of the IC. A real AFE trips its own over-voltage, under-voltage,
+  over-current and short-circuit comparators whatever its host does; behind the part only the firmware switches a
+  FET. A run therefore says what the firmware does and nothing about the hardware protections of the IC, and
+  firmware that relies on them (for a short circuit, typically) shows no reaction to that fault.
+- The part gives every cell beyond the second the mean of the highest and the lowest, as the contract gives no
+  more. Firmware that balances cells, estimates a state of charge per cell or looks at the spread sees these values.
+  The values change every control period, whatever the conversion time of the IC is; only the flag follows it.
+- Firmware whose limits are constants of its code does not take the thresholds and delays of a run. The shipped
+  requirement set and the DUT configuration of page ③ then describe another pack than the one the firmware
+  protects: a verdict against them says how the firmware differs from that set, not that the firmware is wrong.
+- The counted warnings of the firmware's own files are counted, not judged. A conversion that loses data loses it
+  on the MCU too; a guessed declaration or a pointer that does not fit an integer can behave differently on a PC,
+  and the build goes on all the same. The list to read first names the codes, and reading them is the reviewer's.
 - An adapter builds with copies of the platform parts as they were when it was drafted (`<work>/platform/`). A
   later change of the platform, a correction of the virtual gauge included, does not reach it: its builds do what
   the copies do. The note of every run of such a build, the approval, `adapter-settings` and pages ② and ③ say

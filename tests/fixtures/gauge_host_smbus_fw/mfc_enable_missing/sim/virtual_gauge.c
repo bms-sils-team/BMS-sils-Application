@@ -206,6 +206,7 @@ typedef struct {
     uint32_t series_cells;          /* data flash, set by a call; 0: not set, VGAUGE_SERIES_CELLS holds */
     uint32_t pf_status;             /* PFStatus, as the data flash of the IC keeps it; a power-on clears it */
     uint16_t bus_voltage_mv;        /* what an external source holds at the pack terminal; a power-on clears it */
+    int32_t bus_lost;               /* fault of the simulation: the host does not reach the gauge; a power-on clears it */
     /* measurement registers */
     uint16_t cell_voltage_high_mv;
     uint16_t cell_voltage_low_mv;
@@ -839,6 +840,7 @@ void VGauge_PowerOn(void)
     reset_gauge();
     s_gauge.pf_status = 0UL;
     s_gauge.bus_voltage_mv = 0U;
+    s_gauge.bus_lost = 0;
 }
 
 void VGauge_SetSeriesCells(uint32_t cells)
@@ -856,6 +858,17 @@ void VGauge_SetBusVoltage(float volts)
 void VGauge_InjectPermanentFail(uint32_t pf_status_bits)
 {
     s_gauge.pf_status |= pf_status_bits;
+}
+
+void VGauge_SetBusLost(int lost)
+{
+    s_gauge.bus_lost = (lost != 0) ? 1 : 0;
+}
+
+/* The entry of dut/interface/bms_dut_v2_bus.h: the platform takes the bus away and gives it back. */
+void bms_dut_bus_lost_v2(int32_t lost)
+{
+    VGauge_SetBusLost((lost != 0) ? 1 : 0);
 }
 
 void VGauge_Step(const VGaugeSettings *settings,
@@ -1028,8 +1041,13 @@ int VGauge_IsShutDown(void)
 }
 
 /* ---------------------------------------------------------------------------- SMBus target */
+/* While the bus is lost (VGauge_SetBusLost) no transfer reaches the gauge: each of the three gives no acknowledge
+   before it looks at anything. */
 int VGauge_ReadWord(uint8_t command, uint16_t *value)
 {
+    if (s_gauge.bus_lost != 0) {
+        return VGAUGE_NO_ACKNOWLEDGE;
+    }
     if (value == NULL || s_gauge.data_valid == 0) {
         return VGAUGE_NO_ACKNOWLEDGE;
     }
@@ -1055,6 +1073,9 @@ int VGauge_ReadWord(uint8_t command, uint16_t *value)
 
 int VGauge_WriteWord(uint8_t command, uint16_t value)
 {
+    if (s_gauge.bus_lost != 0) {
+        return VGAUGE_NO_ACKNOWLEDGE;
+    }
     if (s_gauge.data_valid == 0 || command != CMD_MANUFACTURER_ACCESS) {
         return VGAUGE_NO_ACKNOWLEDGE;
     }
@@ -1092,6 +1113,9 @@ int VGauge_ReadBlock(uint8_t command, uint8_t *data, uint8_t capacity, uint8_t *
     uint8_t size;
     uint8_t i;
 
+    if (s_gauge.bus_lost != 0) {
+        return VGAUGE_NO_ACKNOWLEDGE;
+    }
     if (data == NULL || length == NULL || s_gauge.data_valid == 0) {
         return VGAUGE_NO_ACKNOWLEDGE;
     }

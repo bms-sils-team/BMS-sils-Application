@@ -1,7 +1,8 @@
 """The Python engine as the adapter of a Tier B job (``run_job_python``), chosen only by name (``adapter="python"``).
 
 1. The DUT DLL of the job: its sources are built once per content (the entry, every source and header of the include
-   folders by SHA-256, the toolchain, the builder version and the descriptor flags) into ``build/pyengine/<key>/`` with
+   folders by SHA-256, the toolchain, the builder version, the descriptor flags and, for firmware with a drafted
+   adapter, that its own files are compiled with their warnings counted) into ``build/pyengine/<key>/`` with
    the platform builder (``bms_core.dut_build.build_dut``, MSVC) or the clang builder (``toolchain="clang"``; for a job
    that wants coverage a build with coverage, under a key of its own), and reused while that content is unchanged. A
    source or folder that does not exist, a failed build and an interface problem become the ``error_class`` of the run
@@ -42,7 +43,8 @@ def wants_coverage(job: dict, toolchain: str) -> bool:
     return toolchain == "clang" and bool((job.get("sim") or {}).get("coverage"))
 
 
-def dll_key(job: dict, toolchain: str, flags: Optional[list] = None, coverage: bool = False) -> str:
+def dll_key(job: dict, toolchain: str, flags: Optional[list] = None, coverage: bool = False,
+            warn_only: Optional[str] = None) -> str:
     """The content key of the DUT build of a job (sources and headers by SHA-256, the toolchain and its builder)."""
     from bms_core.dut_build import BUILDER_VERSION
     builder = BUILDER_VERSION
@@ -56,18 +58,23 @@ def dll_key(job: dict, toolchain: str, flags: Optional[list] = None, coverage: b
             "toolchain": toolchain, "builder": builder, "flags": list(flags or [])}
     if coverage:
         data["coverage"] = True
+    if warn_only is not None:                   # another build rule for the firmware's own files: a key of its own
+        data["warn_only"] = True
     return hashlib.sha256(json.dumps(data, sort_keys=True).encode("utf-8")).hexdigest()
 
 
-def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list] = None):
+def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list] = None, warn_only: Optional[str] = None):
     """(dll path, None) or (None, {"error_class", "error_reason", "error_identifier"}). With clang, a job that wants
-    coverage gets a build with coverage (bms_core.dut_build_clang), kept apart from the build without it."""
+    coverage gets a build with coverage (bms_core.dut_build_clang), kept apart from the build without it.
+    ``warn_only``: the folder of the firmware's own files of firmware with a drafted adapter, as the pre-flight of the
+    closed loop found it (bms_core.tier_b.adapter_firmware_folder); the builder counts their warnings instead of
+    refusing them. None is every other DUT."""
     if toolchain not in TOOLCHAINS:
         return None, {"error_class": "engine_error", "error_identifier": "bms_pyengine:toolchain",
                       "error_reason": f"toolchain '{toolchain}' is unknown ({' | '.join(TOOLCHAINS)})"}
     coverage = wants_coverage(job, toolchain)
     try:
-        key = dll_key(job, toolchain, flags, coverage)
+        key = dll_key(job, toolchain, flags, coverage, warn_only)
     except EngineError as e:
         return None, {"error_class": e.error_class, "error_identifier": e.identifier, "error_reason": str(e)}
     out = BUILD_DIR / key[:16]
@@ -84,6 +91,8 @@ def dut_dll_for_job(job: dict, *, toolchain: str = "msvc", flags: Optional[list]
             return dll, None
     ident = dut_identity(job)
     with_flags = {} if flags is None else {"flags": list(flags)}
+    if warn_only is not None:
+        with_flags["warn_only"] = warn_only
     try:
         res = build_dut([Path(p) for p in ident["sources"]], [Path(p) for p in ident["include_dirs"]], out,
                         entry=ident["entry"], **with_flags, **extra)
@@ -122,8 +131,10 @@ def child_command(job_file: Path, out_dir: Path, dll: Path, toolchain: str, live
 
 def run_job_python(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, cancel: Optional[threading.Event] = None,
                    live=None, stop: Optional[threading.Event] = None, toolchain: str = "msvc",
-                   flags: Optional[list] = None, in_process: bool = False, noise_override: Optional[dict] = None) -> dict:
-    """Run a Tier B job with the Python engine; returns its result.json (an error result when the run wrote none)."""
+                   flags: Optional[list] = None, in_process: bool = False, noise_override: Optional[dict] = None,
+                   warn_only: Optional[str] = None) -> dict:
+    """Run a Tier B job with the Python engine; returns its result.json (an error result when the run wrote none).
+    ``warn_only``: see :func:`dut_dll_for_job`."""
     t0 = time.perf_counter()
     job_file, out_dir = Path(job_file), Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -135,7 +146,7 @@ def run_job_python(job_file: Path, out_dir: Path, *, timeout_s: int = 1200, canc
     except (OSError, ValueError) as e:
         return _error_result(job_file, out_dir, {"error_class": "engine_error", "error_identifier": "bms_pyengine:job",
                                                  "error_reason": f"job file not readable: {e}"}, time.perf_counter() - t0)
-    dll, problem = dut_dll_for_job(job, toolchain=toolchain, flags=flags)
+    dll, problem = dut_dll_for_job(job, toolchain=toolchain, flags=flags, warn_only=warn_only)
     if problem is not None:
         return _error_result(job_file, out_dir, problem, time.perf_counter() - t0)
     if in_process:

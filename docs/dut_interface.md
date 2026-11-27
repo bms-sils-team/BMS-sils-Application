@@ -309,7 +309,10 @@ draws them. Step two, not built yet: checks that judge how the firmware answers 
   entry, in either tier, is therefore judged on the part before the first command that leaves its
   default; in the closed loop the plant log is cut at the same time as the DUT log. One check,
   `CHK-COMMAND-RESPONSE` INCONCLUSIVE with the reason code `REQ_UNDEFINED`, says from which tick on
-  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A scenario whose
+  the run is recorded and not judged; the verdict of such a run is INCONCLUSIVE. A command that
+  leaves its default in the first tick (a charger that is there from the start) leaves no tick to
+  judge: the run then has this one check, and its plant envelope says that the judged part holds
+  no plant sample. A scenario whose
   commands stay at their defaults is judged as before, and so is every run of a DUT without the
   command entry, which is never given a command.
 - **The closed loop (Tier B)**, since 2026-11-14. The job names the entries the sources define
@@ -324,6 +327,38 @@ Example: `dut/examples/gauge_host_smbus`. Its host opens both FETs while the sys
 and while the system controller is not heard, shuts the pack down on request, and reports what it
 asks of a charger, the current limits it grants, an alive counter, its fault output and its power
 mode (`README.md` of the example, "The system: commands and reports").
+
+### A bus fault: the host MCU does not reach its IC (2026-11-24)
+
+A fifth optional entry, `dut/interface/bms_dut_v2_bus.h`. It is of another kind than the four above: the firmware
+under test does not define it. The simulation part of a DUT with a bus between a host MCU and its IC defines it, and
+the platform takes the bus away with it during a run:
+
+```c
+void bms_dut_bus_lost_v2(int32_t lost);
+```
+
+- `lost` other than 0: from now on every transfer of the firmware on the bus fails (no acknowledge), a read and a
+  write alike, so nothing the firmware writes reaches the IC. 0: the bus works again. A level that holds until the
+  next call.
+- Only the bus is taken away. The model of the IC goes on in every tick: its measurement stays valid, it protects
+  and it drives its FET pins by its own decisions. That is the difference to a measurement that is not valid (every
+  input NaN), where the IC cannot protect and the virtual gauge holds both FETs off.
+- The platform's virtual gauge defines the entry (`dut/examples/gauge_host_smbus/sim/virtual_gauge.c`; the level is
+  `VGauge_SetBusLost`). So the shipped gauge IC + host MCU example has it, and so has team firmware behind an
+  adapter that builds with the platform part `virtual_gauge`. No drafted file defines it. An adapter that was
+  drafted before 2026-11-24 builds with its own copies of the platform part: it gets the entry when the parts of
+  today are taken for it (`adapter-refresh-parts`, or the button on the adapter page; no model is asked), after which
+  a person approves it again, as for every change of a platform part.
+- The builder handles it like an optional entry, from a table of its own (`bms_core.dut_build.FAULT_ENTRIES`): the
+  definition must have this form and external linkage, the export file written for the build lists it, and the build
+  record names it in the block `bus` (builder 1.6.0). The definition may be in a `.c` file that a source includes by
+  name, as the data flash file of a virtual gauge includes `virtual_gauge.c`.
+- The Python engine looks for the entry in the DLL; a job names nothing for it. It calls the entry before the
+  entries of a tick in which the level changes (`stimulus.bus_lost` of the job, job/1, or the switch COM BUS LOST of a
+  run that goes on, `docs/live_run.md`). The MATLAB engine is not given a job with a lost bus. The host runner
+  (Tier A) does not call it.
+- A DUT with an AFE has no such entry yet; the fault is not offered for it.
 
 ### How it is built (`bms_core/dut_build.py`)
 
@@ -359,6 +394,13 @@ mode (`README.md` of the example, "The system: commands and reports").
   compile is classified the same way. An old-style helper function of the team's own code is only
   noted in the record. A DLL built by builder 1.1.0 keeps its record and is still accepted by the
   Tier A check: rebuild team firmware built with 1.1.0.
+- One build has another rule for some of its sources (builder 1.6.0, 2026-11-24): firmware with a
+  drafted host adapter ([`ai_adapter.md`](ai_adapter.md), "The firmware's own files are compiled
+  as they are"). That firmware was written for an MCU compiler and is under test as it is, so its
+  own files are compiled without `/WX` and their warnings are counted in the record (`warn_only`).
+  The drafted files, the platform part and the signature check of the entry keep the rules above.
+  Team firmware attached as it is, the shipped examples and the command line of the builder do not
+  have this rule, and a DUT descriptor cannot ask for it.
 - The objects must define the entry; the DLL is linked with `tools/bms_dut_v2.def` and
   `/Brepro` (the same sources and flags give the same SHA-256) and must export it.
 - A header that carries the include guard of the contract header (`BMS_DUT_V2_H`) but differs

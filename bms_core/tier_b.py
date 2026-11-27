@@ -53,16 +53,21 @@ from bms_core.evidence.suite import (DUT_BUILD_FAILED, DUT_INTERFACE, DUT_MISSIN
                                      run_record_blocks, trace_checks)
 from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, given_commands
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
-from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, judged_until_tick,
-                                           not_applicable_check, responses_of, startup_condition, startup_of,
-                                           tier_b_conditions)
+from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, board_current_of,
+                                           body_diode_of, fets_in_parallel,
+                                           judged_until_tick, not_applicable_check, regeneration_of, responses_of,
+                                           startup_condition, startup_of, tier_b_conditions)
+from bms_core.oracle.body_diode import body_diode_check, body_diode_limit, fet_arrangement
+from bms_core.oracle.board import board_current
+from bms_core.oracle.charger import charger_setting
 from bms_core.oracle.checks import CheckResult, SignalLog, evaluate_fail_safe_requirement
 from bms_core.oracle.physical import evaluate_outcome_bound, evaluate_physical_cutoff, load_plant_csv
 from bms_core.oracle.plant_validity import envelope_summary, evaluate_plant_validity, gate_plant_dependent
+from bms_core.oracle.refused_charge import refused_charge_check, regeneration_limit
 from bms_core.oracle.responses import response_plan, response_rules, uncovered_commands
 from bms_core.oracle.safety_checks import evaluate_reaction_budget
 from bms_core.requirements import RequirementSet, oracle_view
-from bms_core.scenarios import ScenarioSpec, stopped_at
+from bms_core.scenarios import ScenarioSpec, bus_lost_form, bus_lost_windows, stopped_at, with_changes
 
 ROOT = Path(__file__).resolve().parents[1]
 HARNESS_SIGNAL = {"max_group_voltage_v": "vmax", "min_group_voltage_v": "vmin", "pack_current_a": "i", "temperature_c": "temp"}
@@ -83,6 +88,28 @@ ENGINE_ERROR_IDENTIFIER = {"Simulink:CustomCode:CustomCodeLibBuildError": DUT_BU
 # the Korean locale)
 ENGINE_REASON_FIELDS = ("error_reason", "error_compiler_line", "error")
 SCENARIO_INVALID = "SCENARIO_INVALID"
+# a job with a charger that holds a voltage (stimulus.charger, job/1) and an engine that does not model it: the run is
+# not started, because that engine would give the requested current without the voltage limit
+CHARGER_ENGINE = ("the scenario declares a charger with a voltage setting (stimulus.charger, CC-CV), which only the Python "
+                  "engine models; the MATLAB engine would give the requested current without the voltage limit, so the "
+                  "run was not started. Run it with --adapter python (in the app: the Python engine on page 5)")
+# a job with a board current (pack.board_current_a, job/1, sixth addition of 2026-11-24) and an engine that does not
+# draw it
+BOARD_ENGINE = ("the scenario declares a current the board of the pack draws from its cells (pack.board_current_a), which "
+                "only the Python engine draws; the MATLAB engine would run the pack without it, so the run was not "
+                "started. Run it with --adapter python (in the app: the Python engine on page 5)")
+# a job that takes the bus between the host MCU and its IC away (stimulus.bus_lost, job/1, seventh addition of
+# 2026-11-24) and an engine that does not call the fault entry of the DUT
+BUS_ENGINE = ("the scenario takes the bus between the host MCU and its IC away (stimulus.bus_lost), which only the Python "
+              "engine does (it calls the fault entry of the DUT, dut/interface/bms_dut_v2_bus.h); the MATLAB engine would "
+              "run the job with the bus there, so the run was not started. Run it with --adapter python (in the app: the "
+              "Python engine on page 5)")
+# a job with more than one sensor fault for one DUT input (job/1, fifth addition of 2026-11-24) and an engine that
+# applies one fault per input
+SEVERAL_FAULTS_ENGINE = ("the scenario has more than one sensor fault for a DUT input ({inputs}), which only the Python "
+                         "engine composes (each in its own time, in the order of the list); the MATLAB engine applies one "
+                         "fault per input, the last one, so the run was not started. Run it with --adapter python (in the "
+                         "app: the Python engine on page 5)")
 # the hazard-limit rows (kind outcome) a run with a settings record always judges on plant.csv (critique C5, D-20(5))
 HAZARD_LIMIT_ROWS = ("REQ-COV-SAFE-01", "REQ-CUV-SAFE-01")
 
@@ -124,6 +151,44 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         raise ValueError(f"{spec.id}: pack.{e}") from None
     if rules:
         pack["responses"] = rules
+    # the body diode limit of a pack whose FETs are back to back: for the judge (the engine does not read it); the job
+    # carries it, checked and in one form, only when the scenario declares it
+    try:
+        diode = body_diode_limit(pack.pop("body_diode", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if diode:
+        pack["body_diode"] = diode
+    # how the two FETs are arranged: a pack with separate charge and discharge paths has no body diode in the path of
+    # the pack current, so nothing about one is drawn, said or judged. The job carries the key, checked, only when the
+    # scenario declares it; a scenario without it gives the job it gave before
+    try:
+        arrangement = fet_arrangement(pack.pop("fet_arrangement", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if arrangement:
+        if arrangement == "parallel" and diode:
+            raise ValueError(f"{spec.id}: pack.fet_arrangement is 'parallel' and pack.body_diode is declared. With separate "
+                             f"charge and discharge paths no body diode carries the pack current, so there is no limit to "
+                             f"check. Declare the one this pack has")
+        pack["fet_arrangement"] = arrangement
+    # a source of charge current that does not stop by itself (a load that regenerates): for the judge too, and the
+    # job carries it, checked and in one form, only when the scenario declares it
+    try:
+        regen = regeneration_limit(pack.pop("regeneration", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if regen:
+        pack["regeneration"] = regen
+    # what the board of the pack draws from its cells while the firmware holds its supply: the engine draws it (the
+    # Python engine; the MATLAB engine is not given such a job). The job carries it, checked and in one form, only
+    # when the scenario declares it
+    try:
+        board = board_current(pack.pop("board_current_a", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: pack.{e}") from None
+    if board is not None:
+        pack["board_current_a"] = board
     # the heat model of the pack: the scenario gives the options (layout, cooling, which temperature the DUT gets),
     # the job the numbers computed from them; a scenario without it, or with the model "none", gives the job it gave before
     thermal_options = pack.pop("thermal", None)
@@ -147,6 +212,29 @@ def scenario_to_job(spec: ScenarioSpec, dut_desc: dict, dut_params: dict, *, ts_
         stim["commands"] = job_commands(spec.id, stim["commands"])
     else:
         stim.pop("commands", None)               # an empty schedule is no schedule: the job keeps the form it had
+    # a charger with a voltage setting (CC-CV): the engine makes the charge current with it. The job carries it, checked
+    # and in one form, only when the scenario declares it; a scenario without it gives the job it gave before
+    try:
+        charger = charger_setting(stim.pop("charger", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: stimulus.{e}") from None
+    if charger:
+        if stim["mode"] != "plant":
+            raise ValueError(f"{spec.id}: stimulus.charger needs the mode 'plant': a charger gives the requested current "
+                             f"of the pack, and a run in the mode '{stim['mode']}' has none")
+        if regen:
+            raise ValueError(f"{spec.id}: stimulus.charger and pack.regeneration are both declared. A charger stops by "
+                             f"itself when the charge FET refuses its current; pack.regeneration declares a source that "
+                             f"does not. Declare the one this run has")
+        stim["charger"] = charger
+    # the times in which the bus between the host MCU and its IC is lost (the fault entry of a DUT with such a bus): the
+    # job carries them, checked and in one form, only when the scenario declares them
+    try:
+        lost = bus_lost_windows(stim.pop("bus_lost", None))
+    except ValueError as e:
+        raise ValueError(f"{spec.id}: stimulus.{e}") from None
+    if lost:
+        stim["bus_lost"] = bus_lost_form(lost)
     faults = []
     for f in spec.faults:
         if f.type not in HARNESS_FAULT:
@@ -198,6 +286,38 @@ def job_commands(scenario_id: str, commands) -> dict:
         except (TypeError, ValueError):
             raise ValueError(f"{scenario_id}: stimulus.commands.values.{name} must hold numbers") from None
     return {"t": t, "values": values}
+
+
+def engine_refusal(job: Optional[dict], adapter: str) -> Optional[dict]:
+    """The engine result of a job that the named engine does not model, or None when it can be given the job. There
+    are four such cases, all with an adapter other than ``python``: a charger with a voltage setting
+    (``stimulus.charger``), a current the board of the pack draws from its cells (``pack.board_current_a``), a time
+    without the bus between the host MCU and its IC (``stimulus.bus_lost``), and more
+    than one sensor fault for one DUT input (``faults``; the Python engine composes them, the MATLAB engine applies the
+    last one). The Python engine is chosen by name only
+    (bms_core.adapters.choose_adapter), so every other name means MATLAB, which would run the job as something else.
+    The answer is found before an adapter is chosen, so MATLAB is not started and no session is looked for."""
+    if str(adapter) == "python":
+        return None
+    stim = (job or {}).get("stimulus")
+    if isinstance(stim, dict) and stim.get("charger") is not None:
+        return {"engine_status": "error", "error": CHARGER_ENGINE, "error_class": "engine_error",
+                "error_reason": CHARGER_ENGINE, "error_identifier": "bms_core:chargerNeedsPythonEngine"}
+    pack = (job or {}).get("pack")
+    if isinstance(pack, dict) and pack.get("board_current_a") is not None:
+        return {"engine_status": "error", "error": BOARD_ENGINE, "error_class": "engine_error",
+                "error_reason": BOARD_ENGINE, "error_identifier": "bms_core:boardCurrentNeedsPythonEngine"}
+    if isinstance(stim, dict) and stim.get("bus_lost"):
+        return {"engine_status": "error", "error": BUS_ENGINE, "error_class": "engine_error",
+                "error_reason": BUS_ENGINE, "error_identifier": "bms_core:busLostNeedsPythonEngine"}
+    from bms_core.pyengine.faults import inputs_with_several_faults
+
+    several = inputs_with_several_faults((job or {}).get("faults"))
+    if several:
+        why = SEVERAL_FAULTS_ENGINE.format(inputs=", ".join(several))
+        return {"engine_status": "error", "error": why, "error_class": "engine_error", "error_reason": why,
+                "error_identifier": "bms_core:severalFaultsNeedPythonEngine"}
+    return None
 
 
 def optional_dut_entries(host_build: Optional[dict]) -> dict:
@@ -330,6 +450,21 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     its deadline is reached, and CHK-STARTUP-CONNECT says whether it connected in time
     (bms_core/oracle/reference_model.py, "Start condition of the FETs").
 
+    A run whose pack declares a body diode limit (``pack.body_diode`` in the job; bms_core/oracle/body_diode.py) gets
+    one CHK-BODY-DIODE after every other check: whether a current passed the body diode of a FET that was off, and
+    whether its power stayed within the declared limit. It is judged on the same part of the logs as the trace.
+
+    A run whose pack declares a source of charge current that does not stop by itself (``pack.regeneration`` in the
+    job; bms_core/oracle/refused_charge.py) gets one CHK-REFUSED-CHARGE after that: whether the scenario asked to
+    charge while the charge FET was off, and whether the voltage the refused current builds on the declared
+    capacitance stayed within what the declared FET takes.
+
+    A run whose pack declares a board current (``pack.board_current_a`` in the job; bms_core/oracle/board.py): the
+    pack current of the plant log is then what leaves the cells, and the current through the FETs is its other
+    column. The checks that ask about a FET (the physical cut-off and the resume after a trip, the reaction budget,
+    the body diode) read the FET path; the checks about the cells (the validity of the cell model, an outcome bound)
+    read the pack current. A run without the declaration is judged on the pack current alone, as before.
+
     A run whose pack declares response rules (``pack.responses`` in the job; bms_core/oracle/responses.py) is judged
     with them: a command whose value a rule names does not end the judged part, each trigger gets a
     CHK-PACK-RESPONSE, and from the answer of a rule that shuts the pack down the checks of the single requirements
@@ -351,6 +486,14 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
         slog, plant = _leading_part(slog, plant, command[0])
     plan = response_plan(slog, rules, given=given, defaults=COMMAND_DEFAULT_OF) if rules else None
     down = plan["shutdown_tick"] if plan else None
+    drawn = board_current_of(cond) is not None    # the board draws from the cells: the FETs carry another current
+
+    def fet_path(log_of_the_plant: Optional[dict]) -> Optional[dict]:
+        """The plant log as a check about a FET reads it: with a board current, the current of the FET path in the
+        place of the pack current; the log itself for every other run."""
+        if not drawn or log_of_the_plant is None or "i_cmd_a" not in log_of_the_plant:
+            return log_of_the_plant
+        return {**log_of_the_plant, "i_pack_a": log_of_the_plant["i_cmd_a"]}
     # what the checks of the single requirements see: the logs before the pack is shut down
     part, plant_part = (slog, plant) if down is None else _leading_part(slog, plant, down)
     act = next((req_by_id[r.id] for r in rs.requirements if r.kind == "actuator" and r.usable), None)
@@ -380,9 +523,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
             trip_reqs.append(r)
             checks += evaluate_trip_requirement(r, log_r, tier="B", startup=startup, responses=plan)
             if plant_r is not None and act is not None:
-                checks += evaluate_physical_cutoff(r, act, log_r, plant_r, startup=startup, responses=plan)
+                checks += evaluate_physical_cutoff(r, act, log_r, fet_path(plant_r), startup=startup, responses=plan)
             if "reaction_budget" in r:            # tier-2 rows only (schema 1.1): CHK-REACTION-BUDGET, Tier B form
-                checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=plant_r)
+                checks += evaluate_reaction_budget(r, act, log_r, tier="B", plant=fet_path(plant_r))
             if k_until is not None:
                 follow_from[r["channel"]] = min(k_until, follow_from.get(r["channel"], k_until))
         elif r["kind"] == "fail_safe":
@@ -413,6 +556,12 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
+    diode = body_diode_of(cond)                   # None unless the run declares the limit of a back-to-back FET pair
+    if diode is not None and len(slog.t):         # after every other check, so the checks of a run that declares none
+        checks.append(body_diode_check(slog, fet_path(plant), diode, ",".join(spec.verifies)))      # keep their order
+    regen = regeneration_of(cond)                 # None unless the run declares a source that does not stop by itself
+    if regen is not None and len(slog.t):
+        checks.append(refused_charge_check(slog, cond.current_schedule, regen, ",".join(spec.verifies)))
     return aggregate(checks), checks, env
 
 
@@ -565,8 +714,21 @@ def descriptor_flags(dut_desc: dict) -> tuple:
     return None, "the DUT descriptor names compiler flags that are no list of words"
 
 
+def adapter_firmware_folder(sources) -> Optional[str]:
+    """The folder of the firmware's own files when ``sources`` are those of firmware with a drafted adapter, else
+    None (bms_core.adapter_ai.warn_only_folder: the adapter record of the work folder vouches for it). The host build
+    of such sources counts the warnings of the firmware's own files instead of refusing them, as every build of that
+    adapter does; the sources of any other DUT are compiled with warnings as errors, and no descriptor can ask for
+    anything else. Never raises."""
+    try:
+        from bms_core.adapter_ai import warn_only_folder
+        return warn_only_folder(sources)
+    except Exception:  # noqa: BLE001 - no record that can be read: the build rules of every other DUT
+        return None
+
+
 def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str, params: Optional[dict] = None,
-                       flags: Optional[list] = None, toolchain: str = "msvc") -> dict:
+                       flags: Optional[list] = None, toolchain: str = "msvc", warn_only: Optional[str] = None) -> dict:
     """Compile and export check of the DUT on the host with the platform flags (bms_core.dut_build.build_dut: /W4 /WX,
     /FI dut/interface/bms_dut_v2.h, the pragma-proof interface probe, export check after linking) into a temporary
     folder that is removed afterwards; with ``params`` (the job's 12 thresholds and delays) an ok build is also run once
@@ -577,10 +739,13 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
     "cached"}. ``skipped`` when bms_core.dut_build is not available or the check itself could not run; a result for
     the same sources, headers, params and flags (by content) is reused within the process. ``toolchain`` "clang"
     (2026-11-22) builds with bms_core.dut_build_clang (the bundled clang of llvm-mingw) instead of MSVC; the default
-    "msvc" is the check as before."""
+    "msvc" is the check as before. ``warn_only`` (2026-11-24) is the folder of the firmware's own files of firmware
+    with a drafted adapter (adapter_firmware_folder): the builder then counts their warnings instead of refusing
+    them; None is the check as before."""
     key = (_content_key(entry, sources, include_dirs) + (f"|params={_json_sha(params)}" if params is not None else "")
            + (f"|flags={_json_sha(list(flags))}" if flags is not None else "")
-           + (f"|toolchain={toolchain}" if toolchain != "msvc" else ""))
+           + (f"|toolchain={toolchain}" if toolchain != "msvc" else "")
+           + (f"|warn_only={str(warn_only).lower()}" if warn_only is not None else ""))
     if key in _HOST_CHECKS:
         return {**_HOST_CHECKS[key], "cached": True}
     try:
@@ -594,6 +759,8 @@ def host_compile_check(sources: list[Path], include_dirs: list[Path], entry: str
     tmp = Path(tempfile.mkdtemp(prefix="bms_dut_hostcheck_"))
     try:
         with_flags = {} if flags is None else {"flags": list(flags)}
+        if warn_only is not None:
+            with_flags["warn_only"] = warn_only
         try:
             res = build_dut(list(sources), list(include_dirs), tmp, entry=entry, **with_flags)
         except ValueError as e:
@@ -695,6 +862,9 @@ def preflight_dut(dut_desc: dict, *, host_check: bool = True, params: Optional[d
         with_flags = {} if flags is None else {"flags": flags}
         if toolchain != "msvc":
             with_flags["toolchain"] = toolchain
+        own = adapter_firmware_folder(resolved)         # firmware with a drafted adapter: its own files as they are
+        if own is not None:
+            with_flags["warn_only"] = own
         hb = host_compile_check(resolved, [_resolve(d) for d in incs], entry, params=params, **with_flags)
         pf.host_build = hb
         status = hb.get("status")
@@ -768,6 +938,14 @@ def _json_sha(obj) -> Optional[str]:
         return None
 
 
+class _EngineRefused(Exception):
+    """Carries the engine result of engine_refusal out of the block that starts an engine."""
+
+    def __init__(self, result: dict):
+        super().__init__(result.get("error", ""))
+        self.result = result
+
+
 def ended_on_request(engine: Optional[dict]) -> Optional[float]:
     """The simulated time at which a run in pieces was ended on request (result.json: live.stopped_on_request with
     stop_time_s), or None for every other run."""
@@ -780,6 +958,15 @@ def ended_on_request(engine: Optional[dict]) -> Optional[float]:
         return float(engine["stop_time_s"])
     except (KeyError, TypeError, ValueError):
         return None
+
+
+def changed_by_hand(engine: Optional[dict]) -> list:
+    """The changes that were applied to a run in pieces while it went on (result.json: live.changes), in their order:
+    each ``{"seq", "tick", "t_s"}`` with ``"source"`` (what asks the pack for current) or ``"switch"`` (a fault switch
+    that went on or off). [] for every other run."""
+    live = (engine or {}).get("live")
+    changes = live.get("changes") if isinstance(live, dict) else None
+    return [c for c in changes if isinstance(c, dict)] if isinstance(changes, list) else []
 
 
 def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_params: dict, *, out_dir: Path,
@@ -798,6 +985,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     (bms_core.scenarios.stopped_at): job.json and the scenario of the record are that scenario, so running job.json
     again gives these logs, and the record's engine.live says what the stop time was before and that the run was
     ended on request. Without ``live`` nothing changes.
+
+    A run in pieces of the Python engine can be changed while it goes on (bms_core/adapters/live.py,
+    request_change): its source, and fault switches. Such a run is recorded and judged as the scenario that holds
+    these changes (bms_core.scenarios.with_changes): job.json and the scenario of the record are that scenario, its
+    title says that it was changed by hand, and the record's engine.live.changes lists every change with the tick from
+    which it held.
 
     The DUT pre-flight (preflight_dut) runs first: a DUT problem it finds ends the run before MATLAB starts, as one
     CHK-DUT INCONCLUSIVE (DUT_MISSING_SOURCE / DUT_BUILD_FAILED / DUT_INTERFACE). An engine error the engine classifies
@@ -862,34 +1055,57 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         engine = {"engine_status": "not_run", "error": why}
     else:
         try:
+            refused = engine_refusal(job, adapter)
+            if refused is not None:               # the named engine does not model this job: it is not started
+                raise _EngineRefused(refused)
             used_adapter = choose_adapter(adapter)
             if used_adapter == "python":
                 # the Python closed-loop engine (bms_core/pyengine), only when a caller names it; it builds the job's
                 # sources itself, with the compiler flags of the descriptor as the pre-flight does
                 from bms_core.pyengine.adapter import run_job_python
                 py_flags = descriptor_flags(desc)[0]
+                py_own = adapter_firmware_folder([s["resolved"] for s in pf.sources])
+                py_own = {} if py_own is None else {"warn_only": py_own}
 
                 def run(job_file, run_dir, **kw):
-                    return run_job_python(job_file, run_dir, flags=py_flags, toolchain=toolchain, **kw)
+                    return run_job_python(job_file, run_dir, flags=py_flags, toolchain=toolchain, **py_own, **kw)
             else:
                 run = run_job_engine if used_adapter == "engine" else run_job_batch
             in_pieces = {} if live is None or live is False else {"live": live, "stop": stop}
             engine = run(out_dir / "job.json", out_dir, timeout_s=timeout_s, cancel=cancel, **in_pieces)
+        except _EngineRefused as e:
+            engine = e.result
         except Exception as e:  # noqa: BLE001 - MATLAB missing or the adapter failed: recorded, never a traceback
             engine = {"engine_status": "error", "error": f"{type(e).__name__}: {e}", "adapter_exception": type(e).__name__}
         engine = normalise_engine_notes(engine if isinstance(engine, dict) else {"engine_status": "error", "error": repr(engine)})
         status = engine.get("engine_status")
         ended = ended_on_request(engine) if status == "ok" else None
-        if ended is not None:
-            # the run is the one of this scenario with its stop time there: record, job file and conditions follow
-            spec = stopped_at(spec, ended)
-            job = scenario_to_job(spec, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
-            job["dut"].update(optional_dut_entries(pf.host_build))
-            (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
-            cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
-            applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
+        by_hand = changed_by_hand(engine) if status == "ok" else []
+        as_it_ran_error = None
+        if ended is not None or by_hand:
+            # the run is the one of this scenario with the sources that were set by hand and with its stop time where
+            # it ended: record, job file and conditions follow
+            try:
+                as_it_ran = with_changes(spec, by_hand, float(job["stimulus"]["ts_s"])) if by_hand else spec
+                if ended is not None:
+                    as_it_ran = stopped_at(as_it_ran, ended)
+                new_job = scenario_to_job(as_it_ran, desc, dut_params, ts_s=rs.ts_s, coverage=coverage)
+            except (ValueError, KeyError, TypeError) as e:
+                as_it_ran_error = str(e)
+            else:
+                spec, job = as_it_ran, new_job
+                job["dut"].update(optional_dut_entries(pf.host_build))
+                (out_dir / "job.json").write_text(json.dumps(job, indent=2), encoding="utf-8")
+                cond = tier_b_conditions(job.get("pack"), job.get("stimulus"), source="job.json")
+                applicability = applicability_record(assess([req_by_id[rid] for rid in spec.verifies if rid in req_by_id], cond), cond)
         problem = classify_engine_error(engine) if status != "ok" else None
-        if status == "ok" and (out_dir / "signals.csv").is_file():
+        if as_it_ran_error is not None:
+            # the logs are those of a run nobody can describe as a scenario: they are kept and not judged
+            verdict = INCONCLUSIVE
+            checks = [CheckResult("CHK-SCENARIO", ",".join(spec.verifies), INCONCLUSIVE, reason_code=SCENARIO_INVALID,
+                                  reason=f"the run was changed while it went on, and the scenario of the run as it ran "
+                                         f"cannot be built: {as_it_ran_error}"[:500])]
+        elif status == "ok" and (out_dir / "signals.csv").is_file():
             verdict, checks, envelope = judge_tier_b_full(spec, rs, out_dir, conditions=cond)
             judged = True
         elif problem is not None:
@@ -913,6 +1129,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
     for key, name in (("commands_csv", "commands.csv"), ("report_csv", "report.csv")):
         if engine_artifacts.get(key) and (out_dir / name).is_file():
             artifacts[key] = name                               # what reached the pack and what it sent out
+    if judged:
+        # what a tripped voltage protection did until it recovered or the run ended, as a file of its own next to the
+        # logs (recovery_advice.json, bms_core/recovery.py). Information for a person who chooses a recovery level: the
+        # record below does not name it, and its results stay the DUT's.
+        from bms_core.recovery import run_advice
+        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id, parallel=fets_in_parallel(cond))
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

@@ -31,6 +31,14 @@
 #   CHK-TRACE-REFMODEL, for a Tier A suite of a DUT that declares the measurement resolution of its inputs
 #   (measurement_resolution of its descriptor; bms_core/evidence/suite.py excuse_below_resolution). Only such a suite
 #   can hold it: no recorded run does, and the checks of every other run keep their ids, verdicts, order and texts.
+# - 2026-11-24 (additive): CHK-BODY-DIODE with the reason code BODY_DIODE_OVER_LIMIT, for a closed-loop run that
+#   declares the body diode limit of a pack whose charge and discharge FET are back to back (pack.body_diode). Only
+#   such a run can hold it: no recorded run does, and the checks of every other run keep their ids, their order and
+#   their reason texts.
+# - 2026-11-24 (additive, second): CHK-REFUSED-CHARGE with the reason code REFUSED_CHARGE_OVER_VOLTAGE, for a
+#   closed-loop run that declares a source of charge current that does not stop by itself (pack.regeneration). Only
+#   such a run can hold it: no recorded run does, and the checks of every other run keep their ids, their order and
+#   their reason texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -190,6 +198,22 @@ checks:
     sources: ["bms_core/oracle/responses.py:_response_check", "bms_core/oracle/responses.py:response_checks"]
     what: only for a run that declares response rules of its pack - one per trigger that happened (a command from outside with the value of a rule, or a pack condition that held for its time) - whether each enable of the rule was in its declared state by the deadline of the rule; it follows the trace check
     reason_codes: {OK: [PASS], RESPONSE_LATE: [FAIL], RESPONSE_PENDING: [INCONCLUSIVE], REQ_UNDEFINED: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ the body diode limit the run declares for its pack
+  CHK-BODY-DIODE:
+    status: in force
+    producers: [ORC]
+    tiers: [B]
+    sources: ["bms_core/oracle/body_diode.py:body_diode_check"]
+    what: only for a closed-loop run that declares the body diode limit of a pack whose charge and discharge FET are back to back - whether a current passed the body diode of a FET that was off while the other one was on, and whether its power (the declared forward voltage times the pack current) stayed within the declared limit
+    reason_codes: {OK: [PASS], BODY_DIODE_OVER_LIMIT: [FAIL], MISSING_SIGNAL: [INCONCLUSIVE]}
+  # ------------------------------------------------------------------ the charge current an open charge FET refuses
+  CHK-REFUSED-CHARGE:
+    status: in force
+    producers: [ORC]
+    tiers: [B]
+    sources: ["bms_core/oracle/refused_charge.py:refused_charge_check"]
+    what: only for a closed-loop run that declares a source of charge current that does not stop by itself (a load that regenerates) with the capacitance at the pack terminals and the voltage the open charge FET takes - whether the scenario asked to charge while the charge FET was off, and whether the voltage that the refused current builds on the declared capacitance stayed within the declared limit
+    reason_codes: {OK: [PASS], REFUSED_CHARGE_OVER_VOLTAGE: [FAIL], MISSING_SIGNAL: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ plant-side checks (Tier B, plant.csv)
   CHK-PHYS-CUTOFF:
     status: in force
@@ -336,6 +360,8 @@ reason_codes:   # every reason code of the checks above, with its meaning
   RESPONSE_LATE: an enable was not in the state a declared response rule of the pack names when the deadline of the rule was reached
   RESPONSE_PENDING: the log ends before the deadline of a declared response rule and the pack had not answered yet, so the answer is not judged
   PACK_HELD_OFF: a declared response rule of the pack holds the FET off, or its answer is still due, at the time the check looks at, so the check is not judged
+  BODY_DIODE_OVER_LIMIT: the power in the body diode of a FET that was off while the other one was on (the declared forward voltage times the pack current) was above the declared limit for longer than the declared time
+  REFUSED_CHARGE_OVER_VOLTAGE: the charge current that the scenario asked for while the charge FET was off would raise the pack terminals, on the declared capacitance, by more than the declared voltage across the open charge FET
   REACTION_BUDGET_EXCEEDED: the measured reaction is longer than the reaction budget
   NO_ACTUATOR_MODEL: the requirement set has no usable actuator row for the reaction budget
   SETTING_OUTSIDE_ENVELOPE: a setting of the D-20 table lies on the unsafe side of its envelope bound

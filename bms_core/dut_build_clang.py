@@ -57,9 +57,11 @@ from . import dut_build as db
 ROOT = db.ROOT
 TOOLCHAIN_FILE = ROOT / "tools" / "standalone" / "toolchain.json"
 ENV_CLANG_ROOT = "BMS_CLANG_ROOT"
-#: 1.2.0 (2026-11-23): the warnings that are errors are those MSVC reports too (WARNING_ERRORS), in place of
-#: -Wall -Wextra -Werror; the code a build makes is unchanged. 1.1.0 (2026-11-22): builds with coverage
-BUILDER_VERSION = "1.2.0"
+#: 1.3.0 (2026-11-24): the firmware's own files of an adapter build are compiled with their warnings counted and none
+#: of them an error (OWN_WARNING_FLAGS, record "warn_only"), as the platform builder does since 1.6.0; every other
+#: build is what it was. 1.2.0 (2026-11-23): the warnings that are errors are those MSVC reports too (WARNING_ERRORS),
+#: in place of -Wall -Wextra -Werror; the code a build makes is unchanged. 1.1.0 (2026-11-22): builds with coverage
+BUILDER_VERSION = "1.3.0"
 TARGET = "x86_64-w64-mingw32"
 #: The warnings of clang that are errors of a build, each with the warning or error of MSVC under /W4 /WX /TC it
 #: stands for. The rule (2026-11-23): what the MSVC build accepts, this build accepts too. Until then the build made
@@ -93,6 +95,19 @@ WARNING_ONLY = ("logical-op-parentheses", "bitwise-op-parentheses", "logical-not
                 "dangling-else", "bitwise-conditional-parentheses", "bitfield-constant-conversion",
                 "implicit-int-float-conversion", "format-security", "format-zero-length", "nonnull")
 WARNING_FLAGS = tuple(f"-Werror={w}" for w, _msvc in WARNING_ERRORS) + tuple(f"-Wno-error={w}" for w in WARNING_ONLY)
+#: The warning flags of a firmware source of an adapter build (``warn_only`` of the platform builder), in place of
+#: WARNING_FLAGS: the same warnings are reported, so that they can be counted, and none of them is an error.
+#: ``-Wno-error=`` also takes back the errors that clang makes of some of them by itself (a call of a function that
+#: no header declares, an int where a pointer is meant), which MSVC without /WX only warns about: what the MSVC build
+#: of an adapter accepts, this build accepts too.
+OWN_WARNING_FLAGS = (tuple(f"-W{w}" for w, _msvc in WARNING_ERRORS)
+                     + tuple(f"-Wno-error={w}" for w, _msvc in WARNING_ERRORS))
+#: The warnings in the firmware's own files that a person reads first (bms_core.dut_build.WARNINGS_TO_READ_FIRST), by
+#: the flag clang names them with
+WARNINGS_TO_READ_FIRST = tuple(f"-W{w}" for w in (
+    "implicit-function-declaration", "implicit-int", "int-conversion", "incompatible-pointer-types",
+    "incompatible-function-pointer-types", "pointer-to-int-cast", "int-to-pointer-cast", "uninitialized",
+    "sometimes-uninitialized", "return-type", "return-mismatch"))
 FP_RULES = ("-ffp-contract=off", "-fno-fast-math", "-fno-strict-aliasing", "-fwrapv")
 DEFAULT_OPT_FLAGS = ("-O2",) + FP_RULES
 LINK_FLAGS = ("-shared", "-static", "-Wl,--no-insert-timestamp")
@@ -258,8 +273,12 @@ def _first(diags) -> Optional[object]:
 class _ClangBuilder(db._Builder):
     """The platform builder with the compiler steps of clang (module docstring)."""
 
-    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, opt, coverage=False):
-        super().__init__(sources, include_dirs, out_dir, name, entry, interface_header, def_file, list(opt))
+    read_first_codes = WARNINGS_TO_READ_FIRST
+
+    def __init__(self, sources, include_dirs, out_dir, name, entry, interface_header, def_file, opt, coverage=False,
+                 warn_only=None):
+        super().__init__(sources, include_dirs, out_dir, name, entry, interface_header, def_file, list(opt),
+                         warn_only=warn_only)
         self.coverage = bool(coverage)
         cov = COVERAGE_FLAGS if self.coverage else ()
         self.compile_flags = [f"--target={TARGET}", *WARNING_FLAGS, *opt, *cov] + (
@@ -267,6 +286,10 @@ class _ClangBuilder(db._Builder):
         self.clang_link_flags = LINK_FLAGS + (COVERAGE_LINK_FLAGS if self.coverage else ())
         self.rec["flags"] = " ".join(self.compile_flags[:-2] if self.ih else self.compile_flags) + (
             f" -include {db._posix(self.ih)}" if self.ih else "")
+        if self.warn_only_dir is not None:
+            own = self.own_flags(self.compile_flags)
+            self.rec["warn_only"]["flags"] = " ".join(own[:-2] if self.ih else own) + (
+                f" -include {db._posix(self.ih)}" if self.ih else "")
         self.rec["link_flags"] = " ".join(self.clang_link_flags) + (f" {db._posix(self.df)}" if self.df else "")
         self.rec["builder"] = {"module": "bms_core.dut_build_clang", "version": BUILDER_VERSION,
                                "platform_builder": db.BUILDER_VERSION}
@@ -324,6 +347,11 @@ class _ClangBuilder(db._Builder):
         return obj if rc == 0 and obj.is_file() else None
 
     # -- the compiler ------------------------------------------------------------------------------------------
+    def own_flags(self, flags: list) -> list:
+        """The compile flags of a firmware source of an adapter build: the warnings counted, none an error."""
+        rest = [f for f in flags if f not in WARNING_FLAGS]
+        return rest[:1] + list(OWN_WARNING_FLAGS) + rest[1:]
+
     def run_tool(self, args: list, cwd: Path, title: str) -> tuple[int, str]:
         rc, out = db._run(args, cwd, self.tc.env)
         shown = [ln for ln in out.splitlines()]
@@ -357,12 +385,17 @@ class _ClangBuilder(db._Builder):
         for i, src in enumerate(self.sources):
             obj = objdir / f"{i:02d}_{src.stem}.o"
             dep = objdir / f"{i:02d}_{src.stem}.d"
-            rc, out = self.run_tool([self.tc.clang, *flags, *incs, "-MD", "-MF", str(dep), "-c", str(src), "-o", str(obj)],
+            own = src in self.warn_only            # a firmware source of an adapter build: warnings counted, none an error
+            rc, out = self.run_tool([self.tc.clang, *(self.own_flags(flags) if own else flags), *incs, "-MD", "-MF", str(dep),
+                                     "-c", str(src), "-o", str(obj)],
                                     objdir, f"compile {src.name}" + ("" if force_include else " without -include"))
-            diags += parse_clang_diagnostics(out)
+            found, stop = parse_clang_diagnostics(out), False
+            if own:
+                found, stop = self._count_own(src, found, force_include)
+            diags += found
             if force_include and dep.is_file():
                 self._read_deps(dep)
-            if rc != 0 or not obj.is_file():
+            if rc != 0 or not obj.is_file() or stop:
                 ok = False
             objs.append(obj)
         return ok, diags, objs
@@ -425,7 +458,11 @@ class _ClangBuilder(db._Builder):
                 return self.old_style_failure(db._origin_where(origin, uses["old_style"][0], src.name))
             unit_path = pdir / f"{i:02d}_probe.c"
             unit_path.write_bytes(unit.encode("latin-1"))
-            rc, out = self.run_tool([self.tc.clang, f"--target={TARGET}", "-w", *self.opt, "-c", unit_path.name, "-o",
+            # a firmware source of an adapter build was compiled with what clang makes an error by itself as a warning
+            # (OWN_WARNING_FLAGS), and the probe takes it the same way. A conflicting definition of the entry is no
+            # warning of any group: it stays an error here
+            own = [f for f in OWN_WARNING_FLAGS if f.startswith("-Wno-error=")] if src in self.warn_only else []
+            rc, out = self.run_tool([self.tc.clang, f"--target={TARGET}", "-w", *own, *self.opt, "-c", unit_path.name, "-o",
                                      str(pdir / (unit_path.stem + ".o"))], pdir, f"interface probe: compile {src.name}")
             if rc != 0:
                 d = _first(parse_clang_diagnostics(out))
@@ -474,6 +511,7 @@ class _ClangBuilder(db._Builder):
                                        db.DUT_INTERFACE)
             self.tmp = Path(tempfile.mkdtemp(prefix=".dut_build_tmp_", dir=str(self.out_dir)))
             ok, diags, objs = self.compile_all(True, self.tmp / "obj")
+            self.note_own_warnings()
             if not ok:
                 return self.finish(*self.classify_compile_failure(diags))
             problem = self.check_entry_defined(objs)
@@ -515,6 +553,7 @@ class _ClangBuilder(db._Builder):
                     return self.finish(db.STATUS_INTERFACE_FAILED, f"interface check failed: the DLL does not export the "
                                        f"{key} entry {symbol} (exports: {', '.join(self.exports) or 'none'})",
                                        db.DUT_INTERFACE)
+            self.record_fault_entries()
             note = db.internal_state_note(self.rec["internal_state"] or {}, where="build")
             if note:
                 self.notes.append(note)
@@ -548,22 +587,27 @@ def build_dut_clang(sources: Sequence[Union[str, Path]], include_dirs: Sequence[
                     out_dir: Union[str, Path], *, name: str = db.DEFAULT_NAME, entry: str = db.DEFAULT_ENTRY,
                     interface_header: Union[str, Path, None] = db.DEFAULT_INTERFACE_HEADER,
                     def_file: Union[str, Path, None] = db.DEFAULT_DEF_FILE,
-                    flags: Union[str, Sequence[str], None] = None, coverage: bool = False) -> "db.BuildResult":
+                    flags: Union[str, Sequence[str], None] = None, coverage: bool = False,
+                    warn_only: Union[str, Path, None] = None) -> "db.BuildResult":
     """As ``bms_core.dut_build.build_dut``, with clang (module docstring). ``flags``: the MSVC flags of a DUT descriptor
-    (translate_flags). ``coverage``: a build with the coverage instrumentation of LLVM (module docstring)."""
+    (translate_flags). ``coverage``: a build with the coverage instrumentation of LLVM (module docstring).
+    ``warn_only``: as for ``build_dut``, the folder of the firmware's own files in the build of firmware with a drafted
+    adapter; a source under it is compiled with OWN_WARNING_FLAGS and its warnings are counted in the record."""
     stem = db._check_name(name)
     if not re.fullmatch(r"[A-Za-z_]\w*", entry or ""):
         raise ValueError(f"entry must be a C identifier, got {entry!r}")
     if interface_header is None and entry == db.DEFAULT_ENTRY:
         raise ValueError(f"the v2 entry {db.DEFAULT_ENTRY} is always built against the platform interface header")
     opt = translate_flags(flags)
+    if warn_only is not None and not Path(warn_only).is_dir():
+        raise ValueError(f"warn_only names the folder of the firmware's own files; {db._posix(warn_only)} is no folder")
     out = Path(os.path.abspath(out_dir))
     if out.exists() and not out.is_dir():
         raise ValueError(f"the output folder {db._posix(out)} exists and is not a folder")
     out.mkdir(parents=True, exist_ok=True)
     with db._out_dir_lock(out):
         return _ClangBuilder(sources, include_dirs, out, stem, entry, interface_header, def_file, opt,
-                             coverage=coverage).run()
+                             coverage=coverage, warn_only=warn_only).run()
 
 
 # ---------------------------------------------------------------------------------------------- the examples

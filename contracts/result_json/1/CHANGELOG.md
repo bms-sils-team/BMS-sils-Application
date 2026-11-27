@@ -13,6 +13,67 @@ S3의 초안입니다. 2026-11-13에 선택 키 세 개(`dut.reset_entry`, `dut.
 더했습니다. MATLAB 엔진의 결과는 그대로입니다. 같은 날 Python 엔진이 열 모델(`pack.thermal`)이 있는 job도 돌리게 되어,
 그 실행의 `pack_library` 이름과 `kernel.heat_losses` 값을 적었습니다. 또 같은 날 Python 엔진이 clang 빌드에서 펌웨어의
 코드 커버리지를 LLVM으로 재게 되어, `coverage` 블록에 측정 도구를 나타내는 `tool` 키(`llvm`)를 더했습니다.
+2026-11-24에 `kernel`의 선택 키 `charger`(충전기가 선언된 job에서 Python 엔진이 충전 전류를 어떻게 만들었는지: 설정 값,
+CC·CV·정지 틱 수, CV가 시작된 시각)를 더했습니다. 충전기가 없는 실행의 결과는 그대로입니다. 같은 날 `live.changes`(실행
+중에 손으로 바꾼 전원의 기록)와, 일부 구간에만 있던 충전기들의 `kernel.charger` 형식(`chargers` 목록)을 더했습니다.
+실행 중에 바꾸지 않은 실행과 충전기가 실행 전체에 있던 실행의 결과는 그대로입니다. 같은 날 `live.changes`의 항목이
+결함 스위치(`switch`: NaN, HOST LOST, BUTTON, SHUTDOWN REQ의 켜짐·꺼짐)도 담게 했습니다. 같은 날 보드 자가 소모
+전류가 있는 실행의 엔진 사실 `kernel.board`와, `live.changes`의 `board_current_a` 항목을 더했습니다. 같은 날
+`live.changes`의 스위치 이름에 `bus_lost`(COM BUS LOST: 호스트 MCU가 IC에 닿지 못함)를 더했고, 버스가 끊긴 채 돈 실행의
+엔진 사실 `kernel.bus_lost`를 더했습니다. 버스가 끊긴 적이 없는 실행의 결과는 그대로입니다.
+
+## 1, fifth addition of 2026-11-24 (additive)
+
+- The `switch` of an entry of `live.changes` can have the name `bus_lost`: the switch COM BUS LOST went on or off at
+  that tick. While it is on every bus transfer of the firmware fails and the model of the IC goes on. The run is
+  recorded as the scenario that holds the times (`stimulus.bus_lost`, job/1, seventh addition of 2026-11-24).
+- `kernel.bus_lost` (optional), written by the Python engine for a run in which the bus was lost: the `entry` of the
+  DUT it called (`bms_dut_bus_lost_v2`) and the `ticks` that ran with the bus lost. Run information.
+- A run in which the bus was never lost is unchanged; every result of the MATLAB engine is unchanged.
+
+## 1, fourth addition of 2026-11-24 (additive)
+
+- `kernel.board` (optional), written by the Python engine for a run with a board current (job/1
+  `pack.board_current_a`, sixth addition of 2026-11-24, or a board current set while the run went on): `ticks` in
+  which the board drew, the `charge_ah` it took from the cells and `until_s`, the time of the last such tick (null:
+  it never drew). Run information.
+- An entry of `live.changes` can hold `board_current_a`: what the board draws from that tick on.
+- A run without a board current is unchanged; every result of the MATLAB engine is unchanged.
+
+## 1, third addition of 2026-11-24 (additive)
+
+- An entry of `live.changes` holds either `source` (second addition) or `switch`: `{name, on}`, a fault switch that
+  went on or off at the tick of the entry. `no_data` makes every DUT input NaN while it is on; `host_lost`, `button`
+  and `shutdown_request` force their command (`heartbeat` 0, `button` 1, `shutdown_request` 1) while they are on,
+  whatever the schedule of the job says. The run is recorded as the scenario that holds these switches
+  (`bms_core/scenarios.py:with_changes`): the commands as a schedule, NaN as `nan_dropout` faults.
+- A run in which no switch was used is unchanged.
+
+## 1, second addition of 2026-11-24 (additive)
+
+- `live.changes` (optional), written by the Python engine only for a run in pieces that was changed while it went
+  on: the changes that were applied between two pieces, each {`seq`, `tick`, `t_s`, `source`}. `source` is what asks
+  the pack for current from that tick on: a load (`current_a`), a CC-CV charger (`current_a`, `group_voltage_v`,
+  optional `cutoff_a`, `tell_firmware`) or nothing. The run is recorded as the scenario that holds these changes
+  (`bms_core/tier_b.py:run_tier_b`, `bms_core/scenarios.py:with_source_changes`). A run without a change has no such
+  key.
+- `kernel.charger` has a second form, {`model`, `chargers`}, for chargers that were there for a part of the run
+  (job/1, fourth addition of 2026-11-24): the list of them, each with the facts of the first form and `from_s` and
+  `until_s` (the times of its first tick and of the first tick after it; null: to the end). One charger from the
+  first to the last tick keeps the first form. The key is written for a run in which a charger was there in at least
+  one tick.
+- Every recorded file and every result of the MATLAB engine is unchanged.
+
+## 1, addition of 2026-11-24 (additive)
+
+- `kernel.charger` (optional), written by the Python engine only for a job with `stimulus.charger` (job/1, third
+  addition of 2026-11-24): `model` `cc_cv_per_tick`, the settings (`group_voltage_v`, `cutoff_a` or null), the voltage
+  they give at the pack terminals (`voltage_v`), the number of ticks with a charge request by what the charger did in
+  them (`ticks`: `current_limited`, `voltage_limited`, `stopped`, `charge_fet_off`), the time of the first
+  voltage-limited tick (`first_voltage_limited_s`, null when there was none) and the times at which the charger
+  stopped at its cut-off current (`stopped_at_s`). Run information: no check reads it.
+- A result of a job without the key has no `kernel.charger`; every recorded file and every result of the MATLAB
+  engine is unchanged.
 
 ## 1, third addition of 2026-11-22 (additive)
 

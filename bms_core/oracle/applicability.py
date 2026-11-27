@@ -61,6 +61,13 @@ which it has connected, default STARTUP_S_DEFAULT). In Tier B they are ``pack.in
 (bms_core/oracle/reference_model.py, "Start condition of the FETs"). A run that declares neither is
 recorded and judged as before.
 
+A closed-loop run can also declare a charger with a voltage setting (``stimulus.charger`` of the job,
+bms_core/oracle/charger.py). It is recorded with the conditions (``charger``) and is no applicability
+dimension: the requested current stays the request, whose positive part is then the current setting of
+that charger, and the checks that read the pack current read the plant log. A run whose request charges
+with more current than it discharges with, without a charger, gets one information line (``notes``);
+no check reads it.
+
 Independence: this module reads requirements and the run's declared conditions only; it never
 reads DUT configuration, and from outside the oracle package it imports only the range rule
 ``bms_core.requirements.in_range`` (tests/python/test_oracle_poc_replay.py enforces the import ban).
@@ -78,6 +85,10 @@ from bms_core.requirements import in_range
 
 from .checks import INCONCLUSIVE, CheckResult, SignalLog
 from .reference_model import CHARGE_INHIBIT, DISCHARGE_INHIBIT, MASK_BIT
+from .body_diode import body_diode_limit, fet_arrangement
+from .board import board_current
+from .charger import charger_setting, regeneration_note
+from .refused_charge import regeneration_limit
 from .responses import response_rules
 
 CHECK_ID = "CHK-APPLICABILITY"
@@ -99,7 +110,9 @@ RULE = ("a verified requirement is judged only when every applicability dimensio
 INITIAL_FETS = ("on", "off")
 STARTUP_S_DEFAULT = 5.0                       # the deadline of the connection when a run that starts "off" names none, s
 STARTUP_KEYS = ("initial_fets", "startup_s", "lead_in_s")
-DECLARED_KEYS = STARTUP_KEYS + ("responses",)        # the keys a run record holds only when the run declares them
+# the keys a run record holds only when the run declares them
+DECLARED_KEYS = STARTUP_KEYS + ("responses", "body_diode", "fet_arrangement", "regeneration", "charger", "board_current_a",
+                                "notes")
 
 
 @dataclass
@@ -126,6 +139,28 @@ class RunConditions:
     # the response rules the run declares: what the enables do after a command from outside or a pack condition
     # (bms_core/oracle/responses.py); in Tier B pack.responses of the job, in Tier A conditions declared for the run
     responses: Optional[list] = None
+    # the body diode limit a closed-loop run declares for a pack whose FETs are back to back
+    # (bms_core/oracle/body_diode.py): pack.body_diode of the job
+    body_diode: Optional[dict] = None
+    # how the charge FET and the discharge FET of the pack are arranged, "series" or "parallel"
+    # (bms_core/oracle/body_diode.py): pack.fet_arrangement of the job. With "parallel" no body diode carries the pack
+    # current: nothing about a body diode is judged or said for the run
+    fet_arrangement: Optional[str] = None
+    # what a closed-loop run declares about a source of charge current that does not stop by itself (a load that
+    # regenerates): the capacitance at the pack terminals and the voltage the open charge FET takes
+    # (bms_core/oracle/refused_charge.py): pack.regeneration of the job
+    regeneration: Optional[dict] = None
+    # the charger with a voltage setting a closed-loop run declares (bms_core/oracle/charger.py): stimulus.charger of
+    # the job, one map, or a list of maps with their times for chargers that come and go. The engine makes the charge
+    # current with it; no check judges it
+    charger: Optional[object] = None
+    # the current the board of the pack draws from its cells while the firmware holds its supply
+    # (bms_core/oracle/board.py): pack.board_current_a of the job, one number or a schedule. The engine draws it; with it
+    # the checks about a FET read the current of the FET path
+    board_current_a: Optional[object] = None
+    # information lines about the declared conditions (a charge current above the load current without a charger):
+    # never a check, never part of a verdict
+    notes: Optional[list] = None
 
     def value(self, dim: str):
         return self.tier if dim == "tiers" else getattr(self, dim)
@@ -224,6 +259,118 @@ def _declare_responses(c: RunConditions, holder: dict, where: str) -> None:
 def responses_of(cond: Optional[RunConditions]) -> list:
     """The response rules a run declares (bms_core/oracle/responses.py); an empty list for a run that declares none."""
     return list(cond.responses) if cond is not None and cond.responses else []
+
+
+def _declare_body_diode(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the body diode limit of ``c`` from ``holder`` (the pack of a job). A run that gives none is left as it
+    is. A limit that cannot be read is recorded as not declared with the reason, never raised: the writer of a job
+    refuses it before a run."""
+    raw = holder.get("body_diode")
+    if raw is None:
+        return
+    try:
+        c.body_diode = body_diode_limit(raw)
+    except ValueError as e:
+        c.not_declared["body_diode"] = f"not read: {e}"
+        return
+    c.source["body_diode"] = where
+
+
+def body_diode_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """The body diode limit a run declares (bms_core/oracle/body_diode.py); None for a run that declares none, and for
+    a run whose pack has separate charge and discharge paths (fets_in_parallel): it has no diode to judge."""
+    if fets_in_parallel(cond):
+        return None
+    return dict(cond.body_diode) if cond is not None and cond.body_diode else None
+
+
+def _declare_fet_arrangement(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the FET arrangement of ``c`` from ``holder`` (the pack of a job). A run that gives none is left as it
+    is. A value that cannot be read is recorded as not declared with the reason, never raised: the writer of a job
+    refuses it before a run."""
+    raw = holder.get("fet_arrangement")
+    if raw is None:
+        return
+    try:
+        c.fet_arrangement = fet_arrangement(raw)
+    except ValueError as e:
+        c.not_declared["fet_arrangement"] = f"not read: {e}"
+        return
+    c.source["fet_arrangement"] = where
+
+
+def fets_in_parallel(cond: Optional[RunConditions]) -> bool:
+    """Whether a run declares separate charge and discharge paths in parallel (``pack.fet_arrangement`` "parallel"):
+    then no body diode carries the pack current."""
+    return cond is not None and cond.fet_arrangement == "parallel"
+
+
+def _declare_regeneration(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills what ``c`` declares about a source that regenerates from ``holder`` (the pack of a job). A run that
+    gives nothing is left as it is. A declaration that cannot be read is recorded as not declared with the reason,
+    never raised: the writer of a job refuses it before a run."""
+    raw = holder.get("regeneration")
+    if raw is None:
+        return
+    try:
+        c.regeneration = regeneration_limit(raw)
+    except ValueError as e:
+        c.not_declared["regeneration"] = f"not read: {e}"
+        return
+    c.source["regeneration"] = where
+
+
+def _declare_board_current(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the board current ``c`` declares from ``holder`` (the pack of a job). A run that declares none is left as
+    it is. A declaration that cannot be read is recorded as not declared with the reason, never raised: the writer of
+    a job refuses it before a run."""
+    raw = holder.get("board_current_a")
+    if raw is None:
+        return
+    try:
+        c.board_current_a = board_current(raw)
+    except ValueError as e:
+        c.not_declared["board_current_a"] = f"not read: {e}"
+        return
+    c.source["board_current_a"] = where
+
+
+def board_current_of(cond: Optional[RunConditions]):
+    """The board current a run declares (bms_core/oracle/board.py): a number, or a schedule; None for a run that
+    declares none."""
+    if cond is None or cond.board_current_a is None:
+        return None
+    declared = cond.board_current_a
+    return {k: list(v) for k, v in declared.items()} if isinstance(declared, dict) else float(declared)
+
+
+def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """What a run declares about a source of charge current that does not stop by itself
+    (bms_core/oracle/refused_charge.py); None for a run that declares nothing."""
+    return dict(cond.regeneration) if cond is not None and cond.regeneration else None
+
+
+def _declare_charger(c: RunConditions, holder: dict, where: str) -> None:
+    """Fills the charger ``c`` declares from ``holder`` (the stimulus of a job). A run that declares none is left as
+    it is. A declaration that cannot be read is recorded as not declared with the reason, never raised: the writer of
+    a job refuses it before a run."""
+    raw = holder.get("charger")
+    if raw is None:
+        return
+    try:
+        c.charger = charger_setting(raw)
+    except ValueError as e:
+        c.not_declared["charger"] = f"not read: {e}"
+        return
+    c.source["charger"] = where
+
+
+def charger_of(cond: Optional[RunConditions]):
+    """The charger with a voltage setting a run declares (bms_core/oracle/charger.py): one map for a charger of the
+    whole run, a list of maps with their times for chargers that come and go; None for a run that declares none."""
+    if cond is None or not cond.charger:
+        return None
+    return [dict(c) for c in cond.charger] if isinstance(cond.charger, list) else dict(cond.charger)
 
 
 def startup_of(cond: Optional[RunConditions]) -> Optional[dict]:
@@ -344,6 +491,10 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
                 c.source["current_a"] = f"{source} stimulus.request.i_a (every requested level: no schedule to place them in time)"
         if c.current_a is None:
             c.not_declared["current_a"] = f"{source} has no stimulus.request.i_a"
+        _declare_charger(c, stimulus, f"{source} stimulus.charger")
+        note = regeneration_note(c.current_a, c.charger)
+        if note:
+            c.notes = [note]
     if "initial_soc" in pack:
         c.soc = _values(pack.get("initial_soc"))
     if c.soc is not None:
@@ -352,6 +503,10 @@ def tier_b_conditions(pack: Optional[dict], stimulus: Optional[dict], *, source:
         c.not_declared["soc"] = f"{source} has no pack.initial_soc"
     _declare_startup(c, pack, {key: f"{source} pack.{key}" for key in STARTUP_KEYS})
     _declare_responses(c, pack, f"{source} pack.responses")
+    _declare_body_diode(c, pack, f"{source} pack.body_diode")
+    _declare_fet_arrangement(c, pack, f"{source} pack.fet_arrangement")
+    _declare_regeneration(c, pack, f"{source} pack.regeneration")
+    _declare_board_current(c, pack, f"{source} pack.board_current_a")
     return c
 
 

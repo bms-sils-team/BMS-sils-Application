@@ -314,6 +314,7 @@ def test_the_app_shows_the_note_after_the_build_and_after_a_tier_a_run(tmp_path,
     st_testing = pytest.importorskip("streamlit.testing.v1")
     monkeypatch.setenv("BMS_SILS_UI_DIR", str(tmp_path / "ui"))
     at = st_testing.AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
 
     def page(name):

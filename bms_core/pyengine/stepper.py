@@ -12,6 +12,10 @@ of the harness (bms_engine.build_harness):
 The reset entry (``reset_entry``) is called once, before the first tick. As the output ports of a C Caller, the output
 buffers keep their values from one tick to the next (zeros before the first call); nothing is cleared before a call.
 
+A DUT whose simulation part has a bus between a host MCU and its IC exports the fault entry ``bms_dut_bus_lost_v2``
+(dut/interface/bms_dut_v2_bus.h; the platform's virtual gauge defines it). The job does not name it: it is looked for
+in the DLL (``has_bus``), and ``bus_lost`` takes the bus away or gives it back, before the entries of a tick.
+
 A DLL built with coverage (bms_core.dut_build_clang, ``coverage=True``) exports the three entries of the LLVM profile
 runtime (PROFILE_ENTRIES): ``coverage_start`` sets its counters to zero before the run, ``coverage_write`` writes the
 profile of the run to a file. A DLL without them has no coverage (``instrumented`` False).
@@ -32,6 +36,7 @@ N_COMMANDS = 16
 N_TELEMETRY = 8
 N_REPORT = 16
 PROFILE_ENTRIES = ("__llvm_profile_set_filename", "__llvm_profile_reset_counters", "__llvm_profile_write_file")
+BUS_ENTRY = "bms_dut_bus_lost_v2"       # the fault entry of a simulation part with a bus (bms_core.dut_build.FAULT_ENTRIES)
 
 
 class FirmwareError(RuntimeError):
@@ -53,6 +58,7 @@ class Firmware:
         self.telemetry_fn = self._bind(telemetry_entry, None, [C.POINTER(C.c_float)]) if telemetry_entry else None
         self.command_fn = self._bind(command_entry, None, [C.POINTER(C.c_float)]) if command_entry else None
         self.report_fn = self._bind(report_entry, None, [C.POINTER(C.c_float)]) if report_entry else None
+        self.bus_fn = self._find(BUS_ENTRY, None, [C.c_int32])
         thr = [float(np.float32(x)) for x in thresholds]
         dly = [int(x) for x in delays]
         if len(thr) != 12 or len(dly) != 12:
@@ -104,6 +110,27 @@ class Firmware:
         self._profile_name = C.create_string_buffer(str(path).encode("mbcs"))
         self.profile[0](self._profile_name)
         return self.profile[2]() == 0 and path.is_file()
+
+    def _find(self, name: str, restype, argtypes):
+        """An entry the job does not name and the DLL may have: the function, or None when the DLL does not export it."""
+        try:
+            fn = getattr(self.lib, str(name))
+        except AttributeError:
+            return None
+        fn.restype = restype
+        fn.argtypes = argtypes
+        return fn
+
+    @property
+    def has_bus(self) -> bool:
+        """Whether the DUT has a bus between a host MCU and its IC that the platform can take away."""
+        return self.bus_fn is not None
+
+    def bus_lost(self, lost: bool) -> None:
+        """Take the bus between the host MCU and its IC away (True) or give it back (False). A level: it holds until
+        the next call. Nothing for a DUT without the entry."""
+        if self.bus_fn is not None:
+            self.bus_fn(1 if lost else 0)
 
     def _bind(self, name: str, restype, argtypes):
         try:

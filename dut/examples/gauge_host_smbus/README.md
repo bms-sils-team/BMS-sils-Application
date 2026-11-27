@@ -73,6 +73,9 @@ over SMBus. On the PC the SMBus traffic is simulated, not replaced (decisions of
     꺼지지 않고 기다립니다. 꺼진 게이지는 아무 통신에도 답하지 않고, 충전기 전압이 들어오면 초기화되어 깨어납니다.
   - 보드 모델용 함수: 직렬 셀 수(`VGauge_SetSeriesCells`, 1~4, 전원을 다시 켜도 유지), 팩 단자의 충전기
     전압(`VGauge_SetBusVoltage`), 영구 고장 주입, OperationStatus 읽기, 셧다운 여부.
+  - 버스 끊김(시뮬레이션의 결함, `VGauge_SetBusLost`): 호스트가 게이지에 닿지 못합니다. 읽기와 쓰기 모두 응답이 없어
+    호스트가 쓴 명령은 도착하지 않고, 게이지 자체는 계속 측정하고 보호하며 FET을 스스로 판단해 잡습니다. 플랫폼이 실행
+    중에 버스를 끊는 진입점 `bms_dut_bus_lost_v2`(`dut/interface/bms_dut_v2_bus.h`)를 게이지가 직접 정의합니다.
   - 그 밖의 데이터 플래시 값은 `sim/virtual_gauge.h`의 빌드 상수이고 기본값은 TI 설명서의 기본값입니다. 게이지 설정
     파일(`.gg.csv`)의 값으로 빌드하려면 `python -m bms_core gauge-config`가 쓰는 파일(`virtual_gauge_flash.c`)을
     `virtual_gauge.c` 자리에 넣어 빌드합니다(`docs/gauge_settings.md`).
@@ -166,6 +169,16 @@ Besides the protections:
 - **Calls for a board model** (no bus transfers): `VGauge_SetSeriesCells` (1 to 4 cells in series, 3 before the
   first call; the number stays over a power-on), `VGauge_SetBusVoltage` (the voltage a charger holds at the pack
   terminal), `VGauge_InjectPermanentFail`, `VGauge_OperationStatus` and `VGauge_IsShutDown`.
+- **A lost bus** (a fault of the simulation, 2026-11-24). `VGauge_SetBusLost(1)` takes the bus between the host and
+  the gauge away: no transfer is acknowledged, a read or a write, so nothing the host writes arrives. The gauge
+  itself goes on: it measures, protects and holds its FETs by its own decisions, which it cannot do in a tick
+  without a valid measurement. A power-on gives the bus back. The gauge defines the platform's entry for this fault
+  itself, `bms_dut_bus_lost_v2` (`dut/interface/bms_dut_v2_bus.h`), so every DUT built with it has the entry, and
+  the platform takes the bus away during a closed-loop run (`stimulus.bus_lost` of a scenario, or the switch COM BUS
+  LOST of page ⑤; [`docs/live_run.md`](../../../docs/live_run.md)). What the host of this example does then follows
+  from its own rules: every poll fails, so it reports no valid data and asks for both FETs off, which does not
+  arrive; after 3 s without a valid poll it counts the gauge as lost and lets go of its supply. The FETs stay as
+  the gauge holds them.
 - **Data flash.** The settings above are build constants of `sim/virtual_gauge.h` with the defaults of the manual;
   a build sets another value with `/DNAME=value`, or takes the values of a gauge export (`.gg.csv`) through one
   written file that defines them and includes `virtual_gauge.c`, compiled in its place

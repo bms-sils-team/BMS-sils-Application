@@ -260,6 +260,25 @@ def _charge_fraction(plant: dict, capacity_ah: float, np_cells: int) -> np.ndarr
     return np.concatenate([[0.0], np.cumsum(0.5 * (i[1:] + i[:-1]) * np.diff(tt))]) / (float(capacity_ah) * np_cells * 3600.0)
 
 
+NO_SAMPLE = "the judged part of the run holds no plant sample: SOC and current not evaluated"
+
+
+def _no_sample(plant: dict) -> bool:
+    """True for a plant log without a sample: the judged part of a run that is judged on no tick, because its first
+    command from outside came in its first tick (bms_core.tier_b.judge_tier_b_full cuts both logs there). Such a part
+    has no SOC and no current to place in the validity: the evaluation says so, as it does without a plant log."""
+    return np.size(plant.get("t", ())) == 0 or np.size(plant.get("i_pack_a", ())) == 0
+
+
+def _not_evaluated(env: dict, why: str) -> dict:
+    """The envelope of a run whose SOC and current cannot be evaluated: outside when the temperature already is, else
+    unknown, with the reason as its last issue."""
+    outside = bool(env["issues"])
+    env["issues"].append(why)
+    env["status"] = OUTSIDE if outside else UNKNOWN
+    return env
+
+
 def _check_temperature(validity: dict, pack: dict, env: dict) -> None:
     t_lo, t_hi = validity.get("temperature_c") or [-np.inf, np.inf]
     t_lo, t_hi = _f(t_lo, -np.inf), _f(t_hi, np.inf)
@@ -314,10 +333,9 @@ def evaluate_plant_validity(validity: Optional[dict], capacity_ah: Optional[floa
     _check_temperature(validity, pack, env)
 
     if plant is None or not capacity_ah:
-        outside = bool(issues)
-        issues.append("no plant log or stage capacity: SOC and current not evaluated")
-        env["status"] = OUTSIDE if outside else UNKNOWN
-        return env
+        return _not_evaluated(env, "no plant log or stage capacity: SOC and current not evaluated")
+    if _no_sample(plant):
+        return _not_evaluated(env, NO_SAMPLE)
 
     i = np.asarray(plant["i_pack_a"], float)
     c_rate = i / (float(capacity_ah) * np_cells)
@@ -352,10 +370,9 @@ def _evaluate_map(validity: dict, capacity_ah: Optional[float], pack: dict, plan
     issues, measured = env["issues"], env["measured"]
     _check_temperature(validity, pack, env)
     if plant is None or not capacity_ah:
-        outside = bool(issues)
-        issues.append("no plant log or stage capacity: SOC and current not evaluated")
-        env["status"] = OUTSIDE if outside else UNKNOWN
-        return env
+        return _not_evaluated(env, "no plant log or stage capacity: SOC and current not evaluated")
+    if _no_sample(plant):
+        return _not_evaluated(env, NO_SAMPLE)
 
     t = np.asarray(plant["t"], float)
     c_rate = np.asarray(plant["i_pack_a"], float) / (float(capacity_ah) * np_cells)

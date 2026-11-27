@@ -39,6 +39,7 @@ def test_the_repository_holds_a_derived_profile_and_tier1_sets():
 
 def test_page_3_lists_the_tier1_sets_and_not_the_safety_profile(ui_dir):
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
     assert not at.exception, at.exception
@@ -53,6 +54,7 @@ def test_page_3_lists_the_tier1_sets_and_not_the_safety_profile(ui_dir):
 def test_a_stale_session_path_to_the_profile_falls_back_to_a_listed_set(ui_dir):
     """A session that still points at the profile (for example from an older page state) is moved to a listed set."""
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     at.session_state["reqset_path"] = ROOT / "requirements" / "REQSET-M50T-3S4P-SAFETY-V0.yaml"
     at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()

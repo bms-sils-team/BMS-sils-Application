@@ -170,6 +170,7 @@ def peer(monkeypatch, tmp_path):
 
 def _start() -> AppTest:
     at = AppTest.from_file(str(APP), default_timeout=120)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
     at.run()
     assert not at.exception, at.exception
     return at

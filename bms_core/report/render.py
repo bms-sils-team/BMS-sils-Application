@@ -795,6 +795,43 @@ def _compiler_text(compiler) -> str:
     return str(compiler or "")
 
 
+#: the file a closed-loop run folder gets for its recovery advice and body diode use (contracts/recovery_advice/1, written
+#: by bms_core/recovery.py; the report reads the file, it imports nothing of the runner)
+RECOVERY_FILE, RECOVERY_SCHEMA = "recovery_advice.json", "bms-sils/recovery-advice/1"
+
+
+def _run_recovery(run_dir: Path) -> Optional[dict]:
+    """What the report shows of a run folder's recovery_advice.json: the sentences and tables the file carries, as they
+    are. None for a run without the file (or with one that is not such a document): the report of that run does not
+    change. It is information for a person, never a verdict."""
+    try:
+        doc = json.loads((run_dir / RECOVERY_FILE).read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(doc, dict) or doc.get("schema") != RECOVERY_SCHEMA:
+        return None
+    advice = []
+    for e in _as_list(doc.get("advice")):
+        text = e.get("text") if isinstance(e.get("text"), dict) else {}
+        table = [row for row in _as_list(e.get("table")) if isinstance(row, dict)]
+        columns = []
+        for row in table:
+            columns += [c for c in row if c not in columns]
+        advice.append({"req_id": e.get("req_id", ""), "title": text.get("title", ""), "figures": _as_list(text.get("figures")),
+                       "lines": [*_str_list(text.get("diode")), *_str_list(text.get("levels")), *_str_list(text.get("other_side")),
+                                 *_str_list(text.get("trips"))],
+                       "table": table, "columns": columns})
+    use = doc.get("body_diode_use") if isinstance(doc.get("body_diode_use"), dict) else {}
+    lines = _str_list(use.get("text"))
+    changes = _str_list(use.get("changes"))               # only in the file of a run whose declared diode limit was exceeded
+    if changes:
+        lines = [*lines, "What can be changed (information, not a verdict):", *changes]
+    if not advice and not lines and not doc.get("error"):
+        return None
+    return {"what_it_is": str(doc.get("what_it_is") or ""), "advice": advice, "diode_use": lines,
+            "error": str(doc.get("error") or "")}
+
+
 def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optional[dict]:
     rec_path = run_dir / "run_record.json"
     if not rec_path.exists():
@@ -838,7 +875,8 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optio
                                              "sources": list(dut.get("sources") or []) or None}),
             "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
-            "coverage": coverage_rows(eng.get("coverage")), "coverage_html": _coverage_html(run_dir, eng.get("coverage"))}
+            "coverage": coverage_rows(eng.get("coverage")), "coverage_html": _coverage_html(run_dir, eng.get("coverage")),
+            "recovery": _run_recovery(run_dir) if rec.get("tier") == "B" else None}
 
 
 def _coverage_html(run_dir: Path, cov) -> str:
