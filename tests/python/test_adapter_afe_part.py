@@ -5,7 +5,8 @@ Firmware of a pack with an analog front end decides the protections itself and s
 IC. The platform's virtual gauge is the wrong part for it, because the gauge decides and switches by itself. The
 virtual AFE measures and obeys: it holds the measurement of each control period, the two FET requests its host wrote
 and a new-measurement flag. It decides nothing and has no register map; the register front of the firmware's IC is
-drafted on top of it. A draft builds with one part, never with both.
+drafted on top of it. A draft builds with one of the two IC parts, never with both (the MCU-side parts of
+2026-11-27, tests/python/test_adapter_sim_parts.py, may come with either).
 
 No model is called and no firmware of a third party is used: the firmware and the IC are the made-up ones of the
 part's own example (dut/parts/virtual_afe/example), with one line added that an MCU compiler lets pass and /W4 /WX
@@ -113,8 +114,10 @@ def _draft(**over) -> dict:
 def test_the_request_offers_both_parts_and_says_which_fits(tmp_path):
     prompt = aa.build_prompt(_firmware(tmp_path), None)
     rules = " ".join(aa.RULES.split())
-    assert sorted(aa.PLATFORM_PARTS) == ["virtual_afe", "virtual_gauge"]
-    assert aa.DRAFT_SCHEMA["properties"]["platform_parts"]["items"]["enum"] == ["virtual_afe", "virtual_gauge"]
+    assert sorted(aa.PLATFORM_PARTS) == ["gauge_smbus", "sim_mcu", "virtual_afe", "virtual_gauge"]
+    assert sorted(n for n, p in aa.PLATFORM_PARTS.items() if p["kind"] == "ic") == ["virtual_afe", "virtual_gauge"]
+    assert aa.DRAFT_SCHEMA["properties"]["platform_parts"]["items"]["enum"] == ["gauge_smbus", "sim_mcu", "virtual_afe",
+                                                                                "virtual_gauge"]
     for name in ("virtual_gauge", "virtual_afe"):
         part = aa.PLATFORM_PARTS[name]
         assert f'Platform part "{name}" ({part["title"]}): {part["about"]}' in prompt
@@ -126,7 +129,7 @@ def test_the_request_offers_both_parts_and_says_which_fits(tmp_path):
     # the source of a part is not sent: an adapter builds with it, it does not copy it
     assert "----- BEGIN virtual_afe_core.c -----" not in prompt and "static VAfeCoreState s;" not in prompt
     # rule 11: one part at most, and who decides the protections says which
-    assert "There are two parts, and an adapter builds with one of them at most." in rules
+    assert "There are two parts for that IC, and an adapter builds with one of them at most." in rules
     assert ("the firmware reads a gauge IC and leaves the channel protections and the FETs to that IC: "
             '"virtual_gauge"') in rules
     assert ("the firmware reads the measurements of an analog front end (AFE, a battery monitor IC), compares them with "
@@ -135,7 +138,7 @@ def test_the_request_offers_both_parts_and_says_which_fits(tmp_path):
     assert 'The part "virtual_afe". When the firmware reads cell voltages, a current or a temperature from an AFE' in rules
     assert ("It decides nothing: it has no threshold, no delay and no protection, and the protections that such an IC has "
             "in hardware are not modelled.") in rules
-    assert "Without such an IC in the firmware, name no part." in rules
+    assert "Without such an IC in the firmware, name neither of the two." in rules
     # rule 14: the register front of an AFE translates, and a protection bit of the IC is never computed
     assert "The register front of an AFE." in rules
     assert ("the part models no protection of the IC, and the adapter computes no such bit from a measurement, a "
