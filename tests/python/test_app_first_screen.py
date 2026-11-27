@@ -68,8 +68,9 @@ def test_team_firmware_names_the_adapter_before_a_folder_is_attached(ui):
     at.radio(key="dut_radio").set_value(TEAM).run()
     assert not at.exception, at.exception
     assert "No team firmware attached yet." in _texts(at.info)
-    assert "Host MCU adapter (drafted by a language model)" in _texts(at.subheader)
-    assert "Attach its folder above; the page then offers the draft of an adapter, its mapping and the approval" in _texts(at.caption)
+    assert "Host MCU adapter" in _texts(at.subheader)
+    assert ("Attach its folder above; the page then fills the simulation slots and offers the draft of an adapter, from "
+            "the platform's tables or by a language model, its mapping and the approval") in _texts(at.caption)
     assert [e for e in at.expander if e.label == "What is copied and how it is built"]
     assert not _tab_labels(at) and not [b for b in at.button if b.label.startswith("Draft an adapter")]
 
@@ -83,7 +84,7 @@ def test_a_copy_that_does_not_build_as_it_is_gets_the_adapter_first(tmp_path, ui
     # everything of the three parts is on the page: the selection and the build, the adapter, the files
     assert _button(at, "Build for Tier A (MSVC)") is not None and _button(at, "Draft an adapter") is not None
     assert [e for e in at.expander if e.label == "Descriptor of this selection"]
-    assert "Host MCU adapter (drafted by a language model)" in _texts(at.subheader)
+    assert "Host MCU adapter" in _texts(at.subheader)
 
 
 def test_a_copy_with_the_entry_gets_the_build_first(tmp_path, ui):
