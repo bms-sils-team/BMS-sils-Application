@@ -3357,7 +3357,7 @@ def _protection_slots(rs) -> None:
     st.markdown(_md_table(["", "Trip threshold", "Trip delay", "Recovery threshold", "Recovery delay"], rows))
     gauge = params.get("gauge_file") or {}
     st.caption((f"From the gauge settings file {gauge['file']} ({gauge.get('slots_from_file')} of 24 values from the file). "
-                if gauge else f"{_params_caption(params)} ")
+                if gauge else f"{_params_caption(params)}. ")
                + "Page ③ sets these values (\"Gauge IC settings (.gg.csv)\"); no file of the adapter holds one of them.")
 
 
