@@ -667,13 +667,19 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
     clock = ("    /* the time of the logs of the CAN controllers and the serial ports */\n"
              + ("    SimCan_SetTimeMs(s_time_ms);\n" if can else "") + ("    SimSerial_SetTimeMs(s_time_ms);\n" if serial else "")
              + "    s_time_ms += SIL_PERIOD_MS;\n" if (can or serial) else "")
-    bus = ("        if (SimMcu_Halted() == 0) {\n"
+    evaluate = ("can_ack = sil_slot_can_ack();\n", "can_off = sil_slot_can_power_off();\n") + (
+        ("sil_frames_evaluate();\n",) if frames else ())
+    bus = ("        /* the CAN lines as the board is now (after the start-up, the pins and the command calls) */\n"
+           + "".join(f"        {s}" for s in evaluate)
+           + "        if (SimMcu_Halted() == 0) {\n"
            "            /* the CAN bus: the frames of the firmware go out (if a node acknowledges), the frames of the\n"
            "               board come in, then the events of the controllers call the firmware back */\n"
            "            for (c = 0U; c < SIM_CAN_CONTROLLERS; ++c) {\n"
            "                SimCan_BusTick(c, ((can_ack != 0) && (can_off == 0)) ? 1 : 0);\n            }\n"
            + ("            if (can_off == 0) {\n                sil_frames_deliver();\n            }\n" if frames else "")
            + "            (void)SimMcu_Run(SilSdk_CanEvents);\n        }\n" if can else "")
+    unsupplied = (" else {\n        /* no supply: the CAN lines keep their rise and fall */\n"
+                  + "".join(f"        {s}" for s in evaluate) + "    }" if can else "")
     level_before = "(woke != 0) ? now[i] : s_inputs_before[i]" if wake else "s_inputs_before[i]"
     pre_drive = ("            /* the start-up sees the inputs of the last period (of this one after a wake) */\n"
                  "            for (i = 0U; i < SIL_INPUTS; ++i) {\n"
@@ -716,8 +722,6 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "    /* 1. the commands of this period, and the charger */\n"
         "    charger = sil_slot_charger();\n" + edge_eval
         + ("    wake_now = sil_slot_wake();\n" if wake else "")
-        + ("    can_ack = sil_slot_can_ack();\n    can_off = sil_slot_can_power_off();\n" if can else "")
-        + ("    sil_frames_evaluate();\n" if frames else "")
         + "    VGauge_SetBusVoltage((charger != 0) ? SIL_CHARGER_VOLTAGE_V : 0.0f);\n"]
     if wake:
         out.append("    /* 2. a latched supply: the wake, or a restart */\n"
@@ -745,7 +749,8 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         + ("        if ((shutdown != 0) && (SimMcu_Halted() == 0)) {\n            (void)SimMcu_Run(sil_call_shutdown);\n        }\n"
            if call else "")
         + bus
-        + "        (void)SimMcu_Run(SilFw_LoopOnce);\n        runs = (SimMcu_Halted() == 0) ? 1 : 0;\n    }\n"
+        + "        (void)SimMcu_Run(SilFw_LoopOnce);\n        runs = (SimMcu_Halted() == 0) ? 1 : 0;\n    }"
+        + unsupplied + "\n"
         + keep + "\n"
         "    /* 6. the outputs */\n"
         "    for (i = 0U; i < BMS_DUT_V2_CHANNELS; ++i) {\n        count_out[i] = state_out.count[i];\n"
