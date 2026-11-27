@@ -98,7 +98,7 @@ from typing import Callable, Optional, Sequence
 
 from bms_core import __version__, adapter_docs
 from bms_core.dut_build import (DEFAULT_ENTRY, DEFAULT_INTERFACE_HEADER, DEFAULT_NAME, RESET_ENTRY, RESET_HEADER, BuildResult,
-                                build_dut, describe_folder, warn_only_note)
+                                build_dut, describe_folder, read_build_record, warn_only_note)
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORD_SCHEMA = "bms_sils.adapter_record/1"
@@ -1532,11 +1532,12 @@ def approve_build(work_dir, by: str, *, out_dir=None) -> tuple:
                            internal_state=(built.record.get("internal_state") or None), **_firmware_warnings(built))
     _write_json(work / RECORD_NAME, record)
     _write_json(built.dll.parent / RECORD_NAME, record)          # next to the DLL, where a run can find it
-    _write_json(built.dll.parent / DESCRIPTOR_NAME, {
-        "_comment": "DUT descriptor for closed-loop (Tier B) runs of firmware with an approved, drafted adapter; written "
-                    "by bms_core.adapter_ai with this build. The paths are absolute paths of this PC.",
-        **closed_loop_descriptor(record)})
+    _write_json(built.dll.parent / DESCRIPTOR_NAME, {"_comment": _DESCRIPTOR_COMMENT, **closed_loop_descriptor(record)})
     return record, built
+
+
+_DESCRIPTOR_COMMENT = ("DUT descriptor for closed-loop (Tier B) runs of firmware with an approved, drafted adapter; written "
+                       "by bms_core.adapter_ai with this build. The paths are absolute paths of this PC.")
 
 
 def approve(work_dir, by: str, *, out_dir=None) -> dict:
@@ -1561,6 +1562,36 @@ def approved_build_of(work_dir) -> tuple:
     if _sha256(dll.read_bytes()) != build.get("dll_sha256"):
         raise AdapterError("the DLL in the folder of the approval is not the file that was approved; approve the adapter again")
     return record, srcs, incs, dll
+
+
+def write_descriptor_of_today(work_dir) -> dict:
+    """The closed-loop descriptor of an approved build, written again for the platform that runs now (2026-11-27).
+
+    The descriptor that :func:`approve_build` writes names the folder of the contract header by its absolute path in the
+    working copy of the platform that took the approval. When that working copy is removed or moved, a closed-loop run
+    with the descriptor ends with DUT_MISSING_SOURCE although nothing of what was approved changed. Here nothing is
+    approved, nothing is built and no model is asked: :func:`approved_build_of` reads the approval and refuses when a
+    firmware file, a drafted file, a platform part or the DLL is not the one of the approval, and the contract header
+    of this platform must be, byte for byte, the one the approved build was compiled with (its SHA-256 in the build
+    record next to the DLL); AdapterError otherwise. The descriptor is written only when its include folders differ.
+    Returns {"path", "changed", "before", "after"}: the include folders it named and names now. A build with the data
+    flash of a gauge export (:func:`gauge_build`) has a descriptor of its own, which that build writes."""
+    record, _srcs, _incs, dll = approved_build_of(work_dir)
+    then = ((read_build_record(dll) or {}).get("interface") or {}).get("sha256")
+    now = _sha256(DEFAULT_INTERFACE_HEADER.read_bytes())
+    if then != now:
+        raise AdapterError("the contract header of this platform is not the one the approved build was compiled with "
+                           f"({str(then)[:12]} then, {now[:12]} now); approve the adapter again to build with it")
+    path = dll.parent / DESCRIPTOR_NAME
+    try:
+        before = [str(i) for i in json.loads(path.read_text(encoding="utf-8")).get("include_dirs") or []]
+    except (OSError, ValueError, AttributeError):
+        before = []
+    desc = closed_loop_descriptor(record)
+    changed = before != list(desc["include_dirs"])
+    if changed:
+        _write_json(path, {"_comment": _DESCRIPTOR_COMMENT, **desc})
+    return {"path": path, "changed": changed, "before": before, "after": list(desc["include_dirs"])}
 
 
 def uses_virtual_gauge(record: Optional[dict]) -> bool:

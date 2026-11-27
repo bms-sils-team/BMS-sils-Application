@@ -56,6 +56,11 @@ without touching the firmware. This page describes the adapter that a language m
 - **쓰는 법**: 앱 ② 페이지에서 팀 펌웨어를 첨부한 뒤 "Host MCU adapter" 탭에서(그대로는 빌드되지 않을 펌웨어면 이 탭이
   맨 앞에 옵니다) 동의 → 초안 → 매핑과 파일
   검토 → 이름을 적고 승인. 명령줄은 `adapter-draft <폴더> --send-sources` 다음 `adapter-approve <작업 폴더> --by <이름>`.
+- **플랫폼 폴더를 옮기거나 지운 뒤(2026-11-27)**: 승인된 빌드의 `descriptor.json`에는 승인할 때 쓰던 플랫폼 폴더의
+  `dut/interface` 경로가 절대 경로로 들어 있습니다. 그 폴더(예: 병합 뒤에 지운 git 작업 트리)가 없어지면 폐루프 실행이
+  `DUT_MISSING_SOURCE`로 INCONCLUSIVE가 됩니다. 승인된 내용은 그대로인데 경로만 낡은 것입니다. `adapter-descriptor <작업
+  폴더>`가 지금 플랫폼의 경로로 그 파일을 다시 씁니다. 승인도, 빌드도, 모델 호출도 하지 않습니다. 펌웨어 파일·초안
+  파일·플랫폼 부품·DLL이 승인 때의 것이 아니거나, 계약 헤더가 승인 빌드 때와 한 바이트라도 다르면 거절합니다.
 - **② 화면의 네 부분(2026-11-24)**: 팀 펌웨어 화면을 번호가 붙은 네 부분으로 나눴습니다. ① 구성(Gauge IC + Host MCU 또는
   AFE + Host MCU 중 하나), ② Host MCU(펌웨어 첨부, 찾은 제조사 라이브러리, 실행 시점, 펌웨어가 부르는 라이브러리 함수를
   이름으로 분류한 표), ③ IC(버스 주소, CHG·DSG FET 상태를 읽는 곳, 모든 FET을 끄는 명령, 여섯 보호를 IC가 하는지 펌웨어가
@@ -742,6 +747,29 @@ comment in Korean for example, and the platform flags turn that into an error.
 ```
 
 The record next to a DLL counts only when it names the SHA-256 of that DLL.
+
+`descriptor.json` holds absolute paths, and one of them is not a path of the work folder: the last include folder is
+`dut/interface` of the working copy of the platform that took the approval (the contract header). When that working
+copy is removed or moved, for example a git worktree that is deleted after its branch was merged, a closed-loop run
+with the descriptor ends INCONCLUSIVE with DUT_MISSING_SOURCE ("DUT file not found: .../dut/interface (include
+folder)"), although nothing of what was approved changed. Since 2026-11-27
+
+```
+py -3.12 -P -m bms_core adapter-descriptor <work dir>
+```
+
+writes the descriptor again with the folder of the platform that runs the command
+(`bms_core.adapter_ai.write_descriptor_of_today`). It approves nothing, builds nothing and asks no model: it reads the
+approval as a new session of the app does and refuses when a firmware file, a drafted file, a platform part or the
+DLL is not the one of the approval, and when the contract header of this platform is not, byte for byte, the one the
+approved build was compiled with (the SHA-256 in `build_record.json`). The record, the DLL and the approval stay what
+they were. A build with the data flash of a gauge export (`build_gauge_<12>/`) has its own descriptor; `adapter-gauge`
+writes it with that build.
+
+What showed it (2026-11-27): six adapters approved on 2026-11-16 and 2026-11-18 named a working copy that was removed
+on 2026-11-22. Two of them (TI BQ76952 behind TI MSPM0 DriverLib, a made-up gauge behind the Infineon HAL) were run on
+the eleven generated closed-loop scenarios with a descriptor written this way: the verdicts of the platform's own
+example, scenario by scenario (8 PASS, 3 INCONCLUSIVE by design of the scenario, no FAIL).
 
 ## What was checked on 2026-11-16
 
