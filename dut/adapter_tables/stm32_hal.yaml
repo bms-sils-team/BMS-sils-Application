@@ -296,6 +296,10 @@ functions:
     prototype: 'uint32_t HAL_GetTick(void)'
     kind: translate
     op: tick_ms
+    probe:
+      says: the time of sim_mcu in ms
+      steps: ['SimMcu_Advance(250U)']
+      expect: 'HAL_GetTick() == 250U'
   - name: HAL_IncTick
     prototype: 'void HAL_IncTick(void)'
     kind: constant
@@ -313,6 +317,12 @@ functions:
     output: '((GPIO_Init->Mode & 0x3U) == SIL_STM32_MODE_OUTPUT)'
     edges: '(((GPIO_Init->Mode & SIL_STM32_EXTI_IT) != 0U) ? ((((GPIO_Init->Mode & SIL_STM32_TRIGGER_RISING) != 0U) ? SIM_MCU_EDGE_RISING : 0U) | (((GPIO_Init->Mode & SIL_STM32_TRIGGER_FALLING) != 0U) ? SIM_MCU_EDGE_FALLING : 0U)) : 0U)'
     needs: [gpio_port, gpio_init, gpio_modes]
+    probe:
+      says: a pin set up for a falling edge is an input and records the edge
+      locals: ['GPIO_InitTypeDef sil_init']
+      steps: ['memset(&sil_init, 0, sizeof(sil_init))', 'sil_init.Pin = GPIO_PIN_6', 'sil_init.Mode = GPIO_MODE_IT_FALLING',
+              'HAL_GPIO_Init(GPIOB, &sil_init)', 'SimMcu_PinDrive(1U, 6U, 1)', 'SimMcu_PinDrive(1U, 6U, 0)']
+      expect: '(SimMcu_PinIsOutput(1U, 6U) == 0) && (SimMcu_EventsWaiting() == 1U)'
   - name: HAL_GPIO_DeInit
     prototype: 'void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin)'
     kind: constant
@@ -326,6 +336,10 @@ functions:
     pins: 'GPIO_Pin'
     level: '(PinState != GPIO_PIN_RESET)'
     needs: [gpio_port, gpio_pin_state]
+    probe:
+      says: a write of GPIOC pin 3 sets port 2, pin 3 high
+      steps: ['HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, GPIO_PIN_SET)']
+      expect: 'SimMcu_PinLevel(2U, 3U) == 1'
   - name: HAL_GPIO_ReadPin
     prototype: 'GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)'
     kind: translate
@@ -336,6 +350,10 @@ functions:
     pins: 'GPIO_Pin'
     returns: '((sil_level != 0) ? GPIO_PIN_SET : GPIO_PIN_RESET)'
     needs: [gpio_port, gpio_pin_state]
+    probe:
+      says: a read of GPIOB pin 4 gives the level the board drives on port 1, pin 4
+      steps: ['SimMcu_PinConfigure(1U, 4U, 0, 0U)', 'SimMcu_PinDrive(1U, 4U, 1)']
+      expect: 'HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_4) == GPIO_PIN_SET'
   - name: HAL_GPIO_TogglePin
     prototype: 'void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)'
     kind: translate
@@ -344,6 +362,10 @@ functions:
     port: 'GPIOx->sil_port'
     pins: 'GPIO_Pin'
     needs: [gpio_port]
+    probe:
+      says: a toggle of GPIOA pin 7 turns a low output high
+      steps: ['SimMcu_PinConfigure(0U, 7U, 1, 0U)', 'HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_7)']
+      expect: 'SimMcu_PinLevel(0U, 7U) == 1'
   - name: HAL_NVIC_SetPriority
     prototype: 'void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority)'
     kind: constant
@@ -401,6 +423,12 @@ functions:
     ok: HAL_OK
     error: HAL_ERROR
     needs: [status, i2c_handle, i2c_constants]
+    probe:
+      says: a read of Voltage 0x09 at 0x16 gives the bytes gauge_smbus gives
+      locals: ['I2C_HandleTypeDef sil_bus', 'uint8_t sil_rx[3]', 'uint8_t sil_ref[3]']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1',
+              '(void)GaugeSmbus_Read(0x0BU, 0x09U, sil_ref, 3U)']
+      expect: '(HAL_I2C_Mem_Read(&sil_bus, 0x16U, 0x09U, I2C_MEMADD_SIZE_8BIT, sil_rx, 3U, 10U) == HAL_OK) && (sil_probe_same(sil_rx, sil_ref, 3U) != 0)'
   - name: HAL_I2C_Mem_Write
     prototype: 'HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout)'
     kind: translate
@@ -414,3 +442,9 @@ functions:
     ok: HAL_OK
     error: HAL_ERROR
     needs: [status, i2c_handle, i2c_constants]
+    probe:
+      says: a write of a word to ManufacturerAccess 0x00 at 0x16 is acknowledged by the gauge
+      locals: ['I2C_HandleTypeDef sil_bus', 'uint8_t sil_tx[2]', 'uint32_t sil_before']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1', 'sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U',
+              'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)']
+      expect: '(HAL_I2C_Mem_Write(&sil_bus, 0x16U, 0x00U, I2C_MEMADD_SIZE_8BIT, sil_tx, 2U, 10U) == HAL_OK) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'

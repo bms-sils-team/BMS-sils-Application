@@ -22,6 +22,14 @@ module writes them from tables, so that the same firmware always gets the same b
   tables: first the platform table, then the team table. A name it does not find is *red*: a cell of page 2 that a
   person fills, or the draft stays with the model.
 * :func:`standin_files` writes the stand-in headers and ``sil_stubs.c`` of a resolution without red names.
+* :class:`RulesBackend` is the backend "rules" of bms_core.adapter_ai.draft_adapter: the whole draft from the
+  tables (the stand-ins, the split copy of the main file of bms_core.adapter_split and the entry of the board logic
+  of bms_core.adapter_board), without a model. After the draft built, its :meth:`RulesBackend.probe` builds it
+  once more with probes and runs them in a child process (``python -m bms_core.adapter_rules probe``): every row
+  with a probe in its table calls its stand-in with fixed arguments and checks the platform part; a short run of
+  the contract checks that the start-up ends, that the FETs come on and that an over-current pulse switches the
+  discharge FET off; the bus log names the commands the firmware sent that the virtual gauge did not answer. The
+  record keeps it as ``probes``: information for the person who approves, no verdict.
 
 Everything here is deterministic and asks no model; nothing is sent anywhere. The stand-ins are platform code
 generated for one firmware: the firmware's files are not changed.
@@ -30,7 +38,14 @@ generated for one firmware: the firmware's files are not changed.
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Mapping, Optional, Sequence
@@ -66,7 +81,9 @@ KIND_OPS = {
     },
     "body": {None: (("body",), ())},
 }
-ROW_KEYS = {"name", "prototype", "kind", "op", "needs", "note", "review", "by", "utc", "origin"}
+#: ``probe``: how the probe build checks the stand-in of a row before a person approves a draft (RulesBackend.probe):
+#: C statements and an expression that may call the platform parts, written in a platform table only
+ROW_KEYS = {"name", "prototype", "kind", "op", "needs", "note", "review", "by", "utc", "origin", "probe"}
 #: fields whose value is one C expression (``requires`` and ``sets`` are lists), and those that name a helper
 EXPRESSION_FIELDS = ("requires", "error", "returns", "port", "pins", "pin", "level", "output", "edges", "initial",
                      "address7", "command", "data", "size", "ok", "period_us", "argument", "event")
@@ -435,7 +452,7 @@ def record_team_row(path, table: Table, row: dict, *, review: str, by: str, utc:
     name = row.get("name")
     if name in table.rows and table.rows[name].get("source") == "platform":
         raise RulesError(f"the platform table {table.sdk!r} has a row of {name} itself")
-    kept = {k: v for k, v in row.items() if k != "source"}
+    kept = {k: v for k, v in row.items() if k not in ("source", "probe")}   # probes are the platform's only
     kept.update(review=review, by=str(by).strip(), utc=str(utc), origin=str(origin))
     problem = check_row(dict(kept, source="team"), table)
     if problem:
@@ -458,6 +475,87 @@ def mark_team_row(path, sdk: str, name: str, *, review: str, by: str, utc: str) 
             _write_team_table(target, sdk, declarations, rows)
             return r
     raise RulesError(f"the team table {target.name} has no row of {name}")
+
+
+def record_team_declaration(path, table: Table, *, ident: str, text: str, by: str, utc: str) -> dict:
+    """Keep a declaration of the team (C text: typedefs, structs, enums, #defines, prototypes) in the team table at
+    ``path`` under ``ident``, for names of a firmware that no declaration of the platform table gives. It provides
+    every name its text declares. RulesError for an id of the platform table, a text that is not ASCII, that includes
+    or defines a function, or that declares a name the platform table declares already."""
+    ident = str(ident).strip()
+    if not re.fullmatch(r"[A-Za-z_]\w*", ident):
+        raise RulesError(f"{ident!r} is no id of a declaration")
+    if any(d.id == ident and d.source == "platform" for d in table.declarations):
+        raise RulesError(f"the platform table {table.sdk!r} has a declaration {ident!r} itself")
+    body = str(text or "").replace("\r\n", "\n").strip("\n") + "\n"
+    if not body.strip() or not body.isascii():
+        raise RulesError("a declaration of the team is ASCII C text")
+    code = _without_comments(body)
+    if re.search(r"#\s*(include|pragma)|__pragma|_Pragma", code):
+        raise RulesError("a declaration of the team includes nothing and has no #pragma")
+    if re.search(r"\)\s*\{", code):
+        raise RulesError("a declaration of the team defines no function: a stand-in is a row of the table")
+    provides = sorted(declared_names(body))
+    if not provides:
+        raise RulesError("the text declares no name")
+    platform = {n for d in table.declarations if d.source == "platform" for n in d.provides} | \
+        {n for d in table.declarations if d.source == "platform" and d.pattern is None for n in declared_names(d.text)}
+    clash = sorted(set(provides) & platform)
+    if clash:
+        raise RulesError(f"the platform table {table.sdk!r} declares {clash[0]} already")
+    if not str(by).strip():
+        raise RulesError("a declaration of the team needs the name of the person who gives it")
+    target = Path(path)
+    declarations, rows = _team_data(target, table.sdk)
+    kept = {"id": ident, "provides": provides, "text": body, "by": str(by).strip(), "utc": str(utc)}
+    _write_team_table(target, table.sdk, [d for d in declarations if d.get("id") != ident] + [kept], rows)
+    return kept
+
+
+def suggest_row(table: Table, prototype: str, kind: str, op: Optional[str] = None) -> dict:
+    """A row for a function the tables lack, from its prototype and what it does: the fields of a platform row of the
+    same kind and operation whose parameters have the same types in the same order, with the parameter names of the
+    function; else the fields of the first platform row of that operation, for a person to edit. A ``constant``
+    returns the value a platform row returns for the same type. Nothing is kept: record_team_row keeps a row."""
+    sig = parse_prototype(prototype)
+    row = {"name": sig["name"], "prototype": " ".join(str(prototype).split()), "kind": kind}
+    if op:
+        row["op"] = op
+    same = [r for r in table.rows.values() if r["source"] == "platform" and r["kind"] == kind and r.get("op") == op]
+
+    def types(s: dict) -> list:
+        return [" ".join(p["type"].replace("const", " ").split()) for p in s["params"]]
+
+    def rename(value, names: dict):
+        if isinstance(value, list):
+            return [rename(v, names) for v in value]
+        out = str(value)
+        for old, new in names.items():
+            out = re.sub(rf"(?<![\w.>]){re.escape(old)}\b", new, out)
+        return out
+
+    match = None
+    for r in same:
+        rs = parse_prototype(r["prototype"])
+        if types(rs) == types(sig):
+            match = (r, {p["name"]: q["name"] for p, q in zip(rs["params"], sig["params"])})
+            break
+    if match is None and same and kind != "constant":
+        match = (same[0], {})                     # an operation: its fields to edit; a constant takes its type below
+    if match is not None:
+        r, names = match
+        spec, _problem = _fields(r)
+        for f in sorted({x for need in spec[0] for x in need.split("|")} | set(spec[1])):
+            if f in r and f != "probe":
+                row[f] = rename(r[f], names)
+        row["needs"] = list(r.get("needs") or [])
+    if kind == "constant" and sig["returns"] != "void" and "returns" not in row:
+        known = [r for r in table.rows.values() if r["kind"] == "constant" and r.get("returns")
+                 and parse_prototype(r["prototype"])["returns"] == sig["returns"]]
+        if known:
+            row["returns"] = known[0]["returns"]
+            row["needs"] = list(known[0].get("needs") or [])
+    return row
 
 
 # ------------------------------------------------------------------------------------------------ the check of a row
@@ -549,9 +647,48 @@ def _check_body(row: dict, sig: dict) -> Optional[str]:
         return f"the body of {row['name']} names {hit.group(1)}, which a row never names"
     if re.search(r"\b(system|popen|_popen|fopen|freopen|malloc|calloc|realloc|free|printf|puts|getenv)\s*\(", code):
         return f"the body of {row['name']} calls something a stand-in never calls"
+    if re.search(r"\bstatic\b", code):
+        return f"the body of {row['name']} keeps a state of its own (static); a stand-in keeps none"
     if sig["returns"] != "void" and not re.search(r"\breturn\b", code):
         return f"the body of {row['name']} returns {sig['returns']} and has no return"
     return None
+
+
+#: the request for the body of one function the tables lack (page 2, "its C body"): what a model is asked with
+BODY_SYSTEM = ("You write the C body of one stand-in function of a microcontroller's vendor library, for a platform that "
+               "runs battery management firmware on a PC. You answer only through the structured output.")
+BODY_SCHEMA = {"type": "object", "additionalProperties": False, "required": ["body"],
+               "properties": {"body": {"type": "string", "description": "The statements between the braces of the function, "
+                                                                        "without its signature."}}}
+
+
+def body_request(table: Table, prototype: str, places: Sequence[str], texts: Mapping[str, str]) -> str:
+    """The request for the body of one function the tables lack: its prototype, the lines of the firmware around up to
+    six of its calls (``places`` "path:line"), the headers of the two platform parts it may call and the rules a body
+    keeps (check_row checks the answer). This text is what is sent, nothing else."""
+    sig = parse_prototype(prototype)
+    shown = []
+    for place in list(places)[:6]:
+        path, _, number = str(place).rpartition(":")
+        rows = str(texts.get(path) or "").splitlines()
+        k = int(number) - 1 if number.isdigit() else -1
+        if 0 <= k < len(rows):
+            shown.append(f"{path}, lines {max(0, k - 3) + 1} to {min(len(rows), k + 4)}:\n"
+                         + "\n".join(rows[max(0, k - 3):k + 4]))
+    parts = ROOT / "dut" / "parts"
+    return "\n\n".join([
+        f"Write the body of this stand-in function of the {table.title}:\n\n{' '.join(str(prototype).split())}",
+        "The firmware calls it here:\n\n" + ("\n\n".join(shown) or "(no place is known)"),
+        "Rules. The body uses only the parameters of the function, the functions and constants of the two platform parts "
+        "below and C; no other function of the firmware or of the vendor library. It keeps no state of its own: no "
+        "static variable. It compares no measurement, threshold or delay of the battery pack and decides no protection: "
+        "it moves its arguments to a platform part (the level of a pin, the time of the MCU, the bytes of a transfer to "
+        "the gauge at its 7-bit address 0x0B) or returns a fixed value. It is ASCII C that MSVC compiles with /W4 /WX: "
+        "cast every unused parameter to void and every conversion that loses data. Give the statements between the "
+        f"braces only. The function {'returns nothing' if sig['returns'] == 'void' else 'returns ' + sig['returns']}.",
+        "Platform part sim_mcu (sim_mcu.h):\n\n" + (parts / "sim_mcu" / "sim_mcu.h").read_text(encoding="utf-8"),
+        "Platform part gauge_smbus (gauge_smbus.h):\n\n" + (parts / "gauge_smbus" / "gauge_smbus.h").read_text(encoding="utf-8"),
+    ])
 
 
 # ------------------------------------------------------------------------------------------------ resolution
@@ -878,7 +1015,8 @@ void SilFw_LoopOnce(void);
 
 def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], event: Optional[dict]) -> str:
     table = res.table
-    bus = any(r.get("op") in ("bus_read", "bus_write") for r in rows)
+    bus = any(r.get("op") in ("bus_read", "bus_write") or (r["kind"] == "body" and "GaugeSmbus_" in str(r.get("body")))
+              for r in rows)
     team = (f" and the rows of the team table {PurePosixPath(table.team['path']).name}"
             if table.team and table.team["rows"] else "")
     out = [_comment(f"Stand-ins of the {table.title} functions this firmware calls, written by the platform from its "
@@ -917,3 +1055,485 @@ def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], 
         out.append(f"/* {r['name']}: {what}, {where} */")
         out.append(_stub(r))
     return "\n".join(out).rstrip("\n") + "\n"
+
+
+# ------------------------------------------------------------------------------------------------ the backend
+BACKEND_NAME = "rules"
+#: the platform parts a draft from the tables builds with: the gauge of the pack, the MCU and the bus between them
+DRAFT_PARTS = ("virtual_gauge", "sim_mcu", "gauge_smbus")
+PROBE_DIR, PROBE_FILE, PROBE_NAME = "probe_build", "sil_probe.c", "sil_probe"
+PROBE_TIMEOUT_S = 120
+#: the run of the system probe: thresholds of a made-up requirement set in the order of the contract (COV, CUV,
+#: OCC, OCD, OT, UT, each trip and recovery), one delay for all, and the phases with their periods and pack values
+#: (highest and lowest group voltage, current, temperature)
+PROBE_THRESHOLDS = (4.25, 4.15, 2.5, 2.8, 12.0, 1.0, -26.0, -1.0, 55.0, 50.0, -20.0, -15.0)
+PROBE_DELAY_TICKS = 5
+PROBE_PHASES = (("rest", 80, (3.7, 3.7, 0.0, 25.0)), ("over-current in discharge", 20, (3.7, 3.7, -40.0, 25.0)),
+                ("rest again", 40, (3.7, 3.7, 0.0, 25.0)))
+COMMAND_NAMES = ("CHARGE_REQUEST", "DISCHARGE_REQUEST", "SHUTDOWN_REQUEST", "CHARGER_PRESENT", "BUTTON", "FAULT_RESET",
+                 "HEARTBEAT", "HEATER_REQUEST", "FAN_REQUEST", "BALANCING_REQUEST")
+
+
+def firmware_texts(root) -> dict:
+    """{relative path: text} of the .c and .h files of a firmware folder (bytes that are not UTF-8 replaced)."""
+    root = Path(root)
+    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
+            for p in sorted(root.rglob("*")) if p.is_file() and p.suffix.lower() in (".c", ".h")}
+
+
+#: the slots of page 2 that the functions of the MCU library fill, in the order of the page ("Simulation slots")
+LIBRARY_SLOTS = ("Virtual_gpio_write", "Virtual_gpio_read", "Virtual_pin_config", "Virtual_i2c_read", "Virtual_i2c_write",
+                 "Virtual_tick", "Virtual_delay", "Virtual_timer_callback", "Virtual_pin_event", "Body of the team",
+                 "No effect", "Not in the table")
+_SLOT_OF_OP = {"pin_write": "Virtual_gpio_write", "pin_toggle": "Virtual_gpio_write", "pin_read": "Virtual_gpio_read",
+               "pin_config": "Virtual_pin_config", "bus_read": "Virtual_i2c_read", "bus_write": "Virtual_i2c_write",
+               "tick_ms": "Virtual_tick", "timer_start": "Virtual_timer_callback", "timer_stop": "Virtual_timer_callback",
+               "pin_edges": "Virtual_pin_event", "call": "Virtual_pin_event"}
+
+
+def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
+    """The functions of a resolution by the slot of page 2 they fill: [{"slot", "function", "prototype", "kind", "op",
+    "source", "review", "calls", "where", "why"}], in the order of LIBRARY_SLOTS and of the names. A function of the
+    firmware that a pin event calls (a callback of the HAL it defines) fills Virtual_pin_event; a macro of the table,
+    a set-up function and a function whose row returns a value only fill "No effect"; a red name fills "Not in the
+    table" with why."""
+    out = []
+    for f in res.functions:
+        row = res.table.rows.get(f["name"])
+        if row is not None:
+            if row["kind"] == "constant" and re.search(r"(?i)delay", f["name"]):
+                slot = "Virtual_delay"
+            elif row["kind"] == "body":
+                slot = "Body of the team"
+            else:
+                slot = _SLOT_OF_OP.get(str(row.get("op")), "No effect")
+            out.append({"slot": slot, "function": f["name"], "prototype": " ".join(str(row["prototype"]).split()),
+                        "kind": row["kind"], "op": row.get("op"), "source": row["source"], "review": row.get("review"),
+                        "calls": f["calls"], "where": f["where"], "why": row.get("note") or ""})
+        elif f["declaration"]:
+            out.append({"slot": "No effect", "function": f["name"], "prototype": f"{f['name']}() (a macro of the table)",
+                        "kind": "declaration", "op": None, "source": f["source"], "review": None, "calls": f["calls"],
+                        "where": f["where"], "why": ""})
+    helpers = _helpers_used(res, [d.id for d, _ in _declaration_order(res)]) if not res.red else []
+    event = _pin_event(res, defined_functions(texts), helpers) if not res.red else None
+    for edge, call in sorted(((event or {}).get("calls") or {}).items()):
+        name = call.split("(", 1)[0]
+        if name in res.table.rows or name.startswith("Sil"):
+            continue
+        out.append({"slot": "Virtual_pin_event", "function": name, "prototype": f"{name}(...), defined by the firmware",
+                    "kind": "callback", "op": f"{edge} edge", "source": "firmware", "review": None, "calls": 0,
+                    "where": [], "why": "the platform calls it for an edge of a pin the firmware set up"})
+    for r in res.red:
+        if r["what"] == "function":
+            out.append({"slot": "Not in the table", "function": r["name"], "prototype": "", "kind": None, "op": None,
+                        "source": None, "review": None,
+                        "calls": next((f["calls"] for f in res.functions if f["name"] == r["name"]), 0),
+                        "where": r["where"], "why": r["why"]})
+    order = {s: k for k, s in enumerate(LIBRARY_SLOTS)}
+    return sorted(out, key=lambda x: (order[x["slot"]], x["function"]))
+
+
+class RulesBackend:
+    """The backend "rules" of bms_core.adapter_ai.draft_adapter (module docstring). ``folder`` is the firmware
+    folder the draft is for, ``board`` the board logic of page 2, ``series_cells`` the cells in series of the pack
+    (page 1), ``charger_voltage_v`` what a charger holds at the pack terminal, ``team_dir`` the folder of the team
+    tables (None: the platform tables only), ``gauge_settings`` the entries of mapping.gauge_settings that a caller
+    read from a gauge export (bms_core.gauge_gg), ``defines`` the -D names of the build."""
+
+    sends_sources = False
+    deterministic = True
+    takes_pdf_pages = False
+
+    def __init__(self, *, folder, board: str = "", series_cells: int = 4, charger_voltage_v: float = 16.8,
+                 team_dir=None, gauge_settings: Optional[Sequence[dict]] = None, period_ms: int = 100,
+                 defines: Sequence[str] = (), clang=None):
+        self.folder = Path(os.path.abspath(folder))
+        self.board_text = str(board or "")
+        self.series_cells = int(series_cells)
+        self.charger_voltage_v = float(charger_voltage_v)
+        self.team_dir = Path(team_dir) if team_dir else None
+        self.gauge_settings = [dict(s) for s in gauge_settings or []]
+        self.period_ms = int(period_ms)
+        self.defines = [str(d) for d in defines]
+        self._clang = clang
+        self.last: Optional[dict] = None             # what the last draft found, for probe()
+
+    def clang(self):
+        if self._clang is None:
+            from bms_core import dut_build_clang
+            self._clang = dut_build_clang.find_clang()
+        return self._clang
+
+    def problem(self) -> Optional[str]:
+        if self.clang() is None:
+            return ("the bundled clang compiler is not on this PC (set BMS_CLANG_ROOT): a draft from the tables reads "
+                    "the firmware with it")
+        return None
+
+    def describe(self) -> dict:
+        return {"backend": BACKEND_NAME, "model": "none", "tool": "the platform's tables (bms_core/adapter_rules.py)"}
+
+    def draft(self, system: str, prompt: str, schema: dict, attachments=None) -> tuple:
+        """The draft of the firmware of ``folder`` and what was found on the way (``info``). The request of a model
+        (``system``, ``prompt``, ``schema``) is not read. BackendError (of bms_core.adapter_ai) when the tables do
+        not cover the firmware, a name is red, the main file is not split or the board logic is not taken."""
+        from bms_core import adapter_board, adapter_split, adapter_surface
+        from bms_core.adapter_ai import BackendError
+        del system, prompt, schema, attachments
+        started = time.monotonic()
+        root = self.folder
+        texts = firmware_texts(root)
+        try:
+            scan = adapter_surface.scan_copy(root, texts, clang=self.clang())
+        except adapter_surface.SurfaceError as e:
+            raise BackendError(f"the firmware could not be read with clang: {e}") from None
+        needs = scan["needs"]
+        if scan["entry"] is None:
+            raise BackendError("no .c file of the firmware defines main or hal_entry: there is no start-up and loop to run")
+        table = choose_table(needs["missing_headers"])
+        if table is None:
+            missing = ", ".join(needs["missing_headers"]) or "none"
+            raise BackendError(f"no table of the platform stands in for the vendor headers of this firmware ({missing}): "
+                               "its draft stays with the model")
+        if self.team_dir is not None:
+            table = with_team_rows(table, team_table_path(self.team_dir, table.sdk))
+        res = resolve(needs, table)
+        if res.red:
+            first = res.red[0]
+            raise BackendError(f"{len(res.red)} name(s) of the firmware have no answer in the tables (the first: "
+                               f"{first['what']} {first['name']}, {first['why']}); page 2 shows them in red")
+        standins = standin_files(res, texts)
+        include_dirs = sorted({(root / p).parent for p in texts if p.lower().endswith(".h")})
+        with tempfile.TemporaryDirectory(prefix="bms_rules_") as tmp:
+            for f in standins:
+                target = Path(tmp) / f["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(f["content"], encoding="ascii", newline="\n")
+            try:
+                split = adapter_split.split_main(self.clang(), root, scan["entry"]["path"], include_dirs + [Path(tmp)],
+                                                 self.defines)
+            except adapter_split.SplitError as e:
+                raise BackendError(f"the main file was not split: {e}") from None
+        pins = adapter_board.pin_names(table.pins, texts)
+        functions = adapter_board.functions_without_arguments(texts)
+        try:
+            board = adapter_board.parse_board(self.board_text, pins=pins, pins_spec=table.pins, functions=sorted(functions))
+            call = board.slots["SHUTDOWN_REQUEST"]
+            entry = adapter_board.entry_file(board, series_cells=self.series_cells, charger_voltage_v=self.charger_voltage_v,
+                                             period_ms=self.period_ms,
+                                             shutdown_header=functions.get(call[1]) if isinstance(call, tuple) else None)
+        except adapter_board.BoardError as e:
+            raise BackendError(f"the board logic of page 2 is not taken: {e}") from None
+        files = standins + [{"path": adapter_split.OUTPUT_NAME, "content": split.text,
+                             "purpose": f"the split copy of {split.path}: {split.function}() as SilFw_Start and "
+                                        "SilFw_LoopOnce"}, entry]
+        rows = _rows_used(res)
+        draft = {
+            "summary": (f"Written by the platform from its table {table.sdk} without a model: stand-ins for "
+                        f"{len(rows)} function(s) of the {table.title}, {split.path} split into its start-up and one "
+                        f"pass of its loop, and the entry of the contract from the board logic of page 2. The firmware's "
+                        "own files are built as they are, with the virtual gauge, sim_mcu and gauge_smbus."),
+            "mapping": self._mapping(scan, res, split, board, rows),
+            "files": files,
+            "platform_parts": list(DRAFT_PARTS),
+        }
+        self.last = {"resolution": res, "split": split, "board": board, "texts": texts}
+        info = {"model_calls": 0, "seconds": round(time.monotonic() - started, 2), "sdk": table.sdk,
+                "table": {"path": table.path, "sha256": table.sha256},
+                "team": None if table.team is None else {k: table.team[k] for k in ("path", "sha256", "rows", "refused")},
+                "rows": len(rows), "names": len(res.names), "split": split.summary(),
+                "board": {"text": board.text, "given": board.given, "latched": board.latched}}
+        return draft, info
+
+    def _mapping(self, scan: dict, res: Resolution, split, board, rows: Sequence[dict]) -> dict:
+        from bms_core import adapter_board
+        table = res.table
+        supply = ("a latched supply: MCU_Wake gives it back, MCU_Power_off takes it at the end of a period"
+                  if board.latched else "a supply that is a level: NOT MCU_Power_off in every period")
+        inputs = [{"contract": "max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c",
+                   "firmware": "the virtual gauge",
+                   "how": "VGauge_Step measures them; the firmware reads them over the bus as from its gauge IC"}]
+        used = set()
+        for name, at, tree in board.inputs:
+            words = adapter_board._text_of(tree)
+            used |= set(re.findall(r"Cmd\.(\w+)", words))
+            inputs.append({"contract": "the board", "firmware": f"MCU.{name} (port {at[0]}, pin {at[1]})",
+                           "how": f"MCU.{name} := {words}"})
+        for slot in ("MCU_Wake", "MCU_Power_off", "CHARGER"):
+            tree = board.slots.get(slot)
+            if isinstance(tree, tuple):
+                words = adapter_board._text_of(tree)
+                used |= set(re.findall(r"Cmd\.(\w+)", words))
+                inputs.append({"contract": "the board", "firmware": slot, "how": f"{slot} := {words}"})
+        if board.slots["FAULT_RESET"] == "restart":
+            used.add("FAULT_RESET")
+            inputs.append({"contract": "command FAULT_RESET", "firmware": "a restart of the MCU",
+                           "how": "rise(Cmd.FAULT_RESET) starts the MCU again as after a reset"})
+        if isinstance(board.slots["SHUTDOWN_REQUEST"], tuple):
+            used.add("SHUTDOWN_REQUEST")
+            inputs.append({"contract": "command SHUTDOWN_REQUEST", "firmware": f"{board.slots['SHUTDOWN_REQUEST'][1]}()",
+                           "how": "rise(Cmd.SHUTDOWN_REQUEST) calls it once while the MCU runs"})
+        outputs = [
+            {"contract": "charge_enable_out, discharge_enable_out", "firmware": "VGauge_ChargeFetOn, VGauge_DischargeFetOn",
+             "how": "the FET pins of the virtual gauge, which the firmware changes only through the gauge"},
+            {"contract": "fault_mask_out", "firmware": "SafetyStatus 0x51 as the firmware last read it",
+             "how": ("the tap of gauge_smbus while the MCU runs ([COV] bit 1, [CUV] 0, [OCC1] 2, [OCD1] 4, [OTC] and "
+                     "[OTD] 12 and 13, [UTC] and [UTD] 26 and 27); a refused read gives -1 with every channel and "
+                     "INVALID; without a read since the start, and while the MCU does not run, the trip states of the "
+                     "virtual gauge")},
+            {"contract": "count_out, tripped_out", "firmware": "the virtual gauge", "how": "its delay counters and trip states"},
+        ]
+        configuration = [
+            {"contract": "thresholds, delays", "firmware": "the virtual gauge", "how": "the settings of VGauge_Step in every period"},
+            {"contract": "cells in series", "firmware": "VGauge_SetSeriesCells", "how": f"{self.series_cells} (page 1), at every power-on"},
+            {"contract": "charger voltage", "firmware": "VGauge_SetBusVoltage",
+             "how": f"{self.charger_voltage_v:g} V while CHARGER holds, else 0 V"},
+        ]
+        statics = len(split.statics)
+        state = (f"bms_dut_reset_v2 powers the board on: the virtual gauge, the bus and the MCU. At every start of the "
+                 f"MCU SilFw_ResetStatics gives the {statics} variable(s) of {split.path} their first values and "
+                 "SilSdk_Start the stand-ins theirs; the variables of the other firmware files are set by the "
+                 "firmware's own start-up only.")
+        stand_ins = [{"header": h["name"], "provides": f"the declarations of the table {table.sdk} the firmware uses",
+                      "why": "the vendor header is not on the PC"} for h in res.headers]
+        stand_ins.append({"header": STUBS_FILE, "provides": f"{len(rows)} function(s) of the {table.title}",
+                          "why": "one stand-in per row of the table; none compares a measurement, a threshold or a delay"})
+        assumptions = [f"board logic: {ln.split('#', 1)[0].strip()}" for ln in board.text.splitlines()
+                       if ln.split("#", 1)[0].strip()]
+        assumptions += [
+            f"the time of the MCU moves on by one control period ({self.period_ms} ms) per call; a wait of the firmware "
+            "takes no time: one period stands for one pass of its loop",
+            "an endless loop of the main file without an exit is a halt of the MCU: "
+            + ", ".join(f"{h['function']}() line {h['line']}" for h in split.halts) if split.halts else
+            "the main file has no endless loop without an exit besides the loop of its entry",
+        ]
+        for r in rows:
+            if r["source"] == "team":
+                assumptions.append(f"team row {r['name']} ({r['kind']}), marked {r.get('review')} by {r.get('by')}")
+        open_questions = [f"command {c}: no input of this firmware in the board logic" for c in COMMAND_NAMES
+                          if c not in used]
+        open_questions += [f"{x['name']} of {x['function']}(): not set again at a restart of the MCU ({x['why']})"
+                           for x in split.not_reset]
+        if split.dropped:
+            open_questions.append(f"{len(split.dropped)} line(s) after the loop of {split.function}() cannot be reached "
+                                  "and are left out of the copy")
+        return {"step": (f"One call of bms_dut_step_v2 is one control period of {self.period_ms} ms: the commands and "
+                         f"the charger; {supply}; VGauge_Step; after a reset of the MCU its start-up (SilFw_Start: the "
+                         f"statements of {split.function}() before its endless loop), else its time moves on by one "
+                         "period; the input pins, the pin edges and the command calls; one pass of the loop "
+                         "(SilFw_LoopOnce); the outputs."),
+                "inputs": inputs, "outputs": outputs, "configuration": configuration, "state": state,
+                "stand_ins": stand_ins,
+                "excluded_sources": [{"path": o["path"], "why": o["why"]} for o in scan["left_out"]],
+                "gauge_registers": [], "gauge_settings": self.gauge_settings,
+                "assumptions": assumptions, "open_questions": open_questions}
+
+    # ---------------------------------------------------------------------------------------------- probes
+    def probe(self, *, work, root, sources, include_dirs, toolchain: str = "msvc", flags=None) -> dict:
+        """Build the draft once more with the probes of its rows and run them, with a short run of the contract and
+        the bus log, in a child process (module docstring). Returns what the record keeps as ``probes``."""
+        if self.last is None:
+            return {"error": "the draft was not made by this backend in this process"}
+        res = self.last["resolution"]
+        text, probes = probe_source(res)
+        out = Path(work) / PROBE_DIR
+        if out.exists():
+            shutil.rmtree(out)
+        out.mkdir(parents=True)
+        (out / PROBE_FILE).write_text(text, encoding="ascii", newline="\n")
+        exports = ["bms_dut_step_v2", "bms_dut_reset_v2", "bms_dut_command_v2", "bms_dut_telemetry_v2",
+                   "bms_dut_bus_lost_v2", "SimMcu_Halted", "GaugeSmbus_LogCount",
+                   "GaugeSmbus_LogSubcommands", "GaugeSmbus_LogSubcommandCommand", "GaugeSmbus_LogSubcommandValue",
+                   "GaugeSmbus_LogSubcommandCount", "GaugeSmbus_LogSubcommandsLost"] + [p["export"] for p in probes]
+        def_file = out / f"{PROBE_NAME}.def"
+        def_file.write_text(f"LIBRARY {PROBE_NAME}\nEXPORTS\n" + "".join(f"    {e}\n" for e in exports), encoding="ascii",
+                            newline="\n")
+        if toolchain == "clang":
+            from bms_core.dut_build_clang import build_dut_clang as build
+        else:
+            from bms_core.dut_build import build_dut as build
+        built = build(list(sources) + [out / PROBE_FILE], list(include_dirs), out / "build", name=PROBE_NAME,
+                      def_file=def_file, flags=flags, warn_only=root)
+        summary = {"rows": len(_rows_used(res)), "probed": len(probes)}
+        if not built.ok:
+            return {"error": f"the probe build ended with status {built.status}: {built.reason}", "table": summary}
+        manifest = {"probes": probes, "phases": [list(p) for p in PROBE_PHASES], "thresholds": list(PROBE_THRESHOLDS),
+                    "period_ms": self.period_ms,
+                    "delay_ticks": PROBE_DELAY_TICKS}
+        (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8", newline="\n")
+        env = dict(os.environ)
+        env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
+        cmd = [sys.executable, "-P", "-m", "bms_core.adapter_rules", "probe", str(built.dll), str(out / "manifest.json"),
+               str(out / "result.json")]
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=PROBE_TIMEOUT_S, cwd=str(ROOT), env=env,
+                               creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0) if os.name == "nt" else 0)
+        except subprocess.TimeoutExpired:
+            return {"error": f"the probes took longer than {PROBE_TIMEOUT_S} s (a loop of the firmware that never ends?)",
+                    "table": summary}
+        if p.returncode != 0 or not (out / "result.json").is_file():
+            return {"error": f"the probe process ended with code {p.returncode}: {(p.stderr or '').strip()[-400:]}",
+                    "table": summary}
+        result = json.loads((out / "result.json").read_text(encoding="utf-8"))
+        result["bus"] = _bus_places(result.get("bus") or [], self.last["texts"])
+        passed = sum(1 for r in result.get("rows") or [] if r.get("ok"))
+        result["table"] = dict(summary, passed=passed,
+                               unanswered=[f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"]
+                                           for b in result["bus"]])
+        result["folder"] = out.as_posix()
+        return result
+
+
+def probe_source(res: Resolution) -> tuple:
+    """The C file of the probes of a resolution and [{"export", "function", "says"}]: one exported function per row
+    the firmware uses whose table row has a probe. Every probe starts from a fresh MCU and a gauge that measures."""
+    table = res.table
+    rows = [r for r in _rows_used(res) if r.get("probe") and r["source"] == "platform"]
+    names = set()
+    for r in rows:
+        p = r["probe"]
+        names |= identifiers(" ".join(list(p.get("locals") or []) + list(p.get("steps") or []) + [p.get("expect", "")]))
+    instances = []
+    for n in sorted(names):
+        d = table.declaration_for(n)
+        if d is not None and d.pattern is not None:
+            instances.append(f"#ifndef {n}\n{d.instance(n).rstrip()}\n#endif\n")
+    out = [_comment("Probes of the stand-ins of this draft, written by the platform (bms_core/adapter_rules.py) and built "
+                    "only into the probe build: each calls one stand-in with fixed arguments and checks the platform "
+                    "part. Not part of the adapter that is approved."),
+           "#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n",
+           f'#include "{SDK_HEADER}"\n#include "{GLUE_HEADER}"\n#include "sim_mcu.h"\n#include "gauge_smbus.h"\n'
+           '#include "virtual_gauge.h"\n',
+           "".join(instances),
+           "static int sil_probe_same(const uint8_t *a, const uint8_t *b, uint32_t n)\n{\n    uint32_t i;\n"
+           "    for (i = 0U; i < n; ++i) {\n        if (a[i] != b[i]) {\n            return 0;\n        }\n    }\n"
+           "    return 1;\n}\n",
+           "static void sil_probe_setup(void)\n{\n"
+           "    static const float trip[VGAUGE_PROTECTIONS] = {4.25f, 2.5f, 12.0f, -26.0f, 55.0f, -20.0f};\n"
+           "    static const float recovery[VGAUGE_PROTECTIONS] = {4.15f, 2.8f, 1.0f, -1.0f, 50.0f, -15.0f};\n"
+           "    VGaugeSettings settings;\n    VGaugePackValues pack;\n    VGaugeProtectionState state_in;\n"
+           "    VGaugeProtectionState state_out;\n    uint32_t i;\n\n"
+           "    SimMcu_PowerOn();\n    VGauge_SetSeriesCells(4U);\n    VGauge_PowerOn();\n    GaugeSmbus_Reset();\n"
+           "    for (i = 0U; i < VGAUGE_PROTECTIONS; ++i) {\n        settings.protection[i].trip = trip[i];\n"
+           "        settings.protection[i].recovery = recovery[i];\n        settings.protection[i].trip_ticks = 5U;\n"
+           "        settings.protection[i].recovery_ticks = 5U;\n        state_in.count[i] = 0U;\n"
+           "        state_in.tripped[i] = 0;\n        state_out.count[i] = 0U;\n        state_out.tripped[i] = 0;\n    }\n"
+           "    pack.max_cell_voltage_v = 3.7f;\n    pack.min_cell_voltage_v = 3.7f;\n    pack.current_a = 0.0f;\n"
+           "    pack.temperature_c = 25.0f;\n    VGauge_Step(&settings, &pack, &state_in, &state_out, 100U);\n"
+           "    SilSdk_Start();\n}\n"]
+    probes = []
+    for k, r in enumerate(rows, start=1):
+        p = r["probe"]
+        if p.get("helpers"):
+            out.append(str(p["helpers"]).rstrip() + "\n")
+        body = "".join(f"    {x};\n" for x in p.get("locals") or [])
+        body += "\n    sil_probe_setup();\n" + "".join(f"    {x};\n" for x in p.get("steps") or [])
+        export = f"sil_probe_{k}"
+        out.append(f"/* {r['name']}: {p.get('says', '')} */\nint {export}(void)\n{{\n{body}"
+                   f"    return ({p['expect']}) ? 1 : 0;\n}}\n")
+        probes.append({"export": export, "function": r["name"], "op": r.get("op"), "says": str(p.get("says", ""))})
+    return "\n".join(out), probes
+
+
+def _bus_places(bus: Sequence[dict], texts: Mapping[str, str]) -> list:
+    """The unanswered commands of the bus log with the lines of the firmware that define a hexadecimal constant of
+    that value (command codes are written in hexadecimal; a decimal constant of the same value is something else)."""
+    defines = []
+    for path, text in sorted(texts.items()):
+        for number, line in enumerate(text.splitlines(), start=1):
+            m = re.match(r"\s*#\s*define\s+(\w+)\s+\(?\s*(?:\(\s*\w+\s*\)\s*)?(0[xX][0-9A-Fa-f]+)[uUlL]*\s*\)?\s*(?:/[/*].*)?$",
+                         line)
+            if m:
+                defines.append((int(m.group(2), 0), f"{path}:{number} {m.group(1)}"))
+    out = []
+    for b in bus:
+        value = int(b["value"], 16) if b.get("subcommand") else int(b["command"], 16)
+        places = [where for v, where in defines if v == value][:3]
+        out.append(dict(b, places=places))
+    return out
+
+
+def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
+    """The child process of RulesBackend.probe: the run of the contract, the bus log, then every probe."""
+    import ctypes
+    manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
+    lib = ctypes.CDLL(dll)
+    f12, u12, u6, i6 = ctypes.c_float * 12, ctypes.c_uint32 * 12, ctypes.c_uint32 * 6, ctypes.c_int32 * 6
+    lib.bms_dut_step_v2.argtypes = ([ctypes.c_float] * 4 + [f12, u12, u6, i6, u6, i6] + [ctypes.POINTER(ctypes.c_int32)] * 2
+                                    + [ctypes.POINTER(ctypes.c_uint32)])
+    lib.GaugeSmbus_LogCount.argtypes = [ctypes.c_uint8, ctypes.c_uint32]
+    for fn in ("GaugeSmbus_LogCount", "GaugeSmbus_LogSubcommands", "GaugeSmbus_LogSubcommandCount",
+               "GaugeSmbus_LogSubcommandsLost"):
+        getattr(lib, fn).restype = ctypes.c_uint32
+    lib.GaugeSmbus_LogSubcommandCommand.argtypes = lib.GaugeSmbus_LogSubcommandValue.argtypes = [ctypes.c_uint32]
+    lib.GaugeSmbus_LogSubcommandCommand.restype = ctypes.c_uint8
+    lib.GaugeSmbus_LogSubcommandValue.restype = ctypes.c_uint16
+    lib.GaugeSmbus_LogSubcommandCount.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    thresholds = f12(*manifest["thresholds"])
+    delays = u12(*([int(manifest["delay_ticks"])] * 12))
+    count, tripped = u6(), i6()
+    chg, dsg, mask = ctypes.c_int32(), ctypes.c_int32(), ctypes.c_uint32()
+    lib.bms_dut_reset_v2()
+    ticks, k = [], 0
+    for name, periods, (vmax, vmin, current, temp) in manifest["phases"]:
+        for _ in range(int(periods)):
+            count_out, tripped_out = u6(), i6()
+            rc = lib.bms_dut_step_v2(vmax, vmin, current, temp, thresholds, delays, count, tripped, count_out, tripped_out,
+                                     ctypes.byref(chg), ctypes.byref(dsg), ctypes.byref(mask))
+            count, tripped = count_out, tripped_out
+            ticks.append({"k": k, "phase": name, "rc": rc, "chg": chg.value, "dsg": dsg.value, "mask": mask.value,
+                          "halted": int(lib.SimMcu_Halted())})
+            k += 1
+    rest = [t for t in ticks if t["phase"] == manifest["phases"][0][0]]
+    pulse = [t for t in ticks if t["phase"] == manifest["phases"][1][0]]
+    on = next((t["k"] for t in rest if t["chg"] and t["dsg"]), None)
+    off = next((t["k"] - pulse[0]["k"] for t in pulse if not t["dsg"]), None) if pulse else None
+    halted = next((t["k"] for t in ticks if t["halted"]), None)
+    period_ms = int(manifest.get("period_ms") or 100)
+    checks = [
+        {"what": "the start-up of the MCU ends and the MCU does not halt", "ok": halted is None,
+         "detail": "no halt" if halted is None else f"halted in period {halted}"},
+        {"what": f"both FETs are on within the first {len(rest) * period_ms / 1000:g} s", "ok": on is not None,
+         "detail": "never" if on is None else f"from {on * period_ms / 1000:g} s on"},
+        {"what": "an over-current in discharge switches the discharge FET off", "ok": off is not None,
+         "detail": "it stays on" if off is None else f"{off} period(s) after the pulse began"},
+    ]
+    bus = []
+    for command in range(256):
+        reads_refused = int(lib.GaugeSmbus_LogCount(command, 1))
+        writes_refused = int(lib.GaugeSmbus_LogCount(command, 3))
+        if reads_refused or writes_refused:
+            bus.append({"command": f"0x{command:02X}", "subcommand": False, "reads_refused": reads_refused,
+                        "writes_refused": writes_refused,
+                        "answered": int(lib.GaugeSmbus_LogCount(command, 0)) + int(lib.GaugeSmbus_LogCount(command, 2))})
+    for i in range(int(lib.GaugeSmbus_LogSubcommands())):
+        refused = int(lib.GaugeSmbus_LogSubcommandCount(i, 3))
+        if refused:
+            bus.append({"command": f"0x{int(lib.GaugeSmbus_LogSubcommandCommand(i)):02X}", "subcommand": True,
+                        "value": f"0x{int(lib.GaugeSmbus_LogSubcommandValue(i)):04X}", "writes_refused": refused,
+                        "answered": int(lib.GaugeSmbus_LogSubcommandCount(i, 2))})
+    rows = []
+    for p in manifest["probes"]:
+        fn = getattr(lib, p["export"])
+        fn.restype = ctypes.c_int
+        rows.append(dict(p, ok=bool(fn())))
+    result = {"system": {"checks": checks, "periods": len(ticks), "thresholds": manifest["thresholds"],
+                         "delay_ticks": manifest["delay_ticks"],
+                         "phases": [{"name": n, "periods": c, "pack": v} for n, c, v in manifest["phases"]]},
+              "bus": bus, "rows": rows}
+    Path(out_path).write_text(json.dumps(result, indent=1), encoding="utf-8", newline="\n")
+    return 0
+
+
+def main(argv: Optional[list] = None) -> int:
+    """``python -m bms_core.adapter_rules probe <dll> <manifest> <result>``: the child process of the probes (the
+    launcher of the standalone bundle calls it for the same command)."""
+    argv = sys.argv[1:] if argv is None else list(argv)
+    if len(argv) == 4 and argv[0] == "probe":
+        return _probe_child(argv[1], argv[2], argv[3])
+    print("bms_core.adapter_rules is started by RulesBackend.probe: probe <dll> <manifest> <result>", file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main())

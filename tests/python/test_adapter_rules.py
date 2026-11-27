@@ -157,6 +157,39 @@ def test_a_team_row_fills_a_red_function_until_a_person_marks_it_wrong(tmp_path)
         ar.record_team_row(path, table, dict(UART_ROW, returns="thresholds[0]"), review="right", by="x", utc="now")
 
 
+def test_a_suggestion_takes_the_row_of_the_same_types_with_the_names_of_the_function():
+    table = ar.load_table("stm32_hal")
+    row = ar.suggest_row(table, "void HAL_GPIO_WritePin_Ex(GPIO_TypeDef *port, uint16_t mask, GPIO_PinState state)",
+                         "translate", "pin_write")
+    assert (row["port"], row["pins"], row["level"], row["requires"]) == (
+        "port->sil_port", "mask", "(state != GPIO_PIN_RESET)", ["port != NULL"])
+    assert ar.check_row(dict(row, source="team"), table) is None
+    uart = ar.suggest_row(table, "HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pData, "
+                                 "uint16_t Size, uint32_t Timeout)", "constant")
+    assert uart["returns"] == "HAL_OK" and uart["needs"] == ["status"] and "requires" not in uart
+    other = ar.suggest_row(table, "uint8_t Board_Pin(uint8_t which)", "translate", "pin_read")
+    assert other["op"] == "pin_read" and "GPIOx" in other["port"]      # no row of these types: fields to edit
+
+
+def test_a_team_declaration_gives_the_names_its_text_declares(tmp_path):
+    table = ar.load_table("stm32_hal")
+    path = ar.team_table_path(tmp_path, "stm32_hal")
+    kept = ar.record_team_declaration(path, table, ident="uart", by="tester", utc="2026-11-27T10:00:00Z",
+                                      text="typedef struct { uint32_t sil_unused; } UART_HandleTypeDef;\n"
+                                           "#define UART_WORDLENGTH_8B (0x00000000U)\n")
+    assert kept["provides"] == ["UART_HandleTypeDef", "UART_WORDLENGTH_8B"]
+    merged = ar.with_team_rows(table, path)
+    assert merged.declaration_for("UART_WORDLENGTH_8B").source == "team"
+    res = ar.resolve(NEEDS, merged)
+    assert ("identifier", "UART_WORDLENGTH_8B") not in {(r["what"], r["name"]) for r in res.red}
+    for text, words in (("static int f(void) { return 1; }", "defines no function"), ("#include <stdio.h>", "includes nothing"),
+                        ("#define GPIO_PIN_SET 1U", "declares GPIO_PIN_SET already"), ("/* nothing */", "declares no name")):
+        with pytest.raises(ar.RulesError, match=words):
+            ar.record_team_declaration(path, table, ident="bad", text=text, by="tester", utc="now")
+    with pytest.raises(ar.RulesError, match="has a declaration 'status' itself"):
+        ar.record_team_declaration(path, table, ident="status", text="#define X_OK 0U", by="tester", utc="now")
+
+
 def test_the_pin_events_follow_the_family_and_call_only_what_the_firmware_defines():
     needs = {"missing_headers": ["stm32g0xx_hal.h"], "functions": [{"name": "HAL_GPIO_Init", "calls": 1, "where": []}],
              "types": [], "identifiers": [], "members": []}

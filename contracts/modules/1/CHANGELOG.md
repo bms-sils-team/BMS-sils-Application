@@ -40,8 +40,11 @@ DUT 모듈의 파일로 등록했습니다. 같은 날 펌웨어의 main 파일�
   only `bms_core.dut_build_clang` (DUT), inside a function. Nothing is built and nothing is sent.
 - New file `bms_core/adapter_rules.py` with the owner DUT (`files`, and the `today` list of DUT): the stand-in
   headers and stand-in functions of a vendor library for a host adapter, written from the platform tables in
-  `dut/adapter_tables` (covered by `dut/**`) and the team's rows of the PC, without a model. It imports nothing from
-  `bms_core`. Nothing is built and nothing is sent.
+  `dut/adapter_tables` (covered by `dut/**`) and the team's rows of the PC, without a model, and the backend "rules"
+  of `draft_adapter` with the probes of its drafts. It imports DUT names only (`adapter_ai`, `adapter_surface`,
+  `adapter_split`, `adapter_board`, `dut_build`, `dut_build_clang`), inside functions. Nothing is sent. Its probes run
+  in a child process (`python -m bms_core.adapter_rules probe`), which `bms_core/standalone.py` (CLI) names among its
+  child modules; CLI calls DUT already.
 - New files `bms_core/adapter_split.py` and `bms_core/adapter_board.py` with the owner DUT (`files`, and the `today`
   list of DUT): the copy of a firmware's main file split into its start-up and one pass of its endless loop (from
   the syntax tree of the bundled clang), and the board logic of page 2 with the entry of the contract it writes.

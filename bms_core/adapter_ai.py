@@ -18,7 +18,10 @@ This module asks a language model for a *draft* of such an adapter and keeps the
   writes who approved it into the record.
 * Judging stays deterministic. The DLL built with an adapter is judged like any other DUT; a draft that does not
   build is a DUT build problem (INCONCLUSIVE), never a FAIL of the firmware.
-* Sources leave this PC only with consent: ``draft_adapter`` refuses to call a backend without ``consent=True``.
+* Sources leave this PC only with consent: ``draft_adapter`` refuses to call a backend that sends them without
+  ``consent=True``. The backend "rules" of bms_core/adapter_rules.py (2026-11-27) writes the draft on this PC from the
+  platform's tables, sends nothing, needs no consent and gives the same draft for the same inputs (one attempt); its
+  record says so (RULES_NOTE), and it probes its draft before a person approves it (``probes`` of the record).
 * The person who asks may add notes (``notes``): choices where the rules leave one open, such as the voltage of a
   charger or how a command reaches firmware that has no input for it (rule 13). A note lifts no rule. The notes go
   into the request as they are and into the record, so the person who approves reads what was asked for.
@@ -211,6 +214,21 @@ CLI_MIN_TOKENS_PER_PAGE = 1000
 ADAPTER_NOTE = ("This DUT is built with an adapter that a language model drafted and a person approved. The adapter is not "
                 "part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the mapping in "
                 "the adapter record first.")
+#: the same for an adapter that the platform wrote from its tables (bms_core/adapter_rules.py, backend "rules")
+RULES_NOTE = ("This DUT is built with an adapter that the platform wrote from its tables, without a language model, and a "
+              "person approved. The adapter is not part of the firmware: a result that looks wrong can come from a row of "
+              "the tables or from the board logic, so read the mapping in the adapter record first.")
+
+
+def note_for(backend: Optional[dict]) -> str:
+    """ADAPTER_NOTE, or RULES_NOTE for a draft of the backend "rules" (``backend``: what its describe() gave)."""
+    return RULES_NOTE if (backend or {}).get("backend") == "rules" else ADAPTER_NOTE
+
+
+def made_by(backend: Optional[dict]) -> str:
+    """How the draft of a record was made, for the middle of a sentence: "a language model drafted" or "the platform
+    wrote from its tables"."""
+    return "the platform wrote from its tables" if (backend or {}).get("backend") == "rules" else "a language model drafted"
 
 SYSTEM_PROMPT = (
     "You write adapter code in C that lets battery management firmware written for a microcontroller be compiled and run "
@@ -1362,18 +1380,26 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     ``toolchain`` (the record of an MSVC draft has no such key, as before), and the approval, a refresh of the
     platform parts and a build with the data flash of a gauge use the compiler of the record.
 
-    ``consent`` must be True: the .c and .h files of ``folder`` and the text of the documents are sent to the backend.
-    ConsentRequired otherwise. BackendError when the backend cannot be called at all (nothing is sent and nothing is
-    written then); AdapterError for a folder that cannot be sent (no source file, too large), for notes or documents
+    ``consent`` must be True for a backend that sends: the .c and .h files of ``folder`` and the text of the documents
+    are sent to it. ConsentRequired otherwise. A backend with ``sends_sources`` False (the backend "rules") needs none,
+    takes no documents, and the record keeps ``consent`` {"given": False, "what": "nothing was sent ..."}. A backend
+    with ``deterministic`` True gets one attempt. A backend with a ``probe`` function is asked, after its draft built,
+    to probe it; what it gives is the ``probes`` of the record (information for the person who approves, no gate).
+    BackendError when the backend cannot be called at all (nothing is sent and nothing is written then); AdapterError for a folder that cannot be sent (no source file, too large), for notes or documents
     that cannot be sent (requester_notes, reference_documents; a PDF as its pages for a backend that takes text
     only, or more bytes of such PDFs than the backend takes), for an unknown toolchain, for flags the builder refuses,
     or for a folder that changed while the adapter was drafted."""
     say = progress or (lambda _text: None)
     root = Path(os.path.abspath(folder))
     _check_toolchain(toolchain)
-    if not consent:
+    # a backend that sends nothing (the platform's tables, "rules") needs no consent; every other one does
+    sends = bool(getattr(backend, "sends_sources", True))
+    if sends and not consent:
         raise ConsentRequired(f"the .c and .h files of {root} would be sent to {backend.describe()['backend']}; "
                               "this needs the consent of the person who owns them")
+    if not sends and documents:
+        raise AdapterError(f"the backend {backend.describe()['backend']} reads no document: the settings of a gauge export "
+                           "reach its draft as values, and a data sheet has no use there")
     if backend.problem():
         raise BackendError(backend.problem())
     asked = requester_notes(notes)
@@ -1415,11 +1441,12 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
                           f"{sum(a['pages'] for a in attachments)} page(s) of {len(attachments)} PDF(s) as they are")
     record = {
         "schema": RECORD_SCHEMA, "created_utc": datetime.now(timezone.utc).isoformat(), "status": "no_draft",
-        "note": ADAPTER_NOTE, "bms_core": __version__,
+        "note": note_for(backend.describe()), "bms_core": __version__,
         "firmware": {"folder": root.as_posix(), "files": [{k: f[k] for k in ("path", "bytes", "sha256")} for f in sources],
                      "plain_build": {"status": plain.status, "reason": plain.reason}},
         "backend": backend.describe(),
-        "consent": {"given": True, "what": "the .c and .h files of the firmware folder were sent" + with_documents},
+        "consent": ({"given": True, "what": "the .c and .h files of the firmware folder were sent" + with_documents}
+                    if sends else {"given": False, "what": "nothing was sent: the draft was written on this PC"}),
         "control_period_ms": float(control_period_ms), "flags": flags,
         "requester_notes": None if asked is None else {"text": asked, "bytes": len(asked.encode("utf-8")),
                                                         "sha256": _sha256(asked.encode("utf-8"))},
@@ -1430,10 +1457,15 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     if toolchain != "msvc":                        # the record of an MSVC draft keeps the keys it had
         record["toolchain"] = toolchain
     previous = None
-    for number in range(1, max(1, int(max_attempts)) + 1):
+    # a backend that answers the same request with the same draft gets one attempt: a second one would repeat it
+    attempts = 1 if getattr(backend, "deterministic", False) else max(1, int(max_attempts))
+    for number in range(1, attempts + 1):
         prompt = build_prompt(root, plain, previous, control_period_ms=control_period_ms, notes=asked, documents=docs,
                               work_dir=work, toolchain=toolchain)
-        say(f"attempt {number}: asking {backend.describe()['backend']} ({backend.describe()['model']})")
+        if sends:
+            say(f"attempt {number}: asking {backend.describe()['backend']} ({backend.describe()['model']})")
+        else:
+            say(f"attempt {number}: the backend {backend.describe()['backend']} writes the draft on this PC")
         attempt = {"number": number, "prompt_sha256": _sha256(prompt.encode("utf-8")), "prompt_bytes": len(prompt.encode("utf-8")),
                    "backend_info": None, "draft": None, "check": None, "build": None, "backend_error": None}
         try:
@@ -1470,6 +1502,15 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
                                      "folder": (work / DRAFT_BUILD_DIR).as_posix(),
                                      "internal_state": (built.record.get("internal_state") or None),
                                      **_firmware_warnings(built)})
+                probe = getattr(backend, "probe", None)
+                if callable(probe):
+                    # what the backend checks of its draft before a person approves it: information, never a gate
+                    say(f"attempt {number}: probing the draft")
+                    try:
+                        record["probes"] = probe(work=work, root=root, sources=srcs, include_dirs=incs,
+                                                 toolchain=toolchain, flags=flags)
+                    except Exception as e:                # noqa: BLE001 - a probe that fails says so in the record
+                        record["probes"] = {"error": f"{type(e).__name__}: {e}"}
                 record["attempts"].append(attempt)
                 _write_json(work / f"attempt_{number:02d}.json", attempt)
                 break
@@ -1790,7 +1831,7 @@ def _report_text(record: dict) -> str:
         # the flags a report names next to this DUT are those of the drafted files and the platform part
         details.append(f"{warned} compiler warning(s) in the firmware's own files, which the build of an adapter counts and "
                        "does not refuse")
-    return (f"firmware behind a host adapter that a language model drafted and {who} ({'; '.join(details)}). The adapter "
+    return (f"firmware behind a host adapter that {made_by(b)} and {who} ({'; '.join(details)}). The adapter "
             "is not part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the "
             "mapping in the adapter record first")
 
@@ -2033,7 +2074,8 @@ def adapter_note(dll_path) -> Optional[str]:
                 "drafted adapter is not recorded. Approve the adapter again to get a DLL with its record.")
     a = record.get("approval") or {}
     who = f"approved by {a.get('by')}" if a.get("approved") else "NOT approved"
-    note = f"{ADAPTER_NOTE} (backend {record.get('backend', {}).get('backend')}, model {record.get('backend', {}).get('model')}, {who})"
+    note = (f"{note_for(record.get('backend'))} (backend {record.get('backend', {}).get('backend')}, model "
+            f"{record.get('backend', {}).get('model')}, {who})")
     flash = record.get("gauge_flash")
     if isinstance(flash, dict):
         # a build of gauge_build: the approval is of the adapter; the data flash of the gauge came after it

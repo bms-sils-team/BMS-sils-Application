@@ -36,8 +36,10 @@ put a lead-in of nominal input as long as the deadline in front of every scenari
 length, 0 none): Tier A gives the DUT its inputs whatever the FETs do, and a current before the pack has connected is
 an input no pack can have. The same four commands take ``--responses FILE``, the response rules of the pack: what its
 enables do after a command from outside or a pack condition, each with a deadline (bms_core/oracle/responses.py).
-``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is and
-``adapter-approve`` makes the build a person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
+``adapter-draft`` asks a language model for a host adapter for firmware that does not build on the PC as it is, or with
+``--backend rules`` writes it on this PC from the platform's tables without a model (bms_core/adapter_rules.py: nothing
+is sent, the board logic of ``--board FILE``, probes before the approval), and ``adapter-approve`` makes the build a
+person took (bms_core/adapter_ai.py); neither judges anything. ``adapter-draft``
 ends with 0 when a draft built, 3 when none did (a DUT build problem, never a FAIL) and 2 when it could not start.
 Its ``--doc FILE`` attaches a reference document to the request (the data sheet, the reference manual or a settings
 export of a gauge IC whose register map the platform's virtual gauge does not have; ``file.pdf#12-40,55`` chooses
@@ -1031,11 +1033,35 @@ def _print_adapter_record(record: dict, work: Path) -> None:
         print(f"    {it['path']}:{it['line']}: {it['text']}")
     if firmware_warnings_note(record):
         print(f"  {firmware_warnings_note(record)}")
+    probes = record.get("probes")
+    if probes:
+        _print_probes(probes)
+
+
+def _print_probes(probes: dict) -> None:
+    """The probes of a draft from the tables (bms_core.adapter_rules.RulesBackend.probe): information for the person
+    who approves, no verdict."""
+    if probes.get("error"):
+        print(f"  probes: not run ({probes['error']})")
+        return
+    t = probes.get("table") or {}
+    print(f"  probes before the approval: {t.get('probed')} of {t.get('rows')} stand-in(s) probed, {t.get('passed')} as "
+          "their table says")
+    for c in (probes.get("system") or {}).get("checks") or []:
+        print(f"    {'ok  ' if c['ok'] else 'NOT '} {c['what']}: {c['detail']}")
+    for r in probes.get("rows") or []:
+        if not r.get("ok"):
+            print(f"    NOT  {r['function']}: {r['says']}")
+    for b in probes.get("bus") or []:
+        what = f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"]
+        where = f" ({', '.join(b['places'])})" if b.get("places") else ""
+        print(f"    the virtual gauge does not answer {what}, which the firmware sends{where}")
 
 
 def cmd_adapter_draft(args) -> int:
     """Draft a host adapter for firmware that does not build on the PC as it is (bms_core/adapter_ai.py). The .c and .h
-    files of the folder are sent to the backend, so the command does not start without --send-sources. Nothing is
+    files of the folder are sent to the backend, so the command does not start without --send-sources; the backend
+    rules (the platform's tables, bms_core/adapter_rules.py) sends nothing and needs no such option. Nothing is
     judged. Exit code 0 when a draft built (a person still has to approve it: adapter-approve), 3 when no draft built
     or the backend gave no answer (a DUT build problem, not a FAIL of the firmware), 2 when the command could not
     start (no consent, no backend, a folder that cannot be sent)."""
@@ -1052,6 +1078,47 @@ def cmd_adapter_draft(args) -> int:
         except (OSError, UnicodeDecodeError) as e:
             raise UsageError(f"the notes file {args.notes_file} cannot be read as UTF-8 text: {e}") from None
     from bms_core import adapter_docs
+    if args.backend == "rules":
+        # the platform's tables: nothing is sent, no consent is asked (bms_core/adapter_rules.py)
+        from bms_core import adapter_rules
+        board = ""
+        if args.board:
+            try:
+                board = Path(args.board).read_text(encoding="utf-8-sig")
+            except (OSError, UnicodeDecodeError) as e:
+                raise UsageError(f"the board logic file {args.board} cannot be read as UTF-8 text: {e}") from None
+        team = Path(args.team_dir) if args.team_dir else ROOT / "runs" / "ui" / "adapter_rows"
+        backend = adapter_rules.RulesBackend(folder=folder, board=board, series_cells=args.cells,
+                                             charger_voltage_v=args.charger_v, team_dir=team,
+                                             period_ms=int(round(args.period_ms)))
+        toolchain = getattr(args, "toolchain", None) or "msvc"
+        print(f"adapter draft for {folder} -> {work}: written on this PC from the platform's tables, nothing is sent",
+              flush=True)
+        flags = args.flags.split() if args.flags else None
+        if flags is None:
+            # as for a draft of a model: files saved as UTF-8 with characters outside ASCII need /utf-8, and the
+            # generated files include headers of the firmware
+            from bms_core.dut_build import describe_folder, utf8_source_flags
+            flags = utf8_source_flags([f["path"] for f in describe_folder(folder)["files"]])
+            if flags is not None:
+                print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
+                      flush=True)
+        try:
+            record = aa.draft_adapter(folder, work, backend, control_period_ms=args.period_ms, notes=notes, flags=flags,
+                                      documents=None, progress=lambda s: print(f"  {s}", flush=True),
+                                      **({} if toolchain == "msvc" else {"toolchain": toolchain}))
+        except aa.BackendError as e:
+            raise UsageError(f"the backend 'rules' cannot be used: {e}") from None
+        except aa.AdapterError as e:
+            raise UsageError(str(e)) from None
+        _print_adapter_record(record, work)
+        if record["status"] != "draft_built":
+            print(f"  no adapter: {record.get('reason') or record['status']}")
+            print(f"  (a DUT build problem, not a FAIL of the firmware; exit code {EXIT_DUT})")
+            return EXIT_DUT
+        print(f"  a draft built. Read the mapping and the files above, then: python -m bms_core adapter-approve {work} --by <name>")
+        print(f"  -> {work / aa.RECORD_NAME}")
+        return EXIT_OK
     try:
         backend = aa.backend_by_name(args.backend, model=args.model)
     except aa.AdapterError as e:
@@ -1612,15 +1679,26 @@ def main(argv=None) -> int:
     _unverified(lr)
     lr.set_defaults(fn=cmd_long_run)
 
-    ad = sub.add_parser("adapter-draft", help="ask a language model for a host adapter (stand-in headers, a bridge to the "
-                        "contract entry) for firmware that does not build on the PC as it is; a draft, nothing is judged")
+    ad = sub.add_parser("adapter-draft", help="a draft of a host adapter (stand-in headers, a bridge to the contract entry) "
+                        "for firmware that does not build on the PC as it is, from a language model or from the "
+                        "platform's tables (--backend rules); a draft, nothing is judged")
     ad.add_argument("folder", help="the folder of the firmware (.c and .h files); it is never changed")
     ad.add_argument("--send-sources", action="store_true",
                     help="agree that the .c and .h files of the folder, and the text of the documents of --doc, are sent to "
                          "Anthropic through the backend")
-    ad.add_argument("--backend", choices=["cli", "api"], default="cli",
+    ad.add_argument("--backend", choices=["cli", "api", "rules"], default="cli",
                     help="cli: the claude command line tool installed and logged in on this PC (no API key; for the owner "
-                         "of this PC on their own account). api: the Claude API with ANTHROPIC_API_KEY (default: cli)")
+                         "of this PC on their own account). api: the Claude API with ANTHROPIC_API_KEY. rules: written "
+                         "on this PC from the platform's tables (dut/adapter_tables) without a model; nothing is sent, "
+                         "--send-sources is not needed (default: cli)")
+    ad.add_argument("--board", metavar="FILE",
+                    help="rules: the board logic of page 2 as a text file (bms_core/adapter_board.py), for example "
+                         "\"MCU_Power_off := MCU.PWR_HOLD = Low\"; without it every slot has its default")
+    ad.add_argument("--cells", type=int, default=4, help="rules: the cells in series of the pack (default 4)")
+    ad.add_argument("--charger-v", type=float, default=16.8,
+                    help="rules: the voltage a charger holds at the pack terminal while CHARGER holds (default 16.8)")
+    ad.add_argument("--team-dir", metavar="DIR",
+                    help="rules: the folder of the team tables (default runs/ui/adapter_rows)")
     ad.add_argument("--model", help="model name for the backend (default: opus for cli, claude-opus-5-5 for api)")
     ad.add_argument("--work", help="work folder of the adapter (default: runs/_adapter/<folder name>); it is emptied first")
     ad.add_argument("--attempts", type=int, default=3, help="how often the model may answer until a draft builds (default 3)")

@@ -206,6 +206,9 @@ functions:
     initial: 'init_val'
     returns: CY_RSLT_SUCCESS
     needs: [result, gpio]
+    probe:
+      says: P3_1 set up as an output with the value 1 is port 3, pin 1, high
+      expect: '(cyhal_gpio_init(P3_1, CYHAL_GPIO_DIR_OUTPUT, CYHAL_GPIO_DRIVE_STRONG, true) == CY_RSLT_SUCCESS) && (SimMcu_PinIsOutput(3U, 1U) == 1) && (SimMcu_PinLevel(3U, 1U) == 1)'
   - name: cyhal_gpio_free
     prototype: 'void cyhal_gpio_free(cyhal_gpio_t pin)'
     kind: constant
@@ -219,6 +222,10 @@ functions:
     pin: '(pin & 0xFFU)'
     level: 'value'
     needs: [gpio]
+    probe:
+      says: a write of P2_3 sets port 2, pin 3 high
+      steps: ['cyhal_gpio_write(P2_3, true)']
+      expect: 'SimMcu_PinLevel(2U, 3U) == 1'
   - name: cyhal_gpio_read
     prototype: 'bool cyhal_gpio_read(cyhal_gpio_t pin)'
     kind: translate
@@ -229,6 +236,10 @@ functions:
     pin: '(pin & 0xFFU)'
     returns: '(sil_level != 0)'
     needs: [gpio]
+    probe:
+      says: a read of P1_4 gives the level the board drives on port 1, pin 4
+      steps: ['SimMcu_PinConfigure(1U, 4U, 0, 0U)', 'SimMcu_PinDrive(1U, 4U, 1)']
+      expect: 'cyhal_gpio_read(P1_4) == true'
   - name: cyhal_gpio_toggle
     prototype: 'void cyhal_gpio_toggle(cyhal_gpio_t pin)'
     kind: translate
@@ -237,6 +248,10 @@ functions:
     port: '(pin >> 8)'
     pin: '(pin & 0xFFU)'
     needs: [gpio]
+    probe:
+      says: a toggle of P0_7 turns a low output high
+      steps: ['SimMcu_PinConfigure(0U, 7U, 1, 0U)', 'cyhal_gpio_toggle(P0_7)']
+      expect: 'SimMcu_PinLevel(0U, 7U) == 1'
   - name: cyhal_gpio_register_callback
     prototype: 'void cyhal_gpio_register_callback(cyhal_gpio_t pin, cyhal_gpio_callback_data_t *callback_data)'
     kind: callback
@@ -244,6 +259,21 @@ functions:
     requires: ['pin != NC']
     call: 'SilCyhal_SetPinCallback((uint32_t)(pin >> 8), (uint32_t)(pin & 0xFFU), callback_data)'
     needs: [gpio]
+    probe:
+      says: a callback registered for P4_2 gets the falling edge once events are enabled
+      helpers: |
+        static uint32_t s_sil_probe_gpio_events;
+        static void sil_probe_gpio_callback(void *arg, cyhal_gpio_event_t event)
+        {
+            (void)arg;
+            s_sil_probe_gpio_events += (uint32_t)event;
+        }
+      locals: ['cyhal_gpio_callback_data_t sil_data']
+      steps: ['s_sil_probe_gpio_events = 0U', 'sil_data.callback = sil_probe_gpio_callback', 'sil_data.callback_arg = NULL',
+              'sil_data.next = NULL', 'sil_data.pin = P4_2', 'SimMcu_PinConfigure(4U, 2U, 0, 0U)', 'SimMcu_PinDrive(4U, 2U, 1)',
+              'cyhal_gpio_register_callback(P4_2, &sil_data)', 'SimMcu_PinEdges(4U, 2U, SIM_MCU_EDGE_FALLING)',
+              'SimMcu_PinDrive(4U, 2U, 0)', '(void)SimMcu_DeliverPinEvents()']
+      expect: 's_sil_probe_gpio_events == (uint32_t)CYHAL_GPIO_IRQ_FALL'
   - name: cyhal_gpio_enable_event
     prototype: 'void cyhal_gpio_enable_event(cyhal_gpio_t pin, cyhal_gpio_event_t event, uint8_t intr_priority, bool enable)'
     kind: callback
@@ -253,6 +283,11 @@ functions:
     pin: '(pin & 0xFFU)'
     edges: '(enable ? (uint32_t)event : 0U)'
     needs: [gpio]
+    probe:
+      says: events enabled on P4_3 for the falling edge record a falling edge
+      steps: ['SimMcu_PinConfigure(4U, 3U, 0, 0U)', 'SimMcu_PinDrive(4U, 3U, 1)',
+              'cyhal_gpio_enable_event(P4_3, CYHAL_GPIO_IRQ_FALL, 3U, true)', 'SimMcu_PinDrive(4U, 3U, 0)']
+      expect: 'SimMcu_EventsWaiting() == 1U'
   - name: cyhal_i2c_init
     prototype: 'cy_rslt_t cyhal_i2c_init(cyhal_i2c_t *obj, cyhal_gpio_t sda, cyhal_gpio_t scl, const cyhal_clock_t *clk)'
     kind: constant
@@ -285,6 +320,11 @@ functions:
     ok: CY_RSLT_SUCCESS
     error: SIL_CYHAL_RSLT_ERROR
     needs: [result, i2c]
+    probe:
+      says: a read of Voltage 0x09 at 0x0B gives the bytes gauge_smbus gives
+      locals: ['cyhal_i2c_t sil_bus', 'uint8_t sil_rx[3]', 'uint8_t sil_ref[3]']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', '(void)GaugeSmbus_Read(0x0BU, 0x09U, sil_ref, 3U)']
+      expect: '(cyhal_i2c_master_mem_read(&sil_bus, 0x0BU, 0x09U, 1U, sil_rx, 3U, 10U) == CY_RSLT_SUCCESS) && (sil_probe_same(sil_rx, sil_ref, 3U) != 0)'
   - name: cyhal_i2c_master_mem_write
     prototype: 'cy_rslt_t cyhal_i2c_master_mem_write(cyhal_i2c_t *obj, uint16_t address, uint16_t mem_addr, uint16_t mem_addr_size, const uint8_t *data, uint16_t size, uint32_t timeout)'
     kind: translate
@@ -297,6 +337,12 @@ functions:
     ok: CY_RSLT_SUCCESS
     error: SIL_CYHAL_RSLT_ERROR
     needs: [result, i2c]
+    probe:
+      says: a write of a word to ManufacturerAccess 0x00 at 0x0B is acknowledged by the gauge
+      locals: ['cyhal_i2c_t sil_bus', 'uint8_t sil_tx[2]', 'uint32_t sil_before']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U',
+              'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)']
+      expect: '(cyhal_i2c_master_mem_write(&sil_bus, 0x0BU, 0x00U, 1U, sil_tx, 2U, 10U) == CY_RSLT_SUCCESS) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'
   - name: cyhal_timer_init
     prototype: 'cy_rslt_t cyhal_timer_init(cyhal_timer_t *obj, cyhal_gpio_t pin, const cyhal_clock_t *clk)'
     kind: constant
@@ -347,6 +393,22 @@ functions:
     store: 'obj->sil_timer'
     returns: CY_RSLT_SUCCESS
     needs: [result, timer]
+    probe:
+      says: a timer of 1 ms (period 999 at 1 MHz) calls its callback 10 times in 10 ms
+      helpers: |
+        static uint32_t s_sil_probe_timer_calls;
+        static void sil_probe_timer_callback(void *arg, cyhal_timer_event_t event)
+        {
+            (void)arg;
+            (void)event;
+            s_sil_probe_timer_calls++;
+        }
+      locals: ['cyhal_timer_t sil_timer', 'cyhal_timer_cfg_t sil_cfg']
+      steps: ['s_sil_probe_timer_calls = 0U', 'memset(&sil_timer, 0, sizeof(sil_timer))', 'memset(&sil_cfg, 0, sizeof(sil_cfg))',
+              'sil_cfg.period = 999U', 'sil_timer.sil_period = 999U', 'sil_timer.sil_hz = 1000000U',
+              'sil_timer.sil_callback = sil_probe_timer_callback', 'sil_timer.sil_events = (uint32_t)CYHAL_TIMER_IRQ_TERMINAL_COUNT',
+              '(void)cyhal_timer_start(&sil_timer)', 'SimMcu_Advance(10U)']
+      expect: 's_sil_probe_timer_calls == 10U'
   - name: cyhal_timer_stop
     prototype: 'cy_rslt_t cyhal_timer_stop(cyhal_timer_t *obj)'
     kind: callback
