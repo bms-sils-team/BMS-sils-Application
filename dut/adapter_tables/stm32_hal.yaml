@@ -1,0 +1,450 @@
+# Platform table "stm32_hal": rows that generate the stand-ins of the STM32Cube HAL for a host adapter
+# (bms_core/adapter_rules.py; docs/ai_adapter.md, "Adapters from the platform's tables").
+#
+# The declarations are the platform's own minimal text, written from the public API of the HAL; nothing is copied
+# from the vendor's headers. Where firmware could depend on a value (the GPIO modes, the pin masks), the value is the
+# one of the HAL. A row may use only its own parameters, the names this table declares, its helpers and the
+# placeholders of its operation: a row cannot see a measurement, a threshold or a delay of the contract, so no row
+# can hold protection logic. Changes to this file go through a pull request; rows a person picks on page 2 go to the
+# team table of the PC (runs/ui/adapter_rows/stm32_hal.yaml) instead.
+
+schema: bms_sils.adapter_table/1
+sdk: stm32_hal
+title: STM32 HAL (STMicroelectronics STM32Cube)
+headers:                      # the missing headers this table stands in for (regular expressions on the include name)
+  - '^stm32[a-z0-9]+xx_hal\.h$'
+  - '^stm32[a-z0-9]+xx\.h$'
+pins:                         # how the board logic of page 2 names a pin (MCU.<name>); GPIOA is port 0
+  port_pin: 'P([A-K])(\d+)'                                         # MCU.PA5
+  pin_define: '^[ \t]*#[ \t]*define[ \t]+(\w+)_Pin[ \t]+GPIO_PIN_(\d+)\b'   # MCU.PWR_HOLD from PWR_HOLD_Pin ...
+  port_define: '^[ \t]*#[ \t]*define[ \t]+{name}_GPIO_Port[ \t]+GPIO([A-K])\b'   # ... and PWR_HOLD_GPIO_Port
+pin_events:                   # what an edge of a pin calls: the first entry whose header pattern matches a missing
+                              # header. The HAL's EXTI handler calls the rising and falling callbacks on the families
+                              # with separate pending bits, HAL_GPIO_EXTI_Callback on the others; a callback the
+                              # firmware does not define is not called.
+  - header: '^stm32(g0|c0|u0|u5|h5|l5|mp1|wba)'
+    rising: HAL_GPIO_EXTI_Rising_Callback
+    falling: HAL_GPIO_EXTI_Falling_Callback
+    argument: '(uint16_t)(1UL << pin)'
+    firmware: true
+  - header: '.*'
+    any: HAL_GPIO_EXTI_Callback
+    argument: '(uint16_t)(1UL << pin)'
+    firmware: true
+
+declarations:
+  - id: base
+    always: true
+    provides: ['NULL', size_t, uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t, int64_t]
+    text: |
+      #include <stddef.h>
+      #include <stdint.h>
+  - id: status
+    provides: [HAL_StatusTypeDef, HAL_OK, HAL_ERROR, HAL_BUSY, HAL_TIMEOUT]
+    text: |
+      typedef enum { HAL_OK = 0x00U, HAL_ERROR = 0x01U, HAL_BUSY = 0x02U, HAL_TIMEOUT = 0x03U } HAL_StatusTypeDef;
+  - id: functional_state
+    provides: [FunctionalState, DISABLE, ENABLE]
+    text: |
+      typedef enum { DISABLE = 0U, ENABLE = 1U } FunctionalState;
+  - id: irqn
+    pattern: '^(\w+)_IRQn$'
+    text: |
+      #define {0} ((IRQn_Type)0)
+    needs: [irqn_type]
+  - id: irqn_type
+    provides: [IRQn_Type]
+    text: |
+      typedef int32_t IRQn_Type;
+  - id: gpio_port
+    provides: [GPIO_TypeDef]
+    text: |
+      typedef struct { uint32_t sil_port; } GPIO_TypeDef;
+      extern GPIO_TypeDef SilStm32_Gpio[11];
+  - id: gpio_port_object
+    pattern: '^GPIO([A-K])$'
+    text: |
+      #define {0} (&SilStm32_Gpio[(uint32_t)('{1}' - 'A')])
+    needs: [gpio_port]
+  - id: gpio_pin
+    pattern: '^GPIO_PIN_(\d+)$'
+    text: |
+      #define {0} ((uint16_t)(1U << {1}U))
+  - id: gpio_pin_all
+    provides: [GPIO_PIN_All]
+    text: |
+      #define GPIO_PIN_All ((uint16_t)0xFFFFU)
+  - id: gpio_pin_state
+    provides: [GPIO_PinState, GPIO_PIN_RESET, GPIO_PIN_SET]
+    text: |
+      typedef enum { GPIO_PIN_RESET = 0U, GPIO_PIN_SET = 1U } GPIO_PinState;
+  - id: gpio_init
+    provides: [GPIO_InitTypeDef]
+    text: |
+      typedef struct {
+          uint32_t Pin;
+          uint32_t Mode;
+          uint32_t Pull;
+          uint32_t Speed;
+          uint32_t Alternate;
+      } GPIO_InitTypeDef;
+  - id: gpio_modes
+    provides: [GPIO_MODE_INPUT, GPIO_MODE_OUTPUT_PP, GPIO_MODE_OUTPUT_OD, GPIO_MODE_AF_PP, GPIO_MODE_AF_OD,
+               GPIO_MODE_ANALOG, GPIO_MODE_IT_RISING, GPIO_MODE_IT_FALLING, GPIO_MODE_IT_RISING_FALLING,
+               GPIO_MODE_EVT_RISING, GPIO_MODE_EVT_FALLING, GPIO_MODE_EVT_RISING_FALLING, SIL_STM32_MODE_OUTPUT,
+               SIL_STM32_EXTI_IT, SIL_STM32_TRIGGER_RISING, SIL_STM32_TRIGGER_FALLING]
+    text: |
+      #define SIL_STM32_MODE_OUTPUT           (0x00000001U)
+      #define SIL_STM32_EXTI_IT               (0x10000000U)
+      #define SIL_STM32_TRIGGER_RISING        (0x00100000U)
+      #define SIL_STM32_TRIGGER_FALLING       (0x00200000U)
+      #define GPIO_MODE_INPUT                 (0x00000000U)
+      #define GPIO_MODE_OUTPUT_PP             (0x00000001U)
+      #define GPIO_MODE_OUTPUT_OD             (0x00000011U)
+      #define GPIO_MODE_AF_PP                 (0x00000002U)
+      #define GPIO_MODE_AF_OD                 (0x00000012U)
+      #define GPIO_MODE_ANALOG                (0x00000003U)
+      #define GPIO_MODE_IT_RISING             (0x10110000U)
+      #define GPIO_MODE_IT_FALLING            (0x10210000U)
+      #define GPIO_MODE_IT_RISING_FALLING     (0x10310000U)
+      #define GPIO_MODE_EVT_RISING            (0x10120000U)
+      #define GPIO_MODE_EVT_FALLING           (0x10220000U)
+      #define GPIO_MODE_EVT_RISING_FALLING    (0x10320000U)
+  - id: gpio_pull_speed
+    provides: [GPIO_NOPULL, GPIO_PULLUP, GPIO_PULLDOWN, GPIO_SPEED_FREQ_LOW, GPIO_SPEED_FREQ_MEDIUM,
+               GPIO_SPEED_FREQ_HIGH, GPIO_SPEED_FREQ_VERY_HIGH]
+    text: |
+      #define GPIO_NOPULL                     (0x00000000U)
+      #define GPIO_PULLUP                     (0x00000001U)
+      #define GPIO_PULLDOWN                   (0x00000002U)
+      #define GPIO_SPEED_FREQ_LOW             (0x00000000U)
+      #define GPIO_SPEED_FREQ_MEDIUM          (0x00000001U)
+      #define GPIO_SPEED_FREQ_HIGH            (0x00000002U)
+      #define GPIO_SPEED_FREQ_VERY_HIGH       (0x00000003U)
+  - id: i2c_instance
+    provides: [I2C_TypeDef]
+    text: |
+      typedef struct { uint32_t sil_bus; } I2C_TypeDef;
+      extern I2C_TypeDef SilStm32_I2c[4];
+  - id: i2c_instance_object
+    pattern: '^I2C([1-4])$'
+    text: |
+      #define {0} (&SilStm32_I2c[{1}U - 1U])
+    needs: [i2c_instance]
+  - id: i2c_handle
+    provides: [I2C_InitTypeDef, I2C_HandleTypeDef]
+    needs: [i2c_instance]
+    text: |
+      typedef struct {
+          uint32_t Timing;
+          uint32_t ClockSpeed;
+          uint32_t DutyCycle;
+          uint32_t OwnAddress1;
+          uint32_t AddressingMode;
+          uint32_t DualAddressMode;
+          uint32_t OwnAddress2;
+          uint32_t OwnAddress2Masks;
+          uint32_t GeneralCallMode;
+          uint32_t NoStretchMode;
+      } I2C_InitTypeDef;
+      typedef struct {
+          I2C_TypeDef *Instance;
+          I2C_InitTypeDef Init;
+          uint32_t ErrorCode;
+      } I2C_HandleTypeDef;
+  - id: i2c_constants
+    provides: [I2C_MEMADD_SIZE_8BIT, I2C_MEMADD_SIZE_16BIT, I2C_ADDRESSINGMODE_7BIT, I2C_ADDRESSINGMODE_10BIT,
+               I2C_DUALADDRESS_DISABLE, I2C_DUALADDRESS_ENABLE, I2C_GENERALCALL_DISABLE, I2C_GENERALCALL_ENABLE,
+               I2C_NOSTRETCH_DISABLE, I2C_NOSTRETCH_ENABLE, I2C_OA2_NOMASK, I2C_ANALOGFILTER_ENABLE,
+               I2C_ANALOGFILTER_DISABLE, I2C_DUTYCYCLE_2]
+    text: |
+      #define I2C_MEMADD_SIZE_8BIT            (0x00000001U)
+      #define I2C_MEMADD_SIZE_16BIT           (0x00000002U)
+      #define I2C_ADDRESSINGMODE_7BIT         (0x00000001U)
+      #define I2C_ADDRESSINGMODE_10BIT        (0x00000002U)
+      #define I2C_DUALADDRESS_DISABLE         (0x00000000U)
+      #define I2C_DUALADDRESS_ENABLE          (0x00008000U)
+      #define I2C_GENERALCALL_DISABLE         (0x00000000U)
+      #define I2C_GENERALCALL_ENABLE          (0x00080000U)
+      #define I2C_NOSTRETCH_DISABLE           (0x00000000U)
+      #define I2C_NOSTRETCH_ENABLE            (0x00020000U)
+      #define I2C_OA2_NOMASK                  (0x00U)
+      #define I2C_ANALOGFILTER_ENABLE         (0x00000000U)
+      #define I2C_ANALOGFILTER_DISABLE        (0x00001000U)
+      #define I2C_DUTYCYCLE_2                 (0x00000000U)
+  - id: rcc_init
+    provides: [RCC_PLLInitTypeDef, RCC_OscInitTypeDef, RCC_ClkInitTypeDef]
+    text: |
+      typedef struct {
+          uint32_t PLLState;
+          uint32_t PLLSource;
+          uint32_t PLLM;
+          uint32_t PLLN;
+          uint32_t PLLP;
+          uint32_t PLLQ;
+          uint32_t PLLR;
+      } RCC_PLLInitTypeDef;
+      typedef struct {
+          uint32_t OscillatorType;
+          uint32_t HSEState;
+          uint32_t LSEState;
+          uint32_t HSIState;
+          uint32_t HSIDiv;
+          uint32_t HSICalibrationValue;
+          uint32_t LSIState;
+          uint32_t HSI48State;
+          RCC_PLLInitTypeDef PLL;
+      } RCC_OscInitTypeDef;
+      typedef struct {
+          uint32_t ClockType;
+          uint32_t SYSCLKSource;
+          uint32_t AHBCLKDivider;
+          uint32_t APB1CLKDivider;
+          uint32_t APB2CLKDivider;
+      } RCC_ClkInitTypeDef;
+  - id: rcc_constants
+    provides: [RCC_OSCILLATORTYPE_HSI, RCC_OSCILLATORTYPE_HSE, RCC_OSCILLATORTYPE_LSI, RCC_OSCILLATORTYPE_LSE,
+               RCC_HSI_ON, RCC_HSI_OFF, RCC_HSE_ON, RCC_HSE_OFF, RCC_HSI_DIV1, RCC_HSICALIBRATION_DEFAULT,
+               RCC_PLL_NONE, RCC_PLL_ON, RCC_PLL_OFF, RCC_PLLSOURCE_HSI, RCC_CLOCKTYPE_HCLK, RCC_CLOCKTYPE_SYSCLK,
+               RCC_CLOCKTYPE_PCLK1, RCC_CLOCKTYPE_PCLK2, RCC_SYSCLKSOURCE_HSI, RCC_SYSCLKSOURCE_HSE,
+               RCC_SYSCLKSOURCE_PLLCLK, RCC_SYSCLK_DIV1, RCC_HCLK_DIV1, RCC_HCLK_DIV2, FLASH_LATENCY_0,
+               FLASH_LATENCY_1, FLASH_LATENCY_2, PWR_REGULATOR_VOLTAGE_SCALE1, PWR_REGULATOR_VOLTAGE_SCALE2]
+    text: |
+      #define RCC_OSCILLATORTYPE_HSE          (0x00000001U)
+      #define RCC_OSCILLATORTYPE_HSI          (0x00000002U)
+      #define RCC_OSCILLATORTYPE_LSE          (0x00000004U)
+      #define RCC_OSCILLATORTYPE_LSI          (0x00000008U)
+      #define RCC_HSE_OFF                     (0x00000000U)
+      #define RCC_HSE_ON                      (0x00010000U)
+      #define RCC_HSI_OFF                     (0x00000000U)
+      #define RCC_HSI_ON                      (0x00000100U)
+      #define RCC_HSI_DIV1                    (0x00000000U)
+      #define RCC_HSICALIBRATION_DEFAULT      (0x00000040U)
+      #define RCC_PLL_NONE                    (0x00000000U)
+      #define RCC_PLL_OFF                     (0x00000001U)
+      #define RCC_PLL_ON                      (0x00000002U)
+      #define RCC_PLLSOURCE_HSI               (0x00000002U)
+      #define RCC_CLOCKTYPE_SYSCLK            (0x00000001U)
+      #define RCC_CLOCKTYPE_HCLK              (0x00000002U)
+      #define RCC_CLOCKTYPE_PCLK1             (0x00000004U)
+      #define RCC_CLOCKTYPE_PCLK2             (0x00000008U)
+      #define RCC_SYSCLKSOURCE_HSI            (0x00000000U)
+      #define RCC_SYSCLKSOURCE_HSE            (0x00000001U)
+      #define RCC_SYSCLKSOURCE_PLLCLK         (0x00000002U)
+      #define RCC_SYSCLK_DIV1                 (0x00000000U)
+      #define RCC_HCLK_DIV1                   (0x00000000U)
+      #define RCC_HCLK_DIV2                   (0x00000004U)
+      #define FLASH_LATENCY_0                 (0x00000000U)
+      #define FLASH_LATENCY_1                 (0x00000001U)
+      #define FLASH_LATENCY_2                 (0x00000002U)
+      #define PWR_REGULATOR_VOLTAGE_SCALE1    (0x00000200U)
+      #define PWR_REGULATOR_VOLTAGE_SCALE2    (0x00000400U)
+  - id: rcc_pll_divider
+    pattern: '^RCC_PLL([MNPQR])_DIV(\d+)$'
+    text: |
+      #define {0} ({2}U)
+  - id: rcc_clock_enable
+    pattern: '^__HAL_RCC_(\w+)_CLK_(ENABLE|DISABLE)$'
+    text: |
+      #define {0}() do { } while (0)
+  - id: cmsis_intrinsics
+    provides: [__disable_irq, __enable_irq, __NOP, __WFI, __DSB, __ISB]
+    text: |
+      #define __disable_irq() do { } while (0)
+      #define __enable_irq() do { } while (0)
+      #define __NOP() do { } while (0)
+      #define __WFI() do { } while (0)
+      #define __DSB() do { } while (0)
+      #define __ISB() do { } while (0)
+  - id: system_core_clock
+    provides: [SystemCoreClock]
+    text: |
+      extern uint32_t SystemCoreClock;
+  - id: exti_callbacks
+    always: true
+    text: |
+      void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin);
+      void HAL_GPIO_EXTI_Rising_Callback(uint16_t GPIO_Pin);
+      void HAL_GPIO_EXTI_Falling_Callback(uint16_t GPIO_Pin);
+
+helpers:                      # platform code in the stub file, which the rows may call
+  - id: gpio_storage
+    for: [gpio_port]
+    text: |
+      GPIO_TypeDef SilStm32_Gpio[11] = {{0U}, {1U}, {2U}, {3U}, {4U}, {5U}, {6U}, {7U}, {8U}, {9U}, {10U}};
+  - id: i2c_storage
+    for: [i2c_instance]
+    text: |
+      I2C_TypeDef SilStm32_I2c[4] = {{1U}, {2U}, {3U}, {4U}};
+  - id: system_core_clock
+    for: [system_core_clock]
+    text: |
+      uint32_t SystemCoreClock = 16000000U;
+
+functions:
+  - name: HAL_Init
+    prototype: 'HAL_StatusTypeDef HAL_Init(void)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status]
+  - name: HAL_DeInit
+    prototype: 'HAL_StatusTypeDef HAL_DeInit(void)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status]
+  - name: HAL_GetTick
+    prototype: 'uint32_t HAL_GetTick(void)'
+    kind: translate
+    op: tick_ms
+    probe:
+      says: the time of sim_mcu in ms
+      steps: ['SimMcu_Advance(250U)']
+      expect: 'HAL_GetTick() == 250U'
+  - name: HAL_IncTick
+    prototype: 'void HAL_IncTick(void)'
+    kind: constant
+  - name: HAL_Delay
+    prototype: 'void HAL_Delay(uint32_t Delay)'
+    kind: constant
+    note: a wait of the firmware takes no simulated time; one control period stands for one pass of its loop
+  - name: HAL_GPIO_Init
+    prototype: 'void HAL_GPIO_Init(GPIO_TypeDef *GPIOx, GPIO_InitTypeDef *GPIO_Init)'
+    kind: translate
+    op: pin_config
+    requires: ['GPIOx != NULL', 'GPIO_Init != NULL']
+    port: 'GPIOx->sil_port'
+    pins: 'GPIO_Init->Pin'
+    output: '((GPIO_Init->Mode & 0x3U) == SIL_STM32_MODE_OUTPUT)'
+    edges: '(((GPIO_Init->Mode & SIL_STM32_EXTI_IT) != 0U) ? ((((GPIO_Init->Mode & SIL_STM32_TRIGGER_RISING) != 0U) ? SIM_MCU_EDGE_RISING : 0U) | (((GPIO_Init->Mode & SIL_STM32_TRIGGER_FALLING) != 0U) ? SIM_MCU_EDGE_FALLING : 0U)) : 0U)'
+    needs: [gpio_port, gpio_init, gpio_modes]
+    probe:
+      says: a pin set up for a falling edge is an input and records the edge
+      locals: ['GPIO_InitTypeDef sil_init']
+      steps: ['memset(&sil_init, 0, sizeof(sil_init))', 'sil_init.Pin = GPIO_PIN_6', 'sil_init.Mode = GPIO_MODE_IT_FALLING',
+              'HAL_GPIO_Init(GPIOB, &sil_init)', 'SimMcu_PinDrive(1U, 6U, 1)', 'SimMcu_PinDrive(1U, 6U, 0)']
+      expect: '(SimMcu_PinIsOutput(1U, 6U) == 0) && (SimMcu_EventsWaiting() == 1U)'
+  - name: HAL_GPIO_DeInit
+    prototype: 'void HAL_GPIO_DeInit(GPIO_TypeDef *GPIOx, uint32_t GPIO_Pin)'
+    kind: constant
+    needs: [gpio_port]
+  - name: HAL_GPIO_WritePin
+    prototype: 'void HAL_GPIO_WritePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin, GPIO_PinState PinState)'
+    kind: translate
+    op: pin_write
+    requires: ['GPIOx != NULL']
+    port: 'GPIOx->sil_port'
+    pins: 'GPIO_Pin'
+    level: '(PinState != GPIO_PIN_RESET)'
+    needs: [gpio_port, gpio_pin_state]
+    probe:
+      says: a write of GPIOC pin 3 sets port 2, pin 3 high
+      steps: ['HAL_GPIO_WritePin(GPIOC, GPIO_PIN_3, GPIO_PIN_SET)']
+      expect: 'SimMcu_PinLevel(2U, 3U) == 1'
+  - name: HAL_GPIO_ReadPin
+    prototype: 'GPIO_PinState HAL_GPIO_ReadPin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)'
+    kind: translate
+    op: pin_read
+    requires: ['GPIOx != NULL']
+    error: GPIO_PIN_RESET
+    port: 'GPIOx->sil_port'
+    pins: 'GPIO_Pin'
+    returns: '((sil_level != 0) ? GPIO_PIN_SET : GPIO_PIN_RESET)'
+    needs: [gpio_port, gpio_pin_state]
+    probe:
+      says: a read of GPIOB pin 4 gives the level the board drives on port 1, pin 4
+      steps: ['SimMcu_PinConfigure(1U, 4U, 0, 0U)', 'SimMcu_PinDrive(1U, 4U, 1)']
+      expect: 'HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_4) == GPIO_PIN_SET'
+  - name: HAL_GPIO_TogglePin
+    prototype: 'void HAL_GPIO_TogglePin(GPIO_TypeDef *GPIOx, uint16_t GPIO_Pin)'
+    kind: translate
+    op: pin_toggle
+    requires: ['GPIOx != NULL']
+    port: 'GPIOx->sil_port'
+    pins: 'GPIO_Pin'
+    needs: [gpio_port]
+    probe:
+      says: a toggle of GPIOA pin 7 turns a low output high
+      steps: ['SimMcu_PinConfigure(0U, 7U, 1, 0U)', 'HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_7)']
+      expect: 'SimMcu_PinLevel(0U, 7U) == 1'
+  - name: HAL_NVIC_SetPriority
+    prototype: 'void HAL_NVIC_SetPriority(IRQn_Type IRQn, uint32_t PreemptPriority, uint32_t SubPriority)'
+    kind: constant
+    needs: [irqn_type]
+  - name: HAL_NVIC_EnableIRQ
+    prototype: 'void HAL_NVIC_EnableIRQ(IRQn_Type IRQn)'
+    kind: constant
+    needs: [irqn_type]
+  - name: HAL_NVIC_DisableIRQ
+    prototype: 'void HAL_NVIC_DisableIRQ(IRQn_Type IRQn)'
+    kind: constant
+    needs: [irqn_type]
+  - name: HAL_RCC_OscConfig
+    prototype: 'HAL_StatusTypeDef HAL_RCC_OscConfig(RCC_OscInitTypeDef *RCC_OscInitStruct)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status, rcc_init]
+  - name: HAL_RCC_ClockConfig
+    prototype: 'HAL_StatusTypeDef HAL_RCC_ClockConfig(RCC_ClkInitTypeDef *RCC_ClkInitStruct, uint32_t FLatency)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status, rcc_init]
+  - name: HAL_PWREx_ControlVoltageScaling
+    prototype: 'HAL_StatusTypeDef HAL_PWREx_ControlVoltageScaling(uint32_t VoltageScaling)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status]
+  - name: HAL_I2C_Init
+    prototype: 'HAL_StatusTypeDef HAL_I2C_Init(I2C_HandleTypeDef *hi2c)'
+    kind: constant
+    requires: ['hi2c != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    needs: [status, i2c_handle]
+  - name: HAL_I2CEx_ConfigAnalogFilter
+    prototype: 'HAL_StatusTypeDef HAL_I2CEx_ConfigAnalogFilter(I2C_HandleTypeDef *hi2c, uint32_t AnalogFilter)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status, i2c_handle]
+  - name: HAL_I2CEx_ConfigDigitalFilter
+    prototype: 'HAL_StatusTypeDef HAL_I2CEx_ConfigDigitalFilter(I2C_HandleTypeDef *hi2c, uint32_t DigitalFilter)'
+    kind: constant
+    returns: HAL_OK
+    needs: [status, i2c_handle]
+  - name: HAL_I2C_Mem_Read
+    prototype: 'HAL_StatusTypeDef HAL_I2C_Mem_Read(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout)'
+    kind: translate
+    op: bus_read
+    requires: ['hi2c != NULL', 'pData != NULL', '(uint32_t)MemAddSize == I2C_MEMADD_SIZE_8BIT',
+               '(uint32_t)MemAddress <= 0xFFU']
+    address7: '((uint32_t)DevAddress >> 1) & 0x7FU'
+    command: 'MemAddress'
+    data: 'pData'
+    size: 'Size'
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, i2c_handle, i2c_constants]
+    probe:
+      says: a read of Voltage 0x09 at 0x16 gives the bytes gauge_smbus gives
+      locals: ['I2C_HandleTypeDef sil_bus', 'uint8_t sil_rx[3]', 'uint8_t sil_ref[3]']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1',
+              '(void)GaugeSmbus_Read(0x0BU, 0x09U, sil_ref, 3U)']
+      expect: '(HAL_I2C_Mem_Read(&sil_bus, 0x16U, 0x09U, I2C_MEMADD_SIZE_8BIT, sil_rx, 3U, 10U) == HAL_OK) && (sil_probe_same(sil_rx, sil_ref, 3U) != 0)'
+  - name: HAL_I2C_Mem_Write
+    prototype: 'HAL_StatusTypeDef HAL_I2C_Mem_Write(I2C_HandleTypeDef *hi2c, uint16_t DevAddress, uint16_t MemAddress, uint16_t MemAddSize, uint8_t *pData, uint16_t Size, uint32_t Timeout)'
+    kind: translate
+    op: bus_write
+    requires: ['hi2c != NULL', 'pData != NULL', '(uint32_t)MemAddSize == I2C_MEMADD_SIZE_8BIT',
+               '(uint32_t)MemAddress <= 0xFFU']
+    address7: '((uint32_t)DevAddress >> 1) & 0x7FU'
+    command: 'MemAddress'
+    data: 'pData'
+    size: 'Size'
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, i2c_handle, i2c_constants]
+    probe:
+      says: a write of a word to ManufacturerAccess 0x00 at 0x16 is acknowledged by the gauge
+      locals: ['I2C_HandleTypeDef sil_bus', 'uint8_t sil_tx[2]', 'uint32_t sil_before']
+      steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1', 'sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U',
+              'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)']
+      expect: '(HAL_I2C_Mem_Write(&sil_bus, 0x16U, 0x00U, I2C_MEMADD_SIZE_8BIT, sil_tx, 2U, 10U) == HAL_OK) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'

@@ -32,7 +32,7 @@ DEFAULT_PORT = 8501
 SETTINGS = {"BMS_SILS_STANDALONE": "1", "BMS_SILS_ENGINE": "python", "BMS_SILS_TOOLCHAIN": "clang"}
 # the child processes bms_core starts with sys.executable (-m <module>); child_main names their entries
 CHILD_MODULES = ("bms_core.harness_a.worker", "bms_core.long_run", "bms_core.pyengine", "bms_core.dut_build_clang",
-                 "bms_core")
+                 "bms_core.adapter_rules", "bms_core")
 INTERPRETER_FLAGS = ("-P", "-B", "-u", "-E", "-s")      # options of python.exe that bms_core passes; meaningless here
 
 
@@ -47,6 +47,8 @@ def child_main(name: str):
         from bms_core.pyengine.__main__ import main as entry
     elif name == "bms_core.dut_build_clang":
         from bms_core.dut_build_clang import main as entry
+    elif name == "bms_core.adapter_rules":         # the probes of a draft from the tables (2026-11-27)
+        from bms_core.adapter_rules import main as entry
     elif name == "bms_core":
         from bms_core.cli import main as entry
     else:

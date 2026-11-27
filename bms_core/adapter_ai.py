@@ -18,7 +18,10 @@ This module asks a language model for a *draft* of such an adapter and keeps the
   writes who approved it into the record.
 * Judging stays deterministic. The DLL built with an adapter is judged like any other DUT; a draft that does not
   build is a DUT build problem (INCONCLUSIVE), never a FAIL of the firmware.
-* Sources leave this PC only with consent: ``draft_adapter`` refuses to call a backend without ``consent=True``.
+* Sources leave this PC only with consent: ``draft_adapter`` refuses to call a backend that sends them without
+  ``consent=True``. The backend "rules" of bms_core/adapter_rules.py (2026-11-27) writes the draft on this PC from the
+  platform's tables, sends nothing, needs no consent and gives the same draft for the same inputs (one attempt); its
+  record says so (RULES_NOTE), and it probes its draft before a person approves it (``probes`` of the record).
 * The person who asks may add notes (``notes``): choices where the rules leave one open, such as the voltage of a
   charger or how a command reaches firmware that has no input for it (rule 13). A note lifts no rule. The notes go
   into the request as they are and into the record, so the person who approves reads what was asked for.
@@ -32,7 +35,9 @@ This module asks a language model for a *draft* of such an adapter and keeps the
   the entries are checked for their form only, and after the approval bms_core.gauge_gg.drafted_settings, not a
   model, turns them into the DUT configuration.
 * The platform has two parts a draft may build with instead of writing a model of the IC next to the MCU
-  (PLATFORM_PARTS, rule 11), and a draft names one at most. The virtual gauge is for firmware that leaves the channel
+  (PLATFORM_PARTS, rule 11), and a draft names one of them at most. Since 2026-11-27 two more parts are for the MCU
+  side and may be named with either: "sim_mcu" (pins, time, timers, pin edges, a halt) and, with the virtual gauge
+  only, "gauge_smbus" (the bytes of SMBus transfers to it). The virtual gauge is for firmware that leaves the channel
   protections and the FETs to a gauge IC. The virtual AFE (2026-11-24) is for firmware that reads an analog front
   end, decides the protections itself and switches the FETs through that IC: it measures and obeys, decides nothing
   and has no register map, so the adapter always adds the register front of the firmware's IC on top of it. The
@@ -114,11 +119,14 @@ GAUGE_FLASH_DIR, GAUGE_BUILD_PREFIX, GAUGE_FLASH_RECORD = "gauge_flash", "build_
 OPTIONAL_ENTRY_HEADERS = ("bms_dut_v2_command.h", "bms_dut_v2_telemetry.h", "bms_dut_v2_report.h")
 EXAMPLE_ADAPTER = ROOT / "dut" / "adapters" / "v1_to_v2.c"
 #: Platform code a drafted adapter may build with instead of writing a model of its own. The files are the platform's
-#: (reviewed with it, never drafted); a draft that names a part gets copies of them compiled with its own files. A
-#: draft builds with one part at most (check_draft): the virtual gauge decides the protections and the FETs itself,
-#: the virtual AFE only measures and obeys, and firmware is written for one of the two.
+#: (reviewed with it, never drafted); a draft that names a part gets copies of them compiled with its own files.
+#: ``kind`` "ic": a model of the IC next to the MCU. A draft builds with one of these at most (check_draft): the
+#: virtual gauge decides the protections and the FETs itself, the virtual AFE only measures and obeys, and firmware
+#: is written for one of the two. ``kind`` "mcu" and "bus" (2026-11-27): code for the MCU side that stand-ins of a
+#: vendor library call, which a draft may name with an IC part; ``needs`` names the IC part a part works with.
 PLATFORM_PARTS = {
     "virtual_gauge": {
+        "kind": "ic",
         "title": "the virtual gauge IC of the platform",
         "files": ("dut/examples/gauge_host_smbus/sim/virtual_gauge.h", "dut/examples/gauge_host_smbus/sim/virtual_gauge.c"),
         "example": "dut/examples/gauge_host_smbus/sim/sim_entry.c",
@@ -140,6 +148,7 @@ PLATFORM_PARTS = {
             "flash values are build constants of its header."),
     },
     "virtual_afe": {
+        "kind": "ic",
         "title": "the virtual analog front end (AFE) of the platform",
         "files": ("dut/parts/virtual_afe/virtual_afe_core.h", "dut/parts/virtual_afe/virtual_afe_core.c"),
         "example": "dut/parts/virtual_afe/example/example_board.c",
@@ -153,6 +162,32 @@ PLATFORM_PARTS = {
             "It has no register map: the registers of the firmware's IC are a register front that the adapter writes on "
             "top of it from the document of that IC (rule 14). Use it when the firmware reads an AFE, compares the "
             "measurements with its own limits and switches the FETs by writing to that IC."),
+    },
+    "sim_mcu": {
+        "kind": "mcu",
+        "title": "the simulated MCU of the platform",
+        "files": ("dut/parts/sim_mcu/sim_mcu.h", "dut/parts/sim_mcu/sim_mcu.c"),
+        "about": (
+            "The MCU side of an adapter. A table of pins: an output holds what the firmware writes, an input the level "
+            "the adapter drives. The time of the MCU in ms (SimMcu_TickMs): SimMcu_Advance moves it on and calls the "
+            "periodic timers that a stand-in started with SimMcu_TimerStart. The edges of the pins configured for them "
+            "(SimMcu_PinConfigure): SimMcu_DeliverPinEvents hands them to the handler the adapter set, which calls the "
+            "firmware's callback. A halt: SimMcu_Run runs firmware code, and SimMcu_Halt, put in the place of an "
+            "endless loop of the firmware such as the one of an error handler, returns to the platform. Use it in the "
+            "stand-ins of the GPIO, tick, delay, timer and interrupt functions of the vendor library instead of "
+            "keeping tables and counters of your own. It decides nothing about the pack."),
+    },
+    "gauge_smbus": {
+        "kind": "bus",
+        "needs": "virtual_gauge",
+        "title": "the SMBus bytes of the virtual gauge",
+        "files": ("dut/parts/gauge_smbus/gauge_smbus.h", "dut/parts/gauge_smbus/gauge_smbus.c"),
+        "about": (
+            "The bytes of an SMBus transfer to the virtual gauge. GaugeSmbus_Read and GaugeSmbus_Write take the 7-bit "
+            "address, the command (the memory address of an I2C memory transfer) and the bytes, and frame words, "
+            "blocks, ManufacturerBlockAccess 0x44 and the PEC the way a gauge of the BQ41Z50 family does on the bus. "
+            "Use it, with \"virtual_gauge\", in the stand-ins of the I2C memory transfers of the vendor library instead "
+            "of framing the bytes yourself. A register front of another IC does not use it."),
     },
 }
 #: what is sent at most: files, bytes per file, bytes in all (a folder beyond these is refused, never cut short)
@@ -179,6 +214,21 @@ CLI_MIN_TOKENS_PER_PAGE = 1000
 ADAPTER_NOTE = ("This DUT is built with an adapter that a language model drafted and a person approved. The adapter is not "
                 "part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the mapping in "
                 "the adapter record first.")
+#: the same for an adapter that the platform wrote from its tables (bms_core/adapter_rules.py, backend "rules")
+RULES_NOTE = ("This DUT is built with an adapter that the platform wrote from its tables, without a language model, and a "
+              "person approved. The adapter is not part of the firmware: a result that looks wrong can come from a row of "
+              "the tables or from the board logic, so read the mapping in the adapter record first.")
+
+
+def note_for(backend: Optional[dict]) -> str:
+    """ADAPTER_NOTE, or RULES_NOTE for a draft of the backend "rules" (``backend``: what its describe() gave)."""
+    return RULES_NOTE if (backend or {}).get("backend") == "rules" else ADAPTER_NOTE
+
+
+def made_by(backend: Optional[dict]) -> str:
+    """How the draft of a record was made, for the middle of a sentence: "a language model drafted" or "the platform
+    wrote from its tables"."""
+    return "the platform wrote from its tables" if (backend or {}).get("backend") == "rules" else "a language model drafted"
 
 SYSTEM_PROMPT = (
     "You write adapter code in C that lets battery management firmware written for a microcontroller be compiled and run "
@@ -311,8 +361,8 @@ Rules for the adapter (an answer that breaks one is not accepted):
 9. File paths are relative with forward slashes, end in .c or .h, and are new names: no name of a firmware file.
 10. Give the complete content of every file you add, each time. Nothing of an earlier answer is kept.
 11. Platform parts. The platform has code for the IC next to the MCU, so that an adapter writes no model of such
-   an IC. There are two parts, and an adapter builds with one of them at most. Who decides the protections says
-   which one:
+   an IC. There are two parts for that IC, and an adapter builds with one of them at most. Who decides the
+   protections says which one:
    - the firmware reads a gauge IC and leaves the channel protections and the FETs to that IC: "virtual_gauge";
    - the firmware reads the measurements of an analog front end (AFE, a battery monitor IC), compares them with
      its own limits and switches the FETs by writing to that IC: "virtual_afe".
@@ -378,7 +428,16 @@ Rules for the adapter (an answer that breaks one is not accepted):
      configuration where it has one. Firmware whose limits are constants of its code keeps them: say so in
      "mapping.configuration" and list in "open_questions" that the thresholds and delays of the run do not reach
      it. A channel the firmware has no protection for reports count 0 and tripped 0 and is listed there too.
-   Without such an IC in the firmware, name no part.
+   Without such an IC in the firmware, name neither of the two.
+   Two more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu" also alone:
+   - "sim_mcu": pins, the time of the MCU, periodic timers, the edges of pins and a halt (its header below). A
+     stand-in of a GPIO, tick, delay, timer or interrupt function of the vendor library calls it instead of keeping
+     tables and counters of its own; an endless loop of the firmware outside main (an error handler) becomes a
+     call of SimMcu_Halt only in a file of yours, never by a change of a firmware file;
+   - "gauge_smbus", only with "virtual_gauge": the bytes of an SMBus transfer to the virtual gauge, with words,
+     blocks, ManufacturerBlockAccess 0x44 and the PEC (its header below). A stand-in of an I2C memory transfer
+     calls GaugeSmbus_Read or GaugeSmbus_Write instead of framing the bytes itself.
+   Their files are compiled with yours like those of the IC parts; do not add files with their names.
 12. What reaches the pack from outside. The contract has an optional command entry (bms_dut_v2_command.h, below).
    When the firmware waits for something from outside the pack before it lets current flow or changes its state (a
    request of a system controller over a bus, the presence of a charger, a button, a heartbeat), define
@@ -801,9 +860,10 @@ def _platform_parts_text() -> list:
         header = next(f for f in part["files"] if f.endswith(".h"))
         parts.append(f'Platform part "{name}" ({part["title"]}): {part["about"]}\nIts header:\n')
         parts.append(_fenced(Path(header).name, (ROOT / header).read_text(encoding="utf-8")))
-        parts.append("How the platform's own example connects it to the contract (an example, not for this firmware; "
-                     f"{part['example_note']}):\n")
-        parts.append(_fenced(f"example/{Path(part['example']).name}", (ROOT / part["example"]).read_text(encoding="utf-8")))
+        if part.get("example"):
+            parts.append("How the platform's own example connects it to the contract (an example, not for this firmware; "
+                         f"{part['example_note']}):\n")
+            parts.append(_fenced(f"example/{Path(part['example']).name}", (ROOT / part["example"]).read_text(encoding="utf-8")))
     return parts
 
 
@@ -813,6 +873,11 @@ def platform_part_names(draft: Optional[dict]) -> list:
     if named and isinstance(named[0], dict):                # the record keeps [{name, files}]
         named = [n.get("name") for n in named]
     return [n for n in sorted(PLATFORM_PARTS) if n in set(named)]
+
+
+def ic_part_names(draft: Optional[dict]) -> list:
+    """The parts of kind "ic" (the virtual gauge, the virtual AFE) that a draft or a record names."""
+    return [n for n in platform_part_names(draft) if PLATFORM_PARTS[n].get("kind") == "ic"]
 
 
 # ---------------------------------------------------------------------------------------------- the backends
@@ -1101,11 +1166,16 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
     files = draft["files"]
     if not files and not draft["mapping"]["excluded_sources"]:
         return "The answer neither adds a file nor leaves a firmware file out of the build."
-    if len(platform_part_names(draft)) > 1:
-        return ("The answer names the platform parts " + " and ".join(f'"{n}"' for n in platform_part_names(draft))
-                + "; an adapter builds with one part at most (rule 11): \"virtual_gauge\" when the firmware leaves the "
-                "protections and the FETs to a gauge IC, \"virtual_afe\" when the firmware decides them itself and "
-                "switches the FETs through an AFE.")
+    if len(ic_part_names(draft)) > 1:
+        return ("The answer names the platform parts " + " and ".join(f'"{n}"' for n in ic_part_names(draft))
+                + "; an adapter builds with one part at most (rule 11) for the IC next to the MCU: \"virtual_gauge\" when "
+                "the firmware leaves the protections and the FETs to a gauge IC, \"virtual_afe\" when the firmware decides "
+                "them itself and switches the FETs through an AFE.")
+    for name in platform_part_names(draft):
+        needs = PLATFORM_PARTS[name].get("needs")
+        if needs and needs not in platform_part_names(draft):
+            return (f"The answer names the platform part \"{name}\" without \"{needs}\": it works only with that part "
+                    "(rule 11).")
     if len(files) > MAX_DRAFT_FILES:
         return f"The answer adds {len(files)} files; at most {MAX_DRAFT_FILES} are taken."
     firmware_names = {PurePosixPath(f["path"]).name.lower() for f in firmware_files}
@@ -1148,7 +1218,7 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
     if firmware_c and {e["path"] for e in draft["mapping"]["excluded_sources"]} >= firmware_c:
         return "Every .c file of the firmware is left out of the build: then no firmware is under test (rule 1)."
     status = [r for r in draft["mapping"].get("gauge_registers") or [] if r["kind"] == "status"]
-    if status and not platform_part_names(draft):
+    if status and not ic_part_names(draft):
         return (f"mapping.gauge_registers lists a status register of a gauge IC ({status[0]['register']} {status[0]['name']}), "
                 "but the draft does not build with the platform part \"virtual_gauge\" (for a gauge IC) or \"virtual_afe\" "
                 "(for an AFE that its host controls): the state behind such a register is that of a platform part, never "
@@ -1310,18 +1380,26 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     ``toolchain`` (the record of an MSVC draft has no such key, as before), and the approval, a refresh of the
     platform parts and a build with the data flash of a gauge use the compiler of the record.
 
-    ``consent`` must be True: the .c and .h files of ``folder`` and the text of the documents are sent to the backend.
-    ConsentRequired otherwise. BackendError when the backend cannot be called at all (nothing is sent and nothing is
-    written then); AdapterError for a folder that cannot be sent (no source file, too large), for notes or documents
+    ``consent`` must be True for a backend that sends: the .c and .h files of ``folder`` and the text of the documents
+    are sent to it. ConsentRequired otherwise. A backend with ``sends_sources`` False (the backend "rules") needs none,
+    takes no documents, and the record keeps ``consent`` {"given": False, "what": "nothing was sent ..."}. A backend
+    with ``deterministic`` True gets one attempt. A backend with a ``probe`` function is asked, after its draft built,
+    to probe it; what it gives is the ``probes`` of the record (information for the person who approves, no gate).
+    BackendError when the backend cannot be called at all (nothing is sent and nothing is written then); AdapterError for a folder that cannot be sent (no source file, too large), for notes or documents
     that cannot be sent (requester_notes, reference_documents; a PDF as its pages for a backend that takes text
     only, or more bytes of such PDFs than the backend takes), for an unknown toolchain, for flags the builder refuses,
     or for a folder that changed while the adapter was drafted."""
     say = progress or (lambda _text: None)
     root = Path(os.path.abspath(folder))
     _check_toolchain(toolchain)
-    if not consent:
+    # a backend that sends nothing (the platform's tables, "rules") needs no consent; every other one does
+    sends = bool(getattr(backend, "sends_sources", True))
+    if sends and not consent:
         raise ConsentRequired(f"the .c and .h files of {root} would be sent to {backend.describe()['backend']}; "
                               "this needs the consent of the person who owns them")
+    if not sends and documents:
+        raise AdapterError(f"the backend {backend.describe()['backend']} reads no document: the settings of a gauge export "
+                           "reach its draft as values, and a data sheet has no use there")
     if backend.problem():
         raise BackendError(backend.problem())
     asked = requester_notes(notes)
@@ -1363,11 +1441,12 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
                           f"{sum(a['pages'] for a in attachments)} page(s) of {len(attachments)} PDF(s) as they are")
     record = {
         "schema": RECORD_SCHEMA, "created_utc": datetime.now(timezone.utc).isoformat(), "status": "no_draft",
-        "note": ADAPTER_NOTE, "bms_core": __version__,
+        "note": note_for(backend.describe()), "bms_core": __version__,
         "firmware": {"folder": root.as_posix(), "files": [{k: f[k] for k in ("path", "bytes", "sha256")} for f in sources],
                      "plain_build": {"status": plain.status, "reason": plain.reason}},
         "backend": backend.describe(),
-        "consent": {"given": True, "what": "the .c and .h files of the firmware folder were sent" + with_documents},
+        "consent": ({"given": True, "what": "the .c and .h files of the firmware folder were sent" + with_documents}
+                    if sends else {"given": False, "what": "nothing was sent: the draft was written on this PC"}),
         "control_period_ms": float(control_period_ms), "flags": flags,
         "requester_notes": None if asked is None else {"text": asked, "bytes": len(asked.encode("utf-8")),
                                                         "sha256": _sha256(asked.encode("utf-8"))},
@@ -1378,10 +1457,15 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
     if toolchain != "msvc":                        # the record of an MSVC draft keeps the keys it had
         record["toolchain"] = toolchain
     previous = None
-    for number in range(1, max(1, int(max_attempts)) + 1):
+    # a backend that answers the same request with the same draft gets one attempt: a second one would repeat it
+    attempts = 1 if getattr(backend, "deterministic", False) else max(1, int(max_attempts))
+    for number in range(1, attempts + 1):
         prompt = build_prompt(root, plain, previous, control_period_ms=control_period_ms, notes=asked, documents=docs,
                               work_dir=work, toolchain=toolchain)
-        say(f"attempt {number}: asking {backend.describe()['backend']} ({backend.describe()['model']})")
+        if sends:
+            say(f"attempt {number}: asking {backend.describe()['backend']} ({backend.describe()['model']})")
+        else:
+            say(f"attempt {number}: the backend {backend.describe()['backend']} writes the draft on this PC")
         attempt = {"number": number, "prompt_sha256": _sha256(prompt.encode("utf-8")), "prompt_bytes": len(prompt.encode("utf-8")),
                    "backend_info": None, "draft": None, "check": None, "build": None, "backend_error": None}
         try:
@@ -1418,6 +1502,15 @@ def draft_adapter(folder, work_dir, backend, *, consent: bool = False, max_attem
                                      "folder": (work / DRAFT_BUILD_DIR).as_posix(),
                                      "internal_state": (built.record.get("internal_state") or None),
                                      **_firmware_warnings(built)})
+                probe = getattr(backend, "probe", None)
+                if callable(probe):
+                    # what the backend checks of its draft before a person approves it: information, never a gate
+                    say(f"attempt {number}: probing the draft")
+                    try:
+                        record["probes"] = probe(work=work, root=root, sources=srcs, include_dirs=incs,
+                                                 toolchain=toolchain, flags=flags)
+                    except Exception as e:                # noqa: BLE001 - a probe that fails says so in the record
+                        record["probes"] = {"error": f"{type(e).__name__}: {e}"}
                 record["attempts"].append(attempt)
                 _write_json(work / f"attempt_{number:02d}.json", attempt)
                 break
@@ -1623,6 +1716,11 @@ def parts_note(record: Optional[dict]) -> Optional[str]:
                  "its own limits where it does not take the thresholds and delays of the run (the mapping says which). The "
                  "protections that an AFE has in hardware (over-voltage, under-voltage, over-current, short circuit) are "
                  "not modelled, so a run shows what the firmware does and not what the IC would do on its own.")
+    if "sim_mcu" in names:
+        text += (" The simulated MCU holds the pins, the time, the timers and the pin edges that the stand-ins of the "
+                 "vendor library hand to it, and halts the MCU where the firmware would stop in an endless loop.")
+    if "gauge_smbus" in names:
+        text += " The bytes of the bus transfers to the virtual gauge are framed by the platform (gauge_smbus)."
     return text + " The files of a part are copies of the platform's (docs/ai_adapter.md, 'Platform parts')."
 
 
@@ -1733,7 +1831,7 @@ def _report_text(record: dict) -> str:
         # the flags a report names next to this DUT are those of the drafted files and the platform part
         details.append(f"{warned} compiler warning(s) in the firmware's own files, which the build of an adapter counts and "
                        "does not refuse")
-    return (f"firmware behind a host adapter that a language model drafted and {who} ({'; '.join(details)}). The adapter "
+    return (f"firmware behind a host adapter that {made_by(b)} and {who} ({'; '.join(details)}). The adapter "
             "is not part of the firmware: a result that looks wrong can come from the adapter's mapping, so read the "
             "mapping in the adapter record first")
 
@@ -1976,7 +2074,8 @@ def adapter_note(dll_path) -> Optional[str]:
                 "drafted adapter is not recorded. Approve the adapter again to get a DLL with its record.")
     a = record.get("approval") or {}
     who = f"approved by {a.get('by')}" if a.get("approved") else "NOT approved"
-    note = f"{ADAPTER_NOTE} (backend {record.get('backend', {}).get('backend')}, model {record.get('backend', {}).get('model')}, {who})"
+    note = (f"{note_for(record.get('backend'))} (backend {record.get('backend', {}).get('backend')}, model "
+            f"{record.get('backend', {}).get('model')}, {who})")
     flash = record.get("gauge_flash")
     if isinstance(flash, dict):
         # a build of gauge_build: the approval is of the adapter; the data flash of the gauge came after it

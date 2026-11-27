@@ -23,7 +23,33 @@ CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang �
 `bms_core/report/reaction.py`(⑤·⑥ 화면의 "펌웨어가 한 일" 칸의 계산, 순수 함수)를 RPT 모듈의 파일로 등록했습니다.
 같은 날 앱 ④ 화면의 결함 주입 양식을 없애면서, 그 양식의 이름 일곱 개(FLT 담당)와 `_closed_loop_spec`의 나눔 항목을 지도에서
 뺐습니다(추가가 아니라 없어진 코드의 이름을 빼는 변경입니다).
+2026-11-27에 펌웨어가 제조사 라이브러리에서 쓰는 함수·타입·상수·구조체 멤버를 함께 넣은 clang의 진단으로 읽고, 호스트
+빌드에서 뺄 파일을 규칙으로 정하는 `bms_core/adapter_surface.py`를 DUT 모듈의 파일로 등록했습니다. 같은 날 플랫폼 표
+(`dut/adapter_tables`)와 팀 행 표로 제조사 라이브러리의 대역 헤더와 대역 함수를 모델 없이 쓰는 `bms_core/adapter_rules.py`를
+DUT 모듈의 파일로 등록했습니다. 같은 날 펌웨어의 main 파일을 시작부와 무한 루프 한 바퀴로 나눈 사본을 만드는
+`bms_core/adapter_split.py`와, ② 화면의 보드 논리를 읽어 계약 진입 함수를 쓰는 `bms_core/adapter_board.py`를 DUT 모듈의
+파일로 등록했습니다.
 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-27 (additive)
+
+- New file `bms_core/adapter_surface.py` with the owner DUT (`files`, and the `today` list of DUT): what a firmware
+  copy needs from its vendor library, read from the diagnostics of the bundled clang with stand-in headers that are
+  filled round by round (`library_needs`), and the files a host build leaves out by rule: the file of `main` or
+  `hal_entry`, and the start-up, interrupt, clock and system-call files of a CubeMX project (`left_out`). It imports
+  only `bms_core.dut_build_clang` (DUT), inside a function. Nothing is built and nothing is sent.
+- New file `bms_core/adapter_rules.py` with the owner DUT (`files`, and the `today` list of DUT): the stand-in
+  headers and stand-in functions of a vendor library for a host adapter, written from the platform tables in
+  `dut/adapter_tables` (covered by `dut/**`) and the team's rows of the PC, without a model, and the backend "rules"
+  of `draft_adapter` with the probes of its drafts. It imports DUT names only (`adapter_ai`, `adapter_surface`,
+  `adapter_split`, `adapter_board`, `dut_build`, `dut_build_clang`), inside functions. Nothing is sent. Its probes run
+  in a child process (`python -m bms_core.adapter_rules probe`), which `bms_core/standalone.py` (CLI) names among its
+  child modules; CLI calls DUT already.
+- New files `bms_core/adapter_split.py` and `bms_core/adapter_board.py` with the owner DUT (`files`, and the `today`
+  list of DUT): the copy of a firmware's main file split into its start-up and one pass of its endless loop (from
+  the syntax tree of the bundled clang), and the board logic of page 2 with the entry of the contract it writes.
+  Neither imports anything from `bms_core`. Nothing is built and nothing is sent.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, change of 2026-11-24: the names of the removed fault form leave the map
 

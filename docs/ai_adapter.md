@@ -2,11 +2,20 @@
 
 Firmware written for a microcontroller often does not build on a PC as it is. A host MCU adapter closes that gap
 without touching the firmware. This page describes the adapter that a language model drafts and a person approves
-(decision of the team lead of 2026-11-16). Code: [`bms_core/adapter_ai.py`](../bms_core/adapter_ai.py), commands
-`python -m bms_core adapter-draft` and `adapter-approve`, and the tab "Host MCU adapter" on page ② of the app.
+(decision of the team lead of 2026-11-16), and since 2026-11-27 the adapter that the platform writes from its tables
+without a model ("Adapters from the platform's tables", below). Code: [`bms_core/adapter_ai.py`](../bms_core/adapter_ai.py)
+and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `python -m bms_core adapter-draft` and
+`adapter-approve`, and the tab "Host MCU adapter" on page ② of the app.
 
 ## 한국어 요약
 
+- **표로 쓰는 어댑터(2026-11-27)**: 플랫폼에 표가 있는 제조사 라이브러리(지금은 STM32 HAL과 Infineon cyhal)의 펌웨어는
+  모델 없이 이 PC에서 초안을 씁니다. 같은 펌웨어면 늘 같은 파일이 나오고, 아무것도 보내지 않으며, 빌드와 탐침까지
+  30초 안팎입니다. 대역 함수는 표의 행(인자를 플랫폼 부품으로 옮기는 작은 어휘)으로, `main` 파일은 시작부와 루프 한
+  바퀴로 나눈 사본으로, 계약 진입 함수는 ② 화면의 보드 논리(예: `MCU_Power_off := MCU.PWR_HOLD = Low`)로 만듭니다.
+  표에 없는 이름은 ② 화면에 빨갛게 보이고, 그런 펌웨어는 모델 경로를 씁니다. 승인 전에 탐침(행마다 확인, 짧은 계약
+  실행, 가상 게이지가 답하지 않는 명령 목록)을 돌려 기록에 남깁니다. 판정이 아니라 승인하는 사람을 위한 정보입니다.
+  자세한 것은 아래 "Adapters from the platform's tables".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -947,6 +956,105 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
 | Tier A with that configuration | 58 PASS, 109 FAIL, 7 INCONCLUSIVE; no tick with a valid input is a fail-safe. The FAILs are early and missed trips and missed recoveries in the scenarios of COV, CUV, OCC, OCD and UT, whose settings differ from the set. The thresholds of OT equal those of the set, and 25 of the 26 scenarios of that requirement pass; the one FAIL is the combination of OT with OCD, whose trip differs |
 | closed loop, `SCN-CL-OT-RAMP-01` (MATLAB R2026a, `matlab -batch`, 164 s) | PASS with every check: the trip in time, both enables off while the over-temperature holds, the fault mask, the cut-off of the current in the plant, the trace against the reference. The harness inside Simulink compiled the drafted register front, the stand-in of the FSP with its callbacks and the firmware |
 
+## Adapters from the platform's tables (2026-11-27)
+
+For firmware on a vendor library the platform has a table for, the draft is written on this PC without a model: the
+same firmware always gets the same bytes, nothing is sent and no consent is asked, and a draft with its build and
+its probes takes about half a minute. The draft is checked, built, recorded and approved like a draft of a model
+(the backend "rules" of `draft_adapter`; its record says so: `RULES_NOTE`, `consent.given` false, one attempt).
+Firmware the tables do not cover keeps the way of a model. The plan of 2026-11-27 decided this, after the lead
+compared 21 approved adapters: each draft of a model had its own bus framing, pin table and clock.
+
+What the draft holds, and where it comes from:
+
+- **Stand-ins of the vendor library** (`bms_core/adapter_rules.py`): the platform tables
+  `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL) and `cyhal.yaml` (Infineon cyhal, ModusToolbox) hold the
+  platform's own minimal declarations, written from the public APIs, and one row per vendor function. A row says
+  what its stand-in does in a small vocabulary: `constant` (a fixed result and fixed members of an argument),
+  `translate` (`pin_write`, `pin_read`, `pin_toggle`, `pin_config`, `bus_read`, `bus_write`, `tick_ms`: the
+  arguments go to a platform part) and `callback` (`call`, `pin_edges`, `timer_start`, `timer_stop`: the
+  firmware's own function is called back). An expression of a row may name the function's parameters, the names
+  of its table, the words of C and the constants of `sim_mcu`, nothing else (`check_row`): no row can read a
+  measurement, a threshold or a delay. The draft gets `sil_sdk.h` (the declarations and prototypes the firmware
+  uses), one stand-in for every vendor header the firmware includes, `sil_glue.h` and `sil_stubs.c`.
+- **The main file, split** (`bms_core/adapter_split.py`): `sil_main.c` is a copy of the firmware's main file in
+  which `main` (or `hal_entry`) is its start-up (`SilFw_Start`) and one pass of its endless loop
+  (`SilFw_LoopOnce`), cut along the syntax tree of the bundled clang. A `continue` of the loop ends the pass, a
+  `return` of `main` and every other endless loop without an exit (an error handler) halt the MCU
+  (`SimMcu_Halt`), locals before the loop become static, and `SilFw_ResetStatics` gives the variables of the main
+  file their first values at every start of the MCU. A `break` of the loop, a `goto`, a loop through a macro and an
+  `#if` that crosses a cut are refused. The main file itself stays out of the build, as before.
+- **The entry of the contract** (`bms_core/adapter_board.py`): `sil_entry.c`, from the *board logic* of page 2, the
+  facts of the board no file of the firmware holds. One slot a line, for example
+  `MCU_Power_off := MCU.PWR_HOLD = Low`, `MCU_Wake := rise(Cmd.BUTTON) OR rise(Cmd.CHARGER_PRESENT)`,
+  `MCU.SHUTDN := NOT Cmd.BUTTON`, `FAULT_RESET := restart`, `SHUTDOWN_REQUEST := call AppShutdown_Request()`,
+  `CHARGER := Cmd.CHARGER_PRESENT`. Signals are `Cmd.<command>`, `GaugeIC.<state>` and `MCU.<pin>` (a pin name of
+  the firmware's headers, or a pin as the table writes one); operators `AND`, `OR`, `NOT`, `= Low`, `= High`,
+  `rise()`, `fall()`. Every name is checked and every line turned into C; no other C is taken from the page.
+- **Platform parts**: `virtual_gauge` (the gauge IC: protections, FET pins, registers), `sim_mcu` (pins, the
+  time of the MCU, timers, pin edges, a halt) and `gauge_smbus` (the bytes of the bus to the gauge, with a log of
+  the commands and a tap of the last read of SafetyStatus).
+
+One call of `bms_dut_step_v2` is one control period: the commands of the period and the charger; a latched supply
+that MCU_Wake gives back; the virtual gauge; a supply that is a level (without MCU_Wake: NOT MCU_Power_off); after a
+reset of the MCU its start-up, else its time moved on by the period (with the callbacks of its timers); the input
+pins, the pin edges and the call of a command; one pass of the loop; the outputs; at the end, the loss of a latched
+supply. The FET permissions are the FET pins of the virtual gauge. The fault mask is SafetyStatus as the firmware
+itself last read it over the bus while the MCU runs (a refused read gives -1 with every channel and INVALID), and the
+trip states of the gauge while the MCU does not run or has not read it since its start.
+
+**What the tables lack** is shown before any draft. The scan of `bms_core/adapter_surface.py` lists every function,
+type, constant and struct member the firmware uses from its vendor library; a name without a row is red on page 2.
+The person can fill it with a row of the team table of this PC (`runs/ui/adapter_rows/<sdk>.yaml`, outside git),
+with a review mark: `right`, `unsure` or `wrong` (a row marked `wrong` is not used). Until every name has a row the
+draft stays with the model.
+
+**Probes before the approval.** After a draft from the tables built, it is built once more with probes and run in a
+child process (`python -m bms_core.adapter_rules probe`): every row with a probe in its table calls its stand-in with
+fixed arguments and checks the platform part; a short run of the contract checks that the start-up ends without a
+halt, that both FETs come on and that an over-current pulse switches the discharge FET off; and the bus log names
+every command the firmware sent that the virtual gauge did not answer, with the line of the firmware that defines
+it. The record keeps this as `probes`; page 2 and `adapter-draft` show it. It is information for the person who
+approves, not a verdict.
+
+**Use.** Page 2, tab "Host MCU adapter": the simulation slots fill as the copy is attached, the board logic is typed
+slot by slot, and "Draft with the platform rules (no model)" makes the draft. On the command line:
+
+```
+python -m bms_core adapter-draft <folder> --backend rules --board board.txt --cells 4 --charger-v 16.8 [--toolchain clang]
+python -m bms_core adapter-approve <work folder> --by <name>
+```
+
+**What was checked on 2026-11-27.**
+
+- Tests with firmware made up for them (`tests/python/test_adapter_rules.py`, `test_adapter_split.py`,
+  `test_adapter_board.py`, `test_adapter_rules_backend.py`, `test_adapter_sim_parts.py`, `test_app_adapter_slots.py`):
+  an STM32 HAL and a cyhal application are scanned, their stand-ins written and built with MSVC and with clang, and
+  pins, edges, timers and the gauge do what the rows say; main files are split and run pass by pass, with ten cases
+  the split refuses; a whole adapter is stepped through the contract (start-up, time, fault mask from the firmware's
+  own read, shutdown call, loss of the supply, wake, key edge, restart); a draft goes through `draft_adapter` and the
+  command line and is approved; two drafts of the same inputs are the same bytes; page 2 fills its slots, checks the
+  board logic, drafts without consent and keeps a row of the team for a red name.
+- The single-pack pair of 2026-11-24 (the same application on an ST STM32G0 and an Infineon PSoC 4, each with a TI
+  BQ41Z50 gauge; firmware of the lead, kept outside the repository): with the board logic of the notes the model
+  drafts were asked with, both drafts from the tables built at the first attempt with MSVC (about 33 s with the
+  probes; about 22 s with clang), and every probe passed. Compared with the approved model adapter of the ST version
+  on the same inputs, bit for bit, the outputs that the checks read (the return value, both FET permissions, the
+  fault mask, the trip states and the delay counters) were the same for both drafts from the tables in all 174
+  generated Tier A scenarios (19,559 ticks), in four sequences with commands from outside the pack and in 100,000
+  ticks at and around the thresholds. The telemetry differs, which no check reads: the entry from the tables gives
+  the supply hold only, the model adapters read voltages and the state of charge from a structure of the firmware.
+  The bus log of both names the commands the firmware sends and the virtual gauge does not answer (0x0E, 0x17, 0x4F,
+  0x77 and six blocks of 0x44), as for the model adapters.
+- After a person approved both drafts, the runs of the platform on the approved builds, under the conditions of
+  2026-11-24 (4S4P, 25 degC, FETs off at the start, the response rule of the low-voltage shutdown), gave scenario by
+  scenario the verdicts of the approved model adapters: the Tier A suite of 174 scenarios 109 PASS, 57 FAIL and 8
+  INCONCLUSIVE for both versions (the FAILs are places where the policy of the firmware differs from the requirement
+  set, as on 2026-11-24); the closed loop of `SCN-SP-CL-LOWBAT-SHUTDOWN-01` with the Python engine PASS with the same
+  nine checks, its `signals.csv` and `plant.csv` byte for byte those of the model adapters; and the eleven
+  closed-loop scenarios of the FET cut-off matrix 8 PASS and 3 INCONCLUSIVE (by design), each the verdict of the
+  model adapter of the same version.
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
@@ -1041,3 +1149,12 @@ included. A person approved it the same night (`adapter-approve`), and it was ru
   adapter. The report says this under its limitations when it carries such a line.
 - The contract does not pass the control period. The request tells the model the period of the requirement set
   (`--period-ms`, 100 ms by default); firmware that keeps time gets it from the adapter as a constant.
+- Drafts from the platform's tables (2026-11-27) cover the STM32Cube HAL and Infineon cyhal, firmware with a gauge
+  IC that the virtual gauge stands for, and a bare-metal main loop. An RTOS start (`osKernelStart`), firmware that
+  writes the registers of its MCU itself, the structure of an AFE and the CAN, UART and USB functions of a library
+  have no table yet: such firmware keeps the way of a model, or its names are filled by rows of the team.
+- In a draft from the tables a wait of the firmware takes no simulated time, as in the drafts of a model before:
+  one control period stands for one pass of the loop. A loop of the firmware that waits until the time of the MCU
+  has moved on never ends inside one period.
+- `SilFw_ResetStatics` sets the variables of the main file again at a restart of the MCU. The variables of the other
+  files of the firmware keep their values: their own start-up functions set them, as on the drafts of a model.
