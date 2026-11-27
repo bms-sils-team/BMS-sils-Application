@@ -72,6 +72,16 @@ build").
     세트에서 유도한 값을 그대로 두고, 요구사항 세트와 다른 칸을 실행 전에 보여 줍니다.
   - 쓰는 곳: ③ 화면 "Settings of another gauge IC (read by the adapter draft)"의 "Use these settings as the DUT
     configuration", 명령줄 `adapter-settings <작업 폴더> --reqset <세트>`. 어댑터가 승인된 뒤에만 쓸 수 있습니다.
+- **요구사항 세트가 다루지 않는 팩(2026-11-27)**: 데이터 플래시에는 병렬 수를 적는 칸이 없습니다. 게이지는 직렬 셀
+  수와 팩 용량만 압니다. 그래서 요구사항 세트에 그 병렬 수의 과전류 요구가 없어도(M50T 세트의 과전류 요구는 Np 4 전용)
+  설정 파일이 있으면 DUT 설정을 만듭니다.
+  - 세트가 값을 주지 않는 채널(예: Np 2의 OCC·OCD)은 파일의 값만으로 채우고, 화면과 명령이 그 채널을 알려 줍니다.
+    그 채널은 실행은 되지만 **판정하지 않습니다**(그 요구사항을 검증하는 시나리오는 INCONCLUSIVE, NOT_APPLICABLE).
+  - 파일에도 세트에도 값이 없는 칸은 그 칸의 이름을 적어 거절합니다.
+  - **용량 확인**: 병렬 수의 한계는 Design Capacity 파라미터의 상한(이 계열 32767 mAh)뿐입니다. 셀 용량 × Np가 그
+    이하이면 맞는 팩이고, 넘으면 이 게이지로는 그 팩의 용량을 설정할 수 없다고 알립니다(M50T 4.86 Ah면 6P까지).
+    파일의 Design Capacity가 팩 용량과 10 % 넘게 다르면 다른 팩의 파일일 수 있다고 알립니다. 판정이 아니라 안내입니다.
+  - 파일 없이 그런 팩을 돌리려 하면 전과 같이 막고, 안내문이 이 방법을 알려 줍니다.
 - **한계**: 파라미터 이름은 BQ41Z50 계열 기준입니다. 다른 계열은 이름이 다를 수 있고, 그러면 그 칸은 "행 없음"으로
   남습니다. 레지스터 맵이 다른 게이지 IC(다른 제조사의 것 포함)의 설정 파일은 이 판독기가 읽지 않습니다. 그 IC는
   설정 파일과 문서를 어댑터 초안 요청에 첨부하고, 초안이 읽어 낸 값을 사람이 승인한 뒤 DUT 설정으로 씁니다(아래
@@ -308,6 +318,40 @@ two steps ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gaug
 
 The DUT configuration written this way names its origin (`source`: the kind, who approved, the SHA-256 of the
 adapter record, the documents), and the configuration of the app keeps it under `gauge_draft`.
+
+## A pack the requirement set does not cover (since 2026-11-27)
+
+A data flash has no row for the parallel count. The gauge knows its cells in series (DA Configuration) and the
+capacity of the pack (Design Capacity mAh), and its protection settings are in the export whatever a requirement set
+covers. The over-current requirements of REQSET-M50T-3S4P-V0 are written for Np 4, so until this change a pack with
+another parallel count had no DUT configuration at all, with or without an export: the export was read against a
+configuration derived from the whole set, and that derivation was refused.
+
+- The base is now the partial configuration (`bms_core.dut_config.derive_partial_dut_config`): the slots the set
+  states at the pack's temperature and Np, and None for a channel without exactly one applicable trip requirement,
+  with the channel named. `derive_dut_config` is unchanged and refuses such a pack as before.
+- The file fills the slots the set does not state. The result names them (`slots_without_base`), page ③ and
+  `gauge-config` say which channels they are, and `differences` leaves them out: there is nothing to compare with.
+- A slot that neither the file nor the set holds is refused with one sentence that names it.
+- Such a channel is run and **not judged**. A requirement that does not apply gets one check, CHK-APPLICABILITY,
+  INCONCLUSIVE with NOT_APPLICABLE (`bms_core/oracle/applicability.py`), and the reference trace follows the logged
+  flag of that channel. Page ⑤ says so before a run, in the box "What the queue will run": "Not judged for this
+  pack: OCC, OCD". Whether the over-current levels of the file are right for the cells is not checked by anything
+  here; a requirement set with over-current requirements for that parallel count is what would judge them.
+- Without a file such a pack stays blocked, and the message names this way out.
+
+**The capacity of the pack against the gauge** (`bms_core.gauge_gg.capacity_check`). The parallel count of a pack is
+limited only by the largest value the parameter Design Capacity mAh takes, 32767 mAh in this family: a pack fits
+while the capacity of one cell times the parallel count is not above it (six M50T cells of 4.86 Ah in parallel). Page
+③ and `gauge-config` say whether the pack fits, and compare the Design Capacity of the file with the pack: beyond
+10 % they say that the export may belong to another pack. The cell capacity is that of the cell model of the pack
+(page ①); `gauge-config --cell-capacity-ah` gives another one. This is information for a person, not a verdict.
+
+Checked on 2026-11-27 (`tests/python/test_gauge_np.py`, `tests/python/test_app_gauge_np.py`): the test file at Np 1,
+2, 3 and 8; a file without an over-current row at Np 2 (refused, the slot named); `gauge-config --np 2` and `--np 8`;
+page ③ and page ⑤ at Np 2; and a closed-loop run of a 2S2P pack with the shipped gauge example and the Python
+engine, whose gauge opens the discharge FET at its own level (-13.1 A after 2 s) while REQ-OCD-TRIP-01 is not judged
+and no check of the run fails.
 
 ## Limits
 

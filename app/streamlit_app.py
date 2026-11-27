@@ -1420,11 +1420,21 @@ def _requirement_gaps(rs, pack: dict) -> list[str]:
     return gaps
 
 
+def _uncovered_channels(rs, pack: dict) -> list[str]:
+    """The channels of _requirement_gaps by name: those without exactly one applicable trip requirement at the pack's
+    Np and temperature. With a DUT configuration from a gauge file such a channel is run and not judged."""
+    temp, n = float(pack["temperature_c"]), int(pack["np"])
+    applicable = rs.applicable_trips(temperature_c=temp, np_cells=n, tier="A")
+    return [ch for ch in CHANNELS_V2 if len([r for r in applicable if r.channel == ch and r.usable]) != 1]
+
+
 def _blocked_text(rs, gaps: list[str]) -> str:
     why = "; ".join(gaps) if gaps else (st.session_state.dut_params_note or "no DUT configuration").rstrip(".")
     return (f"Runs are blocked: there is no DUT configuration for this pack: {why}. The DUT needs exactly one threshold pair "
             f"per channel from {rs.id}, so choose Np and a temperature the requirement set covers on page ①, or add "
-            "requirements for these conditions.")
+            "requirements for these conditions. A pack with a gauge IC can take its configuration from the settings file "
+            "of the gauge instead (page ③, \"Gauge IC settings (.gg.csv)\"): a gauge has its settings whatever the "
+            "requirement set covers, and a channel without a requirement is then run and not judged.")
 
 
 def _params_caption(params) -> str:
@@ -3369,10 +3379,10 @@ def page_requirements() -> None:
     params = _dut_params()
     note = st.session_state.dut_params_note
     if params is None:
+        # no configuration from the requirement set: the settings file of a gauge IC can still supply one, because a
+        # gauge has its settings whatever the set covers (since 2026-11-27)
         st.warning(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
-        st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
-        st.caption("A gauge settings file is read against the DUT configuration of these conditions, and there is none: "
-                   "see the warning above.")
+        _gauge_file_section(rs, None)
         _responses_section()
         return
     if note:
@@ -3488,19 +3498,29 @@ GAUGE_EXAMPLE = ROOT / "dut" / "data_flash" / "m50t_3s4p_test.gg.csv"
 
 def _gauge_settings(rs, text: str, name: str) -> dict:
     """The DUT configuration a gauge data flash export stands for (bms_core.gauge_gg), against the configuration
-    derived from the requirement set at the conditions of page ①: {"settings", "differences", "base", "error"}."""
+    derived from the requirement set at the conditions of page ①: {"settings", "differences", "base", "flash",
+    "capacity", "error"}.
+
+    The base is the partial one (bms_core.dut_config.derive_partial_dut_config, since 2026-11-27): a channel the
+    requirement set states nothing for at these conditions, such as the over-current channels of a pack with another
+    parallel count, takes its settings from the file alone, and ``base["missing"]`` names it. ``capacity`` is the check
+    of the gauge's Design Capacity against the cells of the pack (None when the cell model has no capacity)."""
     from bms_core import gauge_gg
+    from bms_core.dut_config import derive_partial_dut_config
 
     pack = st.session_state.pack
     try:
-        base = derive_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
+        base = derive_partial_dut_config(rs, temperature_c=float(pack["temperature_c"]), np_cells=int(pack["np"]))
         gg = {**gauge_gg.parse_gg(text), "file": name, "sha256": hashlib.sha256(text.encode("utf-8")).hexdigest()}
         settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
         flash = gauge_gg.flash_constants(gg)         # the rest of the data flash: build constants of the virtual gauge
+        cell_ah = _cell_capacity_ah(pack)
+        capacity = (gauge_gg.capacity_check(gg, cell_capacity_ah=cell_ah, np_cells=int(pack["np"]))
+                    if cell_ah else None)
         return {"settings": settings, "differences": gauge_gg.differences(settings, base), "base": base, "flash": flash,
-                "error": ""}
-    except ValueError as e:           # GaugeFileError, or no configuration derivable at these conditions
-        return {"settings": None, "differences": [], "base": None, "flash": None, "error": str(e)}
+                "capacity": capacity, "error": ""}
+    except ValueError as e:           # GaugeFileError: a file that cannot be used, or a slot nobody holds
+        return {"settings": None, "differences": [], "base": None, "flash": None, "capacity": None, "error": str(e)}
 
 
 def _gauge_flash_state() -> None:
@@ -3588,7 +3608,9 @@ def _gauge_remember(text: str, name: str, sha256: str) -> None:
 
 def _gauge_file_section(rs, params: dict) -> None:
     """Page ③: the data flash export of a gauge IC (.gg.csv) as the DUT configuration and as the data flash of the
-    virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here."""
+    virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here. ``params`` is None for a
+    pack the requirement set gives no DUT configuration for (another parallel count, for example): the file can then
+    supply the configuration, the channels without a requirement included."""
     st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
     st.caption("For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
                "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
@@ -3649,21 +3671,47 @@ def _gauge_file_section(rs, params: dict) -> None:
         for note in s["notes"]:
             if not note.startswith(("inconsistent settings: ", "recovery by a current in the other direction: ")):
                 st.caption(f"Note: {note}")
+        missing = list((res["base"] or {}).get("missing") or [])
+        if missing:
+            pack = st.session_state.pack
+            st.info(f"{rs.id} states no single {' and no single '.join(missing)} trip requirement for Np {int(pack['np'])} at "
+                    f"{float(pack['temperature_c']):g} °C. The {', '.join(missing)} settings are those of the file alone, "
+                    f"and no requirement judges {'that channel' if len(missing) == 1 else 'those channels'} at these "
+                    "conditions: a scenario that verifies one of them ends INCONCLUSIVE (NOT_APPLICABLE).")
         if res["differences"]:
             st.warning(f"{len(res['differences'])} slot(s) differ from the configuration derived from {rs.id}: "
                        + "; ".join(f"{d['slot']} {d['value']:g} {d['unit']} (requirement set {d['reference']:g})"
                                    for d in res["differences"])
                        + ". Runs judge the firmware with these settings against the requirement set.")
+        elif missing:
+            st.success(f"Every slot that {rs.id} states at these conditions equals the configuration derived from it.")
         else:
             st.success(f"Every slot equals the configuration derived from {rs.id} at these conditions.")
         flash = res["flash"]
         _gauge_flash_table(flash)
+        capacity = res.get("capacity")
+        if capacity:
+            # a data flash has no row for the parallel count: the pack fits the gauge while its capacity is not above
+            # the largest Design Capacity of the family
+            (st.caption if capacity["fits"] else st.error)(f"Capacity: {capacity['sentences'][0]}")
+            for sentence in capacity["sentences"][1:]:
+                (st.warning if capacity["differs"] else st.caption)(f"Capacity: {sentence}")
         if st.button("Use these settings as the DUT configuration", key="gauge_use"):
-            new = {**params, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
+            # without a configuration from the requirement set (params None), the frame of the partial one: its
+            # conditions keep the result with this pack, and its thresholds and delays are all replaced below
+            frame = params if params is not None else {k: v for k, v in res["base"].items() if k != "missing"}
+            new = {**frame, "thresholds": list(s["thresholds"]), "delays": list(s["delays"]),
                    "edited_in_ui": datetime.now().isoformat(timespec="seconds"),
-                   "gauge_file": {"file": name, "sha256": s["sha256"], "slots_from_file": s["slots_from_file"]}}
+                   "gauge_file": {"file": name, "sha256": s["sha256"], "slots_from_file": s["slots_from_file"],
+                                  **({"channels_without_requirement": missing} if missing else {})}}
             new.pop("gauge_draft", None)            # the settings of an adapter draft are no longer what is in use
             st.session_state.dut_params = new
+            if missing:                             # the note still said that no configuration can be derived
+                st.session_state.dut_params_note = (
+                    f"DUT configuration from the gauge file {name} for {_cond_text(_conditions_of(new))}: {rs.id} states no "
+                    f"trip requirement for {', '.join(missing)} there, so "
+                    f"{'that channel runs' if len(missing) == 1 else 'those channels run'} with the settings of the file "
+                    "and without a verdict.")
             UI_DIR.mkdir(parents=True, exist_ok=True)
             (UI_DIR / "dut_params_ui.json").write_text(json.dumps(new, indent=2), encoding="utf-8")
             if up is not None or picked is not None:        # the test file of the example is always there: not kept
@@ -4502,10 +4550,17 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
         if engine == "python":
             engine_text += ", firmware DLL built with " + next(label for label, name in TOOLCHAIN_CHOICES.items()
                                                                if name == toolchain)
+        # a channel the requirement set states nothing for at this pack (its settings come from a gauge file): one more
+        # line, and only then, so that a pack the set covers reads as before
+        rs = _reqset()
+        unjudged = _uncovered_channels(rs, pack)
         st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
                     f"- DUT: {dut['label']}: {built}\n"
                     f"- Engine: {engine_text}\n"
                     f"- Body diode check: {_body_diode_check_text(pack)}\n"
+                    + (f"- Not judged for this pack: {', '.join(unjudged)} ({rs.id} has no trip requirement for "
+                       f"{'it' if len(unjudged) == 1 else 'them'} at Np {int(pack['np'])}, {float(pack['temperature_c']):g} °C; "
+                       "the DUT runs with its own settings there)\n" if unjudged else "")
                     + (f"- Scenarios ({len(tier_b)}), one run each, in this order:" if tier_b else
                        "- Scenarios: none. No closed-loop scenario is selected (page ④)."))
         notes = []

@@ -375,8 +375,15 @@ def test_the_command_names_what_differs_and_what_it_cannot_use(tmp_path, capsys)
     assert "the mapping expects mV" in capsys.readouterr().err and not (tmp_path / "b").exists()
     assert main(["gauge-config", str(tmp_path / "none.gg.csv"), "--reqset", str(REQSET)]) == 2
     assert "cannot be read" in capsys.readouterr().err
-    assert main(["gauge-config", str(EXAMPLE), "--reqset", str(REQSET), "--np", "3", "--out", str(tmp_path / "c")]) == 2
-    assert "no DUT configuration can be derived" in capsys.readouterr().err
+    # until 2026-11-27 a pack the set has no over-current requirement for (Np 3) was refused here with "no DUT
+    # configuration can be derived". The lead's decision of that day: a gauge has its settings whatever the set covers,
+    # so the file supplies those channels (tests/python/test_gauge_np.py); refused is only a slot nobody holds
+    assert main(["gauge-config", str(EXAMPLE), "--reqset", str(REQSET), "--np", "3", "--out", str(tmp_path / "c")]) == 0
+    assert "no requirement judges that channel at these conditions" in capsys.readouterr().out
+    lacking = tmp_path / "lacking.gg.csv"
+    lacking.write_text(_text(**{"Protections/OCD1/Threshold": None}), encoding="utf-8")
+    assert main(["gauge-config", str(lacking), "--reqset", str(REQSET), "--np", "3", "--out", str(tmp_path / "d")]) == 2
+    assert "no value for OCD trip" in capsys.readouterr().err and not (tmp_path / "d").exists()
 
 
 @needs_v2_dll

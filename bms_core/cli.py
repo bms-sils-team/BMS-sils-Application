@@ -1154,20 +1154,27 @@ def cmd_gauge_config(args) -> int:
     protection settings of the file in the slots of the contract, the other slots from the configuration derived from
     the requirement set. Writes the DUT configuration and the mapping, and prints which slots differ from the
     requirement set. Nothing is judged: exit code 0 also when slots differ (the runs judge), 2 for a file or
-    requirement set that cannot be used."""
+    requirement set that cannot be used.
+
+    A channel the requirement set states nothing for at these conditions (for example no over-current requirement for
+    this parallel count) takes its settings from the file alone (since 2026-11-27): a gauge has its settings whatever
+    a requirement set covers. The command says so, and that no requirement judges that channel there. Exit code 2 only
+    when the file has no row for such a slot either."""
     from bms_core import gauge_gg
-    from bms_core.dut_config import derive_dut_config
+    from bms_core.dut_config import derive_partial_dut_config
+    from bms_core.generator_b import default_stage, load_stage_plant
 
     rs = load_requirement_set(args.reqset)
-    try:
-        base = derive_dut_config(rs, temperature_c=args.temperature, np_cells=args.np)
-    except ValueError as e:
-        raise UsageError(f"no DUT configuration can be derived from {rs.id} at {args.temperature:g} degC, Np {args.np}: {e}") from None
+    base = derive_partial_dut_config(rs, temperature_c=args.temperature, np_cells=args.np)
+    cell_ah = args.cell_capacity_ah
+    if cell_ah is None:
+        cell_ah = float(load_stage_plant(default_stage()).capacity_ah)
     try:
         gg = gauge_gg.read_gg(args.file)
         settings = gauge_gg.gauge_settings(gg, ts_s=rs.ts_s, base=base)
         differ = gauge_gg.differences(settings, base)
         flash = gauge_gg.flash_constants(gg)
+        capacity = gauge_gg.capacity_check(gg, cell_capacity_ah=cell_ah, np_cells=args.np)
     except gauge_gg.GaugeFileError as e:
         raise UsageError(str(e)) from None
     out_dir = Path(args.out) if args.out else ROOT / "runs" / "_gauge" / Path(args.file).name.split(".")[0]
@@ -1176,7 +1183,8 @@ def cmd_gauge_config(args) -> int:
     params["source"]["base"] = {"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np}
     (out_dir / "dut_params_gauge.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
     record = dict(settings, base={"reqset": rs.id, "reqset_sha256": rs.sha256, "temperature_c": args.temperature, "np": args.np,
-                                  "thresholds": base["thresholds"], "delays": base["delays"]}, differences=differ)
+                                  "thresholds": base["thresholds"], "delays": base["delays"], "missing": base["missing"]},
+                  differences=differ, capacity=dict(capacity, cell_capacity_ah=cell_ah))
     (out_dir / "gauge_settings.json").write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
     print(f"gauge settings {settings['file']} ({settings['rows_in_file']} rows, sha256 {settings['sha256'][:12]}): "
           f"{settings['slots_from_file']} of 24 slots from the file, {settings['slots_from_base']} from {rs.id}")
@@ -1195,8 +1203,15 @@ def cmd_gauge_config(args) -> int:
         for d in differ:
             print(f"    {d['slot']:<20} {d['value']:>10g} {d['unit']:<6} requirement set: {d['reference']:g}")
         print("  (run information: the runs judge the firmware with these settings against the requirement set)")
+    elif base["missing"]:
+        print(f"  every slot that {rs.id} states at {args.temperature:g} degC, Np {args.np} equals the configuration derived from it")
     else:
         print(f"  every slot equals the configuration derived from {rs.id} at {args.temperature:g} degC, Np {args.np}")
+    for channel in base["missing"]:
+        print(f"  {rs.id} has no single {channel} trip requirement at {args.temperature:g} degC, Np {args.np}: the {channel} "
+              "settings are those of the file, and no requirement judges that channel at these conditions")
+    for sentence in capacity["sentences"]:
+        print(f"  capacity: {sentence}")
     print(f"  -> {out_dir / 'dut_params_gauge.json'} (--dut-params of run, suite, run-b, suite-b), {out_dir / 'gauge_settings.json'}")
     # the rest of the data flash that the virtual gauge has: build constants of its header, set by one written C file
     flash_path = out_dir / gauge_gg.FLASH_SOURCE_NAME
@@ -1642,6 +1657,9 @@ def main(argv=None) -> int:
     gc.add_argument("--reqset", required=True, help="the requirement set: its tick, and the base of the slots the file has no row for")
     gc.add_argument("--temperature", type=float, default=25.0, help="pack temperature in degC of the base configuration (default 25)")
     gc.add_argument("--np", type=int, default=4, help="cells in parallel of the base configuration (default 4)")
+    gc.add_argument("--cell-capacity-ah", type=float, default=None,
+                    help="capacity of one cell in Ah, for the check of the gauge's Design Capacity against the pack "
+                         "(default: the capacity of the cell model the platform ships)")
     gc.add_argument("--out", help="folder for dut_params_gauge.json, gauge_settings.json and the data flash file of the virtual "
                                    "gauge (default runs/_gauge/<file name>)")
     gc.set_defaults(fn=cmd_gauge_config)
