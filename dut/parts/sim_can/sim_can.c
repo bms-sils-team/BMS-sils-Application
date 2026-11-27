@@ -62,6 +62,7 @@ static SimCanController s_ctl[SIM_CAN_CONTROLLERS];
 static SimCanLogEntry s_log[SIM_CAN_LOG_ENTRIES];
 static uint32_t s_log_count;
 static uint32_t s_log_lost;
+static uint32_t s_unacked[SIM_CAN_CONTROLLERS];
 static uint32_t s_now_ms;
 static SimCanHandler s_handler;
 static void *s_handler_argument;
@@ -96,6 +97,7 @@ void SimCan_McuReset(void)
 void SimCan_LogClear(void)
 {
     memset(s_log, 0, sizeof(s_log));
+    memset(s_unacked, 0, sizeof(s_unacked));
     s_log_count = 0U;
     s_log_lost = 0U;
 }
@@ -275,6 +277,11 @@ uint32_t SimCan_LogByte(uint32_t entry, uint32_t index)
 uint32_t SimCan_LogEntriesLost(void)
 {
     return s_log_lost;
+}
+
+uint32_t SimCan_LogUnacked(uint32_t controller)
+{
+    return (controller < SIM_CAN_CONTROLLERS) ? s_unacked[controller] : 0U;
 }
 
 /* ------------------------------------------------------------------ set-up */
@@ -488,6 +495,7 @@ void SimCan_BusTick(uint32_t controller, int acknowledged)
     }
     if (acknowledged == 0) {
         c->last_error = SIM_CAN_ERROR_ACK;  /* nobody acknowledges: the frames wait, as with automatic retransmission */
+        ++s_unacked[controller];
         return;
     }
     for (k = 0U; k < c->tx_count; ++k) {

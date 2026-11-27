@@ -31,8 +31,9 @@
  *              the times of the first and the last one, the shortest and the longest gap, the bytes of the last one,
  *              and for the board's frames those the filters rejected and those dropped (FIFO full, controller not
  *              started). At most SIM_CAN_LOG_ENTRIES identifiers; a frame of another one is counted in
- *              SimCan_LogEntriesLost. The time is the one the board side sets (SimCan_SetTimeMs). The log changes nothing
- *              on the bus, and an MCU reset keeps it.
+ *              SimCan_LogEntriesLost. Per controller, the bus ticks at which its frames waited without an acknowledge
+ *              (SimCan_LogUnacked). The time is the one the board side sets (SimCan_SetTimeMs). The log changes
+ *              nothing on the bus, and an MCU reset keeps it.
  *
  * Every function is deterministic and uses no clock, file, console or thread of the PC.
  */
@@ -45,7 +46,7 @@
 #define SIM_CAN_CONTROLLERS         4U
 #define SIM_CAN_TX_BUFFERS_MAX      32U
 #define SIM_CAN_FIFO_DEPTH_MAX      64U
-#define SIM_CAN_FILTERS             16U      /* per kind of identifier (standard, extended) */
+#define SIM_CAN_FILTERS             32U      /* per kind of identifier (standard, extended) */
 #define SIM_CAN_DATA_BYTES          8U
 #define SIM_CAN_LOG_ENTRIES         64U
 
@@ -155,5 +156,7 @@ uint32_t SimCan_LogMaxGapMs(uint32_t entry);
 uint32_t SimCan_LogDlc(uint32_t entry);
 uint32_t SimCan_LogByte(uint32_t entry, uint32_t index);
 uint32_t SimCan_LogEntriesLost(void);
+/* the bus ticks at which frames of a controller waited and no node acknowledged them, since the log was cleared */
+uint32_t SimCan_LogUnacked(uint32_t controller);
 
 #endif /* SIM_CAN_H */

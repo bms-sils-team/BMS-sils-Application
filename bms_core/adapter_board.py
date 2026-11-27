@@ -24,6 +24,17 @@ writes them on page 2 in a small *board logic* language, one slot a line::
   ``FAULT_RESET`` (``restart``: the command restarts the MCU; ``none``), ``SHUTDOWN_REQUEST`` (``call f()``: the
   command calls the firmware's function f, which takes nothing; ``none``) and ``CHARGER`` (while it holds, the
   charger voltage is at the pack terminal). Every slot has a default (DEFAULTS).
+* CAN (2026-11-28), for firmware whose stand-ins use the CAN controllers of the platform part sim_can::
+
+      CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
+      CAN.RX 0x031 on rise(Cmd.FAULT_RESET) := 1
+      CAN_ACK := Cmd.HEARTBEAT              # another node acknowledges the firmware's frames (default 1)
+      CAN_Power_off := MCU.BUCK_IN = Low    # the transceiver has no supply (default 0)
+
+  A ``CAN.RX`` line is a frame the system sends to the firmware: its identifier (``extended`` after a 29-bit one),
+  when it goes (``every`` a multiple of the control period, while a condition holds; or ``on`` a rise or a fall)
+  and its 1 to 8 bytes (a number 0 to 255, or a condition: 0 or 1). ``CAN.RX`` is the first controller (FDCAN1),
+  ``CAN2.RX`` the second. A frame goes to the firmware only while its MCU runs and the transceiver has its supply.
 
 The platform checks every name, turns the lines into C and writes the entry (:func:`entry_file`): no other C is
 taken from the page. The entry runs one control period in the order of the plan of 2026-11-27: the commands; the
@@ -64,6 +75,13 @@ SAFETY_BITS = ("(1UL << 1)", "(1UL << 0)", "(1UL << 2)", "(1UL << 4)", "((1UL <<
                "((1UL << 26) | (1UL << 27))")
 _TOKEN = re.compile(r"\s*(?:(?P<op>:=|\(|\)|=)|(?P<word>[A-Za-z_][\w.]*)|(?P<num>\d+(?:\.\d+)?))")
 _NAME = re.compile(r"[A-Za-z_]\w*")
+#: the slots of the CAN bus (2026-11-28), kept apart from SLOTS: a board without CAN has none of them
+CAN_SLOTS = {"CAN_ACK": "1", "CAN_Power_off": "0"}
+_CAN_RX_LINE = re.compile(r"CAN[1-4]?\.RX\b", re.I)
+_CAN_RX = re.compile(r"^CAN(?P<ctl>[1-4])?\.RX\s+(?P<id>0[xX][0-9A-Fa-f]+|\d+)(?P<ext>\s+extended)?\s+"
+                     r"(?:every\s+(?P<period>\d+)\s*ms(?:\s+while\s+(?P<cond>.+?))?|on\s+(?P<on>.+?))\s*$", re.I)
+_CAN_RX_FORM = ("a CAN line is CAN.RX <id> [extended] every <n> ms [while <condition>] := <bytes>, or "
+                "CAN.RX <id> [extended] on rise(<condition>) := <bytes>")
 
 
 class BoardError(Exception):
@@ -119,6 +137,14 @@ class Board:
     names: dict = field(default_factory=dict)     # own name -> tree
     text: str = ""
     given: list = field(default_factory=list)     # the slots the text sets (the others are DEFAULTS)
+    #: the CAN lines (2026-11-28): [{"controller", "id", "extended", "period_ms", "when", "on", "data", "text"}]
+    frames: list = field(default_factory=list)
+    can_ack: tuple = ("const", 1)
+    can_power_off: tuple = ("const", 0)
+
+    @property
+    def uses_can(self) -> bool:
+        return bool(self.frames) or any(s in self.given for s in CAN_SLOTS)
 
     @property
     def latched(self) -> bool:
@@ -210,14 +236,63 @@ class _Parser:
             raise BoardError(f"line {self.line}: {self.peek()[1]!r} after the end of the condition")
 
 
-def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequence[str] = ()) -> Board:
+def _condition(text: str, line_no: int, resolve):
+    p = _Parser(_tokens(text, line_no), line_no, resolve)
+    tree = p.expr()
+    p.done()
+    return tree
+
+
+def _can_rx(line: str, line_no: int, resolve, period_ms: int) -> dict:
+    """One CAN.RX line (module docstring) as {"controller", "id", "extended", "period_ms", "when", "on", "data",
+    "text"}: the bytes are numbers or condition trees."""
+    head, sep, body = line.partition(":=")
+    m = _CAN_RX.match(head.strip()) if sep else None
+    if m is None:
+        raise BoardError(f"line {line_no}: {_CAN_RX_FORM}")
+    ident, extended = int(m.group("id"), 0), bool(m.group("ext"))
+    if ident > (0x1FFFFFFF if extended else 0x7FF):
+        raise BoardError(f"line {line_no}: {m.group('id')} is no {'29-bit' if extended else '11-bit'} identifier"
+                         + ("" if extended else "; write extended after a 29-bit one"))
+    period = when = on = None
+    if m.group("period") is not None:
+        period = int(m.group("period"))
+        if period < period_ms or period % period_ms:
+            raise BoardError(f"line {line_no}: every {period} ms: a frame of the board goes at most once per control "
+                             f"period, so its period is a multiple of {period_ms} ms")
+        if m.group("cond"):
+            when = _condition(m.group("cond"), line_no, resolve)
+    else:
+        on = _condition(m.group("on"), line_no, resolve)
+        if on[0] not in ("rise", "fall"):
+            raise BoardError(f"line {line_no}: after on comes rise(...) or fall(...)")
+    items = [x.strip() for x in body.split(",")]
+    if not 1 <= len(items) <= 8 or not all(items):
+        raise BoardError(f"line {line_no}: a frame has 1 to 8 bytes, separated by commas")
+    data = []
+    for x in items:
+        if re.fullmatch(r"0[xX][0-9A-Fa-f]+|\d+", x):
+            if int(x, 0) > 255:
+                raise BoardError(f"line {line_no}: the byte {x} is more than 255")
+            data.append(int(x, 0))
+        else:
+            data.append(_condition(x, line_no, resolve))
+    return {"controller": int(m.group("ctl") or 1) - 1, "id": ident, "extended": extended, "period_ms": period,
+            "when": when, "on": on, "data": data, "text": line}
+
+
+def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequence[str] = (),
+                period_ms: int = 100) -> Board:
     """The board logic of ``text`` (module docstring). ``pins`` are the pin names of the firmware (pin_names),
     ``pins_spec`` the ``pins`` section of its table, ``functions`` the functions of the firmware that a
-    SHUTDOWN_REQUEST may call (they take nothing). BoardError for the first line that is not accepted."""
+    SHUTDOWN_REQUEST may call (they take nothing), ``period_ms`` the control period (the CAN lines go in its
+    multiples). BoardError for the first line that is not accepted."""
     names: dict = {}
     slots: dict = {}
     inputs: list = []
     given: list = []
+    frames: list = []
+    can_slots: dict = {}
 
     def resolve(word: str, line_no: int):
         if word in names:
@@ -246,6 +321,9 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
             continue
         if not line.isascii():
             raise BoardError(f"line {line_no}: only ASCII characters are taken")
+        if _CAN_RX_LINE.match(line):
+            frames.append(_can_rx(line, line_no, resolve, int(period_ms)))
+            continue
         tokens = _tokens(line, line_no)
         if len(tokens) < 3 or tokens[0][0] != "word" or tokens[1] != ("op", ":="):
             raise BoardError(f"line {line_no}: a line is: slot := value")
@@ -276,6 +354,8 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
             p.done()
             if target in ("MCU_Power_off", "MCU_Wake", "CHARGER"):
                 slots[target] = tree
+            elif target in CAN_SLOTS:
+                can_slots[target] = tree
             elif target.startswith("MCU."):
                 at = pin_of(target[4:], pins, pins_spec)
                 if at is None:
@@ -295,7 +375,9 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
     for slot, default in DEFAULTS.items():
         if slot not in slots:
             slots[slot] = default if default in (None, "none") else _Parser(_tokens(default, 0), 0, resolve).expr()
-    return Board(slots=slots, inputs=inputs, names=names, text=str(text or ""), given=given)
+    return Board(slots=slots, inputs=inputs, names=names, text=str(text or ""), given=given, frames=frames,
+                 can_ack=can_slots.get("CAN_ACK", ("const", 1)),
+                 can_power_off=can_slots.get("CAN_Power_off", ("const", 0)))
 
 
 def _uses(tree, kind: str, name: str) -> bool:
@@ -383,15 +465,23 @@ def _text_of(tree) -> str:
 
 
 def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, period_ms: int = 100,
-               shutdown_header: Optional[str] = None) -> dict:
+               shutdown_header: Optional[str] = None, can: bool = False, serial: bool = False) -> dict:
     """The entry of the contract for this board ({"path": ENTRY_NAME, "purpose", "content"}). ``series_cells`` is
     the number of cells in series of the pack (page 1), ``charger_voltage_v`` what a charger holds at the pack
-    terminal, ``shutdown_header`` the firmware header that declares the function of SHUTDOWN_REQUEST."""
+    terminal, ``shutdown_header`` the firmware header that declares the function of SHUTDOWN_REQUEST. ``can`` and
+    ``serial`` (2026-11-28): the stand-ins use the platform parts sim_can and sim_serial; with ``can`` every period
+    moves the CAN bus and delivers the frames of the board's CAN lines."""
     if not 1 <= int(series_cells) <= 4:
         raise BoardError(f"the virtual gauge has 1 to 4 cells in series, not {series_cells}")
     volts = float(charger_voltage_v)
     if not 0.0 <= volts <= 100.0:
         raise BoardError(f"a charger voltage of {volts:g} V is not taken")
+    if board.uses_can and not can:
+        raise BoardError("the board logic has CAN lines, and the firmware uses no CAN controller of its table")
+    for f in board.frames:
+        if f["period_ms"] is not None and (f["period_ms"] < period_ms or f["period_ms"] % period_ms):
+            raise BoardError(f"{f['text']}: a frame of the board goes at most once per control period, so its period "
+                             f"is a multiple of {period_ms} ms")
     w = _Writer()
     power_off = w.slot_function("sil_slot_power_off", board.slots["MCU_Power_off"],
                                 f"MCU_Power_off := {_text_of(board.slots['MCU_Power_off'])}")
@@ -411,12 +501,23 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         edges.append(("shutdown", "rise(Cmd.SHUTDOWN_REQUEST)", ("rise", ("cmd", "SHUTDOWN_REQUEST"))))
     edge_fns = {key: w.slot_function(f"sil_slot_{key}", tree, f"{text}: {'restart of the MCU' if key == 'fault_reset' else f'call of {call}()'}")
                 for key, text, tree in edges}
+    frame_fns = []
+    if can:
+        w.slot_function("sil_slot_can_ack", board.can_ack, f"CAN_ACK := {_text_of(board.can_ack)}")
+        w.slot_function("sil_slot_can_power_off", board.can_power_off, f"CAN_Power_off := {_text_of(board.can_power_off)}")
+        for k, f in enumerate(board.frames):
+            when = w.slot_function(f"sil_frame_{k}_when", f["when"] or f["on"] or ("const", 1), f"{f['text']}: when it goes")
+            data = [d if isinstance(d, int) else w.slot_function(f"sil_frame_{k}_byte_{j}", d, f"{f['text']}: byte {j}")
+                    for j, d in enumerate(f["data"])]
+            frame_fns.append((f, when, data))
     n_in = len(inputs)
     lines = []
     lines.append(_header_comment(board, series_cells, volts, period_ms))
     lines.append('#include <stddef.h>\n#include <stdint.h>\n\n#include "bms_dut_v2.h"\n#include "bms_dut_v2_reset.h"\n'
                  '#include "bms_dut_v2_command.h"\n#include "bms_dut_v2_telemetry.h"\n#include "sim_mcu.h"\n'
-                 '#include "virtual_gauge.h"\n#include "gauge_smbus.h"\n#include "sil_glue.h"\n'
+                 '#include "virtual_gauge.h"\n#include "gauge_smbus.h"\n'
+                 + ('#include "sim_can.h"\n' if can else "") + ('#include "sim_serial.h"\n' if serial else "")
+                 + '#include "sil_glue.h"\n'
                  + (f'#include "{PurePosixPath(shutdown_header).name}"\n' if call else "") + "\n")
     lines.append("/* The gauge numbers its protections like the contract numbers its channels. */\n"
                  "#if (VGAUGE_PROTECTIONS != BMS_DUT_V2_CHANNELS) || (VGAUGE_COV != BMS_DUT_V2_COV) || \\\n"
@@ -428,6 +529,8 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
                  f"#define SIL_CHARGER_VOLTAGE_V  {volts!r}f   /* page 2: what a charger holds at the pack terminal */\n"
                  "#define SIL_COMMAND_ON_LEVEL   0.5f\n"
                  + (f"#define SIL_INPUTS             {n_in}U   /* the input pins the board drives */\n" if n_in else "")
+                 + (f"#define SIL_FRAMES             {len(frame_fns)}U   /* the CAN lines of the board */\n"
+                    if frame_fns else "")
                  + "\n")
     lines.append("/* the SafetyStatus bits the virtual gauge sets for each channel of the contract (platform data) */\n"
                  "static const uint32_t k_safety_bits[BMS_DUT_V2_CHANNELS] = {\n    "
@@ -444,7 +547,13 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
                  "static int s_supplied;         /* the MCU has its supply */\n"
                  "static int s_start_due;        /* the MCU starts after a reset in this period */\n"
                  + ("static int s_inputs_before[SIL_INPUTS];   /* the levels the board drove in the last period */\n"
-                    if n_in else ""))
+                    if n_in else "")
+                 + ("static uint32_t s_time_ms;     /* the time of this period since the power-on of the board */\n"
+                    if (can or serial) else "")
+                 + ("static int s_frame_wait[SIL_FRAMES];      /* ms before a periodic frame of the board goes again */\n"
+                    "static int s_frame_when[SIL_FRAMES];      /* the condition of each CAN line in this period */\n"
+                    "static uint8_t s_frame_data[SIL_FRAMES][SIM_CAN_DATA_BYTES];   /* its bytes in this period */\n"
+                    if frame_fns else ""))
     lines.append("".join(f"static int {m};\n" for m in w.memories) + "\n")
     lines.append("static int sil_command_on(uint32_t index)\n{\n"
                  "    float value = s_commands[index];\n"
@@ -453,6 +562,8 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
     lines.append("\n".join(w.functions) + "\n")
     if call:
         lines.append(f"static void sil_call_shutdown(void)\n{{\n    (void){call}();\n}}\n\n")
+    if can:
+        lines.append(_can_text(frame_fns))
     input_eval = "".join(f"    now[{k}] = {fn}();\n" for k, (_, _, fn) in enumerate(inputs))
     edge_eval = "".join(f"    {key} = {fn}();\n" for key, fn in edge_fns.items())
     if n_in:
@@ -463,11 +574,15 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         + ("    int now[SIL_INPUTS];\n    uint32_t k;\n\n" if n_in else "")
         + "    VGauge_SetSeriesCells(SIL_SERIES_CELLS);\n    VGauge_PowerOn();\n    GaugeSmbus_Reset();\n"
         "    GaugeSmbus_LogClear();\n    GaugeSmbus_TapClear();\n    SimMcu_PowerOn();\n"
-        f"    s_supplied = {1 if board.latched else 0};\n    s_start_due = {1 if board.latched else 0};\n"
+        + ("    SimCan_PowerOn();\n" if can else "") + ("    SimSerial_PowerOn();\n" if serial else "")
+        + ("    s_time_ms = 0U;\n" if (can or serial) else "")
+        + f"    s_supplied = {1 if board.latched else 0};\n    s_start_due = {1 if board.latched else 0};\n"
         "    /* the memories of rise and fall start at the board of the defaults */\n"
         + ("    (void)sil_slot_wake();\n" if wake else "")
         + "    (void)sil_slot_power_off();\n    (void)sil_slot_charger();\n"
         + "".join(f"    (void){fn}();\n" for fn in edge_fns.values())
+        + ("    (void)sil_slot_can_ack();\n    (void)sil_slot_can_power_off();\n" if can else "")
+        + ("    sil_frames_evaluate();\n    sil_frames_restart();\n" if frame_fns else "")
         + ("    sil_inputs(now);\n    for (k = 0U; k < SIL_INPUTS; ++k) {\n        s_inputs_before[k] = now[k];\n    }\n"
            if n_in else "")
         + "    s_powered = 1;\n}\n\n")
@@ -479,7 +594,7 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         "    if (commands == NULL) {\n        return;\n    }\n"
         "    for (i = 0U; i < BMS_DUT_V2_COMMAND_VALUES; ++i) {\n        s_commands[i] = commands[i];\n    }\n}\n\n")
     lines.append(_step_text(wake=bool(wake), call=bool(call), edge_eval=edge_eval, edges=list(edge_fns),
-                            inputs=n_in))
+                            inputs=n_in, can=can, serial=serial, frames=bool(frame_fns)))
     lines.append(
         "void bms_dut_telemetry_v2(float values[BMS_DUT_V2_TELEMETRY_VALUES])\n{\n    uint32_t i;\n\n"
         "    if (values == NULL) {\n        return;\n    }\n"
@@ -487,6 +602,46 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         "    values[BMS_DUT_V2_TLM_SUPPLY_HOLD] = (s_supplied != 0) ? 1.0f : 0.0f;\n}\n")
     return {"path": ENTRY_NAME, "purpose": "the entry of the contract: the board of page 2 around the firmware, one "
                                            "control period per step", "content": "".join(lines)}
+
+
+def _can_text(frame_fns: list) -> str:
+    """The C of the CAN bus of the board: a reset of the MCU with its controllers, and the frames of its CAN lines."""
+    out = ["/* a reset of the MCU: its pins, time and timers, and its CAN controllers */\n"
+           "static void sil_mcu_reset(void)\n{\n    SimMcu_McuReset();\n    SimCan_McuReset();\n}\n\n"]
+    if not frame_fns:
+        return "".join(out)
+    evaluate, deliver = [], []
+    for k, (f, when, data) in enumerate(frame_fns):
+        evaluate.append(f"    s_frame_when[{k}] = {when}();\n")
+        for j in range(8):
+            value = data[j] if j < len(data) else 0
+            evaluate.append(f"    s_frame_data[{k}][{j}] = (uint8_t)"
+                            + (f"{int(value)}U;\n" if isinstance(value, int) else f"{value}();\n"))
+        ident = f"0x{f['id']:08X}UL" if f["extended"] else f"0x{f['id']:03X}UL"
+        send = f"sil_frame_send({f['controller']}U, {ident}, {1 if f['extended'] else 0}, {len(data)}U, s_frame_data[{k}]);"
+        deliver.append(f"    /* {f['text']} */\n")
+        if f["period_ms"] is not None:
+            deliver.append(f"    if (s_frame_wait[{k}] > 0) {{\n        s_frame_wait[{k}] -= (int)SIL_PERIOD_MS;\n    }}\n"
+                           f"    if ((s_frame_when[{k}] != 0) && (s_frame_wait[{k}] <= 0)) {{\n        {send}\n"
+                           f"        s_frame_wait[{k}] = {int(f['period_ms'])};\n    }}\n")
+        else:
+            deliver.append(f"    if (s_frame_when[{k}] != 0) {{\n        {send}\n    }}\n")
+    out.append("/* the conditions and the bytes of the CAN lines of the board, once per period */\n"
+               "static void sil_frames_evaluate(void)\n{\n" + "".join(evaluate) + "}\n\n")
+    out.append("/* a periodic frame of the board goes in the first period its condition holds after a start of the MCU */\n"
+               "static void sil_frames_restart(void)\n{\n    uint32_t k;\n\n"
+               "    for (k = 0U; k < SIL_FRAMES; ++k) {\n        s_frame_wait[k] = 0;\n    }\n}\n\n")
+    out.append("static void sil_frame_send(uint32_t controller, uint32_t id, int extended, uint32_t dlc,\n"
+               "                           const uint8_t data[SIM_CAN_DATA_BYTES])\n{\n"
+               "    SimCanFrame frame;\n    uint32_t i;\n\n"
+               "    frame.id = id;\n    frame.extended = extended;\n    frame.remote = 0;\n    frame.dlc = dlc;\n"
+               "    frame.filter = SIM_CAN_NO_FILTER;\n"
+               "    for (i = 0U; i < SIM_CAN_DATA_BYTES; ++i) {\n"
+               "        frame.data[i] = (uint8_t)((i < dlc) ? data[i] : 0U);\n    }\n"
+               "    (void)SimCan_Deliver(controller, &frame);\n}\n\n")
+    out.append("/* the frames of the board that are due in this period go to the controllers */\n"
+               "static void sil_frames_deliver(void)\n{\n" + "".join(deliver) + "}\n\n")
+    return "".join(out)
 
 
 def _header_comment(board: Board, cells: int, volts: float, period_ms: int) -> str:
@@ -505,8 +660,20 @@ def _header_comment(board: Board, cells: int, volts: float, period_ms: int) -> s
     return "\n".join(out) + "\n"
 
 
-def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: int) -> str:
+def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: int, can: bool = False,
+               serial: bool = False, frames: bool = False) -> str:
+    reset = "sil_mcu_reset()" if can else "SimMcu_McuReset()"
     decl_edges = "".join(f"    int {k} = 0;\n" for k in edges)
+    clock = ("    /* the time of the logs of the CAN controllers and the serial ports */\n"
+             + ("    SimCan_SetTimeMs(s_time_ms);\n" if can else "") + ("    SimSerial_SetTimeMs(s_time_ms);\n" if serial else "")
+             + "    s_time_ms += SIL_PERIOD_MS;\n" if (can or serial) else "")
+    bus = ("        if (SimMcu_Halted() == 0) {\n"
+           "            /* the CAN bus: the frames of the firmware go out (if a node acknowledges), the frames of the\n"
+           "               board come in, then the events of the controllers call the firmware back */\n"
+           "            for (c = 0U; c < SIM_CAN_CONTROLLERS; ++c) {\n"
+           "                SimCan_BusTick(c, ((can_ack != 0) && (can_off == 0)) ? 1 : 0);\n            }\n"
+           + ("            if (can_off == 0) {\n                sil_frames_deliver();\n            }\n" if frames else "")
+           + "            (void)SimMcu_Run(SilSdk_CanEvents);\n        }\n" if can else "")
     level_before = "(woke != 0) ? now[i] : s_inputs_before[i]" if wake else "s_inputs_before[i]"
     pre_drive = ("            /* the start-up sees the inputs of the last period (of this one after a wake) */\n"
                  "            for (i = 0U; i < SIL_INPUTS; ++i) {\n"
@@ -531,11 +698,12 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         + "    uint32_t status = 0UL;\n"
         "    uint32_t mask = 0UL;\n    uint32_t i;\n    int tap = GAUGE_SMBUS_TAP_NONE;\n    int charger;\n"
         + ("    int woke = 0;\n" if inputs and wake else "")
-        + "    int runs = 0;\n    int off;\n" + ("    int wake_now;\n" if wake else "") + decl_edges + "\n"
+        + "    int runs = 0;\n    int off;\n" + ("    int wake_now;\n" if wake else "")
+        + ("    int can_ack;\n    int can_off;\n    uint32_t c;\n" if can else "") + decl_edges + "\n"
         "    if (thresholds == NULL || delays == NULL || count_in == NULL || tripped_in == NULL || count_out == NULL ||\n"
         "        tripped_out == NULL || charge_enable_out == NULL || discharge_enable_out == NULL ||\n"
         "        fault_mask_out == NULL) {\n        return -1;\n    }\n"
-        "    if (s_powered == 0) {\n        board_power_on();\n    }\n"
+        "    if (s_powered == 0) {\n        board_power_on();\n    }\n" + clock +
         "    for (i = 0U; i < BMS_DUT_V2_CHANNELS; ++i) {\n"
         "        settings.protection[i].trip = thresholds[2U * i];\n"
         "        settings.protection[i].recovery = thresholds[2U * i + 1U];\n"
@@ -548,6 +716,8 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "    /* 1. the commands of this period, and the charger */\n"
         "    charger = sil_slot_charger();\n" + edge_eval
         + ("    wake_now = sil_slot_wake();\n" if wake else "")
+        + ("    can_ack = sil_slot_can_ack();\n    can_off = sil_slot_can_power_off();\n" if can else "")
+        + ("    sil_frames_evaluate();\n" if frames else "")
         + "    VGauge_SetBusVoltage((charger != 0) ? SIL_CHARGER_VOLTAGE_V : 0.0f);\n"]
     if wake:
         out.append("    /* 2. a latched supply: the wake, or a restart */\n"
@@ -559,7 +729,7 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
     if not wake:
         out.append("    /* 4. a supply that is a level */\n    off = sil_slot_power_off();\n"
                    "    if ((off == 0) && (s_supplied == 0)) {\n        s_start_due = 1;\n    }\n"
-                   "    if ((off != 0) && (s_supplied != 0)) {\n        SimMcu_McuReset();\n    }\n"
+                   f"    if ((off != 0) && (s_supplied != 0)) {{\n        {reset};\n    }}\n"
                    "    s_supplied = (off == 0) ? 1 : 0;\n"
                    + ("    if ((s_supplied != 0) && (fault_reset != 0)) {\n        s_start_due = 1;\n    }\n"
                       if "fault_reset" in edges else ""))
@@ -567,13 +737,14 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "    /* 5. the MCU: its start-up after a reset, or its time moved on; then one pass of its loop */\n"
         + ("    sil_inputs(now);\n" if inputs else "")
         + "    if (s_supplied != 0) {\n        if (s_start_due != 0) {\n            s_start_due = 0;\n"
-        "            SimMcu_McuReset();\n            SilFw_ResetStatics();\n            SilSdk_Start();\n"
-        "            GaugeSmbus_TapClear();\n" + pre_drive
+        f"            {reset};\n            SilFw_ResetStatics();\n            SilSdk_Start();\n"
+        "            GaugeSmbus_TapClear();\n" + ("            sil_frames_restart();\n" if frames else "") + pre_drive
         + "            (void)SimMcu_Run(SilFw_Start);\n        } else {\n"
         "            SimMcu_Advance(SIL_PERIOD_MS);\n        }\n" + drive
         + "        (void)SimMcu_DeliverPinEvents();\n"
         + ("        if ((shutdown != 0) && (SimMcu_Halted() == 0)) {\n            (void)SimMcu_Run(sil_call_shutdown);\n        }\n"
            if call else "")
+        + bus
         + "        (void)SimMcu_Run(SilFw_LoopOnce);\n        runs = (SimMcu_Halted() == 0) ? 1 : 0;\n    }\n"
         + keep + "\n"
         "    /* 6. the outputs */\n"
@@ -583,7 +754,7 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "    if (runs != 0) {\n        tap = GaugeSmbus_TapSafetyStatus(&status);\n    }\n")
     if wake:
         out.append("    /* 7. a latched supply is lost at the end of the period */\n    off = sil_slot_power_off();\n"
-                   "    if ((s_supplied != 0) && (off != 0)) {\n        s_supplied = 0;\n        SimMcu_McuReset();\n    }\n")
+                   f"    if ((s_supplied != 0) && (off != 0)) {{\n        s_supplied = 0;\n        {reset};\n    }}\n")
     out.append(
         "    if (tap == GAUGE_SMBUS_TAP_REFUSED) {\n"
         "        *fault_mask_out = BMS_DUT_V2_FAULT_ALL_CHANNELS | BMS_DUT_V2_FAULT_INVALID;\n        return -1;\n    }\n"

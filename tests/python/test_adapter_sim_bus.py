@@ -120,7 +120,7 @@ CAN_EXPORTS = ["SimCan_PowerOn", "SimCan_McuReset", "SimCan_SetTimeMs", "SimCan_
                "SimCan_LogEntries", "SimCan_LogController", "SimCan_LogDirection", "SimCan_LogId", "SimCan_LogExtended",
                "SimCan_LogFrames", "SimCan_LogRejected", "SimCan_LogDropped", "SimCan_LogFirstMs", "SimCan_LogLastMs",
                "SimCan_LogMinGapMs", "SimCan_LogMaxGapMs", "SimCan_LogDlc", "SimCan_LogByte", "SimCan_LogEntriesLost",
-               "T_EchoOnce", "T_EventCount", "T_Event", "T_StartTagged", "T_Send", "T_Deliver", "T_Receive", "T_Fresh"]
+               "SimCan_LogUnacked", "T_EchoOnce", "T_EventCount", "T_Event", "T_StartTagged", "T_Send", "T_Deliver", "T_Receive", "T_Fresh"]
 
 SERIAL_HELPER = """\
 #include <stddef.h>
@@ -258,7 +258,8 @@ def test_a_controller_needs_its_set_up_and_refuses_what_does_not_exist(can):
     assert can.T_Send(0, 0x10, 0, 8, 0) == -1                          # configured, not started
     assert can.T_StartTagged(0, 1) == 0 and can.SimCan_Started(0) == 1
     assert can.T_StartTagged(0, 1) == -1                                # already started
-    assert can.SimCan_SetFilter(0, 0, 16, MASK, 0, 0, 0) == -1         # filters 0 .. 15
+    assert can.SimCan_SetFilter(0, 0, 32, MASK, 0, 0, 0) == -1         # filters 0 .. 31
+    assert can.SimCan_SetFilter(0, 0, 31, MASK, 0, 0, 0) == 0
     assert can.SimCan_SetFilter(0, 0, 0, 3, 0, 0, 0) == -1             # no fourth way to compare
     assert can.T_Send(0, 0x10, 0, 9, 0) == -1                          # at most 8 bytes
 
@@ -269,6 +270,7 @@ def test_frames_wait_in_the_transmit_buffers_until_the_bus_acknowledges(can):
     assert can.T_Send(0, 0x13, 0, 8, 0) == -1 and can.SimCan_TxFree(0) == 0 and can.SimCan_TxWaiting(0) == 3
     can.SimCan_BusTick(0, 0)                                           # nobody acknowledges
     assert can.SimCan_TxWaiting(0) == 3 and can.SimCan_LastError(0) == ERROR_ACK and can.SimCan_LogEntries() == 0
+    assert can.SimCan_LogUnacked(0) == 1 and can.SimCan_LogUnacked(1) == 0
     assert can.SimCan_ReadLastError(0) == ERROR_ACK and can.SimCan_LastError(0) == ERROR_NO_CHANGE
     can.SimCan_BusTick(0, 1)
     assert can.SimCan_TxWaiting(0) == 0 and can.SimCan_TxFree(0) == 3 and can.SimCan_LastError(0) == ERROR_NONE
