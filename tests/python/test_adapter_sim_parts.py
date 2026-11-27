@@ -91,6 +91,20 @@ static void halting_code(void)
     s_after_halt += 1U;
 }
 
+static void inner_halting_code(void)
+{
+    SimMcu_Halt();
+}
+
+static void outer_code(void)
+{
+    s_before_halt += 1U;
+    (void)SimMcu_Run(inner_halting_code);
+    s_after_halt += 1U;
+}
+
+int T_RunNested(void) { return SimMcu_Run(outer_code); }
+
 void T_Clear(void)
 {
     uint32_t i;
@@ -128,7 +142,8 @@ uint32_t T_BeforeHalt(void) { return s_before_halt; }
 uint32_t T_AfterHalt(void) { return s_after_halt; }
 """
 
-SIM_EXPORTS = ["SimMcu_PowerOn", "SimMcu_McuReset", "SimMcu_PinConfigure", "SimMcu_PinWrite", "SimMcu_PinDrive",
+SIM_EXPORTS = ["SimMcu_PowerOn", "SimMcu_McuReset", "SimMcu_PinConfigure", "SimMcu_PinEdges", "T_RunNested",
+               "SimMcu_PinWrite", "SimMcu_PinDrive",
                "SimMcu_PinLevel", "SimMcu_PinIsOutput", "SimMcu_DeliverPinEvents", "SimMcu_EventsWaiting",
                "SimMcu_EventsLost", "SimMcu_TickMs", "SimMcu_TimeUs", "SimMcu_Advance", "SimMcu_TimerStop",
                "SimMcu_Halted", "T_Clear", "T_StartTimer", "T_StartHaltingTimer", "T_Calls", "T_RecordCount",
@@ -176,8 +191,11 @@ int T_GaugeStep(float max_v, float min_v, float current_a, float temperature_c)
 }
 """
 
-GAUGE_EXPORTS = ["GaugeSmbus_Reset", "GaugeSmbus_Read", "GaugeSmbus_Write", "GaugeSmbus_Pec", "VGauge_ReadWord",
-                 "VGauge_ReadBlock", "VGauge_WriteWord", "T_GaugeOn", "T_GaugeStep"]
+GAUGE_EXPORTS = ["GaugeSmbus_Reset", "GaugeSmbus_Read", "GaugeSmbus_Write", "GaugeSmbus_Pec", "GaugeSmbus_LogClear",
+                 "GaugeSmbus_LogCount", "GaugeSmbus_LogSubcommands", "GaugeSmbus_LogSubcommandCommand",
+                 "GaugeSmbus_LogSubcommandValue", "GaugeSmbus_LogSubcommandCount", "GaugeSmbus_LogSubcommandsLost",
+                 "GaugeSmbus_TapClear", "GaugeSmbus_TapSafetyStatus", "VGauge_ReadWord", "VGauge_ReadBlock",
+                 "VGauge_WriteWord", "T_GaugeOn", "T_GaugeStep"]
 
 
 def _build(compiler: str, tmp: Path, name: str, sources, include_dirs, exports):
@@ -204,6 +222,7 @@ def sim(request, tmp_path_factory):
     lib = _build(request.param, tmp, "sim_mcu_test", [SIM / "sim_mcu.c", tmp / "sim_helper.c"], [SIM, tmp], SIM_EXPORTS)
     for fn in ("SimMcu_PinConfigure",):
         getattr(lib, fn).argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int, ctypes.c_uint32]
+    lib.SimMcu_PinEdges.argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_uint32]
     for fn in ("SimMcu_PinWrite", "SimMcu_PinDrive"):
         getattr(lib, fn).argtypes = [ctypes.c_uint32, ctypes.c_uint32, ctypes.c_int]
     for fn in ("SimMcu_PinLevel", "SimMcu_PinIsOutput"):
@@ -232,9 +251,17 @@ def _fresh(lib) -> None:
 def test_an_output_holds_what_the_firmware_writes_and_an_input_what_the_board_drives(sim):
     _fresh(sim)
     assert sim.SimMcu_PinLevel(0, 1) == 0 and sim.SimMcu_PinIsOutput(0, 1) == 0
+    sim.SimMcu_PinWrite(0, 5, 1)                     # never configured: a write makes it an output
+    assert sim.SimMcu_PinIsOutput(0, 5) == 1 and sim.SimMcu_PinLevel(0, 5) == 1
+    sim.SimMcu_PinConfigure(0, 1, 0, 0)              # configured as an input
     sim.SimMcu_PinDrive(0, 1, 1)
     sim.SimMcu_PinWrite(0, 1, 0)                     # a write of the latch of an input changes nothing the board sees
-    assert sim.SimMcu_PinLevel(0, 1) == 1
+    assert sim.SimMcu_PinLevel(0, 1) == 1 and sim.SimMcu_PinIsOutput(0, 1) == 0
+    sim.SimMcu_PinEdges(0, 1, 2)                     # edges only: still an input
+    assert sim.SimMcu_PinIsOutput(0, 1) == 0
+    sim.SimMcu_PinDrive(0, 1, 0)
+    assert sim.SimMcu_EventsWaiting() == 1
+    assert sim.SimMcu_DeliverPinEvents() == 1
     sim.SimMcu_PinConfigure(0, 1, 1, 0)
     assert sim.SimMcu_PinIsOutput(0, 1) == 1 and sim.SimMcu_PinLevel(0, 1) == 0   # now the latch counts
     sim.SimMcu_PinWrite(0, 1, 1)
@@ -310,6 +337,11 @@ def test_a_halt_returns_to_the_platform_and_no_firmware_code_runs_until_a_reset(
     assert sim.T_RunCounting() == 1 and sim.T_Runs() == 1          # a halted MCU runs nothing
     sim.SimMcu_McuReset()
     assert sim.SimMcu_Halted() == 0 and sim.T_RunCounting() == 0 and sim.T_Runs() == 2
+    # a halt inside an inner run ends the outer run too
+    sim.T_Clear()
+    assert sim.T_RunNested() == 1 and sim.T_BeforeHalt() == 1 and sim.T_AfterHalt() == 0
+    sim.SimMcu_McuReset()
+    assert sim.T_RunCounting() == 0
     # a timer callback that halts: the timers after it do not run
     sim.T_Clear()
     assert sim.T_StartHaltingTimer(10000) == 0
@@ -347,6 +379,15 @@ def bus(request, tmp_path_factory):
     lib.VGauge_ReadBlock.argtypes = [ctypes.c_uint8, u8p, ctypes.c_uint8, u8p]
     lib.T_GaugeOn.argtypes = [ctypes.c_uint32]
     lib.T_GaugeStep.argtypes = [ctypes.c_float] * 4
+    lib.GaugeSmbus_LogCount.argtypes = [ctypes.c_uint8, ctypes.c_uint32]
+    for fn in ("GaugeSmbus_LogCount", "GaugeSmbus_LogSubcommands", "GaugeSmbus_LogSubcommandCount",
+               "GaugeSmbus_LogSubcommandsLost"):
+        getattr(lib, fn).restype = ctypes.c_uint32
+    lib.GaugeSmbus_LogSubcommandCommand.argtypes = lib.GaugeSmbus_LogSubcommandValue.argtypes = [ctypes.c_uint32]
+    lib.GaugeSmbus_LogSubcommandCommand.restype = ctypes.c_uint8
+    lib.GaugeSmbus_LogSubcommandValue.restype = ctypes.c_uint16
+    lib.GaugeSmbus_LogSubcommandCount.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    lib.GaugeSmbus_TapSafetyStatus.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
     yield lib
     _free(lib)
 
@@ -421,6 +462,42 @@ def test_a_word_write_reaches_the_gauge_and_a_pec_that_does_not_match_is_refused
         assert _write(bus, 0x00, bytes([lo, hi, pec])) == direct
         assert _write(bus, 0x00, bytes([lo, hi, pec ^ 0x80])) == 1
     assert _write(bus, 0x00, bytes([0x10])) == 1                       # one byte is no word
+
+
+def test_the_bus_log_counts_what_the_firmware_asked_and_what_the_gauge_did_not_answer(bus):
+    _measuring(bus)
+    bus.GaugeSmbus_LogClear()
+    for _ in range(3):
+        assert _read(bus, 0x09, 3)[0] == 0                             # Voltage, answered
+    assert _read(bus, 0x0E, 3)[0] == 1                                 # AbsoluteStateOfCharge: the gauge has no answer
+    assert _write(bus, 0x44, bytes([2, 0x73, 0x00])) == 1              # GaugeStatus1 by block access: not a block of the gauge
+    assert _write(bus, 0x44, bytes([2, 0x71, 0x00])) == 0
+    assert _read(bus, 0x09, 3, address=0x0C)[0] == 1                   # another device: not counted for the gauge
+    count = bus.GaugeSmbus_LogCount
+    assert [count(0x09, k) for k in range(4)] == [3, 0, 0, 0]
+    assert [count(0x0E, k) for k in range(4)] == [0, 1, 0, 0]
+    assert [count(0x44, k) for k in range(4)] == [0, 0, 1, 1]
+    subs = [(bus.GaugeSmbus_LogSubcommandCommand(i), bus.GaugeSmbus_LogSubcommandValue(i),
+             bus.GaugeSmbus_LogSubcommandCount(i, 2), bus.GaugeSmbus_LogSubcommandCount(i, 3))
+            for i in range(bus.GaugeSmbus_LogSubcommands())]
+    assert subs == [(0x44, 0x0073, 0, 1), (0x44, 0x0071, 1, 0)] and bus.GaugeSmbus_LogSubcommandsLost() == 0
+    bus.GaugeSmbus_LogClear()
+    assert count(0x09, 0) == 0 and bus.GaugeSmbus_LogSubcommands() == 0
+
+
+def test_the_tap_holds_the_last_read_of_safety_status(bus):
+    _measuring(bus)
+    bus.GaugeSmbus_TapClear()
+    status = ctypes.c_uint32(0xDEAD)
+    assert bus.GaugeSmbus_TapSafetyStatus(ctypes.byref(status)) == -1   # nothing read since the clear
+    assert _read(bus, 0x09, 3)[0] == 0
+    assert bus.GaugeSmbus_TapSafetyStatus(ctypes.byref(status)) == -1   # another command does not count
+    ack, data = _read(bus, 0x51, 6)
+    block = _block(bus, 0x51)
+    assert ack == 0 and bus.GaugeSmbus_TapSafetyStatus(ctypes.byref(status)) == 1
+    assert status.value == int.from_bytes(block[:4], "little")
+    assert bus.T_GaugeStep(float("nan"), 3.69, -2.0, 25.0) == 0          # the gauge cannot measure: it answers nothing
+    assert _read(bus, 0x51, 6)[0] == 1 and bus.GaugeSmbus_TapSafetyStatus(ctypes.byref(status)) == 0
 
 
 # --------------------------------------------------------------------------------------------- in a draft

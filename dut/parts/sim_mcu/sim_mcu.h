@@ -10,7 +10,9 @@
  *        latch the firmware writes (SimMcu_PinWrite); an input has the level the board drives (SimMcu_PinDrive).
  *        SimMcu_PinLevel gives the latch of an output and the driven level of an input. After an MCU reset every
  *        pin is an input, its latch and its driven level are 0, and no pin reports an edge; the adapter drives the
- *        inputs of the board again in its step.
+ *        inputs of the board again in its step. A pin that no stand-in configured becomes an output when the
+ *        firmware writes it (firmware whose pin set-up is not among the stand-ins still drives its outputs);
+ *        SimMcu_PinConfigure decides for good. SimMcu_PinEdges sets the edges of a pin and keeps its direction.
  * Time   Microseconds since the last MCU reset. SimMcu_Advance moves the time on and calls, in the order of their
  *        times, the periodic timers whose period ended (a timer at the same time as another: the one started
  *        first). SimMcu_TickMs is the time in whole milliseconds.
@@ -21,7 +23,8 @@
  * Halt   Firmware code that the adapter runs through SimMcu_Run, a timer callback and a pin event handler run with
  *        an escape: when such code calls SimMcu_Halt (an adapter puts it in place of an endless loop of the
  *        firmware, for example in Error_Handler), the MCU is halted and the call returns to the platform. A halted
- *        MCU runs no firmware code until its next reset.
+ *        MCU runs no firmware code until its next reset. The escapes nest: a halt inside an inner run ends the
+ *        outer run too.
  *
  * Every function is deterministic and uses no clock, file, console or thread of the PC.
  */
@@ -50,6 +53,7 @@ void SimMcu_PowerOn(void);
 void SimMcu_McuReset(void);
 
 void SimMcu_PinConfigure(uint32_t port, uint32_t pin, int output, uint32_t edges);
+void SimMcu_PinEdges(uint32_t port, uint32_t pin, uint32_t edges);
 void SimMcu_PinWrite(uint32_t port, uint32_t pin, int level);
 void SimMcu_PinDrive(uint32_t port, uint32_t pin, int level);
 int SimMcu_PinLevel(uint32_t port, uint32_t pin);

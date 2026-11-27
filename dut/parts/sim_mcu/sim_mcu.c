@@ -5,6 +5,7 @@
 #include <setjmp.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "sim_mcu.h"
 
@@ -24,6 +25,7 @@ typedef struct {
 } SimMcuEdge;
 
 static uint8_t s_output[SIM_MCU_PORTS][SIM_MCU_PINS];
+static uint8_t s_configured[SIM_MCU_PORTS][SIM_MCU_PINS];
 static uint8_t s_latch[SIM_MCU_PORTS][SIM_MCU_PINS];
 static uint8_t s_driven[SIM_MCU_PORTS][SIM_MCU_PINS];
 static uint8_t s_edges[SIM_MCU_PORTS][SIM_MCU_PINS];
@@ -50,6 +52,7 @@ void SimMcu_McuReset(void)
     for (port = 0U; port < SIM_MCU_PORTS; ++port) {
         for (pin = 0U; pin < SIM_MCU_PINS; ++pin) {
             s_output[port][pin] = 0U;
+            s_configured[port][pin] = 0U;
             s_latch[port][pin] = 0U;
             s_driven[port][pin] = 0U;
             s_edges[port][pin] = 0U;
@@ -113,6 +116,15 @@ void SimMcu_PinConfigure(uint32_t port, uint32_t pin, int output, uint32_t edges
         return;
     }
     s_output[port][pin] = (uint8_t)((output != 0) ? 1U : 0U);
+    s_configured[port][pin] = 1U;
+    s_edges[port][pin] = (uint8_t)(edges & SIM_MCU_EDGE_BOTH);
+}
+
+void SimMcu_PinEdges(uint32_t port, uint32_t pin, uint32_t edges)
+{
+    if (pin_exists(port, pin) == 0) {
+        return;
+    }
     s_edges[port][pin] = (uint8_t)(edges & SIM_MCU_EDGE_BOTH);
 }
 
@@ -124,6 +136,9 @@ void SimMcu_PinWrite(uint32_t port, uint32_t pin, int level)
         return;
     }
     before = level_of(port, pin);
+    if (s_configured[port][pin] == 0U) {
+        s_output[port][pin] = 1U;      /* written before any configuration: the firmware drives it */
+    }
     s_latch[port][pin] = (uint8_t)((level != 0) ? 1U : 0U);
     record_edge(port, pin, before, level_of(port, pin));
 }
@@ -158,41 +173,90 @@ int SimMcu_PinIsOutput(uint32_t port, uint32_t pin)
 
 /* ------------------------------------------------------------------ firmware code with the escape */
 
+/* What one guarded call runs: firmware code, a timer callback or the pin handler. */
+typedef struct {
+    int kind;
+    SimMcuCode code;
+    SimMcuTimerCallback callback;
+    void *argument;
+    uint32_t event;
+    uint32_t port;
+    uint32_t pin;
+} SimMcuCall;
+
+static void call_now(const SimMcuCall *call)
+{
+    if (call->kind == 0) {
+        call->code();
+    } else if (call->kind == 1) {
+        call->callback(call->argument, call->event);
+    } else {
+        s_handler(call->port, call->pin, call->event, s_handler_argument);
+    }
+}
+
+/* Runs one call with its own escape. The escape of an outer call is kept and put back afterwards, so the escapes
+ * nest; a halt inside this call then ends the outer call as well. */
+static void guarded(const SimMcuCall *call)
+{
+    jmp_buf outer;
+    int outer_armed = s_escape_armed;
+
+    memcpy(outer, s_escape, sizeof(jmp_buf));
+    if (setjmp(s_escape) == 0) {
+        s_escape_armed = 1;
+        call_now(call);
+    }
+    memcpy(s_escape, outer, sizeof(jmp_buf));
+    s_escape_armed = outer_armed;
+    if ((s_halted != 0) && (s_escape_armed != 0)) {
+        s_escape_armed = 0;
+        longjmp(s_escape, 1);
+    }
+}
+
 static int run_code(SimMcuCode code)
 {
+    SimMcuCall call;
+
     if ((s_halted != 0) || (code == NULL)) {
         return s_halted;
     }
-    if (setjmp(s_escape) == 0) {
-        s_escape_armed = 1;
-        code();
-    }
-    s_escape_armed = 0;
+    memset(&call, 0, sizeof(call));
+    call.kind = 0;
+    call.code = code;
+    guarded(&call);
     return s_halted;
 }
 
 static void run_timer(SimMcuTimerCallback callback, void *argument, uint32_t event)
 {
+    SimMcuCall call;
+
     if ((s_halted != 0) || (callback == NULL)) {
         return;
     }
-    if (setjmp(s_escape) == 0) {
-        s_escape_armed = 1;
-        callback(argument, event);
-    }
-    s_escape_armed = 0;
+    memset(&call, 0, sizeof(call));
+    call.kind = 1;
+    call.callback = callback;
+    call.argument = argument;
+    call.event = event;
+    guarded(&call);
 }
 
 static void run_handler(uint32_t port, uint32_t pin, uint32_t edge)
 {
+    SimMcuCall call;
+
     if ((s_halted != 0) || (s_handler == NULL)) {
         return;
     }
-    if (setjmp(s_escape) == 0) {
-        s_escape_armed = 1;
-        s_handler(port, pin, edge, s_handler_argument);
-    }
-    s_escape_armed = 0;
+    memset(&call, 0, sizeof(call));
+    call.kind = 2;
+    call.port = port;
+    call.pin = pin;
+    call.event = edge;
+    guarded(&call);
 }
 
 int SimMcu_Run(SimMcuCode code)
@@ -208,6 +272,8 @@ void SimMcu_Halt(void)
         longjmp(s_escape, 1);
     }
 }
+
+/* A halt outside any guarded call (firmware code the adapter called directly) only marks the MCU as halted. */
 
 int SimMcu_Halted(void)
 {
