@@ -28,6 +28,14 @@
  *
  * Bus tap (2026-11-27): the last read of SafetyStatus (0x51) since GaugeSmbus_TapClear, acknowledged with its four
  * bytes, or refused. An adapter reads it to report what the firmware itself last read from the gauge.
+ *
+ * Tap of the measurement registers (2026-11-28): since GaugeSmbus_TapClear, the last read of every word command and
+ * of the blocks DAStatus1 (0x71) and DAStatus2 (0x72), directly or through ManufacturerBlockAccess 0x44: the bytes
+ * the firmware took, or that the read was refused. For a block through 0x44 a selection that is refused counts as a
+ * refused read of that block, and so does a refused read of 0x44 after a selection of the block was asked for. A
+ * read of a word that takes fewer than its two bytes is not tapped. Every tapped read gets a number that counts up,
+ * so that an adapter can tell which of two registers the firmware read last. An adapter reads the tap to hand the
+ * platform the values the firmware has (the telemetry entry of the contract). The tap changes nothing on the bus.
  */
 
 #ifndef GAUGE_SMBUS_H
@@ -70,5 +78,22 @@ uint32_t GaugeSmbus_LogSubcommandsLost(void);
 void GaugeSmbus_TapClear(void);
 /* GAUGE_SMBUS_TAP_NONE (no read since the clear), _REFUSED, or _READ with the four bytes in *status */
 int GaugeSmbus_TapSafetyStatus(uint32_t *status);
+
+/* the commands of the measurement registers an adapter asks the tap for, and the two blocks it holds */
+#define GAUGE_SMBUS_TEMPERATURE         0x08U   /* word, 0.1 K */
+#define GAUGE_SMBUS_CURRENT             0x0AU   /* word, mA, signed, + charge */
+#define GAUGE_SMBUS_RELATIVE_SOC        0x0DU   /* word, percent */
+#define GAUGE_SMBUS_DA_STATUS_1         0x71U   /* block: the cell voltages in mV come first, two bytes each */
+#define GAUGE_SMBUS_DA_STATUS_2         0x72U   /* block: temperatures in 0.1 K, two bytes each */
+#define GAUGE_SMBUS_TAP_BLOCK_BYTES     32U     /* a buffer of this size takes every byte of a tapped block */
+
+/* The last read of a word command (any command that is no block and not 0x44): GAUGE_SMBUS_TAP_NONE, _REFUSED, or
+   _READ with the word in *value. *order: the number of that read, higher for a later one, 0 without one. value and
+   order may be NULL. */
+int GaugeSmbus_TapWord(uint8_t command, uint16_t *value, uint32_t *order);
+/* The last read of DAStatus1 or DAStatus2, directly or through 0x44: _READ with the data bytes the firmware took in
+   data (at most size of them; the count byte, the subcommand and the PEC are no data) and their number in *length;
+   _REFUSED and _NONE give *length 0. GAUGE_SMBUS_TAP_NONE for any other block. data, length and order may be NULL. */
+int GaugeSmbus_TapBlock(uint8_t block, uint8_t *data, uint32_t size, uint32_t *length, uint32_t *order);
 
 #endif /* GAUGE_SMBUS_H */

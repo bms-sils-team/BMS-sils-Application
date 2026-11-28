@@ -32,7 +32,9 @@ module writes them from tables, so that the same firmware always gets the same b
   once more with probes and runs them in a child process (``python -m bms_core.adapter_rules probe``): every row
   with a probe in its table calls its stand-in with fixed arguments and checks the platform part; a short run of
   the contract checks that the start-up ends, that the FETs come on and that an over-current pulse switches the
-  discharge FET off; the bus log names the commands the firmware sent that the virtual gauge did not answer. The
+  discharge FET off; the bus log names the commands the firmware sent that the virtual gauge did not answer; and
+  (2026-11-28) the telemetry of every period of that run says which values the firmware has: the registers of the
+  gauge it read, how often, and the range of each value next to that of the pack (``probes.telemetry``). The
   record keeps it as ``probes``: information for the person who approves, no verdict.
 
 Everything here is deterministic and asks no model; nothing is sent anywhere. The stand-ins are platform code
@@ -1789,6 +1791,14 @@ class RulesBackend:
                      "INVALID; without a read since the start, and while the MCU does not run, the trip states of the "
                      "virtual gauge")},
             {"contract": "count_out, tripped_out", "firmware": "the virtual gauge", "how": "its delay counters and trip states"},
+            {"contract": "the telemetry (bms_dut_telemetry_v2)",
+             "firmware": "the registers of the gauge as the firmware last read them",
+             "how": ("the tap of gauge_smbus while the MCU runs: the highest and the lowest cell voltage of DAStatus1 0x71 "
+                     f"(the {self.series_cells} cell(s) of the pack), Current 0x0A, Temperature 0x08 or the cell "
+                     "temperature of DAStatus2 0x72 (whichever was asked for last) and RelativeStateOfCharge 0x0D, in V, "
+                     "A, degC and percent; a block also when it is read through 0x44. A register the firmware has not "
+                     "read since its start, or whose last read was refused, has no value. The status word and the spare "
+                     "value are not filled; SUPPLY_HOLD is the supply of the MCU on the board")},
         ]
         configuration = [
             {"contract": "thresholds, delays", "firmware": "the virtual gauge", "how": "the settings of VGauge_Step in every period"},
@@ -1897,6 +1907,8 @@ class RulesBackend:
         result["bus"] = _bus_places(result.get("bus") or [], self.last["texts"])
         if result.get("frames") is not None:
             result["frames"]["notices"] = frame_notices(result["frames"])
+        if result.get("telemetry") is not None:
+            result["telemetry"]["notices"] = telemetry_notices(result["telemetry"])
         passed = sum(1 for r in result.get("rows") or [] if r.get("ok"))
         result["table"] = dict(summary, passed=passed,
                                unanswered=[f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"]
@@ -2116,6 +2128,77 @@ def _table_stats(lib, layout: Mapping, periods: int) -> dict:
     return out
 
 
+#: a telemetry value below this is BMS_DUT_V2_TLM_NONE (-1.0e30f): a value the firmware does not have
+_TLM_NONE_BELOW = -1.0e29
+#: how the pages and the notes call the values of the telemetry that come from registers of the gauge
+TELEMETRY_LABELS = {"max_group_voltage_v": "the highest cell voltage", "min_group_voltage_v": "the lowest cell voltage",
+                    "pack_current_a": "the pack current", "temperature_c": "the temperature",
+                    "soc_pct": "the state of charge"}
+#: the inputs of the contract in the order of a probe phase's pack values, for the values that have one
+_TLM_PACK_INDEX = {"max_group_voltage_v": 0, "min_group_voltage_v": 1, "pack_current_a": 2, "temperature_c": 3}
+
+
+def _telemetry_of(lib, told: Sequence[Sequence[float]], phases: Sequence) -> dict:
+    """What the telemetry of the entry said in the run of the contract (2026-11-28): for each value that comes from
+    registers of the gauge (adapter_board.TELEMETRY_SOURCES) the periods in which the firmware had it, the first of
+    them and its range, next to the range the pack had; and from the bus log how often the firmware read each
+    register (acknowledged, refused, and for a block the selections through 0x44)."""
+    from bms_core import adapter_board
+    selections = {int(lib.GaugeSmbus_LogSubcommandValue(i)): int(lib.GaugeSmbus_LogSubcommandCount(i, 2))
+                  for i in range(int(lib.GaugeSmbus_LogSubcommands()))
+                  if int(lib.GaugeSmbus_LogSubcommandCommand(i)) == 0x44}
+    values = []
+    for index, (name, unit, registers, what) in enumerate(adapter_board.TELEMETRY_SOURCES):
+        if not registers:
+            continue
+        has = [(k, row[index]) for k, row in enumerate(told) if row[index] > _TLM_NONE_BELOW]
+        pack = None
+        if name in _TLM_PACK_INDEX:
+            given = [float(p[2][_TLM_PACK_INDEX[name]]) for p in phases]
+            pack = [min(given), max(given)]
+        values.append({
+            "name": name, "unit": unit, "what": what,
+            "registers": [{"register": f"{label} 0x{command:02X}", "reads": int(lib.GaugeSmbus_LogCount(command, 0)),
+                           "refused": int(lib.GaugeSmbus_LogCount(command, 1)),
+                           "through_0x44": None if sub is None else selections.get(sub, 0)}
+                          for command, sub, label in registers],
+            "periods": len(has), "first": has[0][0] if has else None,
+            "low": min(v for _, v in has) if has else None, "high": max(v for _, v in has) if has else None,
+            "pack": pack})
+    return {"periods": len(told), "values": values}
+
+
+def telemetry_notices(telemetry: Mapping) -> list:
+    """What a reader of the firmware values of a run should know before the approval (information, never a verdict):
+    a value the firmware asked no register for in the run of the contract, a value that never came although it asked,
+    and a value that was missing in some of the periods after its first read."""
+    total = int(telemetry.get("periods") or 0)
+    found: dict = {}                    # (what happened, the registers, ...) -> the values it happened to, in their order
+    for v in telemetry.get("values") or []:
+        names = " or ".join(r["register"] for r in v["registers"])
+        asked = sum(r["reads"] + r["refused"] + (r["through_0x44"] or 0) for r in v["registers"])
+        if not v["periods"]:
+            key = ("asked" if asked else "not read", names)
+        elif v["periods"] < total - int(v["first"]):
+            key = ("gap", names, total - int(v["first"]) - v["periods"], total - int(v["first"]))
+        else:
+            continue
+        found.setdefault(key, []).append(TELEMETRY_LABELS.get(v["name"], v["name"]))
+    out = []
+    for key, labels in found.items():   # values of the same register that fared alike share one note
+        what, names = " and ".join(labels), key[1]
+        if key[0] == "not read":
+            out.append(f"the firmware did not read {names} in this run: {what} {'has' if len(labels) == 1 else 'have'} "
+                       "no value as the firmware has it")
+        elif key[0] == "asked":
+            out.append(f"{what} had no value in this run although the firmware asked for {names}: every read was "
+                       "refused, or it took too few bytes of the register")
+        else:
+            out.append(f"{what} had no value in {key[2]} of the {key[3]} period(s) after the first read (a read that "
+                       "was refused, or an MCU that did not run)")
+    return out
+
+
 def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
     """The child process of RulesBackend.probe: the run of the contract, the bus log, then every probe."""
     import ctypes
@@ -2132,12 +2215,14 @@ def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
     lib.GaugeSmbus_LogSubcommandCommand.restype = ctypes.c_uint8
     lib.GaugeSmbus_LogSubcommandValue.restype = ctypes.c_uint16
     lib.GaugeSmbus_LogSubcommandCount.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
+    f8 = ctypes.c_float * 8
+    lib.bms_dut_telemetry_v2.argtypes = [f8]
     thresholds = f12(*manifest["thresholds"])
     delays = u12(*([int(manifest["delay_ticks"])] * 12))
     count, tripped = u6(), i6()
     chg, dsg, mask = ctypes.c_int32(), ctypes.c_int32(), ctypes.c_uint32()
     lib.bms_dut_reset_v2()
-    ticks, k = [], 0
+    ticks, told, k = [], [], 0
     for name, periods, (vmax, vmin, current, temp) in manifest["phases"]:
         for _ in range(int(periods)):
             count_out, tripped_out = u6(), i6()
@@ -2146,6 +2231,9 @@ def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
             count, tripped = count_out, tripped_out
             ticks.append({"k": k, "phase": name, "rc": rc, "chg": chg.value, "dsg": dsg.value, "mask": mask.value,
                           "halted": int(lib.SimMcu_Halted())})
+            values = f8()                               # what the firmware has after this period (the telemetry)
+            lib.bms_dut_telemetry_v2(values)
+            told.append([float(v) for v in values])
             k += 1
     rest = [t for t in ticks if t["phase"] == manifest["phases"][0][0]]
     pulse = [t for t in ticks if t["phase"] == manifest["phases"][1][0]]
@@ -2176,6 +2264,7 @@ def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
                         "value": f"0x{int(lib.GaugeSmbus_LogSubcommandValue(i)):04X}", "writes_refused": refused,
                         "answered": int(lib.GaugeSmbus_LogSubcommandCount(i, 2))})
     frames = _frames_of(lib, manifest)                  # before the row probes, which power the parts on again
+    telemetry = _telemetry_of(lib, told, manifest["phases"])
     rows = []
     for p in manifest["probes"]:
         fn = getattr(lib, p["export"])
@@ -2184,7 +2273,7 @@ def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:
     result = {"system": {"checks": checks, "periods": len(ticks), "thresholds": manifest["thresholds"],
                          "delay_ticks": manifest["delay_ticks"],
                          "phases": [{"name": n, "periods": c, "pack": v} for n, c, v in manifest["phases"]]},
-              "bus": bus, "rows": rows}
+              "bus": bus, "rows": rows, "telemetry": telemetry}
     if frames is not None:
         result["frames"] = frames
     Path(out_path).write_text(json.dumps(result, indent=1), encoding="utf-8", newline="\n")

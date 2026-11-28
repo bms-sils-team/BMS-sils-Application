@@ -70,6 +70,12 @@ the outputs; at the end, the loss of a latched supply. The FET permissions are t
 The fault mask is what the firmware itself last read of SafetyStatus over the bus (gauge_smbus' tap) while the MCU
 runs, and the trip states of the gauge while it does not. Nothing of this compares a measurement with a threshold
 or counts a delay.
+
+The telemetry entry (2026-11-28) hands the platform the values the firmware has, which are the registers of the gauge
+as it last read them over the bus (the same tap; TELEMETRY_SOURCES): the highest and the lowest cell voltage, the
+current, the temperature and the state of charge. A register the firmware has not read since its start, or whose
+last read was refused, has no value, and none has one while the MCU has no supply or stands in a halt. It uses no
+name of the firmware, and a call changes nothing.
 """
 
 from __future__ import annotations
@@ -944,14 +950,111 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
                             inputs=n_in, can=can, serial=serial, frames=bool(frame_fns), values=bool(value_index),
                             signals=bool(signals), switches=list(switch_fns)))
     lines.append(_probe_access_text(_table_parts(board, value_index, signals, switch_fns)))
-    lines.append(
-        "void bms_dut_telemetry_v2(float values[BMS_DUT_V2_TELEMETRY_VALUES])\n{\n    uint32_t i;\n\n"
-        "    if (values == NULL) {\n        return;\n    }\n"
-        "    for (i = 0U; i < BMS_DUT_V2_TELEMETRY_VALUES; ++i) {\n        values[i] = BMS_DUT_V2_TLM_NONE;\n    }\n"
-        "    values[BMS_DUT_V2_TLM_SUPPLY_HOLD] = (s_supplied != 0) ? 1.0f : 0.0f;\n}\n")
+    lines.append(_SIL_TELEMETRY)
     return {"path": ENTRY_NAME, "purpose": "the entry of the contract: the board of page 2 around the firmware, one "
                                            "control period per step", "content": "".join(lines)}
 
+
+#: The telemetry entry of every entry file (2026-11-28; until then it gave the supply of the MCU only). What the
+#: firmware has is what it last read from the gauge over the bus, and the tap of the bus part holds those reads
+#: (dut/parts/gauge_smbus). TELEMETRY_SOURCES names them for the mapping, the probes and the pages.
+_SIL_TELEMETRY = """\
+/* The telemetry of the contract: the values the firmware has. It has what it last read from the gauge over the bus,
+   and the tap of the bus part holds those reads (gauge_smbus.h). A register the firmware has not read since its
+   start has no value, and neither has one whose last read the gauge did not acknowledge; none has a value while the
+   MCU has no supply or stands in a halt. The registers are those of the gauge (virtual_gauge.h): DAStatus1 begins
+   with the cell voltages in mV, two bytes each, low byte first; the sixth word of DAStatus2 is the cell temperature
+   in 0.1 K, as Temperature; Current is a signed word in mA; RelativeStateOfCharge a word in percent. The status word
+   and the spare value are the firmware's own and are not filled. This reads the tap only: the firmware and the bus
+   are as they are with or without a call. */
+#define SIL_TLM_CELL_BYTES      (2U * SIL_SERIES_CELLS)
+#define SIL_TLM_CELL_TEMP_AT    10U
+
+static uint16_t sil_tlm_word(const uint8_t *data, uint32_t at)
+{
+    return (uint16_t)((uint16_t)data[at] | (uint16_t)((uint16_t)data[at + 1U] << 8));
+}
+
+void bms_dut_telemetry_v2(float values[BMS_DUT_V2_TELEMETRY_VALUES])
+{
+    uint8_t block[GAUGE_SMBUS_TAP_BLOCK_BYTES];
+    uint32_t length = 0U;
+    uint32_t asked_word = 0U;
+    uint32_t asked_block = 0U;
+    uint32_t i;
+    uint16_t word = 0U;
+    uint16_t cell;
+    uint16_t highest;
+    uint16_t lowest;
+    int state;
+    int state_block;
+
+    if (values == NULL) {
+        return;
+    }
+    for (i = 0U; i < BMS_DUT_V2_TELEMETRY_VALUES; ++i) {
+        values[i] = BMS_DUT_V2_TLM_NONE;
+    }
+    values[BMS_DUT_V2_TLM_SUPPLY_HOLD] = (s_supplied != 0) ? 1.0f : 0.0f;
+    if ((s_supplied == 0) || (SimMcu_Halted() != 0)) {
+        return;     /* no MCU that holds a value */
+    }
+    /* the highest and the lowest cell voltage: the cells of the pack in DAStatus1 */
+    state = GaugeSmbus_TapBlock((uint8_t)GAUGE_SMBUS_DA_STATUS_1, block, GAUGE_SMBUS_TAP_BLOCK_BYTES, &length, NULL);
+    if ((state == GAUGE_SMBUS_TAP_READ) && (length >= SIL_TLM_CELL_BYTES)) {
+        highest = sil_tlm_word(block, 0U);
+        lowest = highest;
+        for (i = 1U; i < SIL_SERIES_CELLS; ++i) {
+            cell = sil_tlm_word(block, 2U * i);
+            if (cell > highest) {
+                highest = cell;
+            }
+            if (cell < lowest) {
+                lowest = cell;
+            }
+        }
+        values[BMS_DUT_V2_TLM_MAX_VOLTAGE_V] = (float)highest / 1000.0f;
+        values[BMS_DUT_V2_TLM_MIN_VOLTAGE_V] = (float)lowest / 1000.0f;
+    }
+    /* the pack current: Current */
+    if (GaugeSmbus_TapWord((uint8_t)GAUGE_SMBUS_CURRENT, &word, NULL) == GAUGE_SMBUS_TAP_READ) {
+        values[BMS_DUT_V2_TLM_CURRENT_A] = (float)(int16_t)word / 1000.0f;
+    }
+    /* the temperature: Temperature, or the cell temperature of DAStatus2, whichever the firmware asked for last */
+    state = GaugeSmbus_TapWord((uint8_t)GAUGE_SMBUS_TEMPERATURE, &word, &asked_word);
+    state_block = GaugeSmbus_TapBlock((uint8_t)GAUGE_SMBUS_DA_STATUS_2, block, GAUGE_SMBUS_TAP_BLOCK_BYTES, &length,
+                                      &asked_block);
+    if ((state_block != GAUGE_SMBUS_TAP_NONE) && ((state == GAUGE_SMBUS_TAP_NONE) || (asked_block > asked_word))) {
+        state = GAUGE_SMBUS_TAP_REFUSED;
+        if ((state_block == GAUGE_SMBUS_TAP_READ) && (length >= (SIL_TLM_CELL_TEMP_AT + 2U))) {
+            word = sil_tlm_word(block, SIL_TLM_CELL_TEMP_AT);
+            state = GAUGE_SMBUS_TAP_READ;
+        }
+    }
+    if (state == GAUGE_SMBUS_TAP_READ) {
+        values[BMS_DUT_V2_TLM_TEMPERATURE_C] = ((float)word - 2731.5f) / 10.0f;
+    }
+    /* the state of charge: RelativeStateOfCharge */
+    if (GaugeSmbus_TapWord((uint8_t)GAUGE_SMBUS_RELATIVE_SOC, &word, NULL) == GAUGE_SMBUS_TAP_READ) {
+        values[BMS_DUT_V2_TLM_SOC_PCT] = (float)word;
+    }
+}
+"""
+
+#: where each value of the telemetry comes from, in the order of the contract (bms_dut_v2_telemetry.h): (name of the
+#: value, unit, the registers of the gauge the firmware reads for it as (command, subcommand of 0x44 or None, name),
+#: what is taken of them). A value without a register is not filled by the entry.
+TELEMETRY_SOURCES = (
+    ("max_group_voltage_v", "V", ((0x71, 0x0071, "DAStatus1"),), "the highest cell voltage of the cells of the pack"),
+    ("min_group_voltage_v", "V", ((0x71, 0x0071, "DAStatus1"),), "the lowest cell voltage of the cells of the pack"),
+    ("pack_current_a", "A", ((0x0A, None, "Current"),), "the signed word, + charge"),
+    ("temperature_c", "degC", ((0x08, None, "Temperature"), (0x72, 0x0072, "DAStatus2")),
+     "the word, or the cell temperature of the block, whichever was asked for last"),
+    ("soc_pct", "%", ((0x0D, None, "RelativeStateOfCharge"),), "the word"),
+    ("status", "", (), "the firmware's own: not filled"),
+    ("supply_hold", "", (), "the supply of the MCU on the board"),
+    ("spare", "", (), "the firmware's own: not filled"),
+)
 
 _SIL_FINITE = """\
 /* 1 for a finite number (neither NaN nor infinite) */

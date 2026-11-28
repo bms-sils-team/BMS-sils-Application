@@ -1080,6 +1080,21 @@ def _print_probes(probes: dict) -> None:
             print(f"    {w['line']}: closed in {w['periods_closed']} of {w['periods']} period(s)")
         for n in frames.get("notices") or []:
             print(f"    note: {n}")
+    telemetry = probes.get("telemetry")
+    if telemetry:                                                  # what the firmware read from the gauge (2026-11-28)
+        from bms_core.adapter_rules import TELEMETRY_LABELS
+
+        def span(low, high, unit: str) -> str:
+            return f"{low:g} {unit}" if low == high else f"{low:g} to {high:g} {unit}"
+
+        for v in telemetry.get("values") or []:
+            if not v["periods"]:
+                continue                                           # a note says why it has no value
+            pack = f" (the pack: {span(v['pack'][0], v['pack'][1], v['unit'])})" if v.get("pack") else ""
+            print(f"    firmware value, {TELEMETRY_LABELS.get(v['name'], v['name'])}: {span(v['low'], v['high'], v['unit'])} "
+                  f"in {v['periods']} of {telemetry['periods']} period(s), from period {v['first']} on{pack}")
+        for n in telemetry.get("notices") or []:
+            print(f"    note: {n}")
 
 
 def cmd_adapter_draft(args) -> int:
