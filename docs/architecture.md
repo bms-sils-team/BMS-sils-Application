@@ -118,7 +118,9 @@ judges it.
 
 - PASS / FAIL / INCONCLUSIVE per check, aggregated FAIL > INCONCLUSIVE > PASS.
 - INCONCLUSIVE sources: condition not reached, requirement undefined or invalid, ambiguous
-  onset inside the tolerance band, simulation error, a plant-dependent outcome bound judged
+  onset inside the tolerance band (ONSET_AMBIGUOUS), a recovery whose condition holds only
+  inside that band (RECOVERY_AMBIGUOUS; see "The tolerance band" below), simulation error, a
+  plant-dependent outcome bound judged
   outside the cell model's validity envelope (see "Plant validity gate"), behaviour after a
   fail-safe tick (REQ-FS-AFTER-01), a verified requirement that does not apply to the run
   (NOT_APPLICABLE, see "Requirement applicability"), and a DUT that could not be built, loaded
@@ -130,6 +132,24 @@ judges it.
   INCONCLUSIVE: its PLANT_OUT_OF_VALIDITY checks are annotated as designed, never turned
   into PASS, and the run record states whether the designed outcome happened
   (`results.designed_outcome_met`).
+- The tolerance band. A requirement gives its thresholds a band per tier (`tolerance`: in
+  Tier B 2 mV, 50 mA and 0.5 degC for the shipped set, 0 in Tier A): how well the value the
+  DUT saw is known. A sample inside the band decides nothing, on the way into a trip and on
+  the way out of it alike (`bms_core/oracle/checks.py`):
+  - a trip whose condition qualifies only inside the band is not judged (CHK-ONSET,
+    ONSET_AMBIGUOUS), whether the DUT tripped or not;
+  - a recovery whose condition holds only inside the band, and that came no earlier than
+    the band allows, is not judged (CHK-RECOVERY-LATENCY, RECOVERY_AMBIGUOUS). Until
+    2026-11-28 it was a FAIL with EARLY_RECOVERY: a closed-loop run in which the pack cooled
+    to 49.91 degC and stayed there, and the firmware recovered on the 50th tick at or below
+    its 50.0 degC as the requirement asks, was a FAIL although the reference trace matched
+    in every tick. A recovery sooner than the band allows, or without a sample that could
+    qualify, is still an EARLY_RECOVERY, and a DUT that stays tripped inside the band is
+    judged as before (CHK-RECOVERY-COND, CONDITION_NEVER_MET);
+  - where the condition qualifies for certain, the band widens the window the trip or the
+    recovery is expected in, as before.
+  Such a run is INCONCLUSIVE and not a PASS: to get a judged recovery, let the signal leave
+  the band (for OT: cool the pack below 49.5 degC).
 - Tick semantics: trip on the N-th consecutive qualifying tick (inclusive float32
   comparison), recovery on the M-th consecutive recovery-qualifying tick, counters reset
   on any non-qualifying tick; fail-safe on an invalid input tick.

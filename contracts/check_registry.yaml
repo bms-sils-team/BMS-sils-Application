@@ -39,6 +39,13 @@
 #   closed-loop run that declares a source of charge current that does not stop by itself (pack.regeneration). Only
 #   such a run can hold it: no recorded run does, and the checks of every other run keep their ids, their order and
 #   their reason texts.
+# - 2026-11-28 (one verdict changes; decided by the lead on 2026-11-28): the reason code RECOVERY_AMBIGUOUS
+#   (INCONCLUSIVE) on CHK-RECOVERY-LATENCY, for a recovery whose condition holds only inside the threshold tolerance
+#   band and that came no earlier than the band allows. Such a recovery was a FAIL with EARLY_RECOVERY before, while
+#   a trip whose condition qualifies only inside the band has been INCONCLUSIVE with ONSET_AMBIGUOUS from the start.
+#   A recovery sooner than the band allows, or without a sample that could qualify, stays EARLY_RECOVERY. No recorded
+#   run holds such a recovery: the 24 runs of the closed-loop baseline and the re-judge fixtures are judged as
+#   recorded, and the checks of every other run keep their ids, verdicts, order and texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -128,8 +135,8 @@ checks:
     producers: [ORC]
     tiers: [A, B]
     sources: ["bms_core/oracle/checks.py:evaluate_trip_requirement"]
-    what: the recovery tick against the expected window
-    reason_codes: {OK: [PASS], EARLY_RECOVERY: [FAIL], LATE_RECOVERY: [FAIL], MISSED_RECOVERY: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE]}
+    what: the recovery tick against the expected window (a recovery whose condition holds only inside the threshold tolerance band is not judged)
+    reason_codes: {OK: [PASS], EARLY_RECOVERY: [FAIL], LATE_RECOVERY: [FAIL], MISSED_RECOVERY: [FAIL], BELOW_RESOLUTION: [INCONCLUSIVE], RECOVERY_AMBIGUOUS: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ fail-safe requirements (kind fail_safe)
   CHK-FS-SPEC:
     status: in force
@@ -328,6 +335,7 @@ reason_codes:   # every reason code of the checks above, with its meaning
   FET_MISMATCH: an enable output differs from the expected value while tripped
   FAULTMASK_BIT_MISSING: the channel's fault-mask bit is not set at the trip tick
   EARLY_RECOVERY: the recovery came before the expected window (or without a qualifying recovery condition)
+  RECOVERY_AMBIGUOUS: the recovery condition holds only inside the tolerance band, and the recovery came no earlier than the band allows
   LATE_RECOVERY: the recovery came after the expected window
   MISSED_RECOVERY: no recovery although the recovery condition qualified
   REQ_UNDEFINED: the requirement leaves the behaviour undefined or lacks a field the check needs

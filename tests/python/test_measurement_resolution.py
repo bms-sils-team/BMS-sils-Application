@@ -12,8 +12,9 @@ these steps (``measurement_resolution``). Expectations:
   (bms_core.generator.resolution_probes), so a defect beyond the steps (a threshold 10 mV or 1 degC off, a recovery
   threshold 50 mV off, a delay one tick short) still FAILs;
 * without a declaration nothing changes, and the suite result records a declaration only when there is one;
-* the recovery of a band-only condition is INCONCLUSIVE when asked for (ambiguous_recovery), an EARLY_RECOVERY FAIL
-  otherwise, as before.
+* the recovery of a band-only condition is INCONCLUSIVE: with BELOW_RESOLUTION when the band is the declared step
+  (ambiguous_recovery), with RECOVERY_AMBIGUOUS otherwise (since 2026-11-28, tests/python/test_recovery_band.py;
+  an EARLY_RECOVERY FAIL before).
 """
 
 from __future__ import annotations
@@ -136,14 +137,18 @@ def _cov_log(recovery_v: float, recover_after: int) -> SignalLog:
                      status=np.zeros(n, dtype=int), fault_mask=tripped["COV"].astype(np.int64))
 
 
-def test_a_recovery_inside_the_band_is_ambiguous_only_when_asked(m50t):
+def test_a_recovery_inside_the_band_of_the_declared_step_carries_its_own_code(m50t):
     rs, _, _ = m50t
     req = oracle_view(rs.by_id("REQ-COV-TRIP-01"))
     banded = {**req, "tolerance": {**req["tolerance"], "threshold_abs_tierA": 0.001}}
     log = _cov_log(4.1004, 20)                 # 0.4 mV above the recovery threshold: a 1 mV reading says 4.100 V
     plain = {c.check_id: c for c in evaluate_trip_requirement(banded, log, tier="A")}
     asked = {c.check_id: c for c in evaluate_trip_requirement(banded, log, tier="A", ambiguous_recovery=True)}
-    assert (plain["CHK-RECOVERY-LATENCY"].verdict, plain["CHK-RECOVERY-LATENCY"].reason_code) == (FAIL, "EARLY_RECOVERY")
+    # until 2026-11-28 the first of the two was (FAIL, "EARLY_RECOVERY"): a recovery inside a band was not judged
+    # only when asked for. Since then it is not judged in any band (tests/python/test_recovery_band.py), and asking
+    # names the band: the step the DUT declares
+    assert (plain["CHK-RECOVERY-LATENCY"].verdict, plain["CHK-RECOVERY-LATENCY"].reason_code) == (INCONCLUSIVE,
+                                                                                                 "RECOVERY_AMBIGUOUS")
     assert (asked["CHK-RECOVERY-LATENCY"].verdict, asked["CHK-RECOVERY-LATENCY"].reason_code) == (INCONCLUSIVE,
                                                                                                  "BELOW_RESOLUTION")
     early = {c.check_id: c for c in evaluate_trip_requirement(banded, _cov_log(4.1004, 5), tier="A",

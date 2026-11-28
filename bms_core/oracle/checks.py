@@ -10,6 +10,10 @@ Semantics are pinned from the requirement text and the published DUT contract
 * Recovery is detected from its own onset: the first run of at least M
   recovery-qualifying ticks strictly after the trip tick. It is not assumed to
   begin one tick after the trip (that was an artefact of the PoC actuator model).
+* A sample inside the threshold tolerance band of a requirement decides nothing. A
+  trip whose condition qualifies only inside the band is not judged (CHK-ONSET,
+  ONSET_AMBIGUOUS), and neither is a recovery whose condition does
+  (CHK-RECOVERY-LATENCY, RECOVERY_AMBIGUOUS; since 2026-11-28).
 """
 
 from __future__ import annotations
@@ -223,10 +227,12 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
     has connected or its deadline is reached. ``responses``: the plan of the response rules the run declares
     (enable_masks); an enable a rule holds off is expected off while tripped, and one whose answer is still due is
     not compared. None for both: every tick, as before.
+    A recovery whose condition holds only inside the tolerance band, and that came no earlier than that band allows,
+    is not judged: CHK-RECOVERY-LATENCY is INCONCLUSIVE with RECOVERY_AMBIGUOUS, as an onset inside the band is
+    INCONCLUSIVE with ONSET_AMBIGUOUS for the trip (decided on 2026-11-28; it was an EARLY_RECOVERY FAIL before).
     ``ambiguous_recovery`` (the measurement resolution a DUT declares, bms_core/evidence/suite.py
-    excuse_below_resolution): a recovery whose condition holds only inside the tolerance band, no earlier than that band
-    allows, is INCONCLUSIVE (BELOW_RESOLUTION) instead of an EARLY_RECOVERY FAIL, as an onset inside the band is for the
-    trip. False: as before.
+    excuse_below_resolution): the band is then the step of the DUT's input, and the same outcome carries
+    BELOW_RESOLUTION.
     """
     rid = req["id"]
     ch = req["channel"]
@@ -370,9 +376,13 @@ def evaluate_trip_requirement(req: dict, log: SignalLog, *, tier: str = "B", sta
         r_late = _first_run_start(rc, m_ticks)
         k_rec = _first_index(tripped, 0, k_trip)
         if r_late is None:
-            if (k_rec is not None and ambiguous_recovery and r_early is not None
-                    and k_rec >= r_early + m_ticks - 1 - lat_tol):
-                out.append(CheckResult("CHK-RECOVERY-LATENCY", rid, INCONCLUSIVE, reason_code="BELOW_RESOLUTION",
+            # The recovery condition holds only inside the tolerance band, or never. Inside the band the samples do
+            # not say whether the DUT had to recover, so a recovery that came no earlier than the band allows is not
+            # judged, as an onset inside the band is not for the trip (CHK-ONSET above). Sooner than that, or without
+            # a sample that could qualify, it is still an EARLY_RECOVERY.
+            if k_rec is not None and r_early is not None and k_rec >= r_early + m_ticks - 1 - lat_tol:
+                out.append(CheckResult("CHK-RECOVERY-LATENCY", rid, INCONCLUSIVE,
+                                       reason_code="BELOW_RESOLUTION" if ambiguous_recovery else "RECOVERY_AMBIGUOUS",
                                        expected="recovery only if its condition qualifies",
                                        measured={"recovery_tick": k_rec, "possible_from_tick": r_early + m_ticks - 1},
                                        reason="the recovery condition holds only inside the tolerance band", basis=basis))

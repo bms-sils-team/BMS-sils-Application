@@ -296,7 +296,10 @@ had not yet stayed above 55.5 degC, the upper edge of the tolerance band, so the
 - Temperature does not act back on the electrical model. The plant validity map is that of the fixed pack
   temperature (25 degC for the shipped stages); a run at another declared temperature is outside it as before.
 - A temperature that creeps through the tolerance band of a requirement (0.5 degC for OT in Tier B) gives a wide
-  trip window, or no verdict when the run ends before the signal leaves the band.
+  trip window, or no verdict when the run ends before the signal leaves the band. The same holds on the way down
+  since 2026-11-28: a pack that cools to just below the recovery threshold and stays inside the band (between 49.5
+  and 50.5 degC for OT) gives no verdict on the recovery (RECOVERY_AMBIGUOUS; it was a FAIL with EARLY_RECOVERY
+  before, docs/architecture.md, "Verdict semantics"). Cool the pack below 49.5 degC for a judged recovery.
 - The thresholds of the DUT are those of the declared pack temperature. They do not follow the cell temperatures
   of the run into another temperature region of the requirement set.
 - The heat numbers are a model of this project. Use them to see how firmware reacts to a pack that warms, not as a
