@@ -1,0 +1,44 @@
+id: SCN-PYREF-HEAT-LUMPED-1S4P-01
+tier: B
+verifies:
+- REQ-OT-TRIP-01
+expect: trip
+segments: []
+faults: []
+title: 'reference run of the Python engine: the heat model "lumped" on a pack of 1 in series and 4 in parallel
+  (layout options square, 2 mm, forced cooling), hot air until the over-temperature trip'
+notes: 'Recorded with MATLAB R2026a as a reference of the Python closed-loop engine (tests/fixtures/pyengine_refs/README.md),
+  kept outside scenarios/. Stage S5, 1S4P, every cell starts at 50 degC; the air is at 85 degC; temperature sensors
+  on the cells 1-2 and 1-1; 24 A discharge. The numbers of the heat model are those of the layout exposure
+  model (bms_core/pack_thermal.py), an estimate that no measured pack has checked.'
+version: 1.0.0
+pack:
+  ns: 1
+  np: 4
+  cell_stage: S5
+  temperature_c: 50.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.9
+  thermal:
+    thermal_model: lumped
+    topology: square
+    cell_spacing_mm: 2.0
+    cooling: forced
+    temperature_source: sensor
+    sensor_cells:
+    - 1-2
+    - 1-1
+    ambient_c: 85.0
+stimulus:
+  mode: plant
+  stop_time_s: 150.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -24.0
