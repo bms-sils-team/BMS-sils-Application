@@ -317,3 +317,26 @@ def test_the_instant_check_has_its_fold_on_page_5_when_scenarios_of_it_are_selec
     _page(at, P5)
     assert TIER_A_FOLD + " :gray[1 scenario(s) selected]" in _folds(at)
     assert [b.label for b in _fold_of(at, TIER_A_FOLD).button] == ["Run Tier A selection"]
+
+
+# ----------------------------------------------------------------------------- pages 2 and 3
+def test_pages_2_and_3_say_their_paragraphs_in_the_help_of_a_heading(ui_dir):
+    """The paragraph under a heading of pages ② and ③ is the help of that heading (the mark next to it): the page
+    shows the headings and the inputs, and the words are one click away."""
+    at = AppTest.from_file(str(APP), default_timeout=180)              # a new session: team firmware, none attached
+    at.run()
+    _page(at, "② Firmware (DUT)")
+    assert "The DUT is the protection policy layer" in at.header[0].help
+    helps = {h.value: h.help for h in at.subheader}
+    assert "its .c and .h files are copied, and the copy is built here" in helps["Team firmware"]
+    assert "The DUT is the protection policy layer" not in _texts(at.caption)
+    # what a person must find before a folder is attached stays in the open (tests/python/test_app_first_screen.py)
+    assert "Attach its folder above; the page then fills the simulation slots" in _texts(at.caption)
+    _page(at, "③ Requirements & thresholds")
+    helps = {h.value: h.help for h in at.subheader}
+    assert "This is DUT data: the oracle never reads it." in helps["DUT configuration (thresholds and delays handed to the firmware)"]
+    assert "The file is read by code; no model is involved." in helps["Gauge IC settings (.gg.csv)"]
+    assert "CHK-PACK-RESPONSE judges each answer" in helps["Responses of the pack (commands and pack conditions)"]
+    assert "The requirement set says when a protection trips" not in _texts(at.caption)
+    # and why the safety profile is not in the list (tests/python/test_app_reqset_list.py)
+    assert "are not listed: they run as the tier-2 pass of the safety flow" in _texts(at.caption)

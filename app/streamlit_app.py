@@ -2548,9 +2548,9 @@ def _ic_form(form: dict, structure: str | None) -> tuple[dict, list | None, str]
 
 
 def _team_firmware() -> None:
-    st.subheader("Team firmware")
-    st.caption("Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy is "
-               "built here, as it is or behind a host MCU adapter.")
+    st.subheader("Team firmware",
+                 help="Give the folder of your firmware or upload it as a zip: its .c and .h files are copied, and the copy "
+                      "is built here, as it is or behind a host MCU adapter.")
     with st.expander("What is copied and how it is built"):
         st.caption(f"Give the folder of your protection layer or upload it as a zip. Only .c and .h files are copied ({_cap_text()}; "
                    "anything else is listed and left out; a zip with an absolute path, '..', a drive letter or a symbolic link is "
@@ -4498,9 +4498,9 @@ DUT_PATHS = (
 
 
 def page_firmware() -> None:
-    st.header("② Firmware (DUT)")
-    st.caption("The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` (docs/dut_interface.md). "
-               "HAL / AFE drivers are out of scope.")
+    st.header("② Firmware (DUT)",
+              help="The DUT is the protection policy layer: pure C behind the v2 entry `bms_dut_step_v2` "
+                   "(docs/dut_interface.md). HAL / AFE drivers are out of scope.")
     for col, (title, text) in zip(st.columns(len(DUT_PATHS)), DUT_PATHS):
         with col.container(border=True):
             st.markdown(f"**{title}**")
@@ -4575,11 +4575,11 @@ def page_requirements() -> None:
     st.caption(f"{rs.id} v{rs.version} · sha256 {rs.sha256[:12]} · {summ['count']} requirements · status {summ['by_status']}")
     st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], width="stretch", hide_index=True)
 
-    st.subheader("DUT configuration (thresholds and delays handed to the firmware)", anchor="dut-configuration")
-    st.caption("Recommended values are derived from the requirement set at the pack temperature and Np, and derived again "
-               "whenever Np, the temperature or the requirement set changes (edited values too: they belong to the conditions "
-               "they were edited for). This is DUT data: the oracle never reads it. If you change a value away from the "
-               "requirement, the oracle will (correctly) report the mismatch as FAIL.")
+    st.subheader("DUT configuration (thresholds and delays handed to the firmware)", anchor="dut-configuration",
+                 help="Recommended values are derived from the requirement set at the pack temperature and Np, and derived "
+                      "again whenever Np, the temperature or the requirement set changes (edited values too: they belong to "
+                      "the conditions they were edited for). This is DUT data: the oracle never reads it. If you change a "
+                      "value away from the requirement, the oracle will (correctly) report the mismatch as FAIL.")
     params = _dut_params()
     note = st.session_state.dut_params_note
     if params is None:
@@ -4631,14 +4631,15 @@ def _responses_section() -> None:
     to the next, so a person declares it here: when this happens, these FETs are in this state within this time. The
     rules are kept with the pack of page ① and go to every run of the app. The last section of the page: adding or
     removing a rule moves nothing below it."""
-    st.subheader("Responses of the pack (commands and pack conditions)", anchor="responses-of-the-pack")
-    st.caption("The requirement set says when a protection trips. What the pack does after a command from outside (a "
-               "shutdown request, a charger) or at a condition of its own (below a voltage for a time, as a gauge IC shuts "
-               "down) is different for every gauge IC and firmware, so it is declared here as rules: when this happens, "
-               "these FETs are in this state within this time. A rule is written for what the pack shows from outside; the "
-               "thresholds and times of a chip are the numbers of its rules, and a chip with two stages gets two rules. "
-               "With a rule, the run is judged after the command too, and CHK-PACK-RESPONSE judges each answer. Without "
-               "one, a run is judged up to its first command and recorded after it, as before.")
+    st.subheader("Responses of the pack (commands and pack conditions)", anchor="responses-of-the-pack",
+                 help="The requirement set says when a protection trips. What the pack does after a command from outside (a "
+                      "shutdown request, a charger) or at a condition of its own (below a voltage for a time, as a gauge IC "
+                      "shuts down) is different for every gauge IC and firmware, so it is declared here as rules: when this "
+                      "happens, these FETs are in this state within this time. A rule is written for what the pack shows "
+                      "from outside; the thresholds and times of a chip are the numbers of its rules, and a chip with two "
+                      "stages gets two rules. With a rule, the run is judged after the command too, and CHK-PACK-RESPONSE "
+                      "judges each answer. Without one, a run is judged up to its first command and recorded after it, as "
+                      "before.")
     pack = st.session_state.pack
     rules = _response_rules(pack)
     c1, c2 = st.columns([2, 3])
@@ -4815,11 +4816,11 @@ def _gauge_file_section(rs, params: dict) -> None:
     virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here. ``params`` is None for a
     pack the requirement set gives no DUT configuration for (another parallel count, for example): the file can then
     supply the configuration, the channels without a requirement included."""
-    st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings")
-    st.caption("For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
-               "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
-               "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build of "
-               "page ②. The file is read by code; no model is involved.")
+    st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings",
+                 help="For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
+                      "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
+                      "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build "
+                      "of page ②. The file is read by code; no model is involved.")
     with st.expander("What is read from the file"):
         st.caption("For a pack with a gauge IC and a host MCU (dut/examples/gauge_host_smbus): the DUT configuration plays "
                    "the part of the data flash of the virtual gauge. The file is read by code, no model is involved, and "
