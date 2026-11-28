@@ -7,6 +7,11 @@ tables is not offered; the right lines are taken. The draft from the tables then
 consent, and the page shows it with its probes. A function the tables lack is red and gets a row of the team table
 with the suggestion of the platform row of the same types; after that the slots have no red name. No model is
 asked. Needs the bundled clang (the scan) and MSVC (the builds of the app).
+
+The CAN part (2026-11-28, the sample the lead approved that day): the made-up FDCAN application of
+test_adapter_can_serial fills the slots of the CAN controllers one row each, the board logic asks for its CAN lines
+and checks them as it does the other slots, and the probes of its draft show the frames of the bus. Firmware without
+CAN gets the same slots empty and no CAN part.
 """
 
 from __future__ import annotations
@@ -98,6 +103,53 @@ def test_a_function_the_tables_lack_is_red_until_a_row_of_the_team_fills_it(tmp_
     assert ":red[`HAL_GPIO_WritePin_Ex`]" not in _texts(at.markdown)
     assert "team row, marked unsure" in _texts(at.markdown)
     assert (ui / "adapter_rows" / "stm32_hal.yaml").is_file()
+
+
+BUS_SLOTS = ("Virtual_can_config", "Virtual_can_send", "Virtual_can_receive", "Virtual_can_event", "Virtual_serial_write")
+
+
+def test_firmware_without_can_has_the_bus_slots_empty_and_no_can_part(tmp_path, ui, msvc):
+    at = _attached(tmp_path)
+    shown = _texts(at.markdown)
+    for slot in BUS_SLOTS:
+        assert f"| `{slot}` | not used by this firmware | — |" in shown
+    assert not [t for t in at.text_area if t.key == f"slot_can_rx_{_sha12(at)}"]
+    assert "CAN controllers" not in _texts(at.caption)
+
+
+def test_the_can_part_of_the_slots_is_checked_as_typed_and_the_probes_show_the_frames(tmp_path, ui, msvc, monkeypatch):
+    from test_adapter_can_serial import CAN_FIRMWARE
+    monkeypatch.setenv("BMS_SILS_DRAFT_WAIT", "1")
+    at = _attached(tmp_path, CAN_FIRMWARE)
+    shown = _texts(at.markdown)
+    # one row per slot of the bus, with the firmware's functions, their places and what the slot does
+    assert ("| `Virtual_can_config` | `HAL_FDCAN_ActivateNotification`, `HAL_FDCAN_ConfigGlobalFilter`, `HAL_FDCAN_Init`, "
+            "`HAL_FDCAN_Start` | Core/Src/main.c:") in shown
+    assert "→ the platform part sim_can · the FDCAN of the STM32G0 and of the STM32G4" in shown
+    assert ("| `Virtual_can_event` | `HAL_FDCAN_RxFifo0Callback` (defined by your firmware) | a new frame in receive FIFO 0 "
+            "calls `HAL_FDCAN_RxFifo0Callback` |") in shown
+    assert "| `Virtual_serial_write` | not used by this firmware | — |" in shown
+    s = _sha12(at)
+    assert "CAN controllers your firmware names: `FDCAN1` (Core/Src/main.c:9)." in _texts(at.caption)
+    # a CAN line is checked as it is typed, with the reason of the platform
+    at.text_area(key=f"slot_can_rx_{s}").set_value("CAN.RX 0x123 every 50 ms := 1").run()
+    assert ("Not taken: `CAN.RX 0x123 every 50 ms := 1`: every 50 ms: a frame of the board goes at most once per control "
+            "period, so its period is a multiple of 100 ms.") in _texts(at.error)
+    assert _button(at, "Draft with the platform rules").disabled
+    at.text_area(key=f"slot_can_rx_{s}").set_value("CAN.RX 0x123 every 100 ms while Cmd.HEARTBEAT := 1")
+    at.text_input(key=f"slot_can_ack_{s}").set_value("Cmd.HEARTBEAT").run()
+    assert ("1 CAN line: 0x123 to FDCAN1, 1 byte, every 100 ms while Cmd.HEARTBEAT; CAN_ACK given; CAN_Power_off empty: "
+            "the transceiver always has its supply.") in _texts(at.success)
+    # the draft from the tables, and the frames of its probe
+    _button(at, "Draft with the platform rules").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built", record.get("reason")
+    texts = _texts(at.markdown)
+    assert "**Frames of the 14 s of the probe**" in texts
+    assert "| FDCAN1 | `0x123` | the board (your CAN line) | 140 | 100 ms | `01` |" in texts
+    assert "| FDCAN1 | `0x100` | the firmware |" in texts
+    assert "Notes on the frames (information, no verdict): none." in _texts(at.caption)
 
 
 BODY = ("uint32_t pin;\nif (port == NULL) {\n    return;\n}\nfor (pin = 0U; pin < 16U; ++pin) {\n"

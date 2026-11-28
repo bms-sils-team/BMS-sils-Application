@@ -6,8 +6,9 @@ What these tests hold, on small made-up C sources:
   into the operations of a host MCU adapter, for names in the style of the STM32 HAL, the Infineon HAL and PDL and the
   Renesas FSP; a prototype is no call, a function the firmware defines is no library function, a name in a comment or
   in a string does not count, and neither does the call of a member of a structure;
-* a set-up function of a pin or a bus is no pin write and no bus transfer, a low-power entry is no delay, and CAN and
-  UART functions are listed as having no effect (CAN is not modelled);
+* a set-up function of a pin or a bus is no pin write and no bus transfer, a low-power entry is no delay, CAN and
+  UART functions are a bus of the platform parts sim_can and sim_serial (since 2026-11-28; before, they had no
+  effect), and USB and LIN functions have no effect;
 * a name that no rule places is listed as not sorted, and functions of the C library are listed apart;
 * interrupt handlers and library callbacks the firmware defines are events, and Error_Handler is not one;
 * the vendor library is named from the headers the copy does not hold; a header of the copy and a header of the C
@@ -190,11 +191,14 @@ def test_the_scan_sorts_stm32_hal_names_and_counts_only_calls_inside_function_bo
     assert set(ops["Pin write"]) == {"HAL_GPIO_WritePin"} and set(ops["Pin read"]) == {"HAL_GPIO_ReadPin"}
     assert set(ops["Time"]) == {"HAL_GetTick"} and set(ops["Delay"]) == {"HAL_Delay"}
     assert ops["SPI transfer"] == {} and ops["Analog read"] == {}                        # the string and the comment do not count
-    # set-up, clock, watchdog, CAN, a low-power entry and the masking of interrupts have no effect here
+    # set-up, clock, watchdog, a low-power entry and the masking of interrupts have no effect here; CAN is a bus of the
+    # platform part sim_can (2026-11-28)
     quiet = ops["No effect"]
-    assert {"HAL_Init", "HAL_GPIO_Init", "__HAL_RCC_GPIOB_CLK_ENABLE", "HAL_IWDG_Refresh", "HAL_FDCAN_AddMessageToTxFifoQ",
-            "HAL_PWR_EnterSTOPMode", "__disable_irq"} <= set(quiet)
-    assert quiet["HAL_FDCAN_AddMessageToTxFifoQ"]["why"] == "CAN, UART or USB: not modelled"
+    assert {"HAL_Init", "HAL_GPIO_Init", "__HAL_RCC_GPIOB_CLK_ENABLE", "HAL_IWDG_Refresh", "HAL_PWR_EnterSTOPMode",
+            "__disable_irq"} <= set(quiet)
+    assert set(ops["Bus (CAN, serial)"]) == {"HAL_FDCAN_AddMessageToTxFifoQ"}
+    assert ops["Bus (CAN, serial)"]["HAL_FDCAN_AddMessageToTxFifoQ"]["why"] == ("CAN or serial port: platform parts "
+                                                                                 "sim_can, sim_serial")
     assert quiet["HAL_GPIO_Init"]["why"] == "set-up" and quiet["HAL_PWR_EnterSTOPMode"]["why"] == "power mode"
     # what no rule places is not guessed
     assert set(ops["Not sorted"]) == {"BSP_Board_Rev", "HAL_IncTick"}
@@ -241,8 +245,19 @@ def test_the_scan_sorts_renesas_fsp_names_and_finds_its_callbacks_by_their_argum
     assert set(ops["Analog read"]) == {"R_ADC_ScanStart", "R_ADC_Read"}
     assert set(ops["Event"]) == {"g_timer0_callback", "R_ICU_ExternalIrqEnable"}
     assert ops["Event"]["g_timer0_callback"]["why"] == "callback of the library the firmware defines"
-    assert {"R_IIC_MASTER_Open", "R_CANFD_Write", "R_SCI_UART_Write", "R_WDT_Refresh"} == set(ops["No effect"])
+    assert {"R_IIC_MASTER_Open", "R_WDT_Refresh"} == set(ops["No effect"])
+    assert {"R_CANFD_Write", "R_SCI_UART_Write"} == set(ops["Bus (CAN, serial)"])
     assert [lib["name"] for lib in scan["libraries"]] == ["Renesas FSP"] and scan["missing_headers"] == ["hal_data.h"]
+
+
+def test_can_and_uart_are_a_bus_of_the_platform_and_usb_and_lin_have_no_effect():
+    scan = ai.library_scan({"main.c": "#include \"stm32g4xx_hal.h\"\nvoid f(void)\n{\n"
+                                      "    HAL_FDCAN_AddMessageToTxFifoQ(&h, &t, d);\n    HAL_UART_Transmit(&u, d, 1, 10);\n"
+                                      "    HAL_UART_Init(&u);\n    HAL_LIN_SendBreak(&u);\n}\n"})
+    ops = _by_op(scan)
+    assert set(ops["Bus (CAN, serial)"]) == {"HAL_FDCAN_AddMessageToTxFifoQ", "HAL_UART_Transmit"}
+    assert ops["No effect"]["HAL_UART_Init"]["why"] == "set-up"                    # a set-up stays a set-up
+    assert ops["No effect"]["HAL_LIN_SendBreak"]["why"] == "USB or LIN: not modelled"
 
 
 def test_the_library_is_named_from_the_headers_the_copy_does_not_hold():
