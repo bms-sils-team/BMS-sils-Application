@@ -141,3 +141,91 @@ def test_the_stage_of_the_cell_model_stands_behind_its_fold_and_the_page_follows
     assert "**Cell model** :gray[LG M50T, stage S3]" in _folds(at)
     assert "3S4P · LG M50T cell model, stage S3 ·" in _texts(at.caption)
     assert at.session_state["pack"]["cell_stage"] == "S3"
+
+
+# ----------------------------------------------------------------------------- page 4
+P4 = "④ Scenarios"
+ADD = "Add this run to the selection"
+FIXED = "**Fixed scenarios and the instant requirement check**"
+#: the inputs the form of a load had before the simplification, by key, for its first state (a constant load)
+LOAD_KEYS = {"load_source", "load_direction", "load_shape", "load_level", "load_until_stop", "load_cap_min", "load_expect",
+             "load_cmd_count", "load_id", "scenario_families"}
+
+
+def _button(at, label: str):
+    return next(b for b in at.button if b.label == label)
+
+
+def test_page_4_is_the_form_of_a_load_with_the_fixed_scenarios_behind_a_fold(ui_dir):
+    at = _start(P4)
+    assert not at.tabs
+    assert _folds(at) == ["**More** :gray[until Stop · no trip expected]", FIXED + " :gray[none selected]"]
+    assert LOAD_KEYS <= _keys(at)
+    assert "Runs to make (0)" in _texts(at.subheader)
+    assert "Checks 4 requirement(s) · no trip expected · the first 30 s of at most 3600 s (60 min)" in _texts(at.caption)
+    # what the page said about the run before is still said, behind the fold
+    said = _texts(at.caption)
+    assert "Verifies 4 requirement(s): REQ-CUV-TRIP-01, REQ-OCD-TRIP-01, REQ-OT-TRIP-01, REQ-UT-TRIP-01; expectation no_trip" in said
+    assert "A closed-loop run of your own: choose the current that the load or the charger asks of the pack" in said
+
+
+def test_the_title_of_the_fold_of_a_load_follows_what_is_set_in_it(ui_dir):
+    at = _start(P4)
+    at.selectbox(key="load_shape").set_value("square").run()
+    assert "**More** :gray[0.05 Hz · 50 % of the period · until Stop · no trip expected]" in _folds(at)
+    at.checkbox(key="load_until_stop").uncheck().run()
+    at.selectbox(key="load_expect").set_value("OCD").run()
+    assert not at.exception, at.exception
+    assert "**More** :gray[0.05 Hz · 50 % of the period · a length of its own · OCD trip expected]" in _folds(at)
+    assert at.number_input(key="load_duration").value == 60.0           # the length took the place of the longest time
+
+
+def test_a_run_of_the_form_is_listed_and_its_button_takes_it_out(ui_dir):
+    at = _start(P4)
+    _button(at, ADD).click().run()
+    assert not at.exception, at.exception
+    assert "Runs to make (1)" in _texts(at.subheader)
+    assert "constant discharge load of page ④, until Stop · at the longest 3600 s (60 min)" in _texts(at.markdown)
+    assert [s.id for s in at.session_state["selected_specs"]] == ["SCN-LOAD-CONSTANT-01"]
+    at.button(key="scn_remove_SCN-LOAD-CONSTANT-01").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["selected_specs"] == [] and "Runs to make (0)" in _texts(at.subheader)
+
+
+def test_an_example_file_is_listed_too_and_taking_it_out_unticks_it_in_the_fold(ui_dir):
+    from bms_core.scenarios import ScenarioSpec
+
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"
+    at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
+    at.run()
+    _page(at, P4)
+    assert FIXED + " :gray[1 example(s) selected]" in _folds(at)
+    assert "Runs to make (1)" in _texts(at.subheader)
+    at.button(key="scn_remove_SCN-COV-CL-301").click().run()
+    assert not at.exception, at.exception
+    assert at.session_state["selected_specs"] == []                     # and the table of the fold does not tick it again
+    assert FIXED + " :gray[none selected]" in _folds(at) and "Runs to make (0)" in _texts(at.subheader)
+    _page(at, "① Pack & cell")
+    _page(at, P4)
+    assert at.session_state["selected_specs"] == []
+
+
+def test_the_generated_families_of_the_instant_check_stand_in_the_fold(ui_dir):
+    at = _start(P4)
+    at.multiselect(key="scenario_families").set_value(["THR"]).run()
+    _button(at, "Generate from the requirement set").click().run()
+    assert not at.exception, at.exception
+    made = at.session_state["selected_specs"]
+    assert made and all(s.tier == "A" for s in made)
+    assert FIXED + f" :gray[{len(made)} generated for the instant check (Tier A) selected]" in _folds(at)
+    assert "Runs to make (0)" in _texts(at.subheader)
+    assert f"And {len(made)} scenario(s) of the instant requirement check (Tier A), from the fold below" in _texts(at.caption)
+
+
+def test_settings_that_give_no_run_say_so_outside_the_fold(ui_dir):
+    at = _start(P4)
+    at.selectbox(key="load_expect").set_value("COV").run()              # a discharge: no over-voltage requirement applies
+    assert not at.exception, at.exception
+    assert "No trip requirement of this choice applies to this run, so it could not be judged" in _texts(at.error)
+    assert not [b for b in at.button if b.label == ADD]

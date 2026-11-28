@@ -469,6 +469,7 @@ def _init_state() -> None:
 #   - buttons, uploads and table editors (KEPT_NEVER). Streamlit refuses a value for them, a button that looked
 #     pressed again would be wrong, and a browser upload is gone with its field: the pages say that the file has to be
 #     chosen again (_upload_note) and do not pretend to hold it;
+#   - the folds of a page (_fold, keys "fold_..."): a fold is closed again when its page is shown again;
 #   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ①, the DUT choice and the
 #     form of page ②, the requirement set of page ③. The model brings their value back already, and a kept widget
 #     value would win over a model that another page or a file changed meanwhile.
@@ -482,7 +483,8 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_",      # buttons
-              "ft_ask_")
+              "ft_ask_", "scn_remove_",
+              "fold_")                                                                                          # folds of a page
 KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
                  "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
@@ -1061,6 +1063,15 @@ def _layout_picture(ns: int, np_: int, options_json: str, temperatures_json: str
         return None
 
 
+#: what the layout and the heat model of page ① are, in the words the page always had
+HEAT_MODEL_TEXT = ("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
+                   "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
+                   "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
+                   "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
+                   "layout exposure model that is an assumption of this project and was not compared with a measured pack "
+                   "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
+
+
 def _layout_line(pack: dict) -> str:
     """The layout of the cells by numbers in one line: for the title of its fold on page ① (heat model off)."""
     t = pack.get("thermal") or {}
@@ -1133,11 +1144,12 @@ def _thermal_inputs(p: dict, folds: list):
         t.pop("ambient_profile", None)
         shown = _layout_line(p)
         folds.append((lambda: _layout_line(p), shown))
-        with _fold("Layout of the cells", shown, "pack_fold_layout"):
+        with _fold("Layout of the cells", shown, "fold_pack_layout"):
             c1, c2 = st.columns(2)
             layout_inputs(c1, c2)
             picture(st)
             st.caption("Heat model off: every cell stays at the cell temperature above, as before; the layout then changes nothing.")
+            st.caption(HEAT_MODEL_TEXT)
         return None
 
     c1, c2, c3, c4 = st.columns(4)
@@ -1155,14 +1167,9 @@ def _thermal_inputs(p: dict, folds: list):
     seen = st.container()               # what must not hide in the fold: the problems, and the picture of the layout
     shown = _thermal_line(p)
     folds.append((lambda: _thermal_line(p), shown))
-    more = _fold("More of the heat model", shown, "pack_fold_heat")
+    more = _fold("More of the heat model", shown, "fold_pack_heat")
     with more:
-        st.caption("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
-                   "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
-                   "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
-                   "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
-                   "layout exposure model that is an assumption of this project and was not compared with a measured pack "
-                   "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
+        st.caption(HEAT_MODEL_TEXT)
         c1, c2 = st.columns(2)
         try:
             file_h = float(pack_thermal.load_thermal_parameters()["h_w_per_m2k"][t["cooling"]])
@@ -2141,7 +2148,7 @@ def page_pack() -> None:
     with s_model:                       # the stage of the cell model: it gives the capacity and the rested voltages
         shown = f"LG M50T, stage {p['cell_stage']}"
         folds.append((lambda: f"LG M50T, stage {p['cell_stage']}", shown))
-        model = _fold("Cell model", shown, "pack_fold_model")
+        model = _fold("Cell model", shown, "fold_pack_model")
         with model:
             st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
                        "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial "
@@ -2174,14 +2181,14 @@ def page_pack() -> None:
         p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
                                               key="pack_tau_spread")
         shown = _cells_line(p)          # after its inputs: this line is never behind
-        cells = _fold("The cells this gives", shown, "pack_fold_cells")
+        cells = _fold("The cells this gives", shown, "fold_pack_cells")
 
     with s_heat:
         sensors = _thermal_inputs(p, folds)
     with s_file:
         shown = _layout_file_line()
         folds.append((_layout_file_line, shown))
-        with _fold("Layout file of the pack repository", shown, "pack_fold_file"):
+        with _fold("Layout file of the pack repository", shown, "fold_pack_file"):
             _layout_file_section(p)
     with sensors if sensors is not None else s_heat:
         _sensor_inputs(p)
@@ -2189,17 +2196,17 @@ def page_pack() -> None:
     with s_soc:
         shown = _soc_line(p)
         folds.append((lambda: _soc_line(p), shown))
-        with _fold("State of charge of each group", shown, "pack_fold_soc"):
+        with _fold("State of charge of each group", shown, "fold_pack_soc"):
             _soc_table(p)
     with s_fets:
         shown = _start_line(p)
         folds.append((lambda: _start_line(p), shown))
-        with _fold("FETs at the start", shown, "pack_fold_fets"):
+        with _fold("FETs at the start", shown, "fold_pack_fets"):
             _start_state_input(p)
     with s_diode:
         shown = _diode_line(p)
         folds.append((lambda: _diode_line(p), shown))
-        with _fold("Body diodes and regeneration", shown, "pack_fold_diode"):
+        with _fold("Body diodes and regeneration", shown, "fold_pack_diode"):
             _body_diode_input(p)
             _regeneration_input(p)
 
@@ -5008,49 +5015,121 @@ def _gauge_draft_section(rs, params: dict) -> None:
         st.rerun()
 
 
+FAMILIES_A = ("THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS")       # the generated families of Tier A
+
+
+def _fixed_line() -> str:
+    """What of the fixed scenarios is selected, in one line: for the title of their fold on page ④."""
+    sel = st.session_state.selected_specs
+    files = {f.stem for f in (ROOT / "scenarios" / "examples").glob("*.yaml")}
+    examples = sum(1 for s in sel if s.id in files)
+    generated = sum(1 for s in sel if s.tier == "A" and s.id not in files)
+    if not examples and not generated:
+        return "none selected"
+    parts = ([f"{examples} example(s)"] if examples else []) + ([f"{generated} generated for the instant check (Tier A)"] if generated else [])
+    return " · ".join(parts) + " selected"
+
+
+def _fixed_scenarios(rs) -> None:
+    """Page ④, behind its fold: the scenarios that are not made on this page. The example files of the repository
+    (Tier A and closed loop), and the families the generator makes from the requirement set for the instant check
+    without the pack (Tier A). Before 2026-11-29 they were the first two tabs of the page."""
+    p = st.session_state.pack
+    st.markdown("**Examples (Tier A + closed loop)**")
+    ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
+    specs = [ScenarioSpec.load(f) for f in ex]
+    df = pd.DataFrame([{"use": s.id in {x.id for x in st.session_state.selected_specs}, "id": s.id, "tier": s.tier,
+                        "verifies": ", ".join(s.verifies), "expect": s.expect, "title": s.title} for s in specs])
+    edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
+    chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
+    keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
+    # (a scenario of the form above has the family LOAD, so it stays selected here)
+    st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
+    st.markdown("**Generated families (Tier A): the instant requirement check without the pack**")
+    fams = st.multiselect("Families", list(FAMILIES_A), default=["THR", "TIM", "FS"], key="scenario_families")
+    if st.button("Generate from the requirement set"):
+        trips = rs.applicable_trips(temperature_c=p["temperature_c"], np_cells=p["np"], tier="A")
+        reqs = [oracle_view(r) for r in trips] + [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "fail_safe"]
+        gen = generate(reqs, families=fams)
+        others = [s for s in st.session_state.selected_specs if not s.generator.get("family") in set(FAMILIES_A)]
+        st.session_state.selected_specs = others + gen
+        st.success(f"{len(gen)} scenarios generated and selected")
+
+
+def _selected_table(rs) -> None:
+    """Page ④, in the fold of the fixed scenarios: every selected scenario with its faults (the ones of its file or of
+    its generated family), and a note for a fault that starts after the run ends."""
+    sel = st.session_state.selected_specs
+    st.markdown(f"**Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop "
+                f"{sum(s.tier == 'B' for s in sel)}**")
+    if not sel:
+        return
+    rows = []
+    for s in sel:
+        faults = list(s.faults)             # the faults of the scenario itself (its file, or its generated family)
+        notes = []
+        stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
+        for f in faults:
+            if stop is not None and f.t0_tick * rs.ts_s >= float(stop):
+                notes.append(f"{f.type} on {f.signal} starts at {f.t0_tick * rs.ts_s:g} s, after the run ends ({float(stop):g} s)")
+        rows.append({"id": s.id, "tier": s.tier, "expect": s.expect, "verifies": ", ".join(s.verifies),
+                     "faults": ", ".join(f"{f.type}@{f.signal} [{f.t0_tick}..{f.t1_tick}]" for f in faults),
+                     "fault notes": "; ".join(notes)})
+    st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+
+
+def _runs_to_make() -> None:
+    """Page ④: the closed-loop runs page ⑤ will make, one row each with a button that takes it out. A scenario of the
+    example files is unticked in their table by the same button. The scenarios of the instant check (Tier A) are
+    counted in one line."""
+    sel = st.session_state.selected_specs
+    runs = [s for s in sel if s.tier == "B"]
+    st.subheader(f"Runs to make ({len(runs)})")
+    for spec in runs:
+        stop = float((spec.stimulus or {}).get("stop_time_s") or 0.0)
+        if not _runs_until_stop(spec):
+            length = _length_text(stop)
+        elif "until Stop" in (spec.title or ""):            # the title of a run of this page says it already
+            length = f"at the longest {_length_text(stop)}"
+        else:
+            length = f"until Stop, at the longest {_length_text(stop)}"
+        c1, c2, c3 = st.columns([3, 6, 1])
+        c1.markdown(f"`{spec.id}`")
+        c2.markdown(f"{spec.title} · {length}" if spec.title else length)
+        if c3.button("Remove", key=f"scn_remove_{spec.id}", help="Takes this run out of the selection."):
+            st.session_state.selected_specs = [x for x in sel if x.id != spec.id]
+            st.session_state.pop("ex_editor", None)         # an example file: its row in the table of the fold is unticked
+            st.rerun()
+    if not runs:
+        st.caption("None yet. Set the current above and press Add this run to the selection.")
+    tier_a = sum(1 for s in sel if s.tier == "A")
+    if tier_a:
+        st.caption(f"And {tier_a} scenario(s) of the instant requirement check (Tier A), from the fold below: page ⑤ runs "
+                   "them without the pack.")
+
+
 def page_scenarios() -> None:
+    """Page ④: the current a load or a charger asks of the pack, with its curve, and the runs that are selected. The
+    scenarios that are not made here (the example files, the generated families of Tier A) stand behind a fold at the
+    end of the page; they were its first two tabs before 2026-11-29."""
     st.header("④ Scenarios")
     _form_faults_note()
     rs = _reqset()
-    p = st.session_state.pack
-    tabs = st.tabs(["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Load settings (your own closed-loop run)"])
-    with tabs[0]:
-        ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
-        specs = [ScenarioSpec.load(f) for f in ex]
-        df = pd.DataFrame([{"use": s.id in {x.id for x in st.session_state.selected_specs}, "id": s.id, "tier": s.tier,
-                            "verifies": ", ".join(s.verifies), "expect": s.expect, "title": s.title} for s in specs])
-        edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
-        chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
-        keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
-        # (a scenario of the load tab has the family LOAD, so it stays selected here)
-        st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
-    with tabs[1]:
-        fams = st.multiselect("Families", ["THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"], default=["THR", "TIM", "FS"],
-                              key="scenario_families")
-        if st.button("Generate from the requirement set"):
-            trips = rs.applicable_trips(temperature_c=p["temperature_c"], np_cells=p["np"], tier="A")
-            reqs = [oracle_view(r) for r in trips] + [oracle_view(r) for r in rs.requirements if r.usable and r.kind == "fail_safe"]
-            gen = generate(reqs, families=fams)
-            others = [s for s in st.session_state.selected_specs if not s.generator.get("family") in {"THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS"}]
-            st.session_state.selected_specs = others + gen
-            st.success(f"{len(gen)} scenarios generated and selected")
-    with tabs[2]:
-        _load_tab(rs)
-    sel = st.session_state.selected_specs
-    st.subheader(f"Selected: {len(sel)} scenario(s) · Tier A {sum(s.tier == 'A' for s in sel)} · closed loop {sum(s.tier == 'B' for s in sel)}")
-    if sel:
-        rows = []
-        for s in sel:
-            faults = list(s.faults)             # the faults of the scenario itself (its file, or its generated family)
-            notes = []
-            stop = (s.stimulus or {}).get("stop_time_s") if s.tier == "B" else None
-            for f in faults:
-                if stop is not None and f.t0_tick * rs.ts_s >= float(stop):
-                    notes.append(f"{f.type} on {f.signal} starts at {f.t0_tick * rs.ts_s:g} s, after the run ends ({float(stop):g} s)")
-            rows.append({"id": s.id, "tier": s.tier, "expect": s.expect, "verifies": ", ".join(s.verifies),
-                         "faults": ", ".join(f"{f.type}@{f.signal} [{f.t0_tick}..{f.t1_tick}]" for f in faults),
-                         "fault notes": "; ".join(notes)})
-        st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
+    folds: list = []                    # (the function that gives the line of a fold, the line its title shows)
+    s_form, s_runs, s_fixed = st.container(), st.container(), st.container()
+    with s_fixed:                       # first: its table and its button change the selection the list above shows
+        shown = _fixed_line()
+        folds.append((_fixed_line, shown))
+        fixed = _fold("Fixed scenarios and the instant requirement check", shown, "fold_scn_fixed")
+        with fixed:
+            _fixed_scenarios(rs)
+    with s_form:
+        _load_tab(rs, folds)
+    with s_runs:
+        _runs_to_make()
+    with fixed:
+        _selected_table(rs)
+    _stale_folds(folds)
 
 
 LOAD_EXPECT_NONE = "none: the run must stay without a trip"
@@ -5074,24 +5153,25 @@ LOAD_COMMAND_ROWS = 8               # the most changes of commands the load tab 
 
 
 def _load_command_changes() -> list:
-    """The changes of commands typed on the load tab, [{"t_s", "command", "value"}] in the order of the rows (for
-    bms_core.scenarios.load_commands); [] when none is asked for."""
-    with st.expander("Commands from outside the pack (a charger, a request of the system, the button)"):
-        st.caption("For firmware that waits for something from outside the pack before it lets current flow or changes its "
-                   "state. Without a change the system allows charging and discharging, is heard, and asks for nothing "
-                   "else, and no charger is connected. Each row changes one command from its time on. A DUT without the "
-                   "command entry is not given them. A run with a command that leaves its default is judged on the part "
-                   "before that command and recorded after it (commands.csv and the plots show it): the requirement set "
-                   "does not describe the answer to a command.")
-        count = int(st.number_input("How many changes", 0, LOAD_COMMAND_ROWS, 0, step=1, key="load_cmd_count"))
-        changes = []
-        for k in range(count):
-            c1, c2, c3 = st.columns(3)
-            t_s = c1.number_input(f"Change {k + 1}: at [s]", 0.0, 86400.0, 0.0, step=1.0, key=f"load_cmd_t_{k}")
-            name = c2.selectbox("Command", list(LOAD_COMMANDS), key=f"load_cmd_name_{k}",
-                                format_func=lambda n: LOAD_COMMAND_LABELS.get(n, n))
-            value = c3.selectbox("Value from then on", [1, 0], key=f"load_cmd_value_{k}")
-            changes.append({"t_s": float(t_s), "command": name, "value": int(value)})
+    """The changes of commands typed on page ④, [{"t_s", "command", "value"}] in the order of the rows (for
+    bms_core.scenarios.load_commands); [] when none is asked for. Drawn where it is called (inside the fold "More" of
+    the form: a fold cannot hold another one)."""
+    st.markdown("**Commands from outside the pack** (a charger, a request of the system, the button)")
+    st.caption("For firmware that waits for something from outside the pack before it lets current flow or changes its "
+               "state. Without a change the system allows charging and discharging, is heard, and asks for nothing "
+               "else, and no charger is connected. Each row changes one command from its time on. A DUT without the "
+               "command entry is not given them. A run with a command that leaves its default is judged on the part "
+               "before that command and recorded after it (commands.csv and the plots show it): the requirement set "
+               "does not describe the answer to a command.")
+    count = int(st.number_input("How many changes", 0, LOAD_COMMAND_ROWS, 0, step=1, key="load_cmd_count"))
+    changes = []
+    for k in range(count):
+        c1, c2, c3 = st.columns(3)
+        t_s = c1.number_input(f"Change {k + 1}: at [s]", 0.0, 86400.0, 0.0, step=1.0, key=f"load_cmd_t_{k}")
+        name = c2.selectbox("Command", list(LOAD_COMMANDS), key=f"load_cmd_name_{k}",
+                            format_func=lambda n: LOAD_COMMAND_LABELS.get(n, n))
+        value = c3.selectbox("Value from then on", [1, 0], key=f"load_cmd_value_{k}")
+        changes.append({"t_s": float(t_s), "command": name, "value": int(value)})
     return changes
 
 
@@ -5166,18 +5246,36 @@ def _charger_over_voltage_note(rs, group_voltage_v: float) -> str:
             "use a requirement set whose COV level is above it.")
 
 
-def _charger_form(rs, ts: float) -> None:
-    """Page ④, the load tab with a charger: a closed-loop scenario that charges the pack of page ① with a CC-CV charger
+def _expect_words(choice: str) -> str:
+    """The expected protection of a run of page ④ in two or three words."""
+    return "no trip expected" if choice == LOAD_EXPECT_NONE else f"{choice} trip expected"
+
+
+def _charger_more_line() -> str:
+    """What stands behind the fold "More" of a charger on page ④, in one line (the values its inputs hold)."""
+    s = st.session_state
+    cutoff = float(s.get("charge_cutoff", 0.0) or 0.0)
+    parts = [f"stops below {cutoff:g} A" if cutoff > 0 else "holds its voltage to the end",
+             "until Stop" if s.get("charge_until_stop", True) else "a length of its own",
+             _expect_words(s.get("charge_expect", LOAD_EXPECT_NONE)),
+             "tells the firmware" if s.get("charge_tell", True) else "does not tell the firmware"]
+    changes = int(s.get("load_cmd_count", 0) or 0)
+    return " · ".join(parts + ([f"{changes} command change(s)"] if changes else []))
+
+
+def _charger_form(rs, ts: float, folds: list) -> None:
+    """Page ④ with a charger: a closed-loop scenario that charges the pack of page ① with a CC-CV charger
     (bms_core.scenarios.charge_scenario: the request is the current setting, ``stimulus.charger`` the voltage per
     series group and the optional cut-off). With the checkbox the scenario also tells the firmware that a charger is
-    connected, from the start of the charge (the command ``charger_present``)."""
+    connected, from the start of the charge (the command ``charger_present``). The settings of the charger and the
+    length of the run stand in one row with the curve under it; the rest stands behind the fold "More"."""
     from bms_core.scenarios import charge_request, charge_scenario
 
     pack = st.session_state.pack
     ns, np_cells = int(pack["ns"]), int(pack["np"])
     capacity = _cell_capacity_ah(pack)
     pack_ah = capacity * np_cells if capacity else None
-    c1, c2, c3 = st.columns(3)
+    c1, c2, c3, c4 = st.columns(4)
     current = c1.number_input("Charge current [A]", 0.1, 2000.0, round(0.5 * pack_ah, 1) if pack_ah else 5.0, step=0.5,
                               key="charge_current", help="The current setting of the charger: what it gives while the "
                                                          "pack is below its voltage (constant current).")
@@ -5191,48 +5289,54 @@ def _charger_form(rs, ts: float) -> None:
     over = _charger_over_voltage_note(rs, volts)
     if over:
         st.warning(over)
-    c1, c2, c3 = st.columns(3)
-    cutoff = c1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
-                             help="Optional. Once the current of the charger in its constant-voltage part is at or below "
-                                  "this value the charger stops, until a new charge starts.")
-    c1.caption("0: it stays at its voltage until the run ends")
-    until_stop = c2.checkbox("Run until I press Stop", value=True, key="charge_until_stop",
-                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
-                                  "longest time below.")
+    plot = st.container()               # the curve and what the run checks: drawn after the inputs of the fold ran
+    shown = _charger_more_line()
+    folds.append((_charger_more_line, shown))
+    more = _fold("More", shown, "fold_charge_more")
+    with more:
+        m1, m2 = st.columns(2)
+        cutoff = m1.number_input("The charger stops below [A]", 0.0, 2000.0, 0.0, step=0.1, key="charge_cutoff",
+                                 help="Optional. Once the current of the charger in its constant-voltage part is at or below "
+                                      "this value the charger stops, until a new charge starts.")
+        m1.caption("0: it stays at its voltage until the run ends")
+        until_stop = m2.checkbox("Run until I press Stop", value=True, key="charge_until_stop",
+                                 help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                      "longest time in the row above.")
     if until_stop:
-        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 240.0, step=5.0, key="charge_cap_min")
+        stop_time = 60.0 * c4.number_input("At the longest [min]", 1.0, 240.0, 240.0, step=5.0, key="charge_cap_min")
     else:
-        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 3600.0, step=10.0, key="charge_duration")
+        stop_time = c4.number_input("Length of the run [s]", ts, 14400.0, 3600.0, step=10.0, key="charge_duration")
     trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
     channels = sorted({str(r.channel) for r in trips})
-    expect_choice = c3.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="charge_expect",
-                                 help="none: every trip requirement of the set is verified, and the run passes when no "
-                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
-                                      "trip requirements are verified, and a run in which its condition is never met is "
-                                      "INCONCLUSIVE, not a pass.")
+    with more:
+        expect_choice = st.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="charge_expect",
+                                     help="none: every trip requirement of the set is verified, and the run passes when no "
+                                          "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                          "trip requirements are verified, and a run in which its condition is never met is "
+                                          "INCONCLUSIVE, not a pass.")
+        tell = st.checkbox("Tell the firmware that a charger is connected", value=True, key="charge_tell")
+        st.caption("The command `charger_present` is 1 from the start of the charge. Firmware that waits for a charger before it "
+                   "closes its charge FET needs it. A run with a command that leaves its default is judged on the part before "
+                   "that command, unless the pack of page ① declares how it answers a charger (its response rules).")
+        changes = ([{"t_s": float(start), "command": "charger_present", "value": 1}] if tell else []) + _load_command_changes()
+        if st.session_state.get("charge_id") is None:
+            st.session_state["charge_id"] = "SCN-CHARGE-CC-CV-01"
+        scenario_id = st.text_input("Scenario id", key="charge_id").strip().upper()
     if expect_choice == LOAD_EXPECT_NONE:
         wanted, expect = trips, "no_trip"
     else:
         wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
-    tell = st.checkbox("Tell the firmware that a charger is connected", value=True, key="charge_tell")
-    st.caption("The command `charger_present` is 1 from the start of the charge. Firmware that waits for a charger before it "
-               "closes its charge FET needs it. A run with a command that leaves its default is judged on the part before "
-               "that command, unless the pack of page ① declares how it answers a charger (its response rules).")
-    changes = ([{"t_s": float(start), "command": "charger_present", "value": 1}] if tell else []) + _load_command_changes()
-    if st.session_state.get("charge_id") is None:
-        st.session_state["charge_id"] = "SCN-CHARGE-CC-CV-01"
-    scenario_id = st.text_input("Scenario id", key="charge_id").strip().upper()
     try:
         request = charge_request(current_a=current, stop_time_s=stop_time, ts_s=ts, start_s=start)
         commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
     except ValueError as e:
-        st.error(f"No scenario from these settings: {e}.")
+        plot.error(f"No scenario from these settings: {e}.")
         return
     applies, left_out = _load_applicable(wanted, request, stop_time)
     verifies = [r.id for r in applies]
     if not verifies:
-        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
-                 + (": " + " ".join(left_out) if left_out else "."))
+        plot.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                   + (": " + " ".join(left_out) if left_out else "."))
         return
     try:
         spec = charge_scenario(scenario_id, verifies=verifies, expect=expect, current_a=current, stop_time_s=stop_time, ts_s=ts,
@@ -5240,27 +5344,31 @@ def _charger_form(rs, ts: float) -> None:
                                title=f"CC-CV charge of page ④, {current:g} A to {volts:g} V per group"
                                + (", until Stop" if until_stop else ""), commands=commands or None)
     except ValueError as e:
-        st.error(f"No scenario from these settings: {e}.")
+        plot.error(f"No scenario from these settings: {e}.")
         return
-    shown = min(stop_time, max(30.0, 4.0 * start))
+    shown_s = min(stop_time, max(30.0, 4.0 * start))
     xs, ys = [0.0], [float(request["i_a"][0])]
     for tk, ik in zip(request["t"][1:], request["i_a"][1:]):         # the held curve: a corner at every breakpoint
-        if tk > shown:
+        if tk > shown_s:
             break
         xs += [tk, tk]
         ys += [ys[-1], float(ik)]
-    xs.append(shown)
+    xs.append(shown_s)
     ys.append(ys[-1])
-    st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
-    st.caption(f"The first {shown:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
-               f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
-               "itself (constant voltage). Where that happens is found by the run, not typed. "
-               f"Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
-    if left_out:
-        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
-                   + " ".join(left_out))
-    st.caption("The charge ends when the charger stops, the run ends, or the pack opens its charge FET. With the charge FET "
-               "open the charger gives 0 A.")
+    with plot:
+        st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
+        st.caption(f"Checks {len(verifies)} requirement(s) · {_expect_words(expect_choice)} · {current:g} A, then "
+                   f"{volts * ns:.2f} V at the terminals")
+    with more:
+        st.caption(f"The first {shown_s:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
+                   f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
+                   "itself (constant voltage). Where that happens is found by the run, not typed. "
+                   f"Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+        if left_out:
+            st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                       + " ".join(left_out))
+        st.caption("The charge ends when the charger stops, the run ends, or the pack opens its charge FET. With the charge FET "
+                   "open the charger gives 0 A.")
     st.warning(CHARGER_ENGINE_NOTE)
     if st.button("Add this run to the selection", type="primary", key="charge_add"):
         others = [s for s in st.session_state.selected_specs if s.id != spec.id]
@@ -5306,76 +5414,103 @@ def _charger_engine_note(specs: list, engine: str) -> None:
                    "for it.")
 
 
-def _load_tab(rs) -> None:
+def _load_more_line() -> str:
+    """What stands behind the fold "More" of a load on page ④, in one line (the values its inputs hold)."""
+    s = st.session_state
+    shape = s.get("load_shape", "constant")
+    parts = []
+    if shape in ("square", "sine"):
+        parts.append(f"{float(s.get('load_frequency', 0.05)):g} Hz")
+    if shape == "square":
+        parts.append(f"{100.0 * float(s.get('load_duty', 0.5)):.0f} % of the period")
+        if s.get("load_regen") and s.get("load_direction", "discharge") == "discharge":
+            parts.append("regeneration")
+    parts += ["until Stop" if s.get("load_until_stop", True) else "a length of its own",
+              _expect_words(s.get("load_expect", LOAD_EXPECT_NONE))]
+    changes = int(s.get("load_cmd_count", 0) or 0)
+    return " · ".join(parts + ([f"{changes} command change(s)"] if changes else []))
+
+
+def _load_tab(rs, folds: list) -> None:
     """Page ④: a closed-loop scenario from the settings of a load (the current that a load or a charger asks of the
-    pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/."""
-    st.caption("A closed-loop run of your own: choose the current that the load or the charger asks of the pack, and which "
-               "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
-               "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
+    pack). The scenario is made in this session and added to the selection; nothing is written under scenarios/. What
+    shapes the curve most stands in one row with the curve under it; the rest stands behind the fold "More" (the
+    sample the lead approved on 2026-11-29). ``folds`` takes the lines of the folds (_stale_folds)."""
     ts = float(rs.ts_s)
-    source = st.radio("What asks the pack for current?", list(LOAD_SOURCES), key="load_source", horizontal=True,
-                      captions=list(LOAD_SOURCES.values()))
+    c1, c2 = st.columns([3, 2])
+    source = c1.radio("What asks the pack for current?", list(LOAD_SOURCES), key="load_source", horizontal=True,
+                      help="  \n".join(f"**{name}.** {text}" for name, text in LOAD_SOURCES.items()))
     if source == CHARGER_SOURCE:
-        _charger_form(rs, ts)
+        _charger_form(rs, ts, folds)
         return
-    c1, c2, c3 = st.columns(3)
-    shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
     direction = c2.radio("Direction", ["discharge", "charge"], horizontal=True, key="load_direction")
     sign = -1.0 if direction == "discharge" else 1.0
-    amount = c3.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
+    c1, c2, c3, c4 = st.columns(4)
+    shape = c1.selectbox("Shape of the current", list(LOAD_SHAPES), key="load_shape", help=LOAD_SHAPE_HELP)
+    amount = c2.number_input("Current [A]" if shape != "sine" else "Amplitude [A]", 0.0, 2000.0, 25.0, step=1.0, key="load_level")
+    plot = st.container()               # the curve and what the run checks: drawn after the inputs of the fold ran
+    shown = _load_more_line()
+    folds.append((_load_more_line, shown))
+    more = _fold("More", shown, "fold_load_more")
     base, frequency, start, duty = 0.0, 0.0, 0.0, 0.5
     regenerates = False
+    with more:
+        st.caption("A closed-loop run of your own: choose the current that the load or the charger asks of the pack, and which "
+                   "protection you expect to act. The pack is the one of page ①, the firmware the one of page ②. On page ⑤ the "
+                   "run can be watched while it runs and ended with Stop; what ran until then is recorded and judged.")
     if shape == "step":
-        start = st.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
+        start = c3.number_input("The current starts at [s]", 0.0, 86400.0, 2.0, step=1.0, key="load_start")
     elif shape == "square":
-        c1, c2, c3 = st.columns(3)
-        frequency = c1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
-        duty = c2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
-        regenerates, back = _load_braking(direction, amount)
+        with more:
+            m1, m2 = st.columns(2)
+            frequency = m1.number_input("Frequency [Hz]", 0.0001, 5.0, 0.05, step=0.01, format="%.4f", key="load_frequency")
+            duty = m2.slider("Part of the period at the current", 0.05, 0.95, 0.5, step=0.05, key="load_duty")
+            regenerates, back = _load_braking(direction, amount)
         base = back if regenerates else sign * c3.number_input("Current for the rest of the period [A]", 0.0, 2000.0, 0.0,
                                                                 step=1.0, key="load_base")
     elif shape == "sine":
-        c1, c2 = st.columns(2)
-        frequency = c1.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
-        base = sign * c2.number_input("Mean current [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_mean",
+        with more:
+            frequency = st.number_input("Frequency [Hz]", 0.0001, 2.5, 0.05, step=0.01, format="%.4f", key="load_frequency")
+        base = sign * c3.number_input("Mean current [A]", 0.0, 2000.0, 0.0, step=1.0, key="load_mean",
                                       help="0: the pack is charged and discharged in turn")
     level = amount if shape == "sine" else sign * amount
-    c1, c2 = st.columns(2)
-    until_stop = c1.checkbox("Run until I press Stop", value=True, key="load_until_stop",
-                             help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
-                                  "longest time on the right.")
+    with more:
+        until_stop = st.checkbox("Run until I press Stop", value=True, key="load_until_stop",
+                                 help="The run then has no end of its own: it goes on until Stop on page ⑤, or until the "
+                                      "longest time in the row above.")
     if until_stop:
-        stop_time = 60.0 * c2.number_input("At the longest [min]", 1.0, 240.0, 60.0, step=5.0, key="load_cap_min")
+        stop_time = 60.0 * c4.number_input("At the longest [min]", 1.0, 240.0, 60.0, step=5.0, key="load_cap_min")
     else:
-        stop_time = c2.number_input("Length of the run [s]", ts, 14400.0, 60.0, step=10.0, key="load_duration")
+        stop_time = c4.number_input("Length of the run [s]", ts, 14400.0, 60.0, step=10.0, key="load_duration")
     trips = [r for r in rs.requirements if r.usable and r.kind == "trip"]
     channels = sorted({str(r.channel) for r in trips})
-    expect_choice = st.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="load_expect",
-                                 help="none: every trip requirement of the set is verified, and the run passes when no "
-                                      "condition of a trip is met or every trip that is due comes in time. A channel: its "
-                                      "trip requirements are verified, and a run in which its condition is never met is "
-                                      "INCONCLUSIVE, not a pass.")
+    with more:
+        expect_choice = st.selectbox("Which protection do you expect to act?", [LOAD_EXPECT_NONE] + channels, key="load_expect",
+                                     help="none: every trip requirement of the set is verified, and the run passes when no "
+                                          "condition of a trip is met or every trip that is due comes in time. A channel: its "
+                                          "trip requirements are verified, and a run in which its condition is never met is "
+                                          "INCONCLUSIVE, not a pass.")
+        changes = _load_command_changes()
+        default_id = f"SCN-LOAD-{shape.upper()}-01"
+        if st.session_state.get("load_id") in (None, *(f"SCN-LOAD-{s.upper()}-01" for s in LOAD_SHAPES)):
+            st.session_state["load_id"] = default_id            # the id follows the shape until an id of one's own is typed
+        scenario_id = st.text_input("Scenario id", key="load_id").strip().upper()
     if expect_choice == LOAD_EXPECT_NONE:
         wanted, expect = trips, "no_trip"
     else:
         wanted, expect = [r for r in trips if str(r.channel) == expect_choice], "trip_latched"
-    changes = _load_command_changes()
-    default_id = f"SCN-LOAD-{shape.upper()}-01"
-    if st.session_state.get("load_id") in (None, *(f"SCN-LOAD-{s.upper()}-01" for s in LOAD_SHAPES)):
-        st.session_state["load_id"] = default_id            # the id follows the shape until an id of one's own is typed
-    scenario_id = st.text_input("Scenario id", key="load_id").strip().upper()
     try:
         request = load_request(shape, level_a=level, base_a=base, frequency_hz=frequency, start_s=start, duty=duty,
                                stop_time_s=stop_time, ts_s=ts)
         commands = load_commands(changes, stop_time_s=stop_time, ts_s=ts)
     except ValueError as e:
-        st.error(f"No scenario from these settings: {e}.")
+        plot.error(f"No scenario from these settings: {e}.")
         return
     applies, left_out = _load_applicable(wanted, request, stop_time)
     verifies = [r.id for r in applies]
     if not verifies:
-        st.error("No trip requirement of this choice applies to this run, so it could not be judged"
-                 + (": " + " ".join(left_out) if left_out else "."))
+        plot.error("No trip requirement of this choice applies to this run, so it could not be judged"
+                   + (": " + " ".join(left_out) if left_out else "."))
         return
     try:
         # a load that brakes is held to the rule of the builder: it returns at most the current it draws
@@ -5384,32 +5519,36 @@ def _load_tab(rs) -> None:
                              + (", until Stop" if until_stop else ""),
                              commands=commands, **({"regeneration_within_load": True} if regenerates else {}))
     except ValueError as e:
-        st.error(f"No scenario from these settings: {e}.")
+        plot.error(f"No scenario from these settings: {e}.")
         return
-    shown = min(stop_time, max(30.0, 3.0 / frequency if frequency > 0 else 30.0, 2.0 * start))
+    shown_s = min(stop_time, max(30.0, 3.0 / frequency if frequency > 0 else 30.0, 2.0 * start))
     tt, ii = list(request["t"]), list(request["i_a"])
     xs, ys = [], []
     for k, (tk, ik) in enumerate(zip(tt, ii)):               # the held curve: a corner at every breakpoint
-        if tk > shown:
+        if tk > shown_s:
             break
         if xs:
             xs.append(tk)
             ys.append(ys[-1])
         xs.append(tk)
         ys.append(ik)
-    xs.append(shown)
+    xs.append(shown_s)
     ys.append(ys[-1])
-    st.line_chart(pd.DataFrame({"t [s]": xs, "requested current [A] (+ charge)": ys}), x="t [s]", height=200)
-    st.caption(f"The first {shown:g} s of {stop_time:g} s; {len(tt)} breakpoint(s), every one a whole number of ticks of "
-               f"{ts:g} s. Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
-    if left_out:
-        st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
-                   + " ".join(left_out))
-    if commands:
-        held = "; ".join(f"{name}: " + ", ".join(f"{v:g} from {t:g} s" for k, (t, v) in enumerate(zip(commands["t"], series))
-                                                 if k == 0 or v != series[k - 1])
-                         for name, series in commands["values"].items())
-        st.caption(f"Commands from outside the pack: {held}. Every other command keeps its default.")
+    with plot:
+        st.line_chart(pd.DataFrame({"t [s]": xs, "requested current [A] (+ charge)": ys}), x="t [s]", height=200)
+        st.caption(f"Checks {len(verifies)} requirement(s) · {_expect_words(expect_choice)} · the first {shown_s:g} s of "
+                   + (f"at most {_length_text(stop_time)}" if until_stop else _length_text(stop_time)))
+    with more:
+        st.caption(f"The first {shown_s:g} s of {stop_time:g} s; {len(tt)} breakpoint(s), every one a whole number of ticks of "
+                   f"{ts:g} s. Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
+        if left_out:
+            st.caption("Not verified, because the requirement does not apply to this run (its own applicability): "
+                       + " ".join(left_out))
+        if commands:
+            held = "; ".join(f"{name}: " + ", ".join(f"{v:g} from {t:g} s" for k, (t, v) in enumerate(zip(commands["t"], series))
+                                                     if k == 0 or v != series[k - 1])
+                             for name, series in commands["values"].items())
+            st.caption(f"Commands from outside the pack: {held}. Every other command keeps its default.")
     if st.button("Add this run to the selection", type="primary", key="load_add"):
         others = [s for s in st.session_state.selected_specs if s.id != spec.id]
         st.session_state.selected_specs = others + [spec]
