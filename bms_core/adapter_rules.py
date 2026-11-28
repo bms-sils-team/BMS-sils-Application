@@ -1526,7 +1526,8 @@ class RulesBackend:
         pins = adapter_board.pin_names(table.pins, texts)
         functions = adapter_board.functions_without_arguments(texts)
         try:
-            board = adapter_board.parse_board(self.board_text, pins=pins, pins_spec=table.pins, functions=sorted(functions))
+            board = adapter_board.parse_board(self.board_text, pins=pins, pins_spec=table.pins, functions=sorted(functions),
+                                              period_ms=self.period_ms)
             call = board.slots["SHUTDOWN_REQUEST"]
             entry = adapter_board.entry_file(board, series_cells=self.series_cells, charger_voltage_v=self.charger_voltage_v,
                                              period_ms=self.period_ms,
@@ -1656,9 +1657,11 @@ class RulesBackend:
     def probe(self, *, work, root, sources, include_dirs, toolchain: str = "msvc", flags=None) -> dict:
         """Build the draft once more with the probes of its rows and run them, with a short run of the contract and
         the bus log, in a child process (module docstring). Returns what the record keeps as ``probes``."""
+        from bms_core import adapter_board
         if self.last is None:
             return {"error": "the draft was not made by this backend in this process"}
         res = self.last["resolution"]
+        layout = adapter_board.probe_layout(self.last["board"])
         text, probes = probe_source(res)
         out = Path(work) / PROBE_DIR
         if out.exists():
@@ -1673,6 +1676,7 @@ class RulesBackend:
                    "GaugeSmbus_LogSubcommandCount", "GaugeSmbus_LogSubcommandsLost"]
         exports += list(CAN_LOG_EXPORTS) if can else []
         exports += list(SERIAL_LOG_EXPORTS) if serial else []
+        exports += adapter_board.probe_exports(layout)
         exports += [p["export"] for p in probes]
         def_file = out / f"{PROBE_NAME}.def"
         def_file.write_text(f"LIBRARY {PROBE_NAME}\nEXPORTS\n" + "".join(f"    {e}\n" for e in exports), encoding="ascii",
@@ -1689,6 +1693,8 @@ class RulesBackend:
         manifest = {"probes": probes, "phases": [list(p) for p in PROBE_PHASES], "thresholds": list(PROBE_THRESHOLDS),
                     "period_ms": self.period_ms,
                     "delay_ticks": PROBE_DELAY_TICKS, "can": can, "serial": serial}
+        if layout:                                    # the lines of the frame table (2026-11-28)
+            manifest["board"] = layout
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8", newline="\n")
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -1810,6 +1816,23 @@ def frame_notices(frames: Mapping) -> list:
         out.append(f"the log keeps {SIM_CAN_LOG_ENTRIES} identifiers; {frames['can_lost']} frame(s) of others are not in it")
     if frames.get("serial_lost"):
         out.append(f"the log keeps {SIM_SERIAL_CHANNELS} serial ports; {frames['serial_lost']} write(s) to others are not in it")
+    # the lines of the frame table (2026-11-28)
+    for f in frames.get("fields") or []:
+        if f.get("clamped"):
+            out.append(f"the field {f['line']!r} was kept in the range of its {f['length']} bit(s) in {f['clamped']} of the "
+                       f"{f['sent']} frame(s) that went: the value left what the field holds (a factor too large?)")
+    for f in frames.get("held") or []:
+        if f.get("held"):
+            out.append(f"the frame {f['id']} of the board was held back in {f['held']} period(s): a value of it was not a "
+                       "finite number")
+    for s in frames.get("signals") or []:
+        if not s.get("seen"):
+            out.append(f"the firmware sent no frame {s['id']} on CAN controller {s['controller']}, which {s['signal']} "
+                       "reads: it stayed 0")
+    for w in frames.get("switches") or []:
+        if not w.get("periods_closed"):
+            out.append(f"{w['slot']} never closed in the {w.get('periods', 0)} periods of the probe: no current could "
+                       f"flow through {w['path']}")
     return out
 
 
@@ -1818,9 +1841,10 @@ SIM_CAN_LOG_ENTRIES, SIM_SERIAL_CHANNELS = 64, 8
 
 
 def _frames_of(lib, manifest: Mapping) -> Optional[dict]:
-    """The logs of sim_can and sim_serial after the system probe (the child process), or None without either."""
+    """The logs of sim_can and sim_serial after the system probe (the child process), with what the lines of the frame
+    table did (the "board" of the manifest), or None without any of them."""
     import ctypes
-    if not (manifest.get("can") or manifest.get("serial")):
+    if not (manifest.get("can") or manifest.get("serial") or manifest.get("board")):
         return None
     u32 = ctypes.c_uint32
     frames: dict = {}
@@ -1860,7 +1884,52 @@ def _frames_of(lib, manifest: Mapping) -> Optional[dict]:
                           "last": " ".join(f"{int(lib.SimSerial_LogByte(i, k)):02X}" for k in range(kept))})
         frames["serial"] = ports
         frames["serial_lost"] = int(lib.SimSerial_LogLost())
+    if manifest.get("board"):
+        frames.update(_table_stats(lib, manifest["board"], sum(int(p[1]) for p in manifest["phases"])))
     return frames
+
+
+def _table_stats(lib, layout: Mapping, periods: int) -> dict:
+    """What the lines of the frame table did in the system probe (the SilBoard_ functions of the entry, layout of
+    bms_core.adapter_board.probe_layout): the range of every field of a measured value, the frames held back, how
+    often every signal of a frame of the firmware was 1, and how long every switch was closed."""
+    import ctypes
+    u32, i64 = ctypes.c_uint32, ctypes.c_int64
+    out: dict = {"periods": periods}
+    if layout.get("fields"):
+        lib.SilBoard_FieldStats.argtypes = [u32, ctypes.POINTER(i64), ctypes.POINTER(i64), ctypes.POINTER(u32),
+                                            ctypes.POINTER(u32)]
+        lib.SilBoard_FieldStats.restype = ctypes.c_int
+        lib.SilBoard_FrameHeld.argtypes = [u32]
+        lib.SilBoard_FrameHeld.restype = u32
+        fields = []
+        for v, fd in enumerate(layout["fields"]):
+            low, high, sent, clamped = i64(), i64(), u32(), u32()
+            lib.SilBoard_FieldStats(v, ctypes.byref(low), ctypes.byref(high), ctypes.byref(sent), ctypes.byref(clamped))
+            value = (lambda raw, fd=fd: round((raw - fd["offset"]) / fd["factor"], 6))
+            fields.append(dict(fd, sent=int(sent.value), clamped=int(clamped.value), raw_low=int(low.value),
+                               raw_high=int(high.value), low=value(low.value) if sent.value else None,
+                               high=value(high.value) if sent.value else None))
+        out["fields"] = fields
+        out["held"] = [dict(f, held=int(lib.SilBoard_FrameHeld(int(f["index"])))) for f in layout["value_frames"]]
+    if layout.get("signals"):
+        lib.SilBoard_SignalStats.argtypes = [u32, ctypes.POINTER(u32), ctypes.POINTER(u32)]
+        lib.SilBoard_SignalStats.restype = ctypes.c_int
+        lib.SilBoard_FrameSeen.argtypes = [u32]
+        lib.SilBoard_FrameSeen.restype = ctypes.c_int
+        signals = []
+        for k, s in enumerate(layout["signals"]):
+            on, changes = u32(), u32()
+            lib.SilBoard_SignalStats(k, ctypes.byref(on), ctypes.byref(changes))
+            signals.append(dict(s, periods_on=int(on.value), changes=int(changes.value),
+                                seen=bool(lib.SilBoard_FrameSeen(int(s["frame"])))))
+        out["signals"] = signals
+    if layout.get("switches"):
+        lib.SilBoard_SwitchClosed.argtypes = [u32]
+        lib.SilBoard_SwitchClosed.restype = u32
+        out["switches"] = [dict(w, periods_closed=int(lib.SilBoard_SwitchClosed(int(w["which"]))), periods=periods)
+                           for w in layout["switches"]]
+    return out
 
 
 def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:

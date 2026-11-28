@@ -1068,6 +1068,16 @@ def _print_probes(probes: dict) -> None:
         for p in frames.get("serial") or []:
             print(f"    serial port {p['key']}: the firmware sent {p['bytes']} byte(s) in {p['writes']} write(s); last "
                   f"{p['last'] or '(none)'}")
+        for f in frames.get("fields") or []:                       # the lines of the frame table (2026-11-28)
+            carried = (f"Pack.{f['value']} from {f['low']:g} to {f['high']:g} (raw {f['raw_low']} to {f['raw_high']})"
+                       if f["sent"] else "nothing: no frame went")
+            print(f"    field {f['line']}: {f['sent']} frame(s) carried {carried}"
+                  + (f", {f['clamped']} kept in range" if f.get("clamped") else ""))
+        for s in frames.get("signals") or []:
+            print(f"    signal {s['signal']}: 1 in {s['periods_on']} of {frames.get('periods')} period(s), "
+                  f"{s['changes']} change(s)" + ("" if s.get("seen") else "; the firmware never sent the frame"))
+        for w in frames.get("switches") or []:
+            print(f"    {w['line']}: closed in {w['periods_closed']} of {w['periods']} period(s)")
         for n in frames.get("notices") or []:
             print(f"    note: {n}")
 

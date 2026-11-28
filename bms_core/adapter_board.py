@@ -35,6 +35,32 @@ writes them on page 2 in a small *board logic* language, one slot a line::
   when it goes (``every`` a multiple of the control period, while a condition holds; or ``on`` a rise or a fall)
   and its 1 to 8 bytes (a number 0 to 255, or a condition: 0 or 1). ``CAN.RX`` is the first controller (FDCAN1),
   ``CAN2.RX`` the second. A frame goes to the firmware only while its MCU runs and the transceiver has its supply.
+* Values in the frames, and the frames of the firmware (2026-11-28, the frame table of page 2)::
+
+      CAN.RX 0x100 every 100 ms := 0, 0, 0, 0, 0
+      CAN.RX 0x100 bytes 0-1 little signed := Pack.Current_A * 1000
+      CAN.RX 0x100 byte 2 := Pack.Temperature_C + 40
+      CAN.RX 0x100 byte 3 bits 0-3 := counter
+      CAN.RX 0x100 byte 4 := crc8 0x1D init 0xFF xor 0xFF
+      DSG_SWITCH := CAN.TX 0x200 byte 0 bit 1
+      MCU_Power_off := CAN.TX 0x201 byte 0 = 0xA5
+
+  A ``CAN.RX`` line with ``byte`` or ``bytes`` after the identifier is a field of the frame that the line with
+  ``every`` or ``on`` sends (that line gives 0 in the bytes of the field). A field is ``byte n``, ``bytes n-m little``
+  or ``big`` (2 to 4 bytes; little: byte n is the least significant), ``byte n bit k`` or ``byte n bits k-l``, with
+  ``signed`` for two's complement. Its value is a measured value of the pack in this period (``Pack.Current_A``,
+  ``Pack.MaxCell_V``, ``Pack.MinCell_V``, ``Pack.Voltage_V``: the stack as the virtual gauge gives it,
+  ``Pack.Temperature_C``) with at most one factor and one offset (``* k`` or ``/ k``, then ``+ c`` or ``- c``), rounded
+  to the nearest integer and kept in the range of the field; a number; a condition (0 or 1); ``counter`` (one more in
+  every frame the board sends of that line, from 0 at the power-on); or a checksum of the other bytes of the frame
+  (``sum8``, ``xor8``, ``crc8 <polynomial> [init x] [xor y]``, most significant bit first). A frame is not sent in a
+  period in which a value of it is not a finite number. A measured value never stands in a condition: the board
+  translates values, it decides nothing with them.
+  ``CAN.TX <id> [extended] byte n bit k`` (or ``byte n = v``, ``byte n bits k-l = v``) reads the last frame of that
+  identifier the firmware sent on the bus (``CAN2.TX``: the second controller): 0 before the first, then held until
+  the next; it stands in any condition. ``CHG_SWITCH`` and ``DSG_SWITCH`` are switches in series with the FETs of the
+  virtual gauge (a contactor, a relay, a FET that another node or a pin drives): a FET permission is that of the gauge
+  AND its switch (default 1, no switch). A switch can open a path, never close one the gauge opened.
 
 The platform checks every name, turns the lines into C and writes the entry (:func:`entry_file`): no other C is
 taken from the page. The entry runs one control period in the order of the plan of 2026-11-27: the commands; the
@@ -48,6 +74,7 @@ or counts a delay.
 
 from __future__ import annotations
 
+import math
 import re
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
@@ -82,6 +109,36 @@ _CAN_RX = re.compile(r"^CAN(?P<ctl>[1-4])?\.RX\s+(?P<id>0[xX][0-9A-Fa-f]+|\d+)(?
                      r"(?:every\s+(?P<period>\d+)\s*ms(?:\s+while\s+(?P<cond>.+?))?|on\s+(?P<on>.+?))\s*$", re.I)
 _CAN_RX_FORM = ("a CAN line is CAN.RX <id> [extended] every <n> ms [while <condition>] := <bytes>, or "
                 "CAN.RX <id> [extended] on rise(<condition>) := <bytes>")
+#: the measured values of the pack that a field of a CAN line carries (2026-11-28): name -> (index in the entry, what)
+PACK_VALUES = {"Current_A": (0, "the pack current in A, + while charging"),
+               "MaxCell_V": (1, "the highest cell (group) voltage in V"),
+               "MinCell_V": (2, "the lowest cell (group) voltage in V"),
+               "Voltage_V": (3, "the stack voltage in V as the virtual gauge gives it: cell 1 the highest, cell 2 the "
+                                "lowest, the others their mean"),
+               "Temperature_C": (4, "the temperature in degC")}
+#: the switches in series with the FETs of the virtual gauge (2026-11-28), kept apart from SLOTS: a board without them
+#: has none, and its FET permissions are those of the gauge
+SWITCH_SLOTS = {"CHG_SWITCH": "the charge path", "DSG_SWITCH": "the discharge path"}
+_NUMBER = r"(?:0[xX][0-9A-Fa-f]+|\d+)"
+_CAN_FIELD_LINE = re.compile(r"CAN[1-4]?\.RX\s+\S+(?:\s+extended)?\s+bytes?\b", re.I)
+_CAN_FIELD = re.compile(
+    rf"^CAN(?P<ctl>[1-4])?\.RX\s+(?P<id>{_NUMBER})(?P<ext>\s+extended)?\s+"
+    rf"(?:byte\s+(?P<byte>\d+)(?:\s+bit\s+(?P<bit>\d+)|\s+bits\s+(?P<lo>\d+)\s*-\s*(?P<hi>\d+))?"
+    rf"|bytes\s+(?P<b0>\d+)\s*-\s*(?P<b1>\d+)(?:\s+(?P<order>little|big))?)(?P<signed>\s+signed)?$", re.I)
+_CAN_FIELD_FORM = ("a field of a CAN line is CAN.RX <id> [extended] byte <n> [bit <k> | bits <k>-<l>] [signed] := "
+                   "<value>, or CAN.RX <id> [extended] bytes <n>-<m> little|big [signed] := <value>")
+_FIELD_VALUE = re.compile(
+    r"^(?P<what>Pack\.\w+|[-+]?(?:0[xX][0-9A-Fa-f]+|\d+(?:\.\d+)?))"
+    r"(?:\s*(?P<mop>[*/])\s*(?P<k>[-+]?\d+(?:\.\d+)?))?(?:\s*(?P<aop>[+-])\s*(?P<c>\d+(?:\.\d+)?))?$")
+_CHECKSUM = re.compile(rf"^(?:(?P<simple>sum8|xor8)|crc8\s+(?P<poly>{_NUMBER})(?:\s+init\s+(?P<init>{_NUMBER}))?"
+                       rf"(?:\s+xor\s+(?P<xor>{_NUMBER}))?)$", re.I)
+_CAN_TX = re.compile(
+    rf"\bCAN(?P<ctl>[1-4])?\.TX\s+(?P<id>{_NUMBER})(?P<ext>\s+extended)?\s+byte\s+(?P<byte>\d+)"
+    rf"(?:\s+bit\s+(?P<bit>\d+)|\s+bits\s+(?P<lo>\d+)\s*-\s*(?P<hi>\d+))?(?:\s*=\s*(?P<eq>{_NUMBER})(?![\w.]))?", re.I)
+_CAN_TX_ANY = re.compile(r"\bCAN[1-4]?\.TX\b", re.I)
+_CAN_TX_FORM = ("a signal of a frame of the firmware is CAN.TX <id> [extended] byte <n> bit <k>, or CAN.TX <id> "
+                "[extended] byte <n> [bits <k>-<l>] = <value>")
+_TX_WORD = re.compile(r"__CANTX(\d+)__")
 
 
 class BoardError(Exception):
@@ -137,14 +194,26 @@ class Board:
     names: dict = field(default_factory=dict)     # own name -> tree
     text: str = ""
     given: list = field(default_factory=list)     # the slots the text sets (the others are DEFAULTS)
-    #: the CAN lines (2026-11-28): [{"controller", "id", "extended", "period_ms", "when", "on", "data", "text"}]
+    #: the CAN lines (2026-11-28): [{"controller", "id", "extended", "period_ms", "when", "on", "data", "text",
+    #: "fields"}]; "fields" are the field lines of the frame in their order (_can_field)
     frames: list = field(default_factory=list)
     can_ack: tuple = ("const", 1)
     can_power_off: tuple = ("const", 0)
+    #: the signals of the frames of the firmware the lines read (2026-11-28): [{"frame", "byte", "first", "length",
+    #: "equals", "text"}], and the frames they are in: [(controller, id, extended)]
+    signals: list = field(default_factory=list)
+    tx_frames: list = field(default_factory=list)
+    #: the switches in series with the FETs of the gauge that the text gives (SWITCH_SLOTS): slot -> tree
+    switches: dict = field(default_factory=dict)
 
     @property
     def uses_can(self) -> bool:
-        return bool(self.frames) or any(s in self.given for s in CAN_SLOTS)
+        return bool(self.frames) or bool(self.signals) or any(s in self.given for s in CAN_SLOTS)
+
+    @property
+    def value_fields(self) -> list:
+        """[(frame index, field)] of the fields that carry a measured value, in the order of the entry's statistics."""
+        return [(k, fd) for k, f in enumerate(self.frames) for fd in f.get("fields") or [] if fd["kind"] == "value"]
 
     @property
     def latched(self) -> bool:
@@ -243,9 +312,185 @@ def _condition(text: str, line_no: int, resolve):
     return tree
 
 
-def _can_rx(line: str, line_no: int, resolve, period_ms: int) -> dict:
+def _id_text(ident: int, extended: bool) -> str:
+    return f"0x{ident:08X}" if extended else f"0x{ident:03X}"
+
+
+def _identifier(m, line_no: int) -> tuple:
+    ident, extended = int(m.group("id"), 0), bool(m.group("ext"))
+    if ident > (0x1FFFFFFF if extended else 0x7FF):
+        raise BoardError(f"line {line_no}: {m.group('id')} is no {'29-bit' if extended else '11-bit'} identifier"
+                         + ("" if extended else "; write extended after a 29-bit one"))
+    return ident, extended
+
+
+def _bits_in_byte(m, line_no: int) -> tuple:
+    """(first bit in the byte, length) of ``byte n``, ``byte n bit k`` or ``byte n bits k-l``."""
+    if m.group("bit") is not None:
+        bit = int(m.group("bit"))
+        if bit > 7:
+            raise BoardError(f"line {line_no}: a byte has the bits 0 to 7, not {bit}")
+        return bit, 1
+    if m.group("lo") is not None:
+        lo, hi = int(m.group("lo")), int(m.group("hi"))
+        if not lo <= hi <= 7:
+            raise BoardError(f"line {line_no}: bits {lo}-{hi}: the bits of a byte are 0 to 7, the lower first")
+        return lo, hi - lo + 1
+    return 0, 8
+
+
+def _tx_substitute(line: str, line_no: int, signals: list, tx_frames: list) -> str:
+    """``line`` with every signal of a frame of the firmware (CAN.TX, module docstring) replaced by a word the
+    resolver of the line knows; the signal goes to ``signals`` (once), its frame to ``tx_frames``."""
+    def one(m) -> str:
+        ident, extended = _identifier(m, line_no)
+        byte = int(m.group("byte"))
+        if byte > 7:
+            raise BoardError(f"line {line_no}: a classic CAN frame has the bytes 0 to 7, not {byte}")
+        first, length = _bits_in_byte(m, line_no)
+        text = " ".join(m.group(0).split())
+        equals = None if m.group("eq") is None else int(m.group("eq"), 0)
+        if equals is None and length > 1:
+            raise BoardError(f"line {line_no}: {text} gives a number: write = <value> after it, or read one bit")
+        if equals is not None and equals > (1 << length) - 1:
+            raise BoardError(f"line {line_no}: {text}: {length} bit(s) hold 0 to {(1 << length) - 1}")
+        key = (int(m.group("ctl") or 1) - 1, ident, extended)
+        if key not in tx_frames:
+            tx_frames.append(key)
+        spec = {"frame": tx_frames.index(key), "byte": byte, "first": first, "length": length,
+                "equals": 1 if equals is None else equals}
+        for k, s in enumerate(signals):
+            if all(s[x] == spec[x] for x in spec):
+                return f" __CANTX{k}__ "
+        signals.append(dict(spec, text=text))
+        return f" __CANTX{len(signals) - 1}__ "
+    out = _CAN_TX.sub(one, line)
+    if _CAN_TX_ANY.search(out):
+        raise BoardError(f"line {line_no}: {_CAN_TX_FORM}")
+    return out
+
+
+def _round_half_away(x: float) -> int:
+    return int(math.floor(x + 0.5)) if x >= 0 else -int(math.floor(-x + 0.5))
+
+
+def _can_field(line: str, line_no: int, resolve, text: str) -> dict:
+    """One field of a frame of a CAN line (module docstring) as {"controller", "id", "extended", "bytes", "first",
+    "length", "big", "signed", "kind", "line", "text"} with, by kind: "value" ("value", "factor", "offset",
+    "expression"), "const" ("raw"), "condition" ("tree"), "counter", "checksum" ("algo", "poly", "init", "xor")."""
+    head, sep, body = line.partition(":=")
+    m = _CAN_FIELD.match(" ".join(head.split())) if sep else None
+    if m is None:
+        raise BoardError(f"line {line_no}: {_CAN_FIELD_FORM}")
+    ident, extended = _identifier(m, line_no)
+    big = False
+    if m.group("b0") is not None:
+        b0, b1 = int(m.group("b0")), int(m.group("b1"))
+        if not b0 < b1 <= 7 or b1 - b0 > 3:
+            raise BoardError(f"line {line_no}: bytes {b0}-{b1}: a value of 2 to 4 bytes among the bytes 0 to 7, the "
+                             "lower first")
+        if m.group("order") is None:
+            raise BoardError(f"line {line_no}: bytes {b0}-{b1} is little or big (little: byte {b0} is the least "
+                             "significant)")
+        big = m.group("order").lower() == "big"
+        first, length, used = 8 * b0, 8 * (b1 - b0 + 1), list(range(b0, b1 + 1))
+    else:
+        byte = int(m.group("byte"))
+        if byte > 7:
+            raise BoardError(f"line {line_no}: a classic CAN frame has the bytes 0 to 7, not {byte}")
+        bit, length = _bits_in_byte(m, line_no)
+        first, used = 8 * byte + bit, [byte]
+    signed = bool(m.group("signed"))
+    value = " ".join(body.split())
+    fd = {"controller": int(m.group("ctl") or 1) - 1, "id": ident, "extended": extended, "bytes": used, "first": first,
+          "length": length, "big": big, "signed": signed, "line": line_no, "text": text}
+    if value.lower() == "counter":
+        if signed:
+            raise BoardError(f"line {line_no}: a counter is not signed")
+        return dict(fd, kind="counter")
+    c = _CHECKSUM.match(value)
+    if c:
+        if m.group("b0") is not None or length != 8:
+            raise BoardError(f"line {line_no}: a checksum is one whole byte (byte <n>)")
+        if signed:
+            raise BoardError(f"line {line_no}: a checksum is not signed")
+        if c.group("simple"):
+            return dict(fd, kind="checksum", algo=c.group("simple").lower(), poly=0, init=0, xor=0)
+        poly, init, xor = (int(c.group(g) or "0", 0) for g in ("poly", "init", "xor"))
+        if max(poly, init, xor) > 255:
+            raise BoardError(f"line {line_no}: crc8 takes a polynomial, an init and a xor of one byte each")
+        return dict(fd, kind="checksum", algo="crc8", poly=poly, init=init, xor=xor)
+    v = _FIELD_VALUE.match(value)
+    if v:
+        factor = 1.0
+        if v.group("mop"):
+            k = float(v.group("k"))
+            if k == 0:
+                raise BoardError(f"line {line_no}: a factor of 0 gives the field no value (and nothing is divided by 0)")
+            factor = 1.0 / k if v.group("mop") == "/" else k
+        offset = 0.0 if not v.group("aop") else float(v.group("c")) * (1.0 if v.group("aop") == "+" else -1.0)
+        what = v.group("what")
+        if what.startswith("Pack."):
+            if what[5:] not in PACK_VALUES:
+                raise BoardError(f"line {line_no}: {what} is no measured value of the pack "
+                                 f"({', '.join('Pack.' + n for n in PACK_VALUES)})")
+            return dict(fd, kind="value", value=what[5:], factor=factor, offset=offset, expression=value)
+        number = float(int(what, 0)) if re.fullmatch(r"[-+]?0[xX][0-9A-Fa-f]+", what) else float(what)
+        raw = _round_half_away(number * factor + offset)
+        low, high = (-(1 << (length - 1)), (1 << (length - 1)) - 1) if signed else (0, (1 << length) - 1)
+        if not low <= raw <= high:
+            raise BoardError(f"line {line_no}: {value} gives {raw}, which {length} {'signed ' if signed else ''}bit(s) "
+                             f"do not hold ({low} to {high})")
+        return dict(fd, kind="const", raw=raw)
+    if "Pack." in value:
+        raise BoardError(f"line {line_no}: the value of a field is Pack.<value> with at most one factor and one offset "
+                         f"(for example Pack.Current_A * 1000), not {value!r}; a measured value never stands in a "
+                         "condition")
+    if re.search(r"[<>]", value):
+        raise BoardError(f"line {line_no}: a field gives a value; it compares nothing")
+    if signed:
+        raise BoardError(f"line {line_no}: a condition gives 0 or 1, never a signed value")
+    return dict(fd, kind="condition", tree=_condition(value, line_no, resolve))
+
+
+def _attach_fields(frames: list, fields: list) -> None:
+    """Every field to the frame of its CAN line (module docstring): BoardError for a field without its frame, beyond
+    its bytes, on a byte the line itself gives, on bits another field gives, or a second counter or checksum."""
+    for f in frames:
+        f["fields"] = []
+    for fd in fields:
+        key = (fd["controller"], fd["id"], fd["extended"])
+        name = _id_text(fd["id"], fd["extended"])
+        owners = [f for f in frames if (f["controller"], f["id"], f["extended"]) == key]
+        if not owners:
+            raise BoardError(f"line {fd['line']}: no CAN.RX line sends the frame {name} of this field: write one with "
+                             "every or on, with 0 in the bytes of its fields")
+        if len(owners) > 1:
+            raise BoardError(f"line {fd['line']}: {len(owners)} CAN.RX lines send the frame {name}; the fields of a "
+                             "frame belong to one of them")
+        frame = owners[0]
+        if max(fd["bytes"]) >= len(frame["data"]):
+            raise BoardError(f"line {fd['line']}: byte {max(fd['bytes'])} is beyond the {len(frame['data'])} byte(s) of "
+                             f"the frame {name}")
+        for b in fd["bytes"]:
+            if frame["data"][b] != 0:
+                raise BoardError(f"line {fd['line']}: byte {b} of the frame {name} is given by its CAN.RX line; write 0 "
+                                 "there to give it with fields")
+        taken = {bit for other in frame["fields"] for bit in range(other["first"], other["first"] + other["length"])}
+        clash = sorted(taken & set(range(fd["first"], fd["first"] + fd["length"])))
+        if clash:
+            raise BoardError(f"line {fd['line']}: bit {clash[0] % 8} of byte {clash[0] // 8} of the frame {name} is given "
+                             "twice")
+        for kind in ("counter", "checksum"):
+            if fd["kind"] == kind and any(o["kind"] == kind for o in frame["fields"]):
+                raise BoardError(f"line {fd['line']}: the frame {name} has one {kind}")
+        frame["fields"].append(fd)
+
+
+def _can_rx(line: str, line_no: int, resolve, period_ms: int, text: Optional[str] = None) -> dict:
     """One CAN.RX line (module docstring) as {"controller", "id", "extended", "period_ms", "when", "on", "data",
-    "text"}: the bytes are numbers or condition trees."""
+    "text"}: the bytes are numbers or condition trees. ``text`` is the line as it was given (before its CAN.TX
+    signals were named for the parser)."""
     head, sep, body = line.partition(":=")
     m = _CAN_RX.match(head.strip()) if sep else None
     if m is None:
@@ -278,7 +523,7 @@ def _can_rx(line: str, line_no: int, resolve, period_ms: int) -> dict:
         else:
             data.append(_condition(x, line_no, resolve))
     return {"controller": int(m.group("ctl") or 1) - 1, "id": ident, "extended": extended, "period_ms": period,
-            "when": when, "on": on, "data": data, "text": line}
+            "when": when, "on": on, "data": data, "text": text or line, "fields": []}
 
 
 def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequence[str] = (),
@@ -292,12 +537,23 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
     inputs: list = []
     given: list = []
     frames: list = []
+    fields: list = []
     can_slots: dict = {}
+    switches: dict = {}
+    signals: list = []
+    tx_frames: list = []
 
     def resolve(word: str, line_no: int):
         if word in names:
             return names[word]
+        tx = _TX_WORD.fullmatch(word)
+        if tx and int(tx.group(1)) < len(signals):
+            k = int(tx.group(1))
+            return ("tx", k, signals[k]["text"])
         head, _, rest = word.partition(".")
+        if head == "Pack" and rest:
+            raise BoardError(f"line {line_no}: Pack.{rest} is a measured value of the pack: it goes into a field of a "
+                             "CAN.RX line, never into a condition (the board compares no measured value)")
         if head == "Cmd" and rest:
             if rest not in COMMANDS:
                 raise BoardError(f"line {line_no}: Cmd.{rest} is no command of the contract ({', '.join(COMMANDS)})")
@@ -321,8 +577,17 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
             continue
         if not line.isascii():
             raise BoardError(f"line {line_no}: only ASCII characters are taken")
+        given_text = line
+        if re.match(r"CAN[1-4]?\.TX\b", line, re.I):
+            raise BoardError(f"line {line_no}: CAN.TX is a frame the firmware sends: the board reads it and sets nothing "
+                             "in it")
+        if _CAN_TX_ANY.search(line):
+            line = _tx_substitute(line, line_no, signals, tx_frames)
+        if _CAN_FIELD_LINE.match(line):
+            fields.append(_can_field(line, line_no, resolve, given_text))
+            continue
         if _CAN_RX_LINE.match(line):
-            frames.append(_can_rx(line, line_no, resolve, int(period_ms)))
+            frames.append(_can_rx(line, line_no, resolve, int(period_ms), text=given_text))
             continue
         tokens = _tokens(line, line_no)
         if len(tokens) < 3 or tokens[0][0] != "word" or tokens[1] != ("op", ":="):
@@ -356,6 +621,8 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
                 slots[target] = tree
             elif target in CAN_SLOTS:
                 can_slots[target] = tree
+            elif target in SWITCH_SLOTS:
+                switches[target] = tree
             elif target.startswith("MCU."):
                 at = pin_of(target[4:], pins, pins_spec)
                 if at is None:
@@ -372,12 +639,43 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
                 names[target] = tree
                 continue
         given.append(target)
+    _attach_fields(frames, fields)
     for slot, default in DEFAULTS.items():
         if slot not in slots:
             slots[slot] = default if default in (None, "none") else _Parser(_tokens(default, 0), 0, resolve).expr()
     return Board(slots=slots, inputs=inputs, names=names, text=str(text or ""), given=given, frames=frames,
                  can_ack=can_slots.get("CAN_ACK", ("const", 1)),
-                 can_power_off=can_slots.get("CAN_Power_off", ("const", 0)))
+                 can_power_off=can_slots.get("CAN_Power_off", ("const", 0)),
+                 signals=signals, tx_frames=tx_frames, switches={s: switches[s] for s in SWITCH_SLOTS if s in switches})
+
+
+def probe_layout(board: Board) -> dict:
+    """What the probe of a draft reads of the lines of the frame table (the SilBoard_ functions of the entry): the
+    fields of measured values, the frames with such fields, the signals of the frames of the firmware and the
+    switches; {} for a board without them."""
+    out: dict = {}
+    if board.value_fields:
+        out["fields"] = [{"line": fd["text"].strip(), "controller": fd["controller"], "id": _id_text(fd["id"], fd["extended"]),
+                          "value": fd["value"], "factor": fd["factor"], "offset": fd["offset"], "length": fd["length"],
+                          "signed": fd["signed"]} for _, fd in board.value_fields]
+        frames = sorted({k for k, _ in board.value_fields})
+        out["value_frames"] = [{"index": k, "controller": board.frames[k]["controller"],
+                                "id": _id_text(board.frames[k]["id"], board.frames[k]["extended"])} for k in frames]
+    if board.signals:
+        out["signals"] = [{"signal": s["text"], "frame": s["frame"], "controller": board.tx_frames[s["frame"]][0],
+                           "id": _id_text(board.tx_frames[s["frame"]][1], board.tx_frames[s["frame"]][2])}
+                          for s in board.signals]
+    if board.switches:
+        out["switches"] = [{"slot": slot, "which": list(SWITCH_SLOTS).index(slot), "path": SWITCH_SLOTS[slot],
+                            "line": f"{slot} := {_text_of(tree)}"} for slot, tree in board.switches.items()]
+    return out
+
+
+def probe_exports(layout: Mapping) -> list:
+    """The functions of the entry that the probe build exports for ``layout`` (probe_layout)."""
+    return ((["SilBoard_FieldStats", "SilBoard_FrameHeld"] if layout.get("fields") else [])
+            + (["SilBoard_SignalStats", "SilBoard_FrameSeen"] if layout.get("signals") else [])
+            + (["SilBoard_SwitchClosed"] if layout.get("switches") else []))
 
 
 def _uses(tree, kind: str, name: str) -> bool:
@@ -428,6 +726,8 @@ class _Writer:
         if kind == "pin":
             port, pin = tree[2]
             return f"SimMcu_PinLevel({port}U, {pin}U)"
+        if kind == "tx":
+            return f"sil_tx_{int(tree[1])}()"
         if kind == "not":
             return f"!({self._c(tree[1], temps)})"
         if kind in ("and", "or"):
@@ -457,6 +757,8 @@ def _text_of(tree) -> str:
         return f"GaugeIC.{tree[1]}"
     if kind == "pin":
         return f"MCU.{tree[1]}"
+    if kind == "tx":
+        return str(tree[2])
     if kind == "not":
         return f"NOT {_text_of(tree[1])}"
     if kind in ("and", "or"):
@@ -509,11 +811,20 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
             when = w.slot_function(f"sil_frame_{k}_when", f["when"] or f["on"] or ("const", 1), f"{f['text']}: when it goes")
             data = [d if isinstance(d, int) else w.slot_function(f"sil_frame_{k}_byte_{j}", d, f"{f['text']}: byte {j}")
                     for j, d in enumerate(f["data"])]
-            frame_fns.append((f, when, data))
+            field_fns = [(fd, w.slot_function(f"sil_frame_{k}_field_{j}", fd["tree"], fd["text"])
+                          if fd["kind"] == "condition" else None) for j, fd in enumerate(f.get("fields") or [])]
+            frame_fns.append((f, when, data, field_fns))
+    # the frame table of page 2 (2026-11-28): none of this is written for a board without its lines
+    switch_fns = {slot: w.slot_function(f"sil_slot_{slot.lower()}", tree, f"{slot} := {_text_of(tree)}")
+                  for slot, tree in board.switches.items()}
+    value_index = {(k, j): v for v, (k, j) in enumerate(
+        (k, j) for k, f in enumerate(board.frames) for j, fd in enumerate(f.get("fields") or []) if fd["kind"] == "value")}
+    signals = list(board.signals) if can else []
     n_in = len(inputs)
     lines = []
     lines.append(_header_comment(board, series_cells, volts, period_ms))
-    lines.append('#include <stddef.h>\n#include <stdint.h>\n\n#include "bms_dut_v2.h"\n#include "bms_dut_v2_reset.h"\n'
+    lines.append(("#include <float.h>\n" if value_index else "")
+                 + '#include <stddef.h>\n#include <stdint.h>\n\n#include "bms_dut_v2.h"\n#include "bms_dut_v2_reset.h"\n'
                  '#include "bms_dut_v2_command.h"\n#include "bms_dut_v2_telemetry.h"\n#include "sim_mcu.h"\n'
                  '#include "virtual_gauge.h"\n#include "gauge_smbus.h"\n'
                  + ('#include "sim_can.h"\n' if can else "") + ('#include "sim_serial.h"\n' if serial else "")
@@ -559,11 +870,12 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
                  "    float value = s_commands[index];\n"
                  "    if (value <= (BMS_DUT_V2_CMD_NONE * 0.5f)) {\n        value = k_command_defaults[index];\n    }\n"
                  "    return (value >= SIL_COMMAND_ON_LEVEL) ? 1 : 0;\n}\n\n")
+    lines.append(_table_text(board, frame_fns, value_index, signals, list(switch_fns), int(series_cells)))
     lines.append("\n".join(w.functions) + "\n")
     if call:
         lines.append(f"static void sil_call_shutdown(void)\n{{\n    (void){call}();\n}}\n\n")
     if can:
-        lines.append(_can_text(frame_fns))
+        lines.append(_can_text(frame_fns, value_index))
     input_eval = "".join(f"    now[{k}] = {fn}();\n" for k, (_, _, fn) in enumerate(inputs))
     edge_eval = "".join(f"    {key} = {fn}();\n" for key, fn in edge_fns.items())
     if n_in:
@@ -585,6 +897,8 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         + ("    sil_frames_evaluate();\n    sil_frames_restart();\n" if frame_fns else "")
         + ("    sil_inputs(now);\n    for (k = 0U; k < SIL_INPUTS; ++k) {\n        s_inputs_before[k] = now[k];\n    }\n"
            if n_in else "")
+        + "".join(f"    (void){fn}();\n" for fn in switch_fns.values())
+        + ("    sil_board_clear();\n" if _table_parts(board, value_index, signals, switch_fns)["clear"] else "")
         + "    s_powered = 1;\n}\n\n")
     lines.append(
         "void bms_dut_reset_v2(void)\n{\n    uint32_t i;\n\n"
@@ -594,7 +908,9 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
         "    if (commands == NULL) {\n        return;\n    }\n"
         "    for (i = 0U; i < BMS_DUT_V2_COMMAND_VALUES; ++i) {\n        s_commands[i] = commands[i];\n    }\n}\n\n")
     lines.append(_step_text(wake=bool(wake), call=bool(call), edge_eval=edge_eval, edges=list(edge_fns),
-                            inputs=n_in, can=can, serial=serial, frames=bool(frame_fns)))
+                            inputs=n_in, can=can, serial=serial, frames=bool(frame_fns), values=bool(value_index),
+                            signals=bool(signals), switches=list(switch_fns)))
+    lines.append(_probe_access_text(_table_parts(board, value_index, signals, switch_fns)))
     lines.append(
         "void bms_dut_telemetry_v2(float values[BMS_DUT_V2_TELEMETRY_VALUES])\n{\n    uint32_t i;\n\n"
         "    if (values == NULL) {\n        return;\n    }\n"
@@ -604,23 +920,352 @@ def entry_file(board: Board, *, series_cells: int, charger_voltage_v: float, per
                                            "control period per step", "content": "".join(lines)}
 
 
-def _can_text(frame_fns: list) -> str:
+_SIL_FINITE = """\
+/* 1 for a finite number (neither NaN nor infinite) */
+static int sil_finite(float x)
+{
+    float d = x - x;
+
+    return (d == 0.0f) ? 1 : 0;
+}
+
+"""
+_SIL_ROUND_IN = """\
+/* a value rounded to the nearest integer (halves away from 0) and kept in the range of a field of `length` bits
+   (two's complement when signed); *clamped becomes 1 when it was out of that range */
+static int64_t sil_round_in(double x, uint32_t length, int is_signed, int *clamped)
+{
+    double high = (is_signed != 0) ? (double)((1LL << (length - 1U)) - 1LL) : (double)((1LL << length) - 1LL);
+    double low = (is_signed != 0) ? -(double)(1LL << (length - 1U)) : 0.0;
+
+    if (x >= high + 0.5) {
+        *clamped = 1;
+        return (int64_t)high;
+    }
+    if (x <= low - 0.5) {
+        *clamped = 1;
+        return (int64_t)low;
+    }
+    return (x >= 0.0) ? (int64_t)(x + 0.5) : -(int64_t)(0.5 - x);
+}
+
+/* what the frames that went carried in a field of a measured value (for the probe of page 2) */
+static void sil_field_sent(uint32_t v)
+{
+    if ((s_field_sent[v] == 0U) || (s_field_value[v] < s_field_low[v])) {
+        s_field_low[v] = s_field_value[v];
+    }
+    if ((s_field_sent[v] == 0U) || (s_field_value[v] > s_field_high[v])) {
+        s_field_high[v] = s_field_value[v];
+    }
+    s_field_sent[v] += 1U;
+    if (s_field_clamped[v] != 0) {
+        s_field_clamps[v] += 1U;
+    }
+}
+
+"""
+_SIL_PUT = """\
+/* the raw value of a field into the bytes of a frame: little, from bit `first` of the frame (bit 0 of byte 0 first)
+   upwards; big, the bytes from first / 8 on with the most significant first */
+static void sil_put(uint8_t data[SIM_CAN_DATA_BYTES], uint32_t first, uint32_t length, int big, int64_t value)
+{
+    uint64_t raw = (uint64_t)value;
+    uint32_t i;
+
+    if (big != 0) {
+        for (i = 0U; i < length / 8U; ++i) {
+            data[first / 8U + i] = (uint8_t)((raw >> (8U * (length / 8U - 1U - i))) & 0xFFU);
+        }
+        return;
+    }
+    for (i = 0U; i < length; ++i) {
+        uint32_t bit = first + i;
+        uint32_t mask = 1U << (bit % 8U);
+
+        if (((raw >> i) & 1U) != 0U) {
+            data[bit / 8U] = (uint8_t)(data[bit / 8U] | mask);
+        } else {
+            data[bit / 8U] = (uint8_t)(data[bit / 8U] & ~mask);
+        }
+    }
+}
+
+"""
+_SIL_CHECKSUMS = {
+    "crc8": """\
+/* CRC-8 of the bytes of a frame but one (most significant bit first, not reflected) */
+static uint8_t sil_crc8(const uint8_t data[SIM_CAN_DATA_BYTES], uint32_t dlc, uint32_t skip, uint32_t poly,
+                        uint32_t init, uint32_t xorout)
+{
+    uint32_t crc = init;
+    uint32_t i;
+    uint32_t b;
+
+    for (i = 0U; i < dlc; ++i) {
+        if (i == skip) {
+            continue;
+        }
+        crc ^= (uint32_t)data[i];
+        for (b = 0U; b < 8U; ++b) {
+            crc = ((crc & 0x80U) != 0U) ? (((crc << 1U) ^ poly) & 0xFFU) : ((crc << 1U) & 0xFFU);
+        }
+    }
+    return (uint8_t)((crc ^ xorout) & 0xFFU);
+}
+
+""",
+    "sum8": """\
+/* the sum of the bytes of a frame but one, modulo 256 */
+static uint8_t sil_sum8(const uint8_t data[SIM_CAN_DATA_BYTES], uint32_t dlc, uint32_t skip)
+{
+    uint32_t sum = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < dlc; ++i) {
+        if (i != skip) {
+            sum += (uint32_t)data[i];
+        }
+    }
+    return (uint8_t)(sum & 0xFFU);
+}
+
+""",
+    "xor8": """\
+/* the exclusive or of the bytes of a frame but one */
+static uint8_t sil_xor8(const uint8_t data[SIM_CAN_DATA_BYTES], uint32_t dlc, uint32_t skip)
+{
+    uint32_t x = 0U;
+    uint32_t i;
+
+    for (i = 0U; i < dlc; ++i) {
+        if (i != skip) {
+            x ^= (uint32_t)data[i];
+        }
+    }
+    return (uint8_t)(x & 0xFFU);
+}
+
+"""}
+
+
+def _table_parts(board: Board, value_index: Mapping, signals: Sequence, switch_fns: Mapping) -> dict:
+    """What the entry holds of the lines of the frame table (module docstring); nothing for a board without them."""
+    fields = [fd for f in board.frames for fd in f.get("fields") or []]
+    counters = any(fd["kind"] == "counter" for fd in fields)
+    return {"values": len(value_index), "counters": counters, "puts": any(fd["kind"] != "checksum" for fd in fields),
+            "checksums": sorted({fd["algo"] for fd in fields if fd["kind"] == "checksum"}), "signals": len(signals),
+            "switches": [s for s in SWITCH_SLOTS if s in switch_fns],
+            "clear": bool(value_index or signals or switch_fns or counters)}
+
+
+def _table_text(board: Board, frame_fns: list, value_index: Mapping, signals: Sequence, switches: Sequence,
+                series_cells: int) -> str:
+    """The C of the lines of the frame table that the slot functions and the frames use (module docstring)."""
+    parts = _table_parts(board, value_index, signals, {s: s for s in switches})
+    out = []
+    if parts["values"]:
+        n = int(series_cells)
+        stack = "vmax" if n == 1 else ("vmax + vmin" if n == 2 else f"vmax + vmin + {0.5 * (n - 2)!r}f * (vmax + vmin)")
+        out.append("/* the measured values of this period that fields of the CAN lines carry: the inputs of the contract, and the\n"
+                   "   stack voltage as the virtual gauge gives it (cell 1 the highest, cell 2 the lowest, the others their mean) */\n"
+                   "static float s_values[5];\n\n"
+                   "static void sil_values_take(float vmax, float vmin, float current, float temperature)\n{\n"
+                   "    s_values[0] = current;\n    s_values[1] = vmax;\n    s_values[2] = vmin;\n"
+                   f"    s_values[3] = {stack};\n    s_values[4] = temperature;\n}}\n\n"
+                   "/* the fields of the CAN lines that carry a measured value: the raw value of this period, whether it was kept in\n"
+                   "   the range of its field, and what the frames that went carried */\n"
+                   f"#define SIL_FIELD_VALUES       {parts['values']}U\n"
+                   "static int s_frame_valid[SIL_FRAMES];        /* every value of the frame is a finite number */\n"
+                   "static uint32_t s_frame_held[SIL_FRAMES];    /* periods a frame was due and held back for that */\n"
+                   "static int64_t s_field_value[SIL_FIELD_VALUES];\n"
+                   "static int s_field_clamped[SIL_FIELD_VALUES];\n"
+                   "static int64_t s_field_low[SIL_FIELD_VALUES];\n"
+                   "static int64_t s_field_high[SIL_FIELD_VALUES];\n"
+                   "static uint32_t s_field_sent[SIL_FIELD_VALUES];\n"
+                   "static uint32_t s_field_clamps[SIL_FIELD_VALUES];\n\n")
+    if parts["counters"]:
+        out.append("static uint32_t s_frame_counter[SIL_FRAMES];  /* the counter field of each frame, from 0 at the power-on */\n\n")
+    if parts["values"]:
+        out.append(_SIL_FINITE + _SIL_ROUND_IN)
+    if parts["puts"]:
+        out.append(_SIL_PUT)
+    for algo in parts["checksums"]:
+        out.append(_SIL_CHECKSUMS[algo])
+    if parts["signals"]:
+        out.append(_tx_text(board, signals))
+    if parts["switches"]:
+        out.append("static uint32_t s_switch_closed[2];          /* periods CHG_SWITCH and DSG_SWITCH were closed */\n\n")
+    if parts["clear"]:
+        out.append(_clear_text(parts))
+    return "".join(out)
+
+
+def _tx_text(board: Board, signals: Sequence) -> str:
+    """The C that reads the frames of the firmware: the last of each from the log of sim_can, and its signals."""
+    frames = ",\n    ".join(f"{{{c}U, 0x{i:X}UL, {1 if e else 0}U}}" for c, i, e in board.tx_frames)
+    out = ["/* the frames of the firmware that the board logic reads: of each, the last that went out on the bus (the log of\n"
+           "   sim_can), held until the next one; nothing before the first */\n"
+           f"#define SIL_TX_FRAMES          {len(board.tx_frames)}U\n#define SIL_TX_SIGNALS         {len(signals)}U\n"
+           f"static const uint32_t k_tx_frames[SIL_TX_FRAMES][3] = {{\n    {frames}}};\n"
+           "static uint8_t s_tx_data[SIL_TX_FRAMES][SIM_CAN_DATA_BYTES];\n"
+           "static int s_tx_seen[SIL_TX_FRAMES];\n"
+           "static uint32_t s_tx_periods_on[SIL_TX_SIGNALS];   /* for the probe of page 2 */\n"
+           "static uint32_t s_tx_changes[SIL_TX_SIGNALS];\n"
+           "static int s_tx_before[SIL_TX_SIGNALS];\n\n"
+           "static void sil_tx_refresh(void)\n{\n    uint32_t e;\n    uint32_t k;\n    uint32_t i;\n"
+           "    uint32_t n = SimCan_LogEntries();\n\n"
+           "    for (e = 0U; e < n; ++e) {\n"
+           "        if (SimCan_LogDirection(e) != SIM_CAN_LOG_SENT) {\n            continue;\n        }\n"
+           "        for (k = 0U; k < SIL_TX_FRAMES; ++k) {\n"
+           "            if ((SimCan_LogController(e) == k_tx_frames[k][0]) && (SimCan_LogId(e) == k_tx_frames[k][1]) &&\n"
+           "                (((SimCan_LogExtended(e) != 0) ? 1U : 0U) == k_tx_frames[k][2]) && (SimCan_LogFrames(e) != 0U)) {\n"
+           "                for (i = 0U; i < SIM_CAN_DATA_BYTES; ++i) {\n"
+           "                    s_tx_data[k][i] = (uint8_t)((i < SimCan_LogDlc(e)) ? SimCan_LogByte(e, i) : 0U);\n"
+           "                }\n                s_tx_seen[k] = 1;\n            }\n        }\n    }\n}\n\n"]
+    for k, s in enumerate(signals):
+        mask = (1 << s["length"]) - 1
+        out.append(f"/* {s['text']} */\nstatic int sil_tx_{k}(void)\n{{\n"
+                   f"    return ((s_tx_seen[{s['frame']}] != 0) &&\n"
+                   f"            (((((uint32_t)s_tx_data[{s['frame']}][{s['byte']}]) >> {s['first']}U) & 0x{mask:X}U) == "
+                   f"0x{s['equals']:X}U)) ? 1 : 0;\n}}\n\n")
+    count = "".join(f"    now = sil_tx_{k}();\n    s_tx_periods_on[{k}] += (now != 0) ? 1U : 0U;\n"
+                    f"    s_tx_changes[{k}] += (now != s_tx_before[{k}]) ? 1U : 0U;\n    s_tx_before[{k}] = now;\n"
+                    for k in range(len(signals)))
+    out.append("/* the signals of this period, counted for the probe of page 2 */\nstatic void sil_tx_count(void)\n{\n"
+               "    int now;\n\n" + count + "}\n\n")
+    return "".join(out)
+
+
+def _clear_text(parts: Mapping) -> str:
+    loop_frames = bool(parts["values"] or parts["counters"])
+    decl = ("    uint32_t k;\n" if (loop_frames or parts["signals"]) else "") + ("    uint32_t i;\n" if parts["signals"] else "")
+    body = []
+    if loop_frames:
+        body.append("    for (k = 0U; k < SIL_FRAMES; ++k) {\n"
+                    + ("        s_frame_held[k] = 0U;\n" if parts["values"] else "")
+                    + ("        s_frame_counter[k] = 0U;\n" if parts["counters"] else "") + "    }\n")
+    if parts["values"]:
+        body.append("    for (k = 0U; k < SIL_FIELD_VALUES; ++k) {\n        s_field_low[k] = 0;\n        s_field_high[k] = 0;\n"
+                    "        s_field_sent[k] = 0U;\n        s_field_clamps[k] = 0U;\n    }\n")
+    if parts["signals"]:
+        body.append("    for (k = 0U; k < SIL_TX_FRAMES; ++k) {\n        s_tx_seen[k] = 0;\n"
+                    "        for (i = 0U; i < SIM_CAN_DATA_BYTES; ++i) {\n            s_tx_data[k][i] = 0U;\n        }\n    }\n"
+                    "    for (k = 0U; k < SIL_TX_SIGNALS; ++k) {\n        s_tx_periods_on[k] = 0U;\n        s_tx_changes[k] = 0U;\n"
+                    "        s_tx_before[k] = 0;\n    }\n")
+    if parts["switches"]:
+        body.append("    s_switch_closed[0] = 0U;\n    s_switch_closed[1] = 0U;\n")
+    return ("/* the power-on of the board: the counters of its frames, what it read of the frames of the firmware and the\n"
+            "   statistics for the probe start again */\nstatic void sil_board_clear(void)\n{\n" + decl
+            + ("\n" if decl else "") + "".join(body) + "}\n\n")
+
+
+def _probe_access_text(parts: Mapping) -> str:
+    """Functions the probe build exports (bms_core/adapter_rules.py): what the lines of the frame table did."""
+    if not (parts["values"] or parts["signals"] or parts["switches"]):
+        return ""
+    decl, body = [], []
+    if parts["values"]:
+        decl.append("int SilBoard_FieldStats(uint32_t v, int64_t *low, int64_t *high, uint32_t *sent, uint32_t *clamped);\n"
+                    "uint32_t SilBoard_FrameHeld(uint32_t k);\n")
+        body.append("int SilBoard_FieldStats(uint32_t v, int64_t *low, int64_t *high, uint32_t *sent, uint32_t *clamped)\n{\n"
+                    "    if ((v >= SIL_FIELD_VALUES) || (low == NULL) || (high == NULL) || (sent == NULL) || (clamped == NULL)) {\n"
+                    "        return 0;\n    }\n"
+                    "    *low = s_field_low[v];\n    *high = s_field_high[v];\n    *sent = s_field_sent[v];\n"
+                    "    *clamped = s_field_clamps[v];\n    return 1;\n}\n\n"
+                    "uint32_t SilBoard_FrameHeld(uint32_t k)\n{\n    return (k < SIL_FRAMES) ? s_frame_held[k] : 0U;\n}\n\n")
+    if parts["signals"]:
+        decl.append("int SilBoard_SignalStats(uint32_t s, uint32_t *periods_on, uint32_t *changes);\n"
+                    "int SilBoard_FrameSeen(uint32_t f);\n")
+        body.append("int SilBoard_SignalStats(uint32_t s, uint32_t *periods_on, uint32_t *changes)\n{\n"
+                    "    if ((s >= SIL_TX_SIGNALS) || (periods_on == NULL) || (changes == NULL)) {\n        return 0;\n    }\n"
+                    "    *periods_on = s_tx_periods_on[s];\n    *changes = s_tx_changes[s];\n    return 1;\n}\n\n"
+                    "int SilBoard_FrameSeen(uint32_t f)\n{\n    return (f < SIL_TX_FRAMES) ? s_tx_seen[f] : 0;\n}\n\n")
+    if parts["switches"]:
+        decl.append("uint32_t SilBoard_SwitchClosed(uint32_t which);\n")
+        body.append("uint32_t SilBoard_SwitchClosed(uint32_t which)\n{\n    return (which < 2U) ? s_switch_closed[which] : 0U;\n}\n\n")
+    return ("/* What the probe of page 2 reads before an approval: information for the person who approves, not part of the\n"
+            "   contract (the build of the adapter exports none of these). */\n" + "".join(decl) + "\n" + "".join(body))
+
+
+def _fields_text(k: int, frame: dict, field_fns: list, value_index: Mapping) -> str:
+    """The C that puts the fields of frame k into its bytes, the checksum last."""
+    out, checksum = [], None
+    if any(fd["kind"] == "value" for fd, _ in field_fns):
+        out.append(f"    s_frame_valid[{k}] = 1;\n")
+    for j, (fd, fn) in enumerate(field_fns):
+        if fd["kind"] == "checksum":
+            checksum = fd
+            continue
+        put = f"sil_put(s_frame_data[{k}], {fd['first']}U, {fd['length']}U, {1 if fd['big'] else 0}, "
+        out.append(f"    /* {fd['text']} */\n")
+        if fd["kind"] == "value":
+            v, idx = value_index[(k, j)], PACK_VALUES[fd["value"]][0]
+            out.append(f"    if (sil_finite(s_values[{idx}]) == 0) {{\n        s_frame_valid[{k}] = 0;\n    }} else {{\n"
+                       f"        s_field_clamped[{v}] = 0;\n"
+                       f"        s_field_value[{v}] = sil_round_in((double)s_values[{idx}] * {float(fd['factor'])!r} + "
+                       f"{float(fd['offset'])!r},\n                                      {fd['length']}U, "
+                       f"{1 if fd['signed'] else 0}, &s_field_clamped[{v}]);\n"
+                       f"        {put}s_field_value[{v}]);\n    }}\n")
+        elif fd["kind"] == "const":
+            out.append(f"    {put}(int64_t)({int(fd['raw'])}));\n")
+        elif fd["kind"] == "counter":
+            out.append(f"    {put}(int64_t)s_frame_counter[{k}]);\n")
+        else:
+            out.append(f"    {put}(int64_t){fn}());\n")
+    if checksum is not None:
+        n, dlc = checksum["first"] // 8, len(frame["data"])
+        out.append(f"    /* {checksum['text']} */\n")
+        if checksum["algo"] == "crc8":
+            out.append(f"    s_frame_data[{k}][{n}] = sil_crc8(s_frame_data[{k}], {dlc}U, {n}U, 0x{checksum['poly']:02X}U, "
+                       f"0x{checksum['init']:02X}U, 0x{checksum['xor']:02X}U);\n")
+        else:
+            out.append(f"    s_frame_data[{k}][{n}] = sil_{checksum['algo']}(s_frame_data[{k}], {dlc}U, {n}U);\n")
+    return "".join(out)
+
+
+def _deliver_text(k: int, frame: dict, field_fns: list, value_index: Mapping, send: str) -> str:
+    """The C that sends frame k when it is due: a frame with a measured value only while every value of it is a finite
+    number (else it is held back and counted); its counter moves on with every frame that goes."""
+    values = [value_index[(k, j)] for j, (fd, _) in enumerate(field_fns) if fd["kind"] == "value"]
+    counter = next(((1 << fd["length"]) - 1 for fd, _ in field_fns if fd["kind"] == "counter"), None)
+    pad = "    " if values else ""
+    went = [f"{send}\n"] + ([f"s_frame_wait[{k}] = {int(frame['period_ms'])};\n"] if frame["period_ms"] is not None else [])
+    if counter is not None:
+        went.append(f"s_frame_counter[{k}] = (s_frame_counter[{k}] + 1U) & 0x{counter:X}U;\n")
+    went += [f"sil_field_sent({v}U);\n" for v in values]
+    body = "".join(f"        {pad}{s}" for s in went)
+    if values:
+        body = (f"        if (s_frame_valid[{k}] != 0) {{\n" + body + "        } else {\n"
+                f"            s_frame_held[{k}] += 1U;\n        }}\n")
+    if frame["period_ms"] is not None:
+        return (f"    if (s_frame_wait[{k}] > 0) {{\n        s_frame_wait[{k}] -= (int)SIL_PERIOD_MS;\n    }}\n"
+                f"    if ((s_frame_when[{k}] != 0) && (s_frame_wait[{k}] <= 0)) {{\n" + body + "    }\n")
+    return f"    if (s_frame_when[{k}] != 0) {{\n" + body + "    }\n"
+
+
+def _can_text(frame_fns: list, value_index: Optional[Mapping] = None) -> str:
     """The C of the CAN bus of the board: a reset of the MCU with its controllers, and the frames of its CAN lines."""
+    value_index = value_index or {}
     out = ["/* a reset of the MCU: its pins, time and timers, and its CAN controllers */\n"
            "static void sil_mcu_reset(void)\n{\n    SimMcu_McuReset();\n    SimCan_McuReset();\n}\n\n"]
     if not frame_fns:
         return "".join(out)
     evaluate, deliver = [], []
-    for k, (f, when, data) in enumerate(frame_fns):
+    for k, (f, when, data, field_fns) in enumerate(frame_fns):
         evaluate.append(f"    s_frame_when[{k}] = {when}();\n")
         for j in range(8):
             value = data[j] if j < len(data) else 0
             evaluate.append(f"    s_frame_data[{k}][{j}] = (uint8_t)"
                             + (f"{int(value)}U;\n" if isinstance(value, int) else f"{value}();\n"))
+        if field_fns:
+            evaluate.append(_fields_text(k, f, field_fns, value_index))
         ident = f"0x{f['id']:08X}UL" if f["extended"] else f"0x{f['id']:03X}UL"
         send = f"sil_frame_send({f['controller']}U, {ident}, {1 if f['extended'] else 0}, {len(data)}U, s_frame_data[{k}]);"
         deliver.append(f"    /* {f['text']} */\n")
-        if f["period_ms"] is not None:
+        if field_fns:
+            deliver.append(_deliver_text(k, f, field_fns, value_index, send))
+        elif f["period_ms"] is not None:
             deliver.append(f"    if (s_frame_wait[{k}] > 0) {{\n        s_frame_wait[{k}] -= (int)SIL_PERIOD_MS;\n    }}\n"
                            f"    if ((s_frame_when[{k}] != 0) && (s_frame_wait[{k}] <= 0)) {{\n        {send}\n"
                            f"        s_frame_wait[{k}] = {int(f['period_ms'])};\n    }}\n")
@@ -654,16 +1299,39 @@ def _header_comment(board: Board, cells: int, volts: float, period_ms: int) -> s
     out += [f" *   {r}" for r in rows]
     out += [" *", " * The board logic as it was given:"] + [f" *   {ln}" for ln in logic] + (
         [" *   (none: every slot has its default)"] if not logic else [])
+    if board.switches:
+        out += [" *", " * FET permissions = the FET pins of the virtual gauge, each AND its switch of the board logic",
+                f" * ({', '.join(board.switches)}; a switch only opens a path). Fault mask = the SafetyStatus the",
+                " * firmware last read over the bus while the MCU runs, the trip states of the gauge while it does not.",
+                " * This file compares no measured value with a threshold, counts no delay and decides no FET state.",
+                " */", ""]
+        return "\n".join(out) + "\n"
     out += [" *", " * FET permissions = the FET pins of the virtual gauge. Fault mask = the SafetyStatus the firmware",
             " * last read over the bus while the MCU runs, the trip states of the gauge while it does not. This file",
             " * compares no measured value with a threshold, counts no delay and decides no FET state.", " */", ""]
     return "\n".join(out) + "\n"
 
 
+def _switch_outputs(switches: Sequence[str]) -> str:
+    """The FET permissions of a board with switches: the FET of the gauge AND its switch (module docstring)."""
+    out = []
+    for slot, which, fet, target in (("CHG_SWITCH", 0, "VGauge_ChargeFetOn()", "charge_enable_out"),
+                                     ("DSG_SWITCH", 1, "VGauge_DischargeFetOn()", "discharge_enable_out")):
+        var = slot.lower()
+        if slot in switches:
+            out.append(f"    {var} = sil_slot_{var}();\n"
+                       f"    *{target} = (({fet} != 0) && ({var} != 0)) ? 1 : 0;\n"
+                       f"    s_switch_closed[{which}] += ({var} != 0) ? 1U : 0U;\n")
+        else:
+            out.append(f"    *{target} = {fet};\n")
+    return "".join(out)
+
+
 def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: int, can: bool = False,
-               serial: bool = False, frames: bool = False) -> str:
+               serial: bool = False, frames: bool = False, values: bool = False, signals: bool = False,
+               switches: Sequence[str] = ()) -> str:
     reset = "sil_mcu_reset()" if can else "SimMcu_McuReset()"
-    decl_edges = "".join(f"    int {k} = 0;\n" for k in edges)
+    decl_edges = "".join(f"    int {k} = 0;\n" for k in edges) + "".join(f"    int {s.lower()};\n" for s in switches)
     clock = ("    /* the time of the logs of the CAN controllers and the serial ports */\n"
              + ("    SimCan_SetTimeMs(s_time_ms);\n" if can else "") + ("    SimSerial_SetTimeMs(s_time_ms);\n" if serial else "")
              + "    s_time_ms += SIL_PERIOD_MS;\n" if (can or serial) else "")
@@ -676,6 +1344,8 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
            "               board come in, then the events of the controllers call the firmware back */\n"
            "            for (c = 0U; c < SIM_CAN_CONTROLLERS; ++c) {\n"
            "                SimCan_BusTick(c, ((can_ack != 0) && (can_off == 0)) ? 1 : 0);\n            }\n"
+           + ("            /* the frames of the firmware that went out: the board reads them from now on */\n"
+              "            sil_tx_refresh();\n" if signals else "")
            + ("            if (can_off == 0) {\n                sil_frames_deliver();\n            }\n" if frames else "")
            + "            (void)SimMcu_Run(SilSdk_CanEvents);\n        }\n" if can else "")
     unsupplied = (" else {\n        /* no supply: the CAN lines keep their rise and fall */\n"
@@ -718,7 +1388,9 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "        state_in.count[i] = count_in[i];\n        state_in.tripped[i] = tripped_in[i];\n"
         "        state_out.count[i] = 0U;\n        state_out.tripped[i] = 1;\n    }\n"
         "    pack.max_cell_voltage_v = max_group_voltage_v;\n    pack.min_cell_voltage_v = min_group_voltage_v;\n"
-        "    pack.current_a = pack_current_a;\n    pack.temperature_c = temperature_c;\n\n"
+        "    pack.current_a = pack_current_a;\n    pack.temperature_c = temperature_c;\n"
+        + ("    sil_values_take(max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c);\n" if values else "")
+        + "\n"
         "    /* 1. the commands of this period, and the charger */\n"
         "    charger = sil_slot_charger();\n" + edge_eval
         + ("    wake_now = sil_slot_wake();\n" if wake else "")
@@ -755,8 +1427,10 @@ def _step_text(*, wake: bool, call: bool, edge_eval: str, edges: list, inputs: i
         "    /* 6. the outputs */\n"
         "    for (i = 0U; i < BMS_DUT_V2_CHANNELS; ++i) {\n        count_out[i] = state_out.count[i];\n"
         "        tripped_out[i] = state_out.tripped[i];\n    }\n"
-        "    *charge_enable_out = VGauge_ChargeFetOn();\n    *discharge_enable_out = VGauge_DischargeFetOn();\n"
-        "    if (runs != 0) {\n        tap = GaugeSmbus_TapSafetyStatus(&status);\n    }\n")
+        + (_switch_outputs(switches) if switches else
+           "    *charge_enable_out = VGauge_ChargeFetOn();\n    *discharge_enable_out = VGauge_DischargeFetOn();\n")
+        + ("    sil_tx_count();\n" if signals else "")
+        + "    if (runs != 0) {\n        tap = GaugeSmbus_TapSafetyStatus(&status);\n    }\n")
     if wake:
         out.append("    /* 7. a latched supply is lost at the end of the period */\n    off = sil_slot_power_off();\n"
                    f"    if ((s_supplied != 0) && (off != 0)) {{\n        s_supplied = 0;\n        {reset};\n    }}\n")
