@@ -60,7 +60,7 @@ def _page(at, page: str) -> None:
 
 
 def _queue(at):
-    return next(b for b in at.button if b.label == "Queue closed-loop selection")
+    return next(b for b in at.button if b.label == "Start")
 
 
 def _no_matlab(tmp_path, monkeypatch) -> None:

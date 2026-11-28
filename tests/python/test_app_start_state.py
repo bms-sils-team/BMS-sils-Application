@@ -84,7 +84,7 @@ def _start() -> AppTest:
 
 def _queued_pack(at, calls) -> dict:
     _page(at, "⑤ Run")
-    queue = next(b for b in at.button if b.label == "Queue closed-loop selection")
+    queue = next(b for b in at.button if b.label == "Start")
     before = len(calls)
     queue.click().run()
     deadline = time.time() + 60

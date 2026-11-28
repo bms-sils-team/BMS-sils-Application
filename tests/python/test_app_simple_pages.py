@@ -229,3 +229,91 @@ def test_settings_that_give_no_run_say_so_outside_the_fold(ui_dir):
     assert not at.exception, at.exception
     assert "No trip requirement of this choice applies to this run, so it could not be judged" in _texts(at.error)
     assert not [b for b in at.button if b.label == ADD]
+
+
+def test_a_generated_scenario_with_the_id_of_an_example_file_is_not_replaced_by_the_file(ui_dir):
+    """The generator makes SCN-COV-TIM-INTERRUPT-01, and scenarios/examples holds a file of that id which verifies
+    another requirement. The table of the example files took the id alone for "this file is in use", so the next run
+    of page ④ after a generation put the file in the place of the generated scenario. A file is in use when the
+    selected scenario of its id is that file."""
+    from bms_core.scenarios import ScenarioSpec
+
+    twin = "SCN-COV-TIM-INTERRUPT-01"
+    file = ScenarioSpec.load(ROOT / "scenarios" / "examples" / f"{twin}.yaml")
+    at = _start(P4)
+    at.multiselect(key="scenario_families").set_value(["TIM"]).run()
+    _button(at, "Generate from the requirement set").click().run()
+    made = {s.id: s.to_dict() for s in at.session_state["selected_specs"]}
+    assert twin in made and made[twin] != file.to_dict()
+    at.run()                                        # the page runs once more, as it does after any input on it
+    at.run()
+    assert not at.exception, at.exception
+    assert {s.id: s.to_dict() for s in at.session_state["selected_specs"]} == made
+    assert FIXED + f" :gray[{len(made)} generated for the instant check (Tier A) selected]" in _folds(at)
+
+
+# ----------------------------------------------------------------------------- page 5
+P5 = "⑤ Run"
+ENGINE_FOLD = "**Engine and speed**"
+TIER_A_FOLD = "**Instant requirement check (Tier A)**"
+PYTHON = "Python engine (no MATLAB)"
+#: the inputs page ⑤ had above its jobs before the simplification, by key (the MATLAB engine, nothing selected)
+RUN_KEYS = {"run_engine", "run_board_ma", "run_live", "run_speed"}
+
+
+def _fold_of(at, title: str):
+    return next(e for e in at.expander if e.label.startswith(title))
+
+
+def test_page_5_is_the_closed_loop_with_the_engine_behind_a_fold(ui_dir):
+    at = _start(P5)
+    assert [e.label for e in at.expander if e.label.startswith("**")] == [
+        ENGINE_FOLD + " :gray[MATLAB · as fast as this PC simulates · board current 0 mA]"]
+    assert RUN_KEYS <= _keys(at)
+    assert "**What the queue will run**" in _texts(at.markdown)
+    start = _button(at, "Start")
+    assert start.disabled                                       # nothing is selected
+    assert not [h.value for h in at.subheader if h.value.startswith(("Tier A (", "Closed loop ("))]
+    assert not [b for b in at.button if b.label == "Run Tier A selection"]     # no scenario of the instant check is selected
+    # what the page said about the engine and the pack is still said, inside the fold
+    said = _texts(_fold_of(at, ENGINE_FOLD).caption)
+    assert "engine: " in said and "Closed-loop runs use the pack of page ①: 3S4P" in said and "Model of these runs: " in said
+
+
+def test_the_title_of_the_fold_of_the_engine_follows_what_is_set_in_it(ui_dir):
+    at = _start(P5)
+    at.radio(key="run_engine").set_value(PYTHON).run()
+    at.selectbox(key="run_speed").set_value("real time (1 s per second)").run()
+    at.number_input(key="run_board_ma").set_value(35.0).run()
+    assert not at.exception, at.exception
+    assert ENGINE_FOLD + " :gray[Python engine · real time (1 s per second) · board current 35 mA]" in _folds(at)
+    at.checkbox(key="run_live").uncheck().run()
+    assert ENGINE_FOLD + " :gray[Python engine · in one piece, no live picture · board current 35 mA]" in _folds(at)
+
+
+def test_what_stops_a_run_is_said_outside_the_fold_of_the_engine(ui_dir):
+    from bms_core.scenarios import ScenarioSpec
+
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"
+    at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
+    at.run()
+    _page(at, P5)
+    at.number_input(key="run_board_ma").set_value(35.0).run()   # the MATLAB engine, which refuses a board current
+    assert not at.exception, at.exception
+    refused = "A board current is typed. The MATLAB engine does not draw it and refuses such a run"
+    assert refused in _texts(at.warning) and refused not in _texts(_fold_of(at, ENGINE_FOLD).warning)
+    pinned = "SCN-COV-CL-301 pins its own pack, which page ① replaces in a queued run"
+    assert pinned in _texts(at.warning) and pinned not in _texts(_fold_of(at, ENGINE_FOLD).warning)
+
+
+def test_the_instant_check_has_its_fold_on_page_5_when_scenarios_of_it_are_selected(ui_dir):
+    from bms_core.scenarios import ScenarioSpec
+
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"
+    at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-TIM-INTERRUPT-01.yaml")]
+    at.run()
+    _page(at, P5)
+    assert TIER_A_FOLD + " :gray[1 scenario(s) selected]" in _folds(at)
+    assert [b.label for b in _fold_of(at, TIER_A_FOLD).button] == ["Run Tier A selection"]

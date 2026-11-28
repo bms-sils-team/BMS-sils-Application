@@ -81,7 +81,7 @@ def _start() -> AppTest:
 
 def _queued_spec(at, calls):
     _page(at, "⑤ Run")
-    queue = next(x for x in at.button if x.label == "Queue closed-loop selection")
+    queue = next(x for x in at.button if x.label == "Start")
     assert not queue.disabled
     before = len(calls)
     queue.click().run()

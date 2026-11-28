@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "streamlit_app.py"
 RECORDED = ROOT / "tests" / "fixtures" / "closed_loop_baseline" / "runb" / "RUN-20261110-0001"
 ADD = "Add this run to the selection"
-QUEUE = "Queue closed-loop selection"
+QUEUE = "Start"
 
 
 def _texts(elements) -> str:

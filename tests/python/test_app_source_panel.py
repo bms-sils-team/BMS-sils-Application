@@ -231,3 +231,37 @@ def test_a_matlab_run_and_a_run_in_one_piece_say_why_they_have_no_panel(ui_dir, 
         held.release()
         _wait(lambda: call.get("returned") is True)
         _wait(lambda: NOT_ONE_PIECE not in _texts(at.run().caption), 30)
+
+
+def test_the_connection_resistance_stands_next_to_the_live_picture_and_only_the_picture_takes_it(ui_dir, held):  # noqa: F811
+    """The wire resistance of the typed values of the picture stood in the fold above the picture. Since 2026-11-29 a
+    run in pieces of the Python engine has it in the open, at the right of the picture (the lead asked for a
+    connection resistance that can be changed while the run goes on): the picture shows the drop and the voltage at
+    the terminals, and nothing is asked of the engine. The fold keeps the two resistors; a run of the MATLAB engine,
+    which has no panel at the right, keeps all three in the fold."""
+    at = _start()
+    _button(at, ADD).click().run()
+    call = _queued(at, held)
+    field = at.number_input(key="picture_live_wire_mohm")
+    assert field.label == "Connection resistance [mΩ]" and field.value == 0.0
+    (svg,) = _svg_pictures(at)
+    assert ">R wire<" not in svg and "in the wire" not in svg
+    field.set_value(20.0).run()
+    assert not at.exception, at.exception
+    (svg,) = _svg_pictures(at)
+    assert ">R wire<" in svg and "20 mΩ" in svg and "V in the wire" in svg          # 25 A through 20 mΩ: 0.5 V
+    assert at.session_state["picture_values"]["wire_mohm"] == 20.0
+    assert not (call["out_dir"] / CHANGE_REQUEST).exists()                           # the run is not asked for anything
+    keys = {w.key for w in at.number_input}
+    assert {"picture_live_pchg_ohm", "picture_live_pdsg_ohm"} <= keys
+    assert [w.label for w in at.number_input if w.key == "picture_live_wire_mohm"] == ["Connection resistance [mΩ]"]
+    held.release()
+    _wait(lambda: call.get("returned") is True)
+
+    # the MATLAB engine: the picture over the whole width, the three typed values in the fold as before
+    at = _start()
+    _button(at, ADD).click().run()
+    call = _queued(at, held, engine=MATLAB)
+    assert at.number_input(key="picture_live_wire_mohm").label == "Wire resistance [mΩ]"
+    held.release()
+    _wait(lambda: call.get("returned") is True)

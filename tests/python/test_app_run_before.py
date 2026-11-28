@@ -84,7 +84,9 @@ def test_take_out_removes_that_scenario_and_the_queue_runs_what_is_left(ui_dir, 
     said = _list(at)
     assert "- Scenarios (1), one run each, in this order:" in said and "`SCN-LOAD-SECOND-01` · 120 s" in said
     assert "SCN-LOAD-FIRST-01" not in said and "Notes:" not in said        # one run of a fixed length: nothing to note
-    assert "Closed loop (1 scenarios)" in _texts(at.subheader)
+    # since 2026-11-29 the page is the closed loop: the headings of its two columns ("Tier A (...)", "Closed loop (1
+    # scenarios)") are gone, and the box above is what says how many runs there are
+    assert not [h.value for h in at.subheader if h.value.startswith(("Closed loop (", "Tier A ("))]
     at.checkbox(key="run_live").uncheck().run()             # one call of the engine, which the recorder ends at once
     _button(at, QUEUE).click().run()
     _wait(lambda: len(recorder) == 1 and recorder[0].get("returned") is True)

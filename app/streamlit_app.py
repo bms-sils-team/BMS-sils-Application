@@ -5018,12 +5018,25 @@ def _gauge_draft_section(rs, params: dict) -> None:
 FAMILIES_A = ("THR", "TIM", "REC", "CYCLE", "INT", "SENS", "COMB", "FS")       # the generated families of Tier A
 
 
+def _example_specs() -> list:
+    """The example files of the repository as scenarios, in the order of their names (page ④)."""
+    return [ScenarioSpec.load(f) for f in sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))]
+
+
+def _is_example(spec: ScenarioSpec, examples: dict) -> bool:
+    """True when a selected scenario is the example file of its id (``examples``: {id: scenario of the file}), and not
+    another scenario that only has that id: the generator makes a scenario with the id of an example file
+    (SCN-COV-TIM-INTERRUPT-01), and that one must not be taken for the file."""
+    example = examples.get(spec.id)
+    return example is not None and example.to_dict() == spec.to_dict()
+
+
 def _fixed_line() -> str:
     """What of the fixed scenarios is selected, in one line: for the title of their fold on page ④."""
     sel = st.session_state.selected_specs
-    files = {f.stem for f in (ROOT / "scenarios" / "examples").glob("*.yaml")}
-    examples = sum(1 for s in sel if s.id in files)
-    generated = sum(1 for s in sel if s.tier == "A" and s.id not in files)
+    files = {s.id: s for s in _example_specs()}
+    examples = sum(1 for s in sel if _is_example(s, files))
+    generated = sum(1 for s in sel if s.tier == "A" and not _is_example(s, files))
     if not examples and not generated:
         return "none selected"
     parts = ([f"{examples} example(s)"] if examples else []) + ([f"{generated} generated for the instant check (Tier A)"] if generated else [])
@@ -5036,13 +5049,18 @@ def _fixed_scenarios(rs) -> None:
     without the pack (Tier A). Before 2026-11-29 they were the first two tabs of the page."""
     p = st.session_state.pack
     st.markdown("**Examples (Tier A + closed loop)**")
-    ex = sorted((ROOT / "scenarios" / "examples").glob("*.yaml"))
-    specs = [ScenarioSpec.load(f) for f in ex]
-    df = pd.DataFrame([{"use": s.id in {x.id for x in st.session_state.selected_specs}, "id": s.id, "tier": s.tier,
-                        "verifies": ", ".join(s.verifies), "expect": s.expect, "title": s.title} for s in specs])
+    specs = _example_specs()
+    files = {s.id: s for s in specs}
+    # a file is in use when the selected scenario of its id is that file. Until 2026-11-29 the id alone decided, so a
+    # generated scenario with the id of a file ticked the file, and the next run of the page put the file in its place
+    df = pd.DataFrame([{"use": any(_is_example(x, files) for x in st.session_state.selected_specs if x.id == s.id), "id": s.id,
+                        "tier": s.tier, "verifies": ", ".join(s.verifies), "expect": s.expect, "title": s.title} for s in specs])
     edited = st.data_editor(df, hide_index=True, width="stretch", disabled=["id", "tier", "verifies", "expect", "title"], key="ex_editor")
     chosen = {r["id"] for _, r in edited.iterrows() if r["use"]}
-    keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL" and s.id not in {x.id for x in specs}]
+    # kept: what is no closed-loop scenario of a file. Of the scenarios with the id of a file, the file itself goes
+    # (it comes back below when it is ticked), and another scenario goes only when the file is ticked in its place
+    keep = [s for s in st.session_state.selected_specs if s.generator.get("family") != "CL"
+            and not (s.id in files and (s.id in chosen or _is_example(s, files)))]
     # (a scenario of the form above has the family LOAD, so it stays selected here)
     st.session_state.selected_specs = keep + [s for s in specs if s.id in chosen]
     st.markdown("**Generated families (Tier A): the instant requirement check without the pack**")
@@ -5380,7 +5398,7 @@ BOARD_CURRENT_KEY = "run_board_ma"          # the field of page ⑤; its value i
 BOARD_CURRENT_KEPT = "board_current_ma"
 
 
-def _board_current_input(specs: list, engine: str) -> None:
+def _board_current_input(specs: list, engine: str, warn=None) -> None:
     """Page ⑤, before a closed-loop run is queued: the current the board of the pack draws from its own cells (MCU,
     regulator, gauge), in mA. It is drawn from the cells while the firmware holds its supply and does not pass the
     FETs (job/1 ``pack.board_current_a``; the rule of a long run). 0, the value it starts with, declares nothing and
@@ -5393,9 +5411,10 @@ def _board_current_input(specs: list, engine: str) -> None:
     if ma > 0:
         st.caption(f"The board draws {ma:g} mA from the cells while the firmware holds its supply. It does not pass the FETs: "
                    "the picture shows it as a tap into the firmware box, and it can be changed while a live run goes on.")
-        if engine != "python" and specs:
-            st.warning("A board current is typed. The MATLAB engine does not draw it and refuses such a run, so it would end "
-                       "without a simulation. Choose the Python engine above, or set the board current to 0.")
+        if engine != "python" and specs:        # ``warn``: where the page shows what stops a run (not inside a fold)
+            (warn if warn is not None else st).warning(
+                "A board current is typed. The MATLAB engine does not draw it and refuses such a run, so it would end "
+                "without a simulation. Choose the Python engine, or set the board current to 0.")
 
 
 def _declare_board_current(spec: ScenarioSpec) -> None:
@@ -5410,8 +5429,8 @@ def _charger_engine_note(specs: list, engine: str) -> None:
     named = [s.id for s in specs if (s.stimulus or {}).get("charger") is not None]
     if named and engine != "python":
         st.warning(f"{', '.join(named)}: the scenario declares a charger (CC-CV). The MATLAB engine does not model the "
-                   "charger and refuses such a run, so it would end without a simulation. Choose the Python engine above "
-                   "for it.")
+                   "charger and refuses such a run, so it would end without a simulation. Choose the Python engine "
+                   "(Engine and speed) for it.")
 
 
 def _load_more_line() -> str:
@@ -5555,17 +5574,21 @@ def _load_tab(rs, folds: list) -> None:
         st.success(f"{spec.id} is selected: page ⑤ runs it" + (" until Stop." if until_stop else f" for {stop_time:g} s."))
 
 
-def _dut_banner(dut: dict) -> None:
+def _dut_banner(dut: dict, quiet=None) -> None:
+    """Page ⑤: what the page says about the DUT of the session before a run. A DUT that cannot run is said where this
+    is called; the lines about a DUT in order (what each tier loads, the data flash of its gauge) go to ``quiet``, the
+    fold of the engine, when one is given."""
+    calm = quiet if quiet is not None else st
     adapter = (dut.get("build") or {}).get("adapter")
     if adapter and adapter.get("note"):
         st.info(adapter["note"])
     used = (dut.get("build") or {}).get("gauge_flash")
     if used:
-        st.caption(f"The virtual gauge of this DUT is built with the data flash of {used['file']}: {used['from_file']} "
-                   f"value(s) from the file, {used['from_header']} of the gauge's header.")
+        calm.caption(f"The virtual gauge of this DUT is built with the data flash of {used['file']}: {used['from_file']} "
+                     f"value(s) from the file, {used['from_header']} of the gauge's header.")
     if dut["tier_a"] == "run" and dut["tier_b"] == "run":
-        st.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
-                   f"{', '.join(dut['desc']['sources'])}.")
+        calm.caption(f"DUT {dut['label']}: Tier A loads {_rel(dut['dll'])} ({dut['why']}); the closed loop compiles "
+                     f"{', '.join(dut['desc']['sources'])}.")
         return
     if dut["kind"] == "team" and not dut.get("build"):
         st.warning(f"No run is started: {dut['why']}.")
@@ -5923,7 +5946,23 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
             st.markdown("Notes:\n" + "\n".join(f"- {note}" for note in notes))
 
 
+def _engine_line() -> str:
+    """The engine, the speed and the board current of page ⑤ in one line: for the title of their fold (the values
+    their inputs hold)."""
+    s = st.session_state
+    default = next(label for label, name in ENGINE_CHOICES.items() if name == APP_ENGINE)
+    engine = str(s.get("run_engine", default)).split(" (")[0]
+    speed = str(s.get("run_speed", next(iter(LOAD_SPEEDS))))
+    board = float(s.get(BOARD_CURRENT_KEY, s.get(BOARD_CURRENT_KEPT, 0.0)) or 0.0)
+    return (f"{engine} · " + (speed if s.get("run_live", True) else "in one piece, no live picture")
+            + f" · board current {board:g} mA")
+
+
 def page_run() -> None:
+    """Page ⑤. Above: what the queue will run, the button that starts it, and behind a fold the engine, the speed and
+    the board current. Below, as it was: the jobs, and the live run with its picture, its switches and its panel. The
+    instant check without the pack (Tier A) stands behind a fold of its own, which is there when scenarios of it are
+    selected (the sample the lead approved on 2026-11-29; before, the page had a column for each)."""
     st.header("⑤ Run")
     rs = _reqset()
     params = _dut_params()
@@ -5934,19 +5973,16 @@ def page_run() -> None:
     st.caption(f"Requirement set {rs.id} · DUT {dut['label']} · {_params_caption(params)}")
     if params is None:
         st.error(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
-    _dut_banner(dut)
-    c1, c2 = st.columns(2)
-    with c1:
-        st.subheader(f"Tier A ({len(tier_a)} scenarios, DUT DLL, instant)")
-        if st.button("Run Tier A selection", disabled=not tier_a or params is None or dut["tier_a"] == "blocked"):
-            _run_tier_a(tier_a, rs, params, dut)
-        start = _start_state(st.session_state.pack)
-        if start:
-            st.caption(f"Tier A runs declare the start of the pack of page ①: FETs off, connected by {start['startup_s']:g} s. "
-                       f"Every scenario begins with {start['startup_s']:g} s of nominal input, so that the pack has "
-                       "connected when the scenario's own ticks begin.")
-    with c2:
-        st.subheader(f"Closed loop ({len(tier_b)} scenarios)")
+    folds: list = []                    # (the function that gives the line of a fold, the line its title shows)
+    # from top to bottom: what must be seen before a start, the box of the queue, the start, what the start said, Tier A
+    s_notes, s_box, s_start, s_said, s_tier_a = (st.container() for _ in range(5))
+    with s_start:
+        c_start, c_fold = st.columns([1, 7])
+        shown = _engine_line()
+        folds.append((_engine_line, shown))
+        with c_fold:
+            engine_fold = _fold("Engine and speed", shown, "fold_run_engine")
+    with engine_fold:                   # first: the box and the button need the engine that is chosen here
         engine, toolchain, engine_problem = _engine_choice()
         if engine == "python":
             sessions, no_matlab = [], ""
@@ -5960,29 +5996,13 @@ def page_run() -> None:
             else:
                 mode = "matlab -batch (~40-80 s each; start MATLAB and run matlab.engine.shareEngine('BMS_SILS') to speed up)"
         st.caption(f"engine: {mode}")
-        if engine_problem:
-            st.error(engine_problem)
-        if no_matlab:
-            st.error(f"Closed-loop runs cannot start: {no_matlab}. Install MATLAB R2026a or set BMS_MATLAB_EXE to its "
-                     "matlab.exe, or start MATLAB R2026a and run matlab.engine.shareEngine('BMS_SILS'); then open this page "
-                     "again.")
         pack = st.session_state.pack
         ui_pack = _pack_section(pack)
         st.caption(f"Closed-loop runs use the pack of page ①: {_pack_text(pack, ui_pack)}. It replaces each scenario's own "
                    "pack section (stage, SOCs, deviations, hysteresis state).")
         title, detail = _plant_model_text(ui_pack["cell_stage"], ui_pack.get("thermal"))
         st.caption(f"Model of these runs: {title}. {detail}")
-        soc_warning = _initial_soc_warning(pack)
-        if soc_warning:
-            st.warning(soc_warning)
-        for s in tier_b:
-            diffs = _pack_differences(s.pack, ui_pack)
-            if diffs:
-                st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
-                           "scenario's notes and expected numbers describe its own pack.")
-        _form_faults_note()
-        _charger_engine_note(tier_b, engine)
-        _board_current_input(tier_b, engine)
+        _board_current_input(tier_b, engine, s_notes)
         if dut["kind"] == "team" and dut["tier_b"] == "run":
             st.caption("The first closed-loop run of new firmware rebuilds the harness with its sources (minutes)."
                        if engine == "matlab" else
@@ -5996,17 +6016,51 @@ def page_run() -> None:
                               help="The run is then simulated in pieces. Its logs are the same, byte for byte, as without "
                                    "this choice (engine/tests/test_live_run.m); Stop keeps and judges what ran until then.")
         speed = st.selectbox("Speed of a live run", list(LOAD_SPEEDS), key="run_speed", disabled=not live_on)
+    with s_notes:                       # what stops a start or changes what it means is never behind the fold
+        _dut_banner(dut, engine_fold)
+        if engine_problem:
+            st.error(engine_problem)
+        if no_matlab:
+            st.error(f"Closed-loop runs cannot start: {no_matlab}. Install MATLAB R2026a or set BMS_MATLAB_EXE to its "
+                     "matlab.exe, or start MATLAB R2026a and run matlab.engine.shareEngine('BMS_SILS'); then open this page "
+                     "again.")
+        soc_warning = _initial_soc_warning(pack)
+        if soc_warning:
+            st.warning(soc_warning)
+        for s in tier_b:
+            diffs = _pack_differences(s.pack, ui_pack)
+            if diffs:
+                st.warning(f"{s.id} pins its own pack, which page ① replaces in a queued run: {'; '.join(diffs)}. The "
+                           "scenario's notes and expected numbers describe its own pack.")
+        _form_faults_note()
+        _charger_engine_note(tier_b, engine)
+    with s_box:
         _before_run(pack, dut, engine, toolchain, tier_b, live_on)
-        if st.button("Queue closed-loop selection",
-                     disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab)
-                     or bool(engine_problem)):
-            pace = LOAD_SPEEDS[speed]
-            live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
-            chosen = {"adapter": "python", "toolchain": toolchain} if engine == "python" else None
-            for s in tier_b:
-                runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live,
-                              engine=chosen)
-            st.success(f"{len(tier_b)} job(s) queued")
+    if c_start.button("Start", type="primary",
+                      disabled=not tier_b or params is None or dut["tier_b"] != "run" or bool(no_matlab) or bool(engine_problem),
+                      help="Queues the closed-loop runs of the box above, one after the other."):
+        pace = LOAD_SPEEDS[speed]
+        live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
+        chosen = {"adapter": "python", "toolchain": toolchain} if engine == "python" else None
+        for s in tier_b:
+            runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live,
+                          engine=chosen)
+        s_said.success(f"{len(tier_b)} job(s) queued")
+    if tier_a or st.session_state.suite_results:
+        with s_tier_a, _fold("Instant requirement check (Tier A)", f"{len(tier_a)} scenario(s) selected", "fold_run_tier_a"):
+            st.caption("The scenarios of the fold of page ④, against the DUT DLL without the pack: every tick is given to "
+                       "the firmware as the scenario writes it, and the suite is judged at once.")
+            if st.button("Run Tier A selection", disabled=not tier_a or params is None or dut["tier_a"] == "blocked"):
+                _run_tier_a(tier_a, rs, params, dut)
+            start = _start_state(st.session_state.pack)
+            if start:
+                st.caption(f"Tier A runs declare the start of the pack of page ①: FETs off, connected by {start['startup_s']:g} s. "
+                           f"Every scenario begins with {start['startup_s']:g} s of nominal input, so that the pack has "
+                           "connected when the scenario's own ticks begin.")
+            if st.session_state.suite_results:
+                last = st.session_state.suite_results[-1]
+                st.markdown("**Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else "") + "**")
+                st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, width="stretch")
 
     @st.fragment(run_every=2)
     def _jobs():
@@ -6035,10 +6089,7 @@ def page_run() -> None:
 
     _jobs()
     _live_panel()
-    if st.session_state.suite_results:
-        last = st.session_state.suite_results[-1]
-        st.subheader("Last Tier A suite" + (f" ({last['dut']})" if last.get("dut") else ""))
-        st.dataframe(pd.DataFrame(last["rows"]), hide_index=True, width="stretch")
+    _stale_folds(folds)
 
 
 def _cell_capacity_ah(pack: dict) -> float | None:
@@ -6113,19 +6164,41 @@ def _live_chart(name: str, frame: pd.DataFrame):
 PICTURE_VALUES = {"wire_mohm": 0.0, "pchg_ohm": 0.0, "pdsg_ohm": 0.0}
 
 
-def _picture_values(where: str) -> dict:
+WIRE_HELP = ("Between the pack and its terminals: the wire and its connectors. The picture then shows the voltage at the "
+             "terminals as the pack voltage plus current times this resistance; the run itself does not change.")
+
+
+def _connection_resistance(where: str) -> None:
+    """Page ⑤, next to the live picture: the resistance of the connection between the pack and its terminals, in the
+    open so that it can be changed while the run goes on (the lead asked for it on 2026-11-29). It is the wire
+    resistance of the typed values of the picture (_picture_values), with the same key and the same kept value: the
+    picture shows the drop and the voltage at the terminals, and nothing of the run changes."""
+    kept = st.session_state.setdefault("picture_values", dict(PICTURE_VALUES))
+    with st.container(border=True):
+        kept["wire_mohm"] = st.number_input("Connection resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5,
+                                            key=f"picture_{where}_wire_mohm", help=WIRE_HELP)
+        st.caption("The picture shows the drop and the voltage at the terminals. The run, its logs and its verdict do not "
+                   "change: the pack model has no wire.")
+
+
+def _picture_values(where: str, wire_input: bool = True) -> dict:
     """Three numbers a person types for the picture of the closed loop: the resistance of the wire between the pack and
     its terminals, and the resistors of the precharge and the predischarge path. The plant has none of them: the
     picture writes them where they sit and works out the voltage at the terminals with the wire
     (bms_core.report.circuit.circuit_svg). They are kept for the session, so pages ⑤ and ⑥ show the same ones;
-    ``where`` keeps the widget keys of the two pages apart."""
+    ``where`` keeps the widget keys of the two pages apart. ``wire_input`` False: the wire resistance has its input
+    next to the picture (_connection_resistance, drawn after this), and its value is read from there."""
     kept = st.session_state.setdefault("picture_values", dict(PICTURE_VALUES))
     with st.expander("Circuit values of the picture (typed, not simulated)"):
-        c1, c2, c3 = st.columns(3)
-        kept["wire_mohm"] = c1.number_input(
-            "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"picture_{where}_wire_mohm",
-            help="Between the pack and its terminals. The picture then shows the voltage at the terminals as the pack "
-                 "voltage plus current times this resistance; the run itself does not change.")
+        if wire_input:
+            c1, c2, c3 = st.columns(3)
+            kept["wire_mohm"] = c1.number_input(
+                "Wire resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5, key=f"picture_{where}_wire_mohm",
+                help=WIRE_HELP)
+        else:
+            c2, c3 = st.columns(2)
+            # the input is drawn later in this run; what was typed into it is in the session already
+            kept["wire_mohm"] = float(st.session_state.get(f"picture_{where}_wire_mohm", kept["wire_mohm"]) or 0.0)
         kept["pchg_ohm"] = c2.number_input(
             "PCHG resistor [Ω]", 0.0, 100000.0, float(kept["pchg_ohm"]), step=1.0, key=f"picture_{where}_pchg_ohm",
             help="The resistor of the precharge path, written next to its name in the picture.")
@@ -6587,6 +6660,7 @@ def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: 
     with right:                                   # first: a change asked for in this run of the page is in the table at once
         _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
         _source_panel(runner, job)
+        _connection_resistance("live")
     with left:
         st.image(picture, width="stretch")
         _diode_caption(view)
@@ -6637,7 +6711,8 @@ def _live_panel() -> None:
     state = state_at(view, -1)
     c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
                + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
-    typed = _picture_values("live")
+    # a run in pieces of the Python engine has the panel at the right of its picture, with the connection resistance in it
+    typed = _picture_values("live", wire_input=(job.get("engine_kw") or {}).get("adapter") != "python")
     _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), view)
     frames = list(_live_frames(view).items())
     for k in range(0, len(frames), 2):

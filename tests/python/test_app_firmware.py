@@ -387,7 +387,7 @@ def test_failed_build_makes_every_run_inconclusive(tmp_path, ui, msvc, variant, 
     err = _texts(at.error)
     assert f"Every run of this firmware is INCONCLUSIVE ({code}), never PASS or FAIL" in err
     assert f"{title.lower()}: {reason}" in err and "its build ended with" not in err, err
-    assert next(b for b in at.button if b.label == "Queue closed-loop selection").disabled
+    assert next(b for b in at.button if b.label == "Start").disabled
     run_a = next(b for b in at.button if b.label == "Run Tier A selection")
     assert not run_a.disabled
     run_a.click().run()
@@ -419,7 +419,7 @@ def test_tier_b_runs_get_the_team_descriptor(tmp_path, ui, msvc, monkeypatch):
     assert b["status"] == "ok", b["reason"]
     at.sidebar.radio[0].set_value("⑤ Run").run()
     assert not next(x for x in at.button if x.label == "Run Tier A selection").disabled
-    queue = next(x for x in at.button if x.label == "Queue closed-loop selection")
+    queue = next(x for x in at.button if x.label == "Start")
     assert not queue.disabled
     queue.click().run()
     deadline = time.time() + 60
@@ -438,7 +438,7 @@ def test_tier_b_runs_get_the_team_descriptor(tmp_path, ui, msvc, monkeypatch):
     team_c.write_text(team_c.read_text(encoding="utf-8") + "\n/* edited in place */\n", encoding="utf-8")
     at.run()
     assert "changed: Core/Src/team_bms_protect.c since it was made (DUT_RECORD_MISMATCH)" in _texts(at.warning)
-    assert next(x for x in at.button if x.label == "Queue closed-loop selection").disabled
+    assert next(x for x in at.button if x.label == "Start").disabled
     assert next(x for x in at.button if x.label == "Run Tier A selection").disabled
 
 
@@ -470,7 +470,7 @@ def test_toolchain_missing_is_shown_from_the_build_result(tmp_path, ui, monkeypa
     assert "Every run of this firmware is INCONCLUSIVE (DUT_BUILD_FAILED), never PASS or FAIL" in err
     # and the closed loop waits for the reason it really waits for: only the host build checks the entry signature
     assert "only this host build checks the entry signature" in err and "would compile the same sources" not in err
-    assert next(x for x in at.button if x.label == "Queue closed-loop selection").disabled
+    assert next(x for x in at.button if x.label == "Start").disabled
 
 
 def test_page_names_the_copy_it_builds_and_says_when_the_folder_changed(tmp_path, ui, monkeypatch):
@@ -512,7 +512,7 @@ def test_unattached_or_unbuilt_team_firmware_starts_no_run(tmp_path, ui):
     at = _firmware_page(["SCN-COV-CL-301"])
     at.sidebar.radio[0].set_value("⑤ Run").run()
     assert "No run is started: no team firmware is attached" in _texts(at.warning)
-    assert next(x for x in at.button if x.label == "Queue closed-loop selection").disabled
+    assert next(x for x in at.button if x.label == "Start").disabled
     at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
     _attach_folder(at, _team_folder(tmp_path, "ok"))
     at.sidebar.radio[0].set_value("⑤ Run").run()

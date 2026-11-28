@@ -104,7 +104,7 @@ def queued(tmp_path, monkeypatch):
 
     def queue(at) -> dict:
         _page(at, P5)
-        button = next(b for b in at.button if b.label == "Queue closed-loop selection")
+        button = next(b for b in at.button if b.label == "Start")
         assert not button.disabled
         button.click().run()
         assert not at.exception, at.exception
