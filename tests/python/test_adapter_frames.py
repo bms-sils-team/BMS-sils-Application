@@ -244,6 +244,105 @@ MCU_Power_off := CAN.TX 0x201 byte 0 = 0xA5
 FRAME_BOARD = SENSOR + NODES
 
 
+#: made-up firmware for the scan of frames: identifiers in an if/else if, a value in big-endian order, an extended
+#: frame whose bit is set in a helper (one call deep, read) that hands on to another helper (two calls deep, not read)
+SCAN_FIRMWARE = {
+    "Core/Inc/main.h": MAIN_H,
+    "Core/Inc/scan.h": "#ifndef SCAN_H\n#define SCAN_H\n#include \"main.h\"\n\nvoid Scan_Receive(void);\nvoid Scan_Send(void);\n#endif\n",
+    "Core/Src/scan.c": """\
+#include "scan.h"
+
+#define CURRENT_ID 0x0CF00400U
+
+extern FDCAN_HandleTypeDef hfdcan1;
+static uint16_t s_vmax_mv;
+static int16_t s_ipack_ca;
+static uint8_t s_dsg_on;
+static uint8_t s_flags;
+
+static void fill_more(uint8_t *p)
+{
+    p[1] = s_flags;
+}
+
+static void fill_status(uint8_t *out)
+{
+    out[0] = (uint8_t)((s_dsg_on != 0U) ? 0x02U : 0x00U);
+    fill_more(out);
+}
+
+void Scan_Receive(void)
+{
+    FDCAN_RxHeaderTypeDef rx;
+    uint8_t d[8];
+
+    if (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &rx, d) != HAL_OK) {
+        return;
+    }
+    if (rx.Identifier == 0x321U) {
+        s_vmax_mv = (uint16_t)(((uint16_t)d[0] << 8) | d[1]);
+    } else if (rx.Identifier == CURRENT_ID) {
+        s_ipack_ca = (int16_t)(d[2] | (d[3] << 8));
+    }
+}
+
+void Scan_Send(void)
+{
+    FDCAN_TxHeaderTypeDef tx;
+    uint8_t d[8] = {0};
+
+    tx.Identifier = 0x18FF02A0U;
+    tx.IdType = FDCAN_EXTENDED_ID;
+    tx.TxFrameType = FDCAN_DATA_FRAME;
+    tx.DataLength = FDCAN_DLC_BYTES_2;
+    tx.ErrorStateIndicator = FDCAN_ESI_ACTIVE;
+    tx.BitRateSwitch = FDCAN_BRS_OFF;
+    tx.FDFormat = FDCAN_CLASSIC_CAN;
+    tx.TxEventFifoControl = FDCAN_NO_TX_EVENTS;
+    tx.MessageMarker = 0U;
+    fill_status(d);
+    (void)HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &tx, d);
+}
+""",
+    "Core/Src/main.c": """\
+#include "main.h"
+#include "scan.h"
+
+FDCAN_HandleTypeDef hfdcan1;
+
+int main(void)
+{
+    HAL_Init();
+    hfdcan1.Instance = FDCAN1;
+    (void)HAL_FDCAN_Init(&hfdcan1);
+    (void)HAL_FDCAN_Start(&hfdcan1);
+    while (1) {
+        Scan_Receive();
+        Scan_Send();
+    }
+}
+
+void Error_Handler(void)
+{
+    while (1) {
+    }
+}
+""",
+}
+
+
+def _scan(tmp_path: Path, files: dict) -> dict:
+    from bms_core import adapter_surface
+    from bms_core import dut_build_clang as dbc
+    fw = _firmware(tmp_path, files)
+    texts = ar.firmware_texts(fw)
+    clang = dbc.find_clang()
+    found = adapter_surface.scan_copy(fw, texts, clang=clang)
+    res = ar.resolve(found["needs"], ar.choose_table(found["needs"]["missing_headers"]))
+    assert not res.red, res.red
+    return ar.frame_scan(res, texts, fw, clang=clang, left_out=[o["path"] for o in found["left_out"]])
+
+
 def _board(text: str, **kw) -> ab.Board:
     return ab.parse_board(text, pins={"HOLD": (0, 1)}, pins_spec={"port_pin": r"P([A-K])(\d+)"},
                           functions=["App_RequestShutdown"], **kw)
@@ -394,6 +493,65 @@ def test_the_code_of_the_table_compares_no_contract_input():
     assert "    sil_values_take(max_group_voltage_v, min_group_voltage_v, pack_current_a, temperature_c);\n" in text
     assert "s_frame_data[0][4] = sil_crc8(s_frame_data[0], 5U, 4U, 0x1DU, 0xFFU, 0xFFU);" in text
     assert "FET permissions = the FET pins of the virtual gauge, each AND its switch" in text
+
+
+# --------------------------------------------------------------------------------------------- the scan of frames
+@needs_clang
+def test_the_scan_finds_the_frames_of_the_firmware_and_suggests_rows(tmp_path):
+    scan = _scan(tmp_path, FRAME_FIRMWARE)
+    assert scan["read"] == ["Core/Src/app.c"] and scan["failed"] == []
+    got = {(f["direction"], f["id"]): f for f in scan["frames"]}
+    assert set(got) == {("receives", 0x100), ("sends", 0x200), ("sends", 0x201)}
+    sensor = got[("receives", 0x100)]
+    assert sensor["where"] == "Core/Src/app.c:116"                    # case SENSOR_ID, then take_sensor(data)
+    current, temperature = sensor["fields"]
+    assert (current["bytes"], current["order"], current["signed"], current["variable"], current["where"]) == (
+        [0, 1], "little", True, "s_current_ma", "Core/Src/app.c:89")
+    assert current["suggest"] == {"row": "Current_A", "factor": 100.0, "offset": 0.0}     # mA = 10 * raw
+    assert (temperature["bytes"], temperature["variable"], temperature["suggest"]) == (
+        [2], "s_temperature_c", {"row": "Temperature_C", "factor": 1.0, "offset": 40.0})  # degC = raw - 40
+    assert (sensor["counter"]["first"], sensor["counter"]["length"], sensor["counter"]["variable"]) == (24, 4, "counter")
+    assert (sensor["checksum"]["byte"], sensor["checksum"]["function"], sensor["checksum"]["where"]) == (
+        4, "crc8_j1850", "Core/Src/app.c:81")
+    contactor = got[("sends", 0x200)]
+    assert (contactor["dlc"], contactor["extended"], contactor["where"]) == (1, False, "Core/Src/app.c:141")
+    assert [(f["kind"], f["first"], f["variable"], f["suggest"]) for f in contactor["fields"]] == [
+        ("bit", 0, "heard", None), ("bit", 1, "heard, s_tripped", None)]       # the names say nothing of the board
+    power = got[("sends", 0x201)]
+    assert [(f["kind"], f["value"], f["where"]) for f in power["fields"]] == [("constant", 0xA5, "Core/Src/app.c:172")]
+
+
+@needs_clang
+def test_the_scan_reads_ifs_both_byte_orders_and_one_call_deep(tmp_path):
+    from test_adapter_can_serial import CAN_FIRMWARE
+    scan = _scan(tmp_path / "a", SCAN_FIRMWARE)
+    got = {(f["direction"], f["id"]): f for f in scan["frames"]}
+    assert set(got) == {("receives", 0x321), ("receives", 0x0CF00400), ("sends", 0x18FF02A0)}
+    vmax = got[("receives", 0x321)]["fields"][0]
+    assert (vmax["bytes"], vmax["order"], vmax["signed"], vmax["suggest"]) == (
+        [0, 1], "big", False, {"row": "MaxCell_V", "factor": 1000.0, "offset": 0.0})
+    current = got[("receives", 0x0CF00400)]["fields"][0]
+    assert (current["bytes"], current["order"], current["signed"], current["suggest"]) == (
+        [2, 3], "little", True, {"row": "Current_A", "factor": 100.0, "offset": 0.0})   # centi-amperes
+    status = got[("sends", 0x18FF02A0)]
+    assert (status["extended"], status["dlc"]) == (True, 2)
+    # the bit of fill_status (one call deep) is read; byte 1 of fill_more (two calls deep) is not
+    assert [(f["kind"], f["first"], f["variable"], f["suggest"]) for f in status["fields"]] == [
+        ("bit", 1, "s_dsg_on", {"row": "DSG_SWITCH"})]
+    plain = _scan(tmp_path / "b", CAN_FIRMWARE)
+    got = {(f["direction"], f["id"]): f for f in plain["frames"]}
+    assert set(got) == {("receives", 0x123), ("sends", 0x100)}               # the bytes of the I2C words are no frame
+    assert [(f["kind"], f["variable"]) for f in got[("receives", 0x123)]["fields"]] == [("flag", "s_host_ok")]
+    assert [f["variable"] for f in got[("sends", 0x100)]["fields"]] == ["s_passes", "s_output_on"]
+
+
+def test_the_scan_waits_for_a_resolution_without_red_names():
+    table = ar.load_table("stm32_hal")
+    needs = {"missing_headers": ["stm32g0xx_hal.h"], "functions": [
+        {"name": "HAL_FDCAN_AddMessageToTxFifoQ", "calls": 1, "where": []}, {"name": "HAL_CAN_AddTxMessage", "calls": 1, "where": []}]}
+    res = ar.resolve(needs, table)
+    assert res.red and ar.frame_arguments(res)[0] == {"HAL_FDCAN_AddMessageToTxFifoQ": (1, 2)}
+    assert ar.frame_scan(res, {}, ".", clang=None)["frames"] == []
 
 
 # --------------------------------------------------------------------------------------------- whole drafts

@@ -600,3 +600,539 @@ def _outermost(edits: list) -> list:
             continue
         out.append(e)
     return out
+
+
+# ------------------------------------------------------------------------------------------------ CAN frames
+# The frames a firmware sends and receives, for the frame table of page 2 (2026-11-28). What the scan finds is a
+# suggestion for a person: the identifiers the firmware compares or sets, the bytes it assembles or fills and the
+# variables they come from or go to. Nothing of it becomes a line of the board logic by itself.
+
+#: the members of a header of the vendor library that hold the identifier, the kind of identifier and the length
+_ID_MEMBERS = ("Identifier", "StdId", "ExtId", "Id", "id")
+_KIND_MEMBERS = ("IdType", "IDE")
+_LENGTH_MEMBERS = ("DataLength", "DLC", "dlc", "Length")
+#: words of a variable name that tell which value of the pack it holds (checked in this order)
+_VALUE_WORDS = (("Temperature_C", r"temp|ntc|degc"),
+                ("MaxCell_V", r"max\w*(cell|volt|_v)|(cell|volt|_v)\w*max|vmax"),
+                ("MinCell_V", r"min\w*(cell|volt|_v)|(cell|volt|_v)\w*min|vmin"),
+                ("Voltage_V", r"stack|vpack|vbat|volt"),
+                ("Current_A", r"curr|amp|ibat|ipack"))
+#: words of a variable name that tell what a bit of a frame of the firmware does on the board
+_SIGNAL_WORDS = (("DSG_SWITCH", r"dsg|discharg"), ("CHG_SWITCH", r"chg|charg"),
+                 ("MCU_Power_off", r"power|sleep|shut|cut"))
+#: a unit in a variable name: the number of its units in one unit of the platform (A, V, degC)
+_UNIT_WORDS = ((r"(^|_)(ma|mv)$|(^|_)(ma|mv)_", 1000.0), (r"(^|_)(ca|cv)$", 100.0), (r"(^|_)(da|dv|dc)$", 10.0))
+_COUNTER_WORDS = r"count|cnt|alive|roll|seq"
+_SIGNED = ("int8_t", "int16_t", "int32_t", "signed char", "short", "int", "long")
+
+
+def frame_scan(clang, root: Path, sources: Sequence[str], include_dirs: Sequence, defines: Sequence[str],
+               sends: dict, receives: dict, timeout_s: float = 180.0) -> dict:
+    """The CAN frames the firmware in ``root`` sends and receives, from the syntax trees of its .c files
+    (``sources``, relative) with the stand-in headers on the include path. ``sends`` and ``receives`` map a function
+    of the vendor library that sends or takes one frame to the positions of its header and data arguments. Only the
+    files that call one of them are read, and those that define a function the frame bytes are handed to (one call
+    deep). Returns {"frames": [...], "read": [files], "failed": [{"path", "why"}], "seconds"}; a frame is
+    {"direction": "receives" | "sends", "id", "extended", "dlc", "where", "fields", "checksum", "counter"}."""
+    import time
+    started = time.monotonic()
+    root = Path(root)
+    data = {rel: (root / rel).read_bytes() for rel in sources}
+    trees: dict = {}
+    failed: list = []
+
+    def parse(rel: str):
+        if rel in trees or any(f["path"] == rel for f in failed):
+            return trees.get(rel)
+        try:
+            tree = syntax_tree(clang, root / rel, include_dirs, defines, timeout_s)
+        except SplitError as e:
+            failed.append({"path": rel, "why": str(e)})
+            return None
+        _annotate(tree)
+        trees[rel] = tree
+        return tree
+
+    def defined(rel: str) -> dict:
+        tree = trees.get(rel)
+        out = {}
+        for d in _children(tree or {}):
+            if (d.get("kind") == "FunctionDecl" and _same_file((_at(d.get("loc")) or {}).get("_file"), root / rel)
+                    and any(c.get("kind") == "CompoundStmt" for c in _children(d))):
+                out[d["name"]] = d
+        return out
+
+    def lookup(name: str, near: str) -> Optional[tuple]:
+        """(file, definition) of a function of the firmware, the file of the caller first."""
+        for rel in [near] + sorted(data):
+            if rel != near and not re.search(rb"\b" + re.escape(name.encode()) + rb"\s*\([^;{)]*\)\s*\{", data[rel]):
+                continue
+            if parse(rel) is not None and name in defined(rel):
+                return rel, defined(rel)[name]
+        return None
+
+    lookup.data = data.__getitem__                           # the bytes of a file, for its places and texts
+    names = set(sends) | set(receives)
+    for rel in sorted(data):
+        if any(re.search(rb"\b" + re.escape(n.encode()) + rb"\s*\(", data[rel]) for n in names):
+            parse(rel)
+    frames = []
+    for rel in sorted(trees):
+        for fname, fn in sorted(defined(rel).items()):
+            body = next(c for c in _children(fn) if c.get("kind") == "CompoundStmt")
+            for call in _walk(body):
+                callee = _called(call)
+                if callee in sends:
+                    frames.append(_sent(call, body, rel, data[rel], sends[callee], lookup))
+                elif callee in receives:
+                    frames.extend(_received(call, body, rel, data[rel], receives[callee], lookup))
+    for f in frames:
+        _suggest(f)
+    return {"frames": frames, "read": sorted(trees), "failed": failed, "seconds": round(time.monotonic() - started, 2)}
+
+
+def _called(node: dict) -> Optional[str]:
+    if node.get("kind") != "CallExpr" or not _children(node):
+        return None
+    ref = _bare(_children(node)[0])
+    return (ref.get("referencedDecl") or {}).get("name") if ref and ref.get("kind") == "DeclRefExpr" else None
+
+
+def _bare(node: Optional[dict]) -> Optional[dict]:
+    while node is not None and node.get("kind") in ("ImplicitCastExpr", "ParenExpr", "ConstantExpr"):
+        kids = _children(node)
+        node = kids[0] if kids else None
+    return node
+
+
+def _int_value(node: Optional[dict]) -> Optional[int]:
+    """The value of a constant integer expression (literals, casts, + - * | & << >> ^ ~), else None."""
+    node = _bare(node)
+    if node is None:
+        return None
+    kind, kids = node.get("kind"), _children(node)
+    if kind == "IntegerLiteral":
+        try:
+            return int(str(node.get("value")), 0)
+        except ValueError:
+            return None
+    if kind == "CStyleCastExpr":
+        return _int_value(kids[0]) if kids else None
+    if kind == "UnaryOperator" and node.get("opcode") in ("-", "+", "~") and kids:
+        v = _int_value(kids[0])
+        return None if v is None else {"-": -v, "+": v, "~": ~v}[node["opcode"]]
+    if kind == "BinaryOperator" and len(kids) >= 2:
+        a, b = _int_value(kids[0]), _int_value(kids[1])
+        if a is None or b is None:
+            return None
+        ops = {"+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b, "|": lambda: a | b, "&": lambda: a & b,
+               "^": lambda: a ^ b, "<<": lambda: a << b if 0 <= b < 64 else None, ">>": lambda: a >> b if 0 <= b < 64 else None}
+        return ops[node["opcode"]]() if node.get("opcode") in ops else None
+    return None
+
+
+def _var(node: Optional[dict]) -> Optional[str]:
+    """The id of the variable an expression names: x, &x, (T *)x."""
+    node = _bare(node)
+    if node is None:
+        return None
+    if (node.get("kind") == "UnaryOperator" and node.get("opcode") == "&") or node.get("kind") == "CStyleCastExpr":
+        kids = _children(node)
+        return _var(kids[0]) if kids else None
+    if node.get("kind") == "DeclRefExpr":
+        ref = node.get("referencedDecl") or {}
+        return ref.get("id") if ref.get("kind") in ("VarDecl", "ParmVarDecl") else None
+    return None
+
+
+def _member(node: Optional[dict], var: Optional[str]) -> Optional[str]:
+    """m of var.m or var->m."""
+    node = _bare(node)
+    if var is None or node is None or node.get("kind") != "MemberExpr":
+        return None
+    kids = _children(node)
+    return node.get("name") if kids and _var(kids[0]) == var else None
+
+
+def _index(node: Optional[dict], var: Optional[str]) -> Optional[int]:
+    """i of var[i] with a constant i."""
+    node = _bare(node)
+    if var is None or node is None or node.get("kind") != "ArraySubscriptExpr":
+        return None
+    kids = _children(node)
+    return _int_value(kids[1]) if len(kids) >= 2 and _var(kids[0]) == var else None
+
+
+def _span(node: dict) -> tuple:
+    rng = node.get("range") or {}
+    begin, end = _at(rng.get("begin")) or {}, _at(rng.get("end")) or {}
+    if "offset" not in begin or "offset" not in end:
+        return None, None
+    return int(begin["offset"]), _end_of(end)
+
+
+def _text(node: dict, data: bytes) -> str:
+    a, b = _span(node)
+    if a is None or b is None or b < a or b - a > 400:
+        return ""
+    return " ".join(data[a:b].decode("ascii", "replace").split())
+
+
+def _where(node: dict, rel: str, data: bytes) -> str:
+    a, _ = _span(node)
+    return f"{rel}:{_line_of(data, a)}" if a is not None else rel
+
+
+def _names(node: dict, skip: Optional[str] = None) -> list:
+    """The variables an expression reads (in their order, once each), without ``skip``."""
+    out = []
+    for n in _walk(node):
+        if n.get("kind") == "DeclRefExpr":
+            ref = n.get("referencedDecl") or {}
+            if ref.get("kind") in ("VarDecl", "ParmVarDecl") and ref.get("id") != skip and ref.get("name") not in out:
+                out.append(ref["name"])
+    return out
+
+
+def _sent(call: dict, body: dict, rel: str, data: bytes, args_at: tuple, lookup) -> dict:
+    """The frame a call of a send function puts out: its identifier, kind and length from the assignments to its
+    header in the same function, and its bytes from the assignments to its data (and in a function the data is
+    handed to)."""
+    args = _children(call)[1:]
+    header = _var(args[args_at[0]]) if args_at[0] < len(args) else None
+    buf = _var(args[args_at[1]]) if args_at[1] < len(args) else None
+    frame = {"direction": "sends", "id": None, "extended": None, "dlc": None, "where": _where(call, rel, data),
+             "fields": [], "checksum": None, "counter": None}
+    writes = []
+    for n in _walk(body):
+        if n.get("kind") != "BinaryOperator" or n.get("opcode") != "=":
+            continue
+        lhs, rhs = (_children(n) + [None, None])[:2]
+        m = _member(lhs, header)
+        if m in _ID_MEMBERS and _int_value(rhs) is not None:
+            frame["id"] = _int_value(rhs)
+            frame["extended"] = True if m == "ExtId" else frame["extended"]
+            frame["where"] = _where(n, rel, data)
+        elif m in _KIND_MEMBERS:
+            frame["extended"] = "EXT" in _text(rhs, data).upper()
+        elif m in _LENGTH_MEMBERS and _int_value(rhs) is not None and 0 <= _int_value(rhs) <= 8:
+            frame["dlc"] = _int_value(rhs)
+        elif _index(lhs, buf) is not None:
+            writes.append((_index(lhs, buf), rhs, _where(n, rel, data), _text(n, data), buf))
+    for n in _walk(body):                                     # the data handed to a function of the firmware
+        writes += _handed(n, buf, rel, lookup, _writes_in)
+    frame["fields"] = _sent_fields(writes)
+    return frame
+
+
+def _writes_in(body: dict, buf: str, rel: str, data: bytes) -> list:
+    out = []
+    for n in _walk(body):
+        if n.get("kind") == "BinaryOperator" and n.get("opcode") == "=":
+            lhs, rhs = (_children(n) + [None, None])[:2]
+            if _index(lhs, buf) is not None:
+                out.append((_index(lhs, buf), rhs, _where(n, rel, data), _text(n, data), buf))
+    return out
+
+
+def _callee(node: dict, buf: Optional[str], rel: str, lookup) -> Optional[tuple]:
+    """(file, body, the variable of the bytes there) of the function of the firmware that a call hands the bytes
+    ``buf`` to, else None."""
+    name = _called(node)
+    if buf is None or name is None:
+        return None
+    args = _children(node)[1:]
+    at = next((k for k, a in enumerate(args) if _var(a) == buf), None)
+    found = lookup(name, rel) if at is not None else None
+    if found is None:
+        return None
+    frel, fn = found
+    params = [c for c in _children(fn) if c.get("kind") == "ParmVarDecl"]
+    body = next((c for c in _children(fn) if c.get("kind") == "CompoundStmt"), None)
+    if at >= len(params) or body is None:
+        return None
+    return frel, body, params[at]["id"]
+
+
+def _handed(node: dict, buf: Optional[str], rel: str, lookup, read) -> list:
+    """What ``read`` finds in the function of the firmware a call hands the bytes ``buf`` to (one call deep)."""
+    found = _callee(node, buf, rel, lookup)
+    if found is None:
+        return []
+    frel, body, var = found
+    return read(body, var, frel, lookup.data(frel))
+
+
+def _sent_fields(writes: list) -> list:
+    """The fields of the bytes a firmware writes: bits set by a condition, bytes of one variable (little or big),
+    constants."""
+    bits, parts, fields = [], [], []
+    for byte, rhs, where, text, buf in writes:
+        for kind, a, b, names in _byte_parts(rhs, buf, byte):
+            if kind == "bit":
+                bits.append({"bytes": [byte], "first": 8 * byte + a, "length": 1, "order": "little", "signed": False,
+                             "kind": "bit", "variable": ", ".join(names) or None, "names": names, "expr": text,
+                             "where": where})
+            elif kind == "const":
+                fields.append({"bytes": [byte], "first": 8 * byte, "length": 8, "order": "little", "signed": False,
+                               "kind": "constant", "value": a, "variable": None, "names": [], "expr": text, "where": where})
+            else:
+                parts.append((byte, a, names, text, where))
+    groups: dict = {}
+    for byte, shift, names, text, where in parts:
+        groups.setdefault(tuple(names), []).append((byte, shift, text, where))
+    for names, items in groups.items():
+        items.sort()
+        shifts = [s for _, s, _, _ in items]
+        n = len(items)
+        order = "little" if shifts == [8 * k for k in range(n)] else ("big" if shifts == [8 * (n - 1 - k) for k in range(n)] else None)
+        if n == 1 or order is None:
+            for byte, shift, text, where in items:
+                fields.append({"bytes": [byte], "first": 8 * byte, "length": 8, "order": "little", "signed": False,
+                               "kind": "value", "variable": names[0] if names else None, "names": list(names),
+                               "expr": text, "where": where, "shift": shift})
+            continue
+        bytes_ = [b for b, _, _, _ in items]
+        fields.append({"bytes": bytes_, "first": 8 * bytes_[0], "length": 8 * n, "order": order, "signed": False,
+                       "kind": "value", "variable": names[0] if names else None, "names": list(names),
+                       "expr": "; ".join(t for _, _, t, _ in items), "where": items[0][3]})
+    return sorted(bits + fields, key=lambda f: (f["first"], f["length"]))
+
+
+def _byte_parts(rhs: Optional[dict], buf: Optional[str], byte: int) -> list:
+    """What one assignment puts into a byte: [("bit", bit, 1, names) | ("const", value, 0, []) | ("value", shift,
+    0, names)]; a read of the same byte (data[i] = data[i] | ...) adds nothing."""
+    node = _bare(rhs)
+    if node is None:
+        return []
+    while node is not None and node.get("kind") == "CStyleCastExpr":
+        node = _bare(_children(node)[0]) if _children(node) else None
+    if node is None:
+        return []
+    kind, kids = node.get("kind"), _children(node)
+    if _index(node, buf) == byte:
+        return []
+    if _int_value(node) is not None:
+        return [("const", _int_value(node) & 0xFF, 0, [])]
+    if kind == "BinaryOperator" and node.get("opcode") == "|" and len(kids) >= 2:
+        return _byte_parts(kids[0], buf, byte) + _byte_parts(kids[1], buf, byte)
+    if kind == "BinaryOperator" and node.get("opcode") == "&" and len(kids) >= 2 and _int_value(kids[1]) == 0xFF:
+        return _byte_parts(kids[0], buf, byte)
+    if kind == "ConditionalOperator" and len(kids) >= 3:
+        a, b = _int_value(kids[1]), _int_value(kids[2])
+        names = _names(kids[0], buf)
+        if a is not None and b == 0 and a > 0 and a & (a - 1) == 0:
+            return [("bit", a.bit_length() - 1, 1, names)]
+        if b is not None and a == 0 and b > 0 and b & (b - 1) == 0:
+            return [("bit", b.bit_length() - 1, 1, ["not " + x for x in names])]
+        return [("value", 0, 0, names)]
+    if kind == "BinaryOperator" and node.get("opcode") == ">>" and len(kids) >= 2 and _int_value(kids[1]) is not None:
+        return [("value", _int_value(kids[1]), 0, _names(kids[0], buf))]
+    if kind == "BinaryOperator" and node.get("opcode") == "<<" and len(kids) >= 2 and _int_value(kids[1]) is not None:
+        shift = _int_value(kids[1])
+        return [("bit", shift, 1, _names(kids[0], buf))] if 0 <= shift < 8 else []
+    return [("value", 0, 0, _names(node, buf))]
+
+
+def _received(call: dict, body: dict, rel: str, data: bytes, args_at: tuple, lookup) -> list:
+    """The frames a call of a receive function brings in: one per identifier the same function compares the header
+    with (an if, or a switch with its cases), with the fields it reads from the data there; the whole function
+    without such a comparison."""
+    args = _children(call)[1:]
+    header = _var(args[args_at[0]]) if args_at[0] < len(args) else None
+    buf = _var(args[args_at[1]]) if args_at[1] < len(args) else None
+    regions = []
+    for n in _walk(body):
+        kids = _children(n)
+        if n.get("kind") == "IfStmt" and len(kids) >= 2:
+            ident = _compared_id(kids[0], header)
+            if ident is not None:
+                regions.append((ident, [kids[1]], _where(n, rel, data)))
+        elif n.get("kind") == "SwitchStmt" and len(kids) >= 2 and _member(kids[0], header) in _ID_MEMBERS:
+            regions += [(v, stmts, _where(st, rel, data)) for v, stmts, st in _cases(kids[-1])]
+    if not regions:
+        regions = [(None, [body], _where(call, rel, data))]
+    out = []
+    for ident, stmts, where in regions:
+        fields, checksum = [], None
+        for st in stmts:
+            f, c = _reads(st, buf, rel, data, lookup, 1)
+            fields += f
+            checksum = checksum or c
+        counter = next((f for f in fields if f.get("variable") and re.search(_COUNTER_WORDS, f["variable"], re.I)), None)
+        out.append({"direction": "receives", "id": ident, "extended": None, "dlc": None, "where": where,
+                    "fields": [f for f in fields if f is not counter], "checksum": checksum, "counter": counter})
+    return out
+
+
+def _compared_id(cond: dict, header: Optional[str]) -> Optional[int]:
+    for n in _walk(cond):
+        kids = _children(n)
+        if n.get("kind") == "BinaryOperator" and n.get("opcode") == "==" and len(kids) >= 2:
+            for a, b in ((kids[0], kids[1]), (kids[1], kids[0])):
+                if _member(a, header) in _ID_MEMBERS and _int_value(b) is not None:
+                    return _int_value(b)
+    return None
+
+
+def _cases(compound: dict) -> list:
+    """[(value, statements, the case statement)] of the cases of a switch body (a label before another keeps both)."""
+    out, current = [], None
+    for st in _children(compound):
+        if st.get("kind") in ("CaseStmt", "DefaultStmt"):
+            values, inner = [], st
+            while inner is not None and inner.get("kind") in ("CaseStmt", "DefaultStmt"):
+                kids = _children(inner)
+                if inner.get("kind") == "CaseStmt":
+                    values.append(_int_value(kids[0]) if kids else None)
+                    inner = kids[-1] if len(kids) >= 2 else None
+                else:
+                    inner = kids[0] if kids else None
+            current = {"values": [v for v in values if v is not None], "stmts": [inner] if inner else [], "at": st}
+            out.append(current)
+        elif st.get("kind") == "BreakStmt":
+            current = None
+        elif current is not None:
+            current["stmts"].append(st)
+    return [(v, c["stmts"], c["at"]) for c in out for v in c["values"]]
+
+
+def _reads(node: dict, buf: Optional[str], rel: str, data: bytes, lookup, depth: int) -> tuple:
+    """([fields], checksum) a statement reads from the bytes ``buf``: an assignment of an expression of bytes to a
+    variable, and a comparison of a byte with a function of the bytes (a checksum); a function the bytes are handed
+    to is read too (``depth`` calls deep)."""
+    fields, checksum = [], None
+    for n in _walk(node):
+        kids = _children(n)
+        target, rhs = None, None
+        if n.get("kind") == "BinaryOperator" and n.get("opcode") == "=" and len(kids) >= 2:
+            target, rhs = kids[0], kids[1]
+        elif n.get("kind") == "VarDecl" and kids:
+            target, rhs = n, kids[-1]
+        if rhs is not None and any(_index(x, buf) is not None for x in _walk(rhs)):
+            field = _assembled(rhs, buf)
+            if field is not None:
+                name = n.get("name") if n.get("kind") == "VarDecl" else (_text(target, data) or None)
+                fields.append(dict(field, variable=name, names=[name] if name else [], expr=_text(n, data),
+                                   where=_where(n, rel, data)))
+        if n.get("kind") == "BinaryOperator" and n.get("opcode") in ("!=", "==") and len(kids) >= 2 and checksum is None:
+            for a, b in ((kids[0], kids[1]), (kids[1], kids[0])):
+                fn = _called(_bare(a) or {})
+                if fn and _index(b, buf) is not None and any(_var(x) == buf for x in _children(_bare(a))[1:]):
+                    checksum = {"byte": _index(b, buf), "function": fn, "expr": _text(n, data), "where": _where(n, rel, data)}
+        if depth > 0:
+            for f, c in _handed_reads(n, buf, rel, lookup, depth):
+                fields += f
+                checksum = checksum or c
+    return fields, checksum
+
+
+def _handed_reads(node: dict, buf: Optional[str], rel: str, lookup, depth: int) -> list:
+    found = _callee(node, buf, rel, lookup)
+    if found is None:
+        return []
+    frel, body, var = found
+    return [_reads(body, var, frel, lookup.data(frel), lookup, depth - 1)]
+
+
+def _assembled(rhs: dict, buf: str) -> Optional[dict]:
+    """The field an expression of bytes reads, with what the variable gets: {"bytes", "first", "length", "order",
+    "signed", "kind": "value" | "bits" | "flag", "scale": {"a", "b"}} (variable = a * raw + b)."""
+    a, b, signed, node = 1.0, 0.0, False, _bare(rhs)
+    while node is not None:                                   # the factor, the offset and the casts around the bytes
+        kind, kids = node.get("kind"), _children(node)
+        if kind == "CStyleCastExpr":
+            signed = signed or (node.get("type") or {}).get("qualType") in _SIGNED[:2] + ("signed char", "short")
+            node = _bare(kids[0]) if kids else None
+        elif kind == "BinaryOperator" and node.get("opcode") in ("*", "+", "-") and len(kids) >= 2:
+            k0, k1 = _int_value(kids[0]), _int_value(kids[1])
+            if node["opcode"] == "*" and (k0 is not None or k1 is not None):
+                a *= float(k0 if k0 is not None else k1)
+                node = _bare(kids[1] if k0 is not None else kids[0])
+            elif node["opcode"] in ("+", "-") and k1 is not None:
+                b += float(k1) * (1.0 if node["opcode"] == "+" else -1.0) * a
+                node = _bare(kids[0])
+            else:
+                break
+        else:
+            break
+    if node is not None and node.get("kind") == "ConditionalOperator" and _children(node):
+        node = _bare(_children(node)[0])                       # flag = (data[i] == v) ? 1 : 0
+    if node is None:
+        return None
+    reads = _byte_reads(node, buf)
+    if not reads:
+        return None
+    if len(reads) == 1:
+        byte, shift, mask = reads[0]
+        if node.get("kind") == "BinaryOperator" and node.get("opcode") in ("==", "!="):
+            return {"bytes": [byte], "first": 8 * byte, "length": 8, "order": "little", "signed": False, "kind": "flag",
+                    "scale": None}
+        if mask is not None and mask != 0xFF and mask > 0 and (mask & (mask + 1)) == 0:
+            return {"bytes": [byte], "first": 8 * byte + shift, "length": mask.bit_length(), "order": "little",
+                    "signed": False, "kind": "bits", "scale": {"a": a, "b": b}}
+        return {"bytes": [byte], "first": 8 * byte, "length": 8, "order": "little", "signed": signed, "kind": "value",
+                "scale": {"a": a, "b": b}}
+    reads.sort(key=lambda r: r[1])
+    bytes_ = [r[0] for r in reads]
+    n = len(reads)
+    if [r[1] for r in reads] != [8 * k for k in range(n)]:
+        return None
+    if bytes_ == list(range(bytes_[0], bytes_[0] + n)):
+        order, low = "little", bytes_[0]
+    elif bytes_ == list(range(bytes_[0], bytes_[0] - n, -1)):
+        order, low = "big", bytes_[-1]
+    else:
+        return None
+    return {"bytes": list(range(low, low + n)), "first": 8 * low, "length": 8 * n, "order": order, "signed": signed,
+            "kind": "value", "scale": {"a": a, "b": b}}
+
+
+def _byte_reads(node: dict, buf: str) -> list:
+    """[(byte, shift to the left, mask)] of the bytes an expression assembles: data[i], data[i] << k,
+    (data[i] >> k) & m, data[i] & m, joined with | or +."""
+    node = _bare(node)
+    while node is not None and node.get("kind") == "CStyleCastExpr":
+        node = _bare(_children(node)[0]) if _children(node) else None
+    if node is None:
+        return []
+    kind, kids = node.get("kind"), _children(node)
+    if _index(node, buf) is not None:
+        return [(_index(node, buf), 0, None)]
+    if kind == "BinaryOperator" and len(kids) >= 2:
+        op, k = node.get("opcode"), _int_value(kids[1])
+        if op in ("|", "+"):
+            return _byte_reads(kids[0], buf) + _byte_reads(kids[1], buf)
+        if op == "<<" and k is not None:
+            return [(i, s + k, m) for i, s, m in _byte_reads(kids[0], buf)]
+        if op == "&" and k is not None:
+            inner = _bare(kids[0])
+            while inner is not None and inner.get("kind") == "CStyleCastExpr":
+                inner = _bare(_children(inner)[0]) if _children(inner) else None
+            if inner is not None and inner.get("kind") == "BinaryOperator" and inner.get("opcode") == ">>":
+                shift = _int_value(_children(inner)[1])
+                if shift is not None and _index(_children(inner)[0], buf) is not None:
+                    return [(_index(_children(inner)[0], buf), shift, k)]
+            return [(i, s, k) for i, s, _ in _byte_reads(kids[0], buf)]
+        if op in ("==", "!=") and k is not None:
+            return _byte_reads(kids[0], buf)
+    return []
+
+
+def _suggest(frame: dict) -> None:
+    """A row of the frame table for each field whose variable says what it is (unsure: a person checks it)."""
+    for f in frame["fields"]:
+        f["suggest"] = None
+        name = (f.get("variable") or "").lower()
+        if frame["direction"] == "receives" and f["kind"] == "value":
+            row = next((r for r, words in _VALUE_WORDS if re.search(words, name)), None)
+            scale = f.get("scale") or {}
+            if row and scale.get("a"):
+                unit = next((u for words, u in _UNIT_WORDS if re.search(words, name)), 1.0)
+                # the variable holds unit * value = a * raw + b, so raw = (unit / a) * value - b / a
+                f["suggest"] = {"row": row, "factor": unit / scale["a"], "offset": 0.0 - scale["b"] / scale["a"] + 0.0}
+        elif frame["direction"] == "sends" and f["kind"] == "bit":
+            row = next((r for r, words in _SIGNAL_WORDS if any(re.search(words, x.lower()) for x in f.get("names") or [])),
+                       None)
+            if row:
+                f["suggest"] = {"row": row}

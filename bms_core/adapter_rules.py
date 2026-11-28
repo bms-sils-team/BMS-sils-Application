@@ -985,6 +985,44 @@ def can_controllers(res: Resolution) -> list:
     return [found[c] for c in sorted(found)]
 
 
+def frame_arguments(res: Resolution) -> tuple:
+    """({function: (header at, data at)} of the rows that send one frame, the same of the rows that take one): the
+    positions of the header (the parameter whose identifier a row reads or sets) and of the data in the prototype."""
+    sends, receives = {}, {}
+    for f in res.functions:
+        row = res.table.rows.get(f["name"])
+        if not row or row.get("op") not in ("can_send", "can_receive"):
+            continue
+        params = [p["name"] for p in parse_prototype(row["prototype"])["params"]]
+        # the header: the parameter the identifier is read from (a send) or set in (a receive)
+        said = str(row.get("id") or "") or " ".join(s for s in row.get("sets") or [] if re.search(r"->\s*\w*Id", s))
+        header = next((p for p in params if re.search(rf"\b{re.escape(p)}\s*->", said)), None)
+        data = str(row.get("data") or "").strip()
+        if header in params and data in params:
+            (sends if row["op"] == "can_send" else receives)[f["name"]] = (params.index(header), params.index(data))
+    return sends, receives
+
+
+def frame_scan(res: Resolution, texts: Mapping[str, str], root, *, clang, defines: Sequence[str] = (),
+               left_out: Sequence[str] = ()) -> dict:
+    """The CAN frames the firmware in ``root`` sends and receives (bms_core.adapter_split.frame_scan), read with the
+    stand-in headers of this resolution, for the frame table of page 2; {"frames": []} when its rows send and take
+    no frame. A resolution with red names is not read (the stand-ins would not be complete)."""
+    from bms_core import adapter_split
+    sends, receives = frame_arguments(res)
+    if res.red or not (sends or receives):
+        return {"frames": [], "read": [], "failed": [], "seconds": 0.0}
+    root = Path(root)
+    sources = [p for p in sorted(texts) if p.lower().endswith(".c") and p not in set(left_out)]
+    with tempfile.TemporaryDirectory(prefix="bms_frames_") as tmp:
+        for f in standin_files(res, texts):
+            target = Path(tmp) / f["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f["content"], encoding="ascii", newline="\n")
+        include_dirs = sorted({(root / p).parent for p in texts if p.lower().endswith(".h")}) + [Path(tmp)]
+        return adapter_split.frame_scan(clang, root, sources, include_dirs, list(defines), sends, receives)
+
+
 def _can_event_text(event: Optional[dict]) -> str:
     """sil_can_event (the handler of sim_can's events: the callbacks of the firmware) and SilSdk_CanEvents."""
     calls = (event or {}).get("calls") or {}
