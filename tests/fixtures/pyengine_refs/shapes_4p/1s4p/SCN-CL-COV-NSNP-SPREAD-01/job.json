@@ -1,0 +1,108 @@
+{
+  "id": "JOB-SCN-CL-COV-NSNP-SPREAD-01",
+  "pack": {
+    "ns": 1,
+    "np": 4,
+    "cell_stage": "S5",
+    "initial_soc": [
+      [
+        0.976,
+        0.976,
+        0.976,
+        0.976
+      ]
+    ],
+    "temperature_c": 25.0,
+    "deviation": {
+      "capacity_pct": [
+        [
+          0.13,
+          0.32,
+          0.13,
+          -0.5
+        ]
+      ],
+      "r0_pct": [
+        [
+          1.43,
+          0.71,
+          -0.85,
+          0.92
+        ]
+      ],
+      "ocv_pct": 0,
+      "rc_pct": [
+        [
+          0.86,
+          0.69,
+          0.07,
+          1.29
+        ]
+      ],
+      "tau_pct": [
+        [
+          -1.53,
+          -0.34,
+          -1.0,
+          1.24
+        ]
+      ]
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 12.0,
+    "request": {
+      "t": [
+        0.0
+      ],
+      "i_a": [
+        5.832
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [],
+  "sim": {
+    "coverage": false
+  }
+}

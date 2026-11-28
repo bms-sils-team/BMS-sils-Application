@@ -7,7 +7,9 @@ Python 폐루프 엔진(`bms_core/pyengine`)을 시험할 때 쓰는 MATLAB 기�
 noise 수열만 뽑았습니다. 2026-11-23에는 기록된 MATLAB 실행이 없던 두 가지를 MATLAB R2026a로 새로 돌려
 기록했습니다(`run-b`, `--adapter batch`). lumped 열 모델(`heat_lumped_500s/`)과 FET을 끈 채 시작하는 팩
 (`fets_off_spread_12s/`)입니다. 테스트는 Python 엔진의 입출력이 허용 오차 안인지, 다시 판정한 결과가 기록된 판정·검사와
-같은지 봅니다.
+같은지 봅니다. 2026-11-28에는 직렬 1·2·4개에 병렬 4개인 팩(1S4P, 2S4P, 4S4P)에서 생성 폐루프 시나리오 11개씩을 MATLAB
+R2026a로 기록했습니다(`shapes_4p/`, 33건). 같은 세 형상에서 열 모델을 켠 실행도 1건씩 기록했습니다(`shapes_4p_heat/`,
+3건). 직렬 3개인 팩은 폐루프 기준선(`tests/fixtures/closed_loop_baseline`)에 있습니다.
 
 ## Contents
 
@@ -50,3 +52,29 @@ runs, `<tmp>` and `<host>`), as the closed-loop baseline stores its records: its
 names the temporary folder the scenario file was run from, of which the copy here is byte for byte. The tests run
 each folder through `tools/regression/compare_engines.py --fixture <folder>`: the Python engine's inputs and outputs
 within the tolerances, and its logs, judged again, give the recorded verdict and checks.
+
+Packs of other series counts, recorded by MATLAB R2026a in the night of 2026-11-28 for these tests (the runs that
+started after midnight carry the date 2026-11-29 in their run id), each the run folder of one
+`run-b --reqset requirements/REQSET-M50T-3S4P-V0.yaml --adapter batch --no-coverage` (the native example DUT) from a
+clean working tree of main 49e6131:
+
+- `shapes_4p/<shape>/<scenario id>/` for the shapes `1s4p`, `2s4p` and `4s4p`: the 11 closed-loop scenarios that
+  `generate-b --reqset requirements/REQSET-M50T-3S4P-V0.yaml --ns <N> --np 4` makes for the shape: 33 runs. On every
+  shape MATLAB recorded 8 PASS and 3 INCONCLUSIVE (SCN-CL-COV-SAFE-01, SCN-CL-CUV-SAFE-01 and
+  SCN-CL-OCC-VALIDITY-DEMO-01, which are made to end so). The pack of 3 in series is not here: its 11 scenarios are
+  `scenarios/generated_b/REQSET-M50T-3S4P-V0`, recorded in `tests/fixtures/closed_loop_baseline/suite1`. The
+  over-current requirements of the set are written for 4 cells in parallel, which is why these shapes keep that
+  number. `plant.csv` is complete.
+- `shapes_4p_heat/<shape>/<scenario id>/` for the same three shapes: one run each with the heat model "lumped" (layout
+  options square, 2 mm, forced cooling), of the scenario file kept next to it (`SCN-PYREF-HEAT-LUMPED-<SHAPE>-01.yaml`,
+  made for these tests and kept outside `scenarios/`): stage S5, every cell starts at 50 degC in air of 85 degC, 24 A
+  discharge, temperature sensors on two cells (1-2 and 1-1 on 1S4P, 2-2 and 1-1 on 2S4P, 3-2 and 1-1 on 4S4P), 150 s.
+  The cells do not warm alike (those at the corners take more heat from the air), the firmware trips on
+  over-temperature (at 81.4 s, 102.2 s and 102.5 s) and the current stops. A pack of one series group has no heat path
+  between groups, the other two have 4 and 12. Verdict INCONCLUSIVE in all three (CHK-RECOVERY-COND
+  CONDITION_NEVER_MET: the pack does not cool down within the run; every other check PASS). `plant.csv` holds the
+  run's rows at whole seconds (151 of its 3003 rows).
+
+In all of them `job.json` and `signals.csv` are byte copies; `run_record.json` went through the placeholder rule above,
+with `<out>` for the folder that held the scenario files and received the runs.
+`tests/python/test_pyengine_shapes.py` runs every folder through `tools/regression/compare_engines.py`.
