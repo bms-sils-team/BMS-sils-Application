@@ -16,6 +16,20 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
   표에 없는 이름은 ② 화면에 빨갛게 보이고, 그런 펌웨어는 모델 경로를 씁니다. 승인 전에 탐침(행마다 확인, 짧은 계약
   실행, 가상 게이지가 답하지 않는 명령 목록)을 돌려 기록에 남깁니다. 판정이 아니라 승인하는 사람을 위한 정보입니다.
   자세한 것은 아래 "Adapters from the platform's tables".
+- **CAN과 시리얼(2026-11-28)**: 표로 쓰는 초안이 CAN과 UART를 쓰는 펌웨어도 받습니다.
+  - 플랫폼 부품 두 개: `sim_can`(CAN 컨트롤러 4개까지, 송신 버퍼, 수신 FIFO 2개, 필터, 알림, 응답하는 버스, 기록)과
+    `sim_serial`(펌웨어가 보내는 바이트의 기록; 받는 것은 없음).
+  - 표의 행: STM32 HAL의 FDCAN(STM32G0와 STM32G4; 두 계열의 HAL 헤더, 레지스터 비트, 메시지 RAM이 같음을 확인),
+    STM32 HAL과 cyhal의 UART 보내기.
+  - 시스템이 펌웨어에 보내는 프레임은 ② 화면 보드 논리의 줄로 씁니다. 예: `CAN.RX 0x030 every 100 ms while
+    Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0`, `CAN_ACK := Cmd.HEARTBEAT`, `CAN_Power_off := MCU.BUCK_IN = Low`.
+    CAN 행이 있는 펌웨어면 ② 화면이 이 칸들을 보여 주고, 다른 칸처럼 입력하는 대로 확인합니다.
+  - 승인 전 탐침이 펌웨어가 보낸 프레임과 보드가 보낸 프레임을 ID별 표로 남기고, ② 화면이 그 표를 보여 줍니다(실행
+    기록과 계약은 그대로).
+  - 사용자 펌웨어 원본(STM32G0 + FDCAN)을 포함한 네 펌웨어가 첫 시도에 빌드됐고, 승인된 모델 어댑터와 비교한
+    판정용 출력이 Tier A 174건에서 모두 같았습니다. 같은 날 사람이 승인한 뒤의 공식 실행에서도 네 펌웨어 모두
+    Tier A 174건과 폐루프의 판정이 모델 어댑터와 같았고, 폐루프의 신호·플랜트 파일은 바이트까지 같았습니다.
+    자세한 것과 한계는 아래 "CAN and serial ports".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -682,8 +696,10 @@ What parts 2 and 3 are, and what they are not (`bms_core/adapter_intake.py`):
 - The table of part 2 is a scan by name of the copied sources, made without a language model: the names that are
   called inside a function body and that the copy does not define, a prototype not counted, a name in a comment or a
   string not counted. It reads no vendor header and compiles nothing. A row can be wrong, and a name it cannot place
-  is listed as not sorted, never guessed. "No effect" holds set-up, clocks, power modes, watchdogs and CAN, UART and
-  USB functions: CAN is not modelled. The draft does not use the table: the model reads the sources itself.
+  is listed as not sorted, never guessed. "No effect" holds set-up, clocks, power modes, watchdogs, USB and LIN
+  functions. CAN and UART functions are "Bus (CAN, serial)": the platform parts `sim_can` and `sim_serial` take them
+  (since 2026-11-28; before, they were "No effect" with "CAN is not modelled"). The draft does not use the table: the
+  model reads the sources itself.
 - The answers of part 3 reach the draft only as notes of the requester (rule 13): one line "name: value" per filled
   field, in front of what the person typed below the form. The page shows these lines before anything is sent, and
   the adapter record keeps them. An empty field asks nothing. For example:
@@ -971,9 +987,10 @@ What the draft holds, and where it comes from:
   `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL) and `cyhal.yaml` (Infineon cyhal, ModusToolbox) hold the
   platform's own minimal declarations, written from the public APIs, and one row per vendor function. A row says
   what its stand-in does in a small vocabulary: `constant` (a fixed result and fixed members of an argument),
-  `translate` (`pin_write`, `pin_read`, `pin_toggle`, `pin_config`, `bus_read`, `bus_write`, `tick_ms`: the
-  arguments go to a platform part) and `callback` (`call`, `pin_edges`, `timer_start`, `timer_stop`: the
-  firmware's own function is called back). An expression of a row may name the function's parameters, the names
+  `translate` (`pin_write`, `pin_read`, `pin_toggle`, `pin_config`, `bus_read`, `bus_write`, `tick_ms`, and since
+  2026-11-28 the `can_*` and `serial_*` operations of the section "CAN and serial ports": the arguments go to a
+  platform part) and `callback` (`call`, `pin_edges`, `timer_start`, `timer_stop`: the firmware's own function is
+  called back). An expression of a row may name the function's parameters, the names
   of its table, the words of C and the constants of `sim_mcu`, nothing else (`check_row`): no row can read a
   measurement, a threshold or a delay. The draft gets `sil_sdk.h` (the declarations and prototypes the firmware
   uses), one stand-in for every vendor header the firmware includes, `sil_glue.h` and `sil_stubs.c`.
@@ -993,7 +1010,8 @@ What the draft holds, and where it comes from:
   `rise()`, `fall()`. Every name is checked and every line turned into C; no other C is taken from the page.
 - **Platform parts**: `virtual_gauge` (the gauge IC: protections, FET pins, registers), `sim_mcu` (pins, the
   time of the MCU, timers, pin edges, a halt) and `gauge_smbus` (the bytes of the bus to the gauge, with a log of
-  the commands and a tap of the last read of SafetyStatus).
+  the commands and a tap of the last read of SafetyStatus); since 2026-11-28 `sim_can` and `sim_serial` for
+  firmware that uses a CAN controller or sends on a serial port.
 
 One call of `bms_dut_step_v2` is one control period: the commands of the period and the charger; a latched supply
 that MCU_Wake gives back; the virtual gauge; a supply that is a level (without MCU_Wake: NOT MCU_Power_off); after a
@@ -1054,6 +1072,135 @@ python -m bms_core adapter-approve <work folder> --by <name>
   nine checks, its `signals.csv` and `plant.csv` byte for byte those of the model adapters; and the eleven
   closed-loop scenarios of the FET cut-off matrix 8 PASS and 3 INCONCLUSIVE (by design), each the verdict of the
   model adapter of the same version.
+
+### CAN and serial ports (2026-11-28)
+
+Firmware that talks to a system controller over CAN, or reports on a serial port, now gets its draft from the tables
+too (plan of 2026-11-28: CAN and a minimal serial port, the frames logged and shown before the approval, the run
+record and the contract unchanged). Before, the tables had no CAN or UART row and such firmware kept the way of a
+model.
+
+**Two platform parts** (`dut/parts/`, also open to a draft of a model through rule 11 of the request):
+
+| part | what it is |
+|---|---|
+| `sim_can` | up to 4 CAN controllers; each with the transmit buffers and the depths of its two receive FIFOs that the stand-in of the vendor's set-up gives, the global rule of each kind of identifier (FIFO 0, FIFO 1 or reject; remote frames rejected or not), 32 filters of each kind (range, dual or mask; the first that matches decides), the notifications of a new frame in FIFO 0 or 1 and of sent buffers, and a log. A frame waits in its buffer until the bus moves on (`SimCan_BusTick`): with an acknowledge every waiting frame is sent and logged, without one none is and the last error is ACK. The frames of the board go through the filters into a FIFO (`SimCan_Deliver`); a frame for a full FIFO is dropped and counted. The events reach the firmware's callbacks through a handler of the adapter, run as firmware code. Error counters and bus-off are not modelled |
+| `sim_serial` | up to 8 serial ports, by a key the stand-in chooses (the USART instance of an STM32, the transmit pin of cyhal): per port the writes, the bytes, the time of the last write and its last 32 bytes. Nothing is received |
+
+The log of `sim_can` keeps, per controller, direction (sent by the firmware, or sent by the board) and identifier,
+the frames, the first and the last time, the shortest and the longest gap, the bytes of the last frame, and for the
+board's frames those rejected by the filters and those dropped; at most 64 identifiers, and per controller the
+periods in which frames waited without an acknowledge. A reset of the MCU clears the controllers, not the log.
+
+**Rows of the tables.**
+
+- STM32Cube HAL, FDCAN (`HAL_FDCAN_Init`, `DeInit`, `ConfigGlobalFilter`, `ConfigFilter`, `ConfigInterruptLines`,
+  `ActivateNotification`, `DeactivateNotification`, `Start`, `Stop`, `AddMessageToTxFifoQ`, `GetTxFifoFreeLevel`,
+  `GetRxFifoFillLevel`, `GetRxMessage`, `GetProtocolStatus`): for the STM32G0 and the STM32G4, whose FDCAN has a
+  message RAM of fixed layout (3 transmit buffers, 2 receive FIFOs of 3 frames). The rows were written from the HAL
+  of the STM32G0 (STM32Cube FW_G0 V1.6.3); the STM32G4 was compared with it the same day (FW_G4 V1.6.0): the 200
+  definitions, the structures and the functions of `stm32g4xx_hal_fdcan.h`, the 92 bit positions of the FDCAN
+  registers in the device header and the message RAM of `stm32g4xx_hal_fdcan.c` are those of the STM32G0, only the
+  address of the message RAM differs. The `FDCAN3` of the STM32G47x and G48x is the third controller of `sim_can`. A
+  row now has the key `headers` (patterns of the vendor header the firmware includes); for firmware of another
+  family the names stay red with the reason. The
+  declarations keep the fields and types of the HAL (`uint32_t Identifier` among them: the firmware's own files
+  build without `/WX`). The section `can_events` of the table says which callbacks of the firmware an event calls
+  (`HAL_FDCAN_RxFifo0Callback`, `RxFifo1Callback`, `TxBufferCompleteCallback`); the transmit callback comes only for
+  the buffers the firmware switched on in `BufferIndexes`, as on the MCU, and a callback the firmware does not define
+  is not called.
+- STM32Cube HAL, UART: `HAL_UART_Transmit` sends to the port of its instance (`sim_serial`); `HAL_UART_Init`,
+  `DeInit` and `HAL_HalfDuplex_Init` succeed; `HAL_UART_Receive` times out; `HAL_UART_Receive_IT` and `_DMA` succeed
+  and never complete. Sending with `_IT` or `_DMA` needs a completion callback and has no row.
+- Infineon cyhal, UART: `cyhal_uart_init` (the transmit pin is the port's key), `set_baud` (the rate asked for is
+  the rate given), `write` and `putc` send, `read` gives 0 bytes, `getc` times out, `free`.
+- The operations of the vocabulary: `can_init`, `can_filter_global`, `can_filter`, `can_notify_on`,
+  `can_notify_off`, `can_start`, `can_stop`, `can_send`, `can_tx_free`, `can_rx_level`, `can_receive`, `can_status`,
+  `serial_write`, `serial_put`. A row still only moves arguments; the calls of `SimCan_` and `SimSerial_` are written
+  by the platform (`FORBIDDEN_WORDS`), and a draft without CAN or serial rows is byte for byte what it was before.
+- Page 2 has five more slots of the MCU library: `Virtual_can_config`, `Virtual_can_send`, `Virtual_can_receive`,
+  `Virtual_can_event` and `Virtual_serial_write`, one row each with the firmware's functions in it, where it calls
+  them and what the slot does ("not used by this firmware" when it has none).
+- The entry of `can_events` also says how the firmware names the controllers (`controllers: '^FDCAN([1-3])$'`, the
+  group counting them from 1). Page 2 names the controllers of the CAN lines and of the frames with it; nothing that
+  is built uses it.
+
+**The frames of the board** are lines of the board logic. One frame a line, with an identifier, 1 to 8 bytes (each
+0 to 255, or a condition that gives 0 or 1) and when it is sent:
+
+```
+CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
+CAN.RX 0x031 on rise(Cmd.FAULT_RESET) := 1
+CAN2.RX 0x18FF50E5 extended every 1000 ms := 0x10, 0
+CAN_ACK := Cmd.HEARTBEAT
+CAN_Power_off := MCU.BUCK_IN = Low
+```
+
+`CAN.RX` goes to the first controller the firmware sets up, `CAN2.RX` to the second; `extended` marks a 29-bit
+identifier. The period is a multiple of the control period (a frame of the board goes at most once a period).
+`CAN_ACK` says whether another node acknowledges the firmware's frames (empty: always), `CAN_Power_off` whether the
+transceiver has no supply (empty: never). Every name is checked as in the other slots; a board with CAN lines needs
+firmware with a CAN controller.
+
+On page 2 the CAN part of the board logic shows for firmware with a CAN row of the tables (the sample the lead
+approved on 2026-11-28): the controllers the firmware names, with the place, a box for the CAN lines, and `CAN_ACK`
+and `CAN_Power_off`. A line is checked as it is typed, with the reason of the platform (for example "every 50 ms: a
+frame of the board goes at most once per control period, so its period is a multiple of 100 ms"), and the line
+"Checked:" names every CAN line with its controller, its bytes and when it goes. Firmware without a CAN row does not
+get this part.
+
+**One period with CAN.** After the start-up of the MCU (or its time moved on), the input pins, the pin edges and the
+call of a command, the entry reads `CAN_ACK`, `CAN_Power_off` and the conditions of the CAN lines; then the bus of
+every controller moves on (frames out while acknowledged and supplied), the frames of the board that are due are
+delivered (while supplied), the events reach the firmware's callbacks, and the loop makes its pass. While the MCU has
+no supply the conditions are still read, so that `rise` and `fall` keep their memory.
+
+**Probes before the approval.** The system probe of 140 periods (14 s) adds `probes.frames` to the record: the
+frames of every identifier (sent by the firmware, or sent by the board with those rejected and dropped), the serial
+ports, and notes that are information, not verdicts: frames of the board that were dropped or rejected, a controller
+the firmware started and sent nothing on, periods in which frames waited without an acknowledge. `adapter-draft`
+prints them, and page 2 shows them under the probes: one row per controller and identifier (the bus, who sent it,
+the frames, the gaps, the last bytes), the board's lines first and then the firmware's by their number of frames,
+six rows and the others folded; then the serial ports and the notes.
+
+**What was checked on 2026-11-28.**
+
+- Tests with firmware made up for them (`tests/python/test_adapter_sim_bus.py`, `test_adapter_can_serial.py`): the
+  two parts built with MSVC and with clang; the FDCAN rows only for the STM32G0 and the STM32G4; no row calls a part
+  itself; CAN lines that are taken and that are refused, with the reason; an STM32G0 application that lets current
+  flow only while a host sends 0x123 with byte 0 = 1 at least once a second, drafted from the tables with MSVC and
+  with clang, approved by the test and stepped through the contract: no FET without the host, both FETs on within
+  three periods of the frame, both off again after the second the firmware waits; a UART application of the HAL and
+  one of cyhal whose bytes are in the log; the command line prints the frames and the note of a bus without an
+  acknowledge. Added the same day with the decision on the screen: the same application as an STM32G4 one on
+  `FDCAN3` (the same rows, the third controller, its frames in the probe), the names of the controllers, and page 2
+  with it in Streamlit's AppTest (`test_app_adapter_slots.py`: the rows of the bus slots, a CAN line refused and then
+  taken, the draft and the table of its frames; firmware without CAN gets the slots empty and no CAN part).
+- Four firmware projects outside the repository, drafted from the tables at the first attempt with MSVC and
+  compared, before any approval, with the approved model adapter of the same firmware on the same inputs, bit for
+  bit (the outputs the checks read):
+  - the firmware of the lead (STM32G0B1 with FDCAN1 and a BQ41Z50; it sends 18 identifiers and lets current flow
+    only on the command frame 0x030 of the system controller), with the board logic of the notes its model adapter
+    was asked with and the three CAN lines above: 25 rows (9 of FDCAN), 15 probes passed, both FETs on from 3 s, 140
+    frames 0x030 delivered, no note. The same outputs in all 174 Tier A scenarios and in four sequences with commands
+    from outside; in 100,000 ticks at and around the thresholds the same FETs, trip states and counters, and in 5
+    ticks another return value and fault mask, all with both FETs off and every channel tripped. The rule of the
+    fault mask differs there: the entry from the tables gives what the firmware last read over the bus, the model
+    adapter the state of the gauge in a period the firmware does not read it.
+  - the single-pack version of that firmware (the same frames sent, nothing received but a fan frame): the same
+    outputs in all 174 scenarios, the four sequences and the 100,000 ticks.
+  - the vendor example of 2026-11-23 on the STM32 HAL (USART2) and on cyhal (PSoC 6; one row of the team for
+    `cyhal_syspm_sleep`, marked unsure): 7 probes passed each, 1,807 bytes in 139 writes on each port with the same
+    last 32 bytes, and the same outputs in all 174 scenarios, the four sequences and the 100,000 ticks.
+  - The telemetry and the report differ in every one of them, which no check reads.
+- The lead approved the four drafts the same day, and the official runs followed (Python engine, platform
+  `e883457`), each against a run of the approved model adapter of the same firmware under the same conditions:
+  - Tier A, all 174 scenarios with the verdict of the model adapter in each of the four: the firmware of the lead
+    72 PASS / 95 FAIL / 7 INCONCLUSIVE, its single-pack version 109 / 57 / 8, the vendor example 167 / 0 / 7 on
+    each MCU. The FAILs are those of the firmware; its model adapter has them in the same scenarios.
+  - Every closed loop (REGEN, CHARGER and SHUTDOWN of the firmware of the lead, LOWBAT of the single-pack version,
+    OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
+    equal byte for byte to those of the model adapter.
 
 ## Limits
 
@@ -1150,9 +1297,31 @@ python -m bms_core adapter-approve <work folder> --by <name>
 - The contract does not pass the control period. The request tells the model the period of the requirement set
   (`--period-ms`, 100 ms by default); firmware that keeps time gets it from the adapter as a constant.
 - Drafts from the platform's tables (2026-11-27) cover the STM32Cube HAL and Infineon cyhal, firmware with a gauge
-  IC that the virtual gauge stands for, and a bare-metal main loop. An RTOS start (`osKernelStart`), firmware that
-  writes the registers of its MCU itself, the structure of an AFE and the CAN, UART and USB functions of a library
-  have no table yet: such firmware keeps the way of a model, or its names are filled by rows of the team.
+  IC that the virtual gauge stands for, and a bare-metal main loop; since 2026-11-28 also the FDCAN of the STM32G0
+  and the STM32G4 and sending on a UART. The STM32G4 rests on the comparison of its HAL with that of the STM32G0
+  (above); no firmware of an STM32G4 other than the made-up one of the tests has been drafted. An RTOS start (`osKernelStart`), firmware that writes the registers of its MCU itself, the
+  structure of an AFE, bxCAN (`HAL_CAN_*`), the FDCAN of other STM32 families (their message RAM is not described
+  yet, and on some it is configurable), CAN FD frames of more than 8 bytes or with a switched bit rate, the CAN of
+  cyhal, receiving on a UART, sending with `_IT` or `_DMA`, SPI and USB have no rows yet: such firmware keeps the way
+  of a model, or its names are filled by rows of the team.
+- A frame the firmware sends goes over the bus when the bus moves on, once a control period before the pass of the
+  loop. On the MCU the bus empties a transmit buffer within a fraction of a millisecond, so firmware that sends more
+  frames in one pass than it has buffers finds them full in the simulation (`GetTxFifoFreeLevel` 0) where the board
+  would not. The frames of a pass are on the bus in the next period.
+- The bus has no error model: no error counters, no error passive, no bus-off, no error callback. Without an
+  acknowledge the frames wait and the last error is ACK, nothing more. Frames of other packs on the same bus and the
+  faults of a bus (a stuck level, a lost frame) are not modelled either.
+- The frames are in the record of the draft (`probes.frames`), not in the record of a run: what the firmware sends
+  during a scenario is neither kept nor read, and its telemetry and report frames are not interpreted. That is the
+  next step (telemetry slots).
+- A constant that the vendor header defines and the firmware tests only inside `#ifdef` (for example
+  `FDCAN_INTERRUPT_LINE0` around `HAL_FDCAN_ConfigInterruptLines`) is not seen by the scan of the firmware, and the
+  stand-in header does not define it: the code inside that `#ifdef` is left out of the build, where the MCU build has
+  it. For the interrupt lines this changes nothing in the simulation, which has none.
+- The entry of the tables gives the fault mask that the firmware last read over the bus. While the firmware does not
+  read the gauge (for example during its shutdown sequence) that value can be older than the state of the gauge;
+  against the model adapter of the lead's firmware this showed in 5 of 100,000 boundary ticks, never in a FET, a
+  trip state or a counter.
 - In a draft from the tables a wait of the firmware takes no simulated time, as in the drafts of a model before:
   one control period stands for one pass of the loop. A loop of the firmware that waits until the time of the MCU
   has moved on never ends inside one period.

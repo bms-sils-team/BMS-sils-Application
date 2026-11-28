@@ -89,11 +89,11 @@ def test_two_drafts_of_the_same_inputs_are_the_same_bytes(tmp_path):
 def test_a_name_the_tables_lack_ends_the_draft_and_names_it(tmp_path):
     files = dict(FIRMWARE, **{"Core/Src/app.c": APP.replace("void App_RequestShutdown(void)\n{\n",
                                                              "void App_RequestShutdown(void)\n{\n"
-                                                             "    (void)HAL_UART_Transmit(NULL, NULL, 0U, 10U);\n")})
+                                                             "    (void)HAL_SPI_Transmit(NULL, NULL, 0U, 10U);\n")})
     fw = _firmware(tmp_path, files)
     record = aa.draft_adapter(fw, tmp_path / "work", _backend(fw, tmp_path), toolchain="clang")
     assert record["status"] == "backend_error"
-    assert "function HAL_UART_Transmit" in record["reason"] and "page 2 shows them in red" in record["reason"]
+    assert "function HAL_SPI_Transmit" in record["reason"] and "page 2 shows them in red" in record["reason"]
 
 
 def test_a_board_logic_that_is_not_taken_ends_the_draft_with_its_line(tmp_path):

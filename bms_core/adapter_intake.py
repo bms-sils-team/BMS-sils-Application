@@ -25,9 +25,11 @@ import re
 from typing import Mapping, Optional, Sequence
 
 #: the operations of a host MCU adapter, in the order a page shows them; the last two are no operation
-OPERATIONS = ("Bus read", "Bus write", "Pin write", "Pin read", "Time", "Delay", "SPI transfer", "Analog read", "Event",
-              "No effect", "Not sorted")
+OPERATIONS = ("Bus read", "Bus write", "Pin write", "Pin read", "Time", "Delay", "SPI transfer", "Analog read",
+              "Bus (CAN, serial)", "Event", "No effect", "Not sorted")
 NO_EFFECT, NOT_SORTED, EVENT = "No effect", "Not sorted", "Event"
+#: the functions of a CAN controller or a serial port (2026-11-28): the platform parts sim_can and sim_serial
+BUS_CAN_SERIAL = "Bus (CAN, serial)"
 
 # What a name says, first match wins. The set-up words come first, so that "HAL_GPIO_Init" or "LL_GPIO_SetPinMode" is
 # no pin write; the words of power modes come before "sleep", so that a low-power entry is no delay.
@@ -40,8 +42,8 @@ _RULES = (
     (NO_EFFECT, "power mode", r"(?i)syspm|(^|_)pwr(_|$)|power|lowpower|(^|_)lpm(_|$)|stop_?mode|standby|deep_?sleep|hibernate"),
     (NO_EFFECT, "watchdog", r"(?i)iwdg|wwdg|wdt|wdg|watchdog"),
     (NO_EFFECT, "clock", r"(?i)(^|_)rcc(_|$)|clock|(^|_)clk(_|$)|(^|_)pll(_|$)|sysclk"),
-    (NO_EFFECT, "CAN, UART or USB: not modelled",
-     r"(?i)(^|_)(fd)?can(fd)?(_|$)|uart|usart|(^|_)usb(_|$)|(^|_)lin(_|$)"),
+    (BUS_CAN_SERIAL, "CAN or serial port: platform parts sim_can, sim_serial", r"(?i)(^|_)(fd)?can(fd)?(_|$)|uart|usart"),
+    (NO_EFFECT, "USB or LIN: not modelled", r"(?i)(^|_)usb(_|$)|(^|_)lin(_|$)"),
     (NO_EFFECT, "interrupt masking", r"(?i)disable_?irq|enable_?irq|critical|set_?priority|clear_?pending|^__nop$"),
     (NO_EFFECT, "does nothing here", r"(?i)^unused$|^assert_param$|^assert$"),
     ("Bus read", "", r"(?i)(i2c|iic|smbus|twi).*(read|receive|recv|rx)"),

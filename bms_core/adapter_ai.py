@@ -37,11 +37,12 @@ This module asks a language model for a *draft* of such an adapter and keeps the
 * The platform has two parts a draft may build with instead of writing a model of the IC next to the MCU
   (PLATFORM_PARTS, rule 11), and a draft names one of them at most. Since 2026-11-27 two more parts are for the MCU
   side and may be named with either: "sim_mcu" (pins, time, timers, pin edges, a halt) and, with the virtual gauge
-  only, "gauge_smbus" (the bytes of SMBus transfers to it). The virtual gauge is for firmware that leaves the channel
-  protections and the FETs to a gauge IC. The virtual AFE (2026-11-24) is for firmware that reads an analog front
-  end, decides the protections itself and switches the FETs through that IC: it measures and obeys, decides nothing
-  and has no register map, so the adapter always adds the register front of the firmware's IC on top of it. The
-  protections that an AFE has in hardware are not modelled.
+  only, "gauge_smbus" (the bytes of SMBus transfers to it); since 2026-11-28 also "sim_can" (CAN controllers, the
+  frames of the bus) and "sim_serial" (what the firmware sends on its serial ports). The virtual gauge is for
+  firmware that leaves the channel protections and the FETs to a gauge IC. The virtual AFE (2026-11-24) is for
+  firmware that reads an analog front end, decides the protections itself and switches the FETs through that IC: it
+  measures and obeys, decides nothing and has no register map, so the adapter always adds the register front of the
+  firmware's IC on top of it. The protections that an AFE has in hardware are not modelled.
 * The firmware's own files are compiled as they are. In the build of the firmware with its adapter (each draft, the
   approval, a refresh of the parts, a build with the data flash of a gauge) their compiler warnings are counted and
   do not stop the build (``warn_only`` of bms_core.dut_build; decision of the lead, 2026-11-24): firmware written for
@@ -188,6 +189,31 @@ PLATFORM_PARTS = {
             "blocks, ManufacturerBlockAccess 0x44 and the PEC the way a gauge of the BQ41Z50 family does on the bus. "
             "Use it, with \"virtual_gauge\", in the stand-ins of the I2C memory transfers of the vendor library instead "
             "of framing the bytes yourself. A register front of another IC does not use it."),
+    },
+    "sim_can": {
+        "kind": "bus",
+        "title": "the CAN controllers of the simulated MCU",
+        "files": ("dut/parts/sim_can/sim_can.h", "dut/parts/sim_can/sim_can.c"),
+        "about": (
+            "The CAN side of the MCU of an adapter (2026-11-28). Controllers with transmit buffers that work as a FIFO, "
+            "two receive FIFOs, standard and extended acceptance filters with a global rule for the rest, and "
+            "notifications. The bus moves on with SimCan_BusTick: with an acknowledge every waiting frame is sent and "
+            "logged, without one the frames wait and the last error is ACK. The board sends frames to the firmware with "
+            "SimCan_Deliver, and SimCan_DeliverEvents hands the events (a new frame in a FIFO, transmit done) to the "
+            "handler of the adapter, which calls the firmware's callbacks; run that delivery inside SimMcu_Run of "
+            "\"sim_mcu\" so that a halt in a callback returns. It keeps a log of the frames per identifier. Use it in the "
+            "stand-ins of the CAN functions of the vendor library instead of keeping FIFOs of your own. It reads no "
+            "frame's content and decides nothing about the pack."),
+    },
+    "sim_serial": {
+        "kind": "bus",
+        "title": "the serial ports of the simulated MCU",
+        "files": ("dut/parts/sim_serial/sim_serial.h", "dut/parts/sim_serial/sim_serial.c"),
+        "about": (
+            "The serial ports (UART, USART, SCI) of the MCU of an adapter as far as the firmware sends on them "
+            "(2026-11-28). SimSerial_Write takes the bytes the firmware sends on a port (a 32-bit key tells the ports "
+            "apart) and keeps a log per port; nothing is received. Use it in the stand-ins of the transmit functions "
+            "of the vendor library instead of keeping buffers of your own."),
     },
 }
 #: what is sent at most: files, bytes per file, bytes in all (a folder beyond these is refused, never cut short)
@@ -429,14 +455,21 @@ Rules for the adapter (an answer that breaks one is not accepted):
      "mapping.configuration" and list in "open_questions" that the thresholds and delays of the run do not reach
      it. A channel the firmware has no protection for reports count 0 and tripped 0 and is listed there too.
    Without such an IC in the firmware, name neither of the two.
-   Two more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu" also alone:
+   Four more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu", "sim_can" and
+   "sim_serial" also alone:
    - "sim_mcu": pins, the time of the MCU, periodic timers, the edges of pins and a halt (its header below). A
      stand-in of a GPIO, tick, delay, timer or interrupt function of the vendor library calls it instead of keeping
      tables and counters of its own; an endless loop of the firmware outside main (an error handler) becomes a
      call of SimMcu_Halt only in a file of yours, never by a change of a firmware file;
    - "gauge_smbus", only with "virtual_gauge": the bytes of an SMBus transfer to the virtual gauge, with words,
      blocks, ManufacturerBlockAccess 0x44 and the PEC (its header below). A stand-in of an I2C memory transfer
-     calls GaugeSmbus_Read or GaugeSmbus_Write instead of framing the bytes itself.
+     calls GaugeSmbus_Read or GaugeSmbus_Write instead of framing the bytes itself;
+   - "sim_can": the CAN controllers of the MCU, with transmit buffers, receive FIFOs, filters, notifications, a bus
+     that acknowledges or not, the frames the board sends and a log (its header below). A stand-in of a CAN function
+     of the vendor library calls it instead of keeping FIFOs of its own; the adapter runs SimCan_DeliverEvents
+     inside SimMcu_Run, and its handler calls the firmware's callbacks;
+   - "sim_serial": the serial ports of the MCU as far as the firmware sends on them (its header below). A stand-in
+     of a transmit function calls SimSerial_Write; nothing is received.
    Their files are compiled with yours like those of the IC parts; do not add files with their names.
 12. What reaches the pack from outside. The contract has an optional command entry (bms_dut_v2_command.h, below).
    When the firmware waits for something from outside the pack before it lets current flow or changes its state (a

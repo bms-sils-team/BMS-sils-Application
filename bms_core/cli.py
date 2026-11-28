@@ -1056,6 +1056,20 @@ def _print_probes(probes: dict) -> None:
         what = f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"]
         where = f" ({', '.join(b['places'])})" if b.get("places") else ""
         print(f"    the virtual gauge does not answer {what}, which the firmware sends{where}")
+    frames = probes.get("frames")
+    if frames:
+        for e in frames.get("can") or []:
+            who = "the firmware sent" if e["direction"] == "sent" else "the board sent"
+            gaps = (f"every {e['min_gap_ms']} ms" if e["min_gap_ms"] == e["max_gap_ms"]
+                    else f"every {e['min_gap_ms']} to {e['max_gap_ms']} ms") if e["frames"] > 1 else "once"
+            lost = "".join(f", {e[k]} {k}" for k in ("rejected", "dropped") if e.get(k))
+            print(f"    CAN {e['controller']} {e['id']}: {who} {e['frames']} frame(s), {gaps}{lost}; last bytes "
+                  f"{e['bytes'] or '(none)'}")
+        for p in frames.get("serial") or []:
+            print(f"    serial port {p['key']}: the firmware sent {p['bytes']} byte(s) in {p['writes']} write(s); last "
+                  f"{p['last'] or '(none)'}")
+        for n in frames.get("notices") or []:
+            print(f"    note: {n}")
 
 
 def cmd_adapter_draft(args) -> int:

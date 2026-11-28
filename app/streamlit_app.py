@@ -2316,8 +2316,9 @@ def _mcu_panel(fw: dict, form: dict) -> tuple[dict, str]:
                "called inside a function body and that the copy does not define, sorted by what their names say. It reads "
                "no vendor header and compiles nothing, so a row can be wrong, and a name it cannot place is left to you. "
                "\"Event\" also lists the interrupt handlers and library callbacks the copy defines. \"No effect\" is "
-               "set-up, clocks, power modes, watchdogs and CAN, UART and USB: CAN is not modelled. The draft of the "
-               "adapter does not use this table; it reads the sources itself.")
+               "set-up, clocks, power modes, watchdogs, USB and LIN. CAN and UART functions are \"Bus (CAN, serial)\": "
+               "the platform parts sim_can and sim_serial take them. The draft of the adapter does not use this table; "
+               "it reads the sources itself.")
     if scan["c_library"]:
         st.caption("Also called, and provided by the compiler of this PC (C library): "
                    + ", ".join(f"`{n}`" for n in scan["c_library"][:12])
@@ -2886,10 +2887,11 @@ def _adapter_changes(build: dict) -> list[str]:
         return [str(e)]
 
 
-def _show_adapter(record: dict, work: Path, ic=None) -> None:
+def _show_adapter(record: dict, work: Path, ic=None, controllers=()) -> None:
     """What a person reads before approving: the mapping the model chose, what it left out, and its files. ``ic`` is the
     place of part 3 of the page: what the draft read of the IC (its registers, its settings) is drawn there, and here
-    when no place is given."""
+    when no place is given. ``controllers`` are the CAN controllers the firmware names (_slot_analysis), for the
+    frames of the probes."""
     status = record.get("status")
     draft = record.get("draft") or {}
     n = len(record.get("attempts") or [])
@@ -3014,7 +3016,7 @@ def _show_adapter(record: dict, work: Path, ic=None) -> None:
         if m.get(key):
             st.markdown(f"**{title}**\n" + "\n".join(f"- {line}" for line in m[key]))
     if record.get("probes"):
-        _probes_block(record["probes"])
+        _probes_block(record["probes"], controllers)
     items = record.get("review_items") or []
     st.markdown(f"**Lines to read first: {len(items)}** (a comparison in a drafted C file that names a contract input, the "
                 "thresholds or the delays; an adapter must hold no protection logic. The scan finds candidates and proves "
@@ -3134,7 +3136,7 @@ def _slot_analysis(fw: dict) -> dict:
     """What the platform's tables give for the copy: the scan of bms_core.adapter_surface looked up in the table of its
     library and in the team table of this PC (bms_core.adapter_rules). Kept in the copy's state while the copy, the
     tables and the team tables are the same: {"key", "error", "sdk", "title", "slots", "red", "pins", "pins_spec",
-    "functions", "missing_headers", "team", "seconds"} (never raises)."""
+    "functions", "missing_headers", "team", "can_controllers", "seconds"} (never raises)."""
     from bms_core import adapter_board
     from bms_core import adapter_rules as ar
     from bms_core import adapter_surface
@@ -3152,7 +3154,7 @@ def _slot_analysis(fw: dict) -> dict:
     root = Path(fw["src"])
     texts = ar.firmware_texts(root)
     out = {"key": key, "error": "", "sdk": None, "title": None, "slots": [], "red": [], "pins": {}, "pins_spec": {},
-           "functions": {}, "missing_headers": [], "team": [], "seconds": 0.0}
+           "functions": {}, "missing_headers": [], "team": [], "can_controllers": [], "seconds": 0.0}
     try:
         scan = adapter_surface.scan_copy(root, texts)
     except adapter_surface.SurfaceError as e:
@@ -3175,20 +3177,67 @@ def _slot_analysis(fw: dict) -> dict:
         out.update(sdk=table.sdk, title=table.title, slots=ar.simulation_slots(res, texts), red=res.red,
                    pins=adapter_board.pin_names(table.pins, texts), pins_spec=dict(table.pins),
                    functions=adapter_board.functions_without_arguments(texts),
-                   team=list((table.team or {}).get("rows") or []))
+                   team=list((table.team or {}).get("rows") or []), can_controllers=ar.can_controllers(res))
     out["seconds"] = round(time.monotonic() - started, 1)
     fw["slot_analysis"] = out
     return out
 
 
+#: what a slot of the CAN controllers and the serial ports does in the simulation (page ②, simulation slots 1, as in the
+#: sample of 2026-11-28): one row per slot with the firmware's functions in it
+BUS_SLOT_TEXT = {"Virtual_can_config": "→ the platform part sim_can",
+                 "Virtual_can_send": "a frame goes out when a node acknowledges (CAN_ACK below)",
+                 "Virtual_can_receive": "the frames of your CAN lines below",
+                 "Virtual_serial_write": "→ the platform part sim_serial: what the firmware sends is logged, nothing is "
+                                         "received"}
+#: the events of a CAN controller as bms_core.adapter_rules.simulation_slots names them
+CAN_EVENT_TEXT = {"rx fifo0": "a new frame in receive FIFO 0", "rx fifo1": "a new frame in receive FIFO 1",
+                  "tx done": "a sent frame of a buffer whose notification is on"}
+
+
+def _places_text(places: list) -> str:
+    """Places "file:line" grouped by file, the files in the order of their first place: "main.c:274 · app.c:298, 2090"."""
+    by_file: dict = {}
+    for p in places:
+        path, _, line = str(p).rpartition(":")
+        if not path or not line.isdigit():
+            path, line = str(p), ""
+        lines = by_file.setdefault(path, [])
+        if line and line not in lines:
+            lines.append(line)
+    return " · ".join(f"{path}:{', '.join(sorted(lines, key=int))}" if lines else path for path, lines in by_file.items())
+
+
+def _bus_slot_row(slot: str, here: list) -> list:
+    """The row of a slot of the CAN controllers or the serial ports: the firmware's functions in it, where the firmware
+    calls them and what the slot does."""
+    if not here:
+        return [f"`{slot}`", "not used by this firmware", "—"]
+    names = ", ".join(f"`{s['function']}`" + ("" if s["source"] in ("platform", "firmware")
+                                                else f" (team row, marked {s['review']})") for s in here)
+    if slot == "Virtual_can_event":
+        return [f"`{slot}`", f"{names} (defined by your firmware)",
+                "; ".join(f"{CAN_EVENT_TEXT.get(s['op'], s['op'])} calls `{s['function']}`" for s in here)]
+    places = _places_text([s["where"][0] for s in here if s["where"]])
+    notes = []                                  # the note of the set-up of the controller first: it says which one it is
+    for s in sorted(here, key=lambda s: s.get("op") != "can_init"):
+        if s["why"] and s["why"] not in notes:
+            notes.append(s["why"])
+    return [f"`{slot}`", names, " · ".join(x for x in (places, BUS_SLOT_TEXT.get(slot, ""), *notes) if x) or "—"]
+
+
 def _library_slots(analysis: dict) -> None:
     """Page ②, simulation slots 1: every function of the MCU library the copy uses, by the slot of the simulation it
-    fills, with its places; a name without a row of the tables in red."""
+    fills, with its places; a name without a row of the tables in red. The slots of the CAN controllers and the
+    serial ports have one row each (2026-11-28)."""
     slots = analysis.get("slots") or []
-    from bms_core.adapter_rules import LIBRARY_SLOTS
+    from bms_core.adapter_rules import BUS_SLOTS, LIBRARY_SLOTS
     rows = []
     for slot in LIBRARY_SLOTS:
         here = [s for s in slots if s["slot"] == slot]
+        if slot in BUS_SLOTS:
+            rows.append(_bus_slot_row(slot, here))
+            continue
         if slot == "No effect" and here:
             platform = [s for s in here if s["source"] == "platform" or s["kind"] == "declaration"]
             if platform:
@@ -3396,6 +3445,10 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
                             help="A function of your firmware's headers that takes nothing, called once when the command "
                                  "goes from 0 to 1.")
     charger = st.text_input("CHARGER := (a charger is at the pack terminal)", key=f"slot_charger_{sha12}")
+    controllers = analysis.get("can_controllers") or []
+    can = _uses_can(analysis)
+    if can:
+        can_lines, can_ack, can_off = _can_inputs(sha12, controllers)
     lines = [ln.strip() for ln in names.splitlines() if ln.strip()]
     if power_off.strip():
         lines.append(f"MCU_Power_off := {power_off.strip()}")
@@ -3405,6 +3458,12 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
     lines += [f"FAULT_RESET := {fault}", f"SHUTDOWN_REQUEST := {shutdown}"]
     if charger.strip():
         lines.append(f"CHARGER := {charger.strip()}")
+    if can:
+        lines += [ln.strip() for ln in can_lines.splitlines() if ln.strip()]
+        if can_ack.strip():
+            lines.append(f"CAN_ACK := {can_ack.strip()}")
+        if can_off.strip():
+            lines.append(f"CAN_Power_off := {can_off.strip()}")
     text = "\n".join(lines)
     try:
         board = ab.parse_board(text, pins=pins, pins_spec=analysis.get("pins_spec") or {}, functions=sorted(funcs))
@@ -3417,10 +3476,56 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
     if board is not None:
         supply = ("latched: MCU_Wake gives it back, MCU_Power_off takes it at the end of a period" if board.latched
                   else "a level: the MCU has its supply while MCU_Power_off does not hold")
-        st.success(f"Checked: {len(board.given)} slot(s) given, {len(board.inputs)} input pin(s); the MCU supply is {supply}.")
+        st.success(f"Checked: {len(board.given)} slot(s) given, {len(board.inputs)} input pin(s); the MCU supply is {supply}."
+                   + (_can_lines_text(board, controllers) if can else ""))
     else:
         st.error(f"Not taken: {problem}.")
     return {"text": text, "board": board, "problem": problem, "charger_voltage_v": float(charger_v), "series_cells": ns}
+
+
+def _uses_can(analysis: dict) -> bool:
+    """Whether a function of the copy has a CAN row of the tables (then page ② asks for the CAN part of the board)."""
+    return any(str(s.get("op") or "").startswith("can_") for s in analysis.get("slots") or [])
+
+
+def _can_inputs(sha12: str, controllers: list) -> tuple:
+    """Page ②, simulation slots 3, the CAN part (the sample of 2026-11-28): the frames the system sends to the
+    firmware, CAN_ACK and CAN_Power_off. Returns what was typed (lines, CAN_ACK, CAN_Power_off)."""
+    named = []
+    for c in controllers:
+        notes = c["where"][:1] + ([f"its lines `CAN{c['controller'] + 1}.RX`"] if c["controller"] else [])
+        named.append(f"`{c['name']}`" + (f" ({'; '.join(notes)})" if notes else ""))
+    st.caption((f"CAN controllers your firmware names: {', '.join(named)}. " if controllers else
+                "Your firmware uses CAN controllers of the table. ")
+               + "Write the frames the system sends to it with `CAN.RX <id> every <n> ms [while <condition>] := <bytes>` "
+               "or `CAN.RX <id> on rise(<condition>) := <bytes>` (`CAN2.RX` for the second controller); a byte is 0 to "
+               "255 or a condition (0 or 1).")
+    lines = st.text_area("Frames the system sends to the firmware (one per line)", key=f"slot_can_rx_{sha12}", height=68,
+                         placeholder="CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := 1, 0")
+    ack = st.text_input("CAN_ACK := (another node acknowledges the firmware's frames; empty: always)",
+                        key=f"slot_can_ack_{sha12}", placeholder="Cmd.HEARTBEAT")
+    off = st.text_input("CAN_Power_off := (the CAN transceiver has no supply; empty: never)",
+                        key=f"slot_can_power_off_{sha12}", placeholder="MCU.BUCK_IN = Low")
+    return lines, ack, off
+
+
+def _can_lines_text(board, controllers: list) -> str:
+    """The CAN part of the line "Checked:" of the board logic: every CAN line with its controller, and the two slots."""
+    names = {c["controller"]: c["name"] for c in controllers}
+    said = []
+    for f in board.frames:
+        ident = f"0x{f['id']:08X}" if f["extended"] else f"0x{f['id']:03X}"
+        bus = names.get(f["controller"], f"controller {f['controller'] + 1} (your firmware names none)")
+        when = re.search(r"(?i)\b(every\s+\d+\s*ms.*|on\s+.*)$", f["text"].partition(":=")[0].strip())
+        n = len(f["data"])
+        said.append(f"{ident} to {bus}, {n} byte{'' if n == 1 else 's'}" + (f", {when.group(1)}" if when else ""))
+    k = len(said)
+    text = (f" {k} CAN line{'' if k == 1 else 's'}: " + "; ".join(said)) if said else " No CAN line: the system sends no frame"
+    ack, off = "CAN_ACK" in board.given, "CAN_Power_off" in board.given
+    if ack and off:
+        return text + "; CAN_ACK and CAN_Power_off given."
+    return (text + "; " + ("CAN_ACK given" if ack else "CAN_ACK empty: a node always acknowledges") + "; "
+            + ("CAN_Power_off given" if off else "CAN_Power_off empty: the transceiver always has its supply") + ".")
 
 
 def _simulation_slots(fw: dict, rs) -> dict:
@@ -3465,8 +3570,13 @@ def _simulation_slots(fw: dict, rs) -> dict:
                                                     "charger_voltage_v": board["charger_voltage_v"]}}
 
 
-def _probes_block(probes: dict) -> None:
-    """What a draft from the tables checked of itself before the approval (record "probes"): information, no verdict."""
+#: the rows of the table of frames that show before the others fold (page ②, as in the sample of 2026-11-28)
+FRAMES_SHOWN = 6
+
+
+def _probes_block(probes: dict, controllers=()) -> None:
+    """What a draft from the tables checked of itself before the approval (record "probes"): information, no verdict.
+    ``controllers`` name the CAN controllers in the table of frames (bms_core.adapter_rules.can_controllers)."""
     if probes.get("error"):
         st.warning(f"Probes before the approval: not run ({probes['error']}).")
         return
@@ -3477,12 +3587,55 @@ def _probes_block(probes: dict) -> None:
     rows += [["✓" if r["ok"] else "✗", f"`{r['function']}`", r["says"]] for r in probes.get("rows") or []]
     if rows:
         st.markdown(_md_table(["", "Probe", "Result"], rows))
+    if probes.get("frames"):
+        _frames_block(probes["frames"], controllers, (probes.get("system") or {}).get("periods"))
     bus = probes.get("bus") or []
     if bus:
         st.warning("The firmware sends commands the virtual gauge does not answer (a notice, not a verdict): "
                    + "; ".join((f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"])
                                + (f" ({', '.join(b['places'])})" if b.get("places") else "") for b in bus)
                    + ". For the firmware such a transfer fails, as with a gauge that does not answer.")
+
+
+def _frames_block(frames: dict, controllers, periods) -> None:
+    """The frames of the system probe (record "probes.frames", 2026-11-28): per CAN controller and identifier what the
+    board and the firmware sent, the serial ports, and the notes; information, no verdict."""
+    names = {c["controller"]: c["name"] for c in controllers or []}
+    can = frames.get("can")
+    if can is not None:
+        span = f" of the {periods * float(_reqset().ts_s):g} s" if periods else ""
+        st.markdown(f"**Frames{span} of the probe**")
+        board = [e for e in can if e["direction"] == "board"]
+        sent = sorted((e for e in can if e["direction"] != "board"), key=lambda e: (-e["frames"], e["controller"], e["id"]))
+        rows = []
+        for e in board + sent:
+            if e["frames"] > 1:
+                every = (f"{e['min_gap_ms']} ms" if e["min_gap_ms"] == e["max_gap_ms"]
+                         else f"{e['min_gap_ms']}–{e['max_gap_ms']} ms")
+            else:
+                every = "once" if e["frames"] == 1 else "—"
+            rows.append([names.get(e["controller"], f"CAN controller {e['controller']}"), f"`{e['id']}`",
+                         "the board (your CAN line)" if e["direction"] == "board" else "the firmware",
+                         str(e["frames"]) + "".join(f" · {e[k]} {k}" for k in ("rejected", "dropped") if e.get(k)),
+                         every, f"`{e['bytes']}`" if e["bytes"] else "—"])
+        header = ["Bus", "ID", "Sent by", "Frames", "Every", "Last bytes"]
+        if rows:
+            st.markdown(_md_table(header, rows[:FRAMES_SHOWN]))
+        else:
+            st.caption("No frame went over the bus.")
+        if len(rows) > FRAMES_SHOWN:
+            whose = " the firmware sent" if len(board) <= FRAMES_SHOWN else ""
+            with st.expander(f"… and {len(rows) - FRAMES_SHOWN} more identifier(s){whose}"):
+                st.markdown(_md_table(header, rows[FRAMES_SHOWN:]))
+    for p in frames.get("serial") or []:
+        last = p["last"].split()
+        st.markdown(f"**Serial port {p['key']}**: the firmware sent {p['bytes']} byte(s) in {p['writes']} write(s)"
+                    + (f"; the last {len(last)}: `{p['last']}`" if last else "") + ".")
+    notes = frames.get("notices") or []
+    if notes:
+        st.warning("Notes on the frames (information, no verdict): " + "; ".join(notes) + ".")
+    else:
+        st.caption("Notes on the frames (information, no verdict): none.")
 
 
 def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
@@ -3600,7 +3753,7 @@ def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
     record = state.get("record")
     if record is None:
         return
-    _show_adapter(record, work, ic=ic)
+    _show_adapter(record, work, ic=ic, controllers=(fw.get("slot_analysis") or {}).get("can_controllers") or [])
     if record.get("status") not in ("draft_built", "approved"):
         return
     built_with = _adapter_toolchain(record)

@@ -92,6 +92,22 @@ declarations:
           uint16_t address;
           uint32_t frequencyhal_hz;
       } cyhal_i2c_cfg_t;
+  # UART (2026-11-28): what the firmware sends, to the platform part sim_serial, with the transmit pin as the key of
+  # the port; nothing is received.
+  - id: uart
+    provides: [cyhal_uart_t, cyhal_uart_cfg_t, cyhal_uart_parity_t, CYHAL_UART_PARITY_NONE, CYHAL_UART_PARITY_EVEN,
+               CYHAL_UART_PARITY_ODD]
+    needs: [gpio, clock]
+    text: |
+      typedef enum { CYHAL_UART_PARITY_NONE = 0, CYHAL_UART_PARITY_EVEN = 1, CYHAL_UART_PARITY_ODD = 2 } cyhal_uart_parity_t;
+      typedef struct {
+          uint32_t data_bits;
+          uint32_t stop_bits;
+          cyhal_uart_parity_t parity;
+          uint8_t *rx_buffer;
+          uint32_t rx_buffer_size;
+      } cyhal_uart_cfg_t;
+      typedef struct { uint32_t sil_open; uint32_t sil_tx; } cyhal_uart_t;
   - id: timer
     provides: [cyhal_timer_t, cyhal_timer_cfg_t, cyhal_timer_direction_t, CYHAL_TIMER_DIR_UP, CYHAL_TIMER_DIR_DOWN,
                CYHAL_TIMER_DIR_UP_DOWN, cyhal_timer_event_t, CYHAL_TIMER_IRQ_NONE, CYHAL_TIMER_IRQ_TERMINAL_COUNT,
@@ -418,3 +434,75 @@ functions:
     store: 'obj->sil_timer'
     returns: CY_RSLT_SUCCESS
     needs: [result, timer]
+  # ------------------------------------------------------------------ UART: what the firmware sends (platform part sim_serial)
+  - name: cyhal_uart_init
+    prototype: 'cy_rslt_t cyhal_uart_init(cyhal_uart_t *obj, cyhal_gpio_t tx, cyhal_gpio_t rx, cyhal_gpio_t cts, cyhal_gpio_t rts, const cyhal_clock_t *clk, const cyhal_uart_cfg_t *cfg)'
+    kind: constant
+    note: the transmit pin names the port of sim_serial
+    requires: ['obj != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    returns: CY_RSLT_SUCCESS
+    sets: ['obj->sil_open = 1U', 'obj->sil_tx = (uint32_t)tx']
+    needs: [result, uart]
+  - name: cyhal_uart_set_baud
+    prototype: 'cy_rslt_t cyhal_uart_set_baud(cyhal_uart_t *obj, uint32_t baudrate, uint32_t *actualbaud)'
+    kind: constant
+    note: the rate changes nothing in the simulation; the actual rate is not written back
+    requires: ['obj != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    returns: CY_RSLT_SUCCESS
+    needs: [result, uart]
+  - name: cyhal_uart_write
+    prototype: 'cy_rslt_t cyhal_uart_write(cyhal_uart_t *obj, void *tx, size_t *tx_length)'
+    kind: translate
+    op: serial_write
+    note: every byte goes out at once; the time of the MCU does not move
+    requires: ['obj != NULL', 'obj->sil_open != 0U', 'tx != NULL', 'tx_length != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    key: 'obj->sil_tx'
+    data: 'tx'
+    size: 'tx_length[0]'
+    ok: CY_RSLT_SUCCESS
+    needs: [result, uart]
+    probe:
+      says: three bytes written on the port of transmit pin P5_1 are kept on that port
+      locals: ['cyhal_uart_t sil_uart', 'uint8_t sil_tx[3]', 'size_t sil_length']
+      steps: ['memset(&sil_uart, 0, sizeof(sil_uart))', 'sil_uart.sil_open = 1U', 'sil_uart.sil_tx = (uint32_t)P5_1',
+              'sil_tx[0] = 0x41U', 'sil_tx[1] = 0x42U', 'sil_tx[2] = 0x43U', 'sil_length = 3U']
+      expect: '(cyhal_uart_write(&sil_uart, sil_tx, &sil_length) == CY_RSLT_SUCCESS) && (SimSerial_LogChannels() == 1U) && (SimSerial_LogKey(0U) == (uint32_t)P5_1) && (SimSerial_LogBytes(0U) == 3U) && (sil_length == 3U)'
+  - name: cyhal_uart_putc
+    prototype: 'cy_rslt_t cyhal_uart_putc(cyhal_uart_t *obj, uint32_t value)'
+    kind: translate
+    op: serial_put
+    requires: ['obj != NULL', 'obj->sil_open != 0U']
+    error: SIL_CYHAL_RSLT_ERROR
+    key: 'obj->sil_tx'
+    byte: 'value'
+    ok: CY_RSLT_SUCCESS
+    needs: [result, uart]
+    probe:
+      says: one byte put on the port of transmit pin P5_1 is kept on that port
+      locals: ['cyhal_uart_t sil_uart']
+      steps: ['memset(&sil_uart, 0, sizeof(sil_uart))', 'sil_uart.sil_open = 1U', 'sil_uart.sil_tx = (uint32_t)P5_1']
+      expect: '(cyhal_uart_putc(&sil_uart, 0x5AU) == CY_RSLT_SUCCESS) && (SimSerial_LogBytes(0U) == 1U) && (SimSerial_LogByte(0U, 0U) == 0x5AU)'
+  - name: cyhal_uart_read
+    prototype: 'cy_rslt_t cyhal_uart_read(cyhal_uart_t *obj, void *rx, size_t *rx_length)'
+    kind: constant
+    note: nothing is received on a serial port of the simulation
+    requires: ['obj != NULL', 'rx_length != NULL']
+    error: SIL_CYHAL_RSLT_ERROR
+    returns: CY_RSLT_SUCCESS
+    sets: ['rx_length[0] = 0U']
+    needs: [result, uart]
+  - name: cyhal_uart_getc
+    prototype: 'cy_rslt_t cyhal_uart_getc(cyhal_uart_t *obj, uint8_t *value, uint32_t timeout)'
+    kind: constant
+    note: nothing is received; the wait ends without a byte
+    returns: SIL_CYHAL_RSLT_ERROR
+    needs: [result, uart]
+  - name: cyhal_uart_free
+    prototype: 'void cyhal_uart_free(cyhal_uart_t *obj)'
+    kind: constant
+    requires: ['obj != NULL']
+    sets: ['obj->sil_open = 0U']
+    needs: [uart]

@@ -31,6 +31,18 @@ pin_events:                   # what an edge of a pin calls: the first entry who
     any: HAL_GPIO_EXTI_Callback
     argument: '(uint16_t)(1UL << pin)'
     firmware: true
+can_events:                   # what an event of a CAN controller (platform part sim_can) calls, as the HAL's FDCAN
+                              # interrupt handler does: the first entry whose header pattern matches a missing header; a
+                              # callback the firmware does not define is not called (the HAL's own is empty). The
+                              # STM32G0 and the STM32G4, as the FDCAN rows below. "controllers": the names of the
+                              # firmware for the controllers of sim_can (group 1 counts them from 1), for what page 2
+                              # shows.
+  - header: '^stm32g[04]'
+    controllers: '^FDCAN([1-3])$'
+    rx_fifo0: 'HAL_FDCAN_RxFifo0Callback((FDCAN_HandleTypeDef *)handle, FDCAN_IT_RX_FIFO0_NEW_MESSAGE)'
+    rx_fifo1: 'HAL_FDCAN_RxFifo1Callback((FDCAN_HandleTypeDef *)handle, FDCAN_IT_RX_FIFO1_NEW_MESSAGE)'
+    tx_done: 'HAL_FDCAN_TxBufferCompleteCallback((FDCAN_HandleTypeDef *)handle, flags)'
+    firmware: true
 
 declarations:
   - id: base
@@ -266,6 +278,353 @@ declarations:
       void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin);
       void HAL_GPIO_EXTI_Rising_Callback(uint16_t GPIO_Pin);
       void HAL_GPIO_EXTI_Falling_Callback(uint16_t GPIO_Pin);
+  # FDCAN (2026-11-28): the HAL of the STM32G0 (stm32g0xx_hal_fdcan.h of STM32Cube FW_G0 V1.6.3), whose controller has
+  # a message RAM of fixed layout. The fields and types of the structures and the values of the constants are those of
+  # that HAL; a value of an FDCAN_IT_* constant is the bit of the interrupt enable register (RM0444, FDCAN_IE). The
+  # STM32G4 has the same FDCAN: compared on 2026-11-28 with STM32Cube FW_G4 V1.6.0, the 200 definitions, the
+  # structures and the functions of its stm32g4xx_hal_fdcan.h, the 92 bit positions of the FDCAN registers in its
+  # device header (stm32g474xx.h against stm32g0b1xx.h) and the message RAM of its stm32g4xx_hal_fdcan.c (28 standard
+  # and 8 extended filters, 2 receive FIFOs of 3, 3 transmit buffers) are those of the STM32G0; only the address of
+  # the message RAM differs. Its FDCAN3 (STM32G47x, G48x) is a third controller of sim_can.
+  - id: fdcan_instance
+    provides: [FDCAN_GlobalTypeDef]
+    text: |
+      typedef struct { uint32_t sil_controller; } FDCAN_GlobalTypeDef;
+      extern FDCAN_GlobalTypeDef SilStm32_Fdcan[2];
+  - id: fdcan_instance_object
+    pattern: '^FDCAN([12])$'
+    text: |
+      #define {0} (&SilStm32_Fdcan[{1}U - 1U])
+    needs: [fdcan_instance]
+  - id: fdcan3_instance_object
+    pattern: '^FDCAN(3)$'
+    text: |
+      extern FDCAN_GlobalTypeDef SilStm32_Fdcan3;
+      #define {0} (&SilStm32_Fdcan3)
+    needs: [fdcan_instance]
+  - id: fdcan_handle
+    provides: [HAL_FDCAN_StateTypeDef, HAL_FDCAN_STATE_RESET, HAL_FDCAN_STATE_READY, HAL_FDCAN_STATE_BUSY,
+               HAL_FDCAN_STATE_ERROR, FDCAN_InitTypeDef, FDCAN_HandleTypeDef, HAL_FDCAN_ERROR_NONE, HAL_FDCAN_ERROR_PARAM,
+               HAL_FDCAN_ERROR_FIFO_EMPTY, HAL_FDCAN_ERROR_FIFO_FULL]
+    needs: [fdcan_instance, functional_state]
+    text: |
+      typedef enum {
+          HAL_FDCAN_STATE_RESET = 0x00U,
+          HAL_FDCAN_STATE_READY = 0x01U,
+          HAL_FDCAN_STATE_BUSY = 0x02U,
+          HAL_FDCAN_STATE_ERROR = 0x03U
+      } HAL_FDCAN_StateTypeDef;
+      typedef struct {
+          uint32_t ClockDivider;
+          uint32_t FrameFormat;
+          uint32_t Mode;
+          FunctionalState AutoRetransmission;
+          FunctionalState TransmitPause;
+          FunctionalState ProtocolException;
+          uint32_t NominalPrescaler;
+          uint32_t NominalSyncJumpWidth;
+          uint32_t NominalTimeSeg1;
+          uint32_t NominalTimeSeg2;
+          uint32_t DataPrescaler;
+          uint32_t DataSyncJumpWidth;
+          uint32_t DataTimeSeg1;
+          uint32_t DataTimeSeg2;
+          uint32_t StdFiltersNbr;
+          uint32_t ExtFiltersNbr;
+          uint32_t TxFifoQueueMode;
+      } FDCAN_InitTypeDef;
+      typedef struct {
+          FDCAN_GlobalTypeDef *Instance;
+          FDCAN_InitTypeDef Init;
+          uint32_t LatestTxFifoQRequest;
+          HAL_FDCAN_StateTypeDef State;
+          uint32_t ErrorCode;
+      } FDCAN_HandleTypeDef;
+      #define HAL_FDCAN_ERROR_NONE            ((uint32_t)0x00000000U)
+      #define HAL_FDCAN_ERROR_PARAM           ((uint32_t)0x00000020U)
+      #define HAL_FDCAN_ERROR_FIFO_EMPTY      ((uint32_t)0x00000100U)
+      #define HAL_FDCAN_ERROR_FIFO_FULL       ((uint32_t)0x00000200U)
+  - id: fdcan_constants
+    provides: [FDCAN_CLOCK_DIV1, FDCAN_CLOCK_DIV2, FDCAN_FRAME_CLASSIC, FDCAN_FRAME_FD_NO_BRS, FDCAN_FRAME_FD_BRS,
+               FDCAN_MODE_NORMAL, FDCAN_MODE_RESTRICTED_OPERATION, FDCAN_MODE_BUS_MONITORING,
+               FDCAN_MODE_INTERNAL_LOOPBACK, FDCAN_MODE_EXTERNAL_LOOPBACK, FDCAN_TX_FIFO_OPERATION,
+               FDCAN_TX_QUEUE_OPERATION, FDCAN_STANDARD_ID, FDCAN_EXTENDED_ID, FDCAN_DATA_FRAME, FDCAN_REMOTE_FRAME,
+               FDCAN_ESI_ACTIVE, FDCAN_ESI_PASSIVE, FDCAN_BRS_OFF, FDCAN_BRS_ON, FDCAN_CLASSIC_CAN, FDCAN_FD_CAN,
+               FDCAN_NO_TX_EVENTS, FDCAN_STORE_TX_EVENTS, FDCAN_TX_BUFFER0, FDCAN_TX_BUFFER1, FDCAN_TX_BUFFER2,
+               FDCAN_RX_FIFO0, FDCAN_RX_FIFO1, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_ACCEPT_IN_RX_FIFO1, FDCAN_REJECT,
+               FDCAN_FILTER_REMOTE, FDCAN_REJECT_REMOTE]
+    text: |
+      #define FDCAN_CLOCK_DIV1                ((uint32_t)0x00000000U)
+      #define FDCAN_CLOCK_DIV2                ((uint32_t)0x00000001U)
+      #define FDCAN_FRAME_CLASSIC             ((uint32_t)0x00000000U)
+      #define FDCAN_FRAME_FD_NO_BRS           ((uint32_t)0x00000100U)
+      #define FDCAN_FRAME_FD_BRS              ((uint32_t)0x00000300U)
+      #define FDCAN_MODE_NORMAL               ((uint32_t)0x00000000U)
+      #define FDCAN_MODE_RESTRICTED_OPERATION ((uint32_t)0x00000001U)
+      #define FDCAN_MODE_BUS_MONITORING       ((uint32_t)0x00000002U)
+      #define FDCAN_MODE_INTERNAL_LOOPBACK    ((uint32_t)0x00000003U)
+      #define FDCAN_MODE_EXTERNAL_LOOPBACK    ((uint32_t)0x00000004U)
+      #define FDCAN_TX_FIFO_OPERATION         ((uint32_t)0x00000000U)
+      #define FDCAN_TX_QUEUE_OPERATION        ((uint32_t)0x01000000U)
+      #define FDCAN_STANDARD_ID               ((uint32_t)0x00000000U)
+      #define FDCAN_EXTENDED_ID               ((uint32_t)0x40000000U)
+      #define FDCAN_DATA_FRAME                ((uint32_t)0x00000000U)
+      #define FDCAN_REMOTE_FRAME              ((uint32_t)0x20000000U)
+      #define FDCAN_ESI_ACTIVE                ((uint32_t)0x00000000U)
+      #define FDCAN_ESI_PASSIVE               ((uint32_t)0x80000000U)
+      #define FDCAN_BRS_OFF                   ((uint32_t)0x00000000U)
+      #define FDCAN_BRS_ON                    ((uint32_t)0x00100000U)
+      #define FDCAN_CLASSIC_CAN               ((uint32_t)0x00000000U)
+      #define FDCAN_FD_CAN                    ((uint32_t)0x00200000U)
+      #define FDCAN_NO_TX_EVENTS              ((uint32_t)0x00000000U)
+      #define FDCAN_STORE_TX_EVENTS           ((uint32_t)0x00800000U)
+      #define FDCAN_TX_BUFFER0                ((uint32_t)0x00000001U)
+      #define FDCAN_TX_BUFFER1                ((uint32_t)0x00000002U)
+      #define FDCAN_TX_BUFFER2                ((uint32_t)0x00000004U)
+      #define FDCAN_RX_FIFO0                  ((uint32_t)0x00000040U)
+      #define FDCAN_RX_FIFO1                  ((uint32_t)0x00000041U)
+      #define FDCAN_ACCEPT_IN_RX_FIFO0        ((uint32_t)0x00000000U)
+      #define FDCAN_ACCEPT_IN_RX_FIFO1        ((uint32_t)0x00000001U)
+      #define FDCAN_REJECT                    ((uint32_t)0x00000002U)
+      #define FDCAN_FILTER_REMOTE             ((uint32_t)0x00000000U)
+      #define FDCAN_REJECT_REMOTE             ((uint32_t)0x00000001U)
+  - id: fdcan_dlc
+    pattern: '^FDCAN_DLC_BYTES_([0-8])$'
+    text: |
+      #define {0} ((uint32_t){1}U)
+  - id: fdcan_filter
+    provides: [FDCAN_FilterTypeDef, FDCAN_FILTER_RANGE, FDCAN_FILTER_DUAL, FDCAN_FILTER_MASK, FDCAN_FILTER_RANGE_NO_EIDM,
+               FDCAN_FILTER_DISABLE, FDCAN_FILTER_TO_RXFIFO0, FDCAN_FILTER_TO_RXFIFO1, FDCAN_FILTER_REJECT, FDCAN_FILTER_HP,
+               FDCAN_FILTER_TO_RXFIFO0_HP, FDCAN_FILTER_TO_RXFIFO1_HP]
+    text: |
+      typedef struct {
+          uint32_t IdType;
+          uint32_t FilterIndex;
+          uint32_t FilterType;
+          uint32_t FilterConfig;
+          uint32_t FilterID1;
+          uint32_t FilterID2;
+      } FDCAN_FilterTypeDef;
+      #define FDCAN_FILTER_RANGE              ((uint32_t)0x00000000U)
+      #define FDCAN_FILTER_DUAL               ((uint32_t)0x00000001U)
+      #define FDCAN_FILTER_MASK               ((uint32_t)0x00000002U)
+      #define FDCAN_FILTER_RANGE_NO_EIDM      ((uint32_t)0x00000003U)
+      #define FDCAN_FILTER_DISABLE            ((uint32_t)0x00000000U)
+      #define FDCAN_FILTER_TO_RXFIFO0         ((uint32_t)0x00000001U)
+      #define FDCAN_FILTER_TO_RXFIFO1         ((uint32_t)0x00000002U)
+      #define FDCAN_FILTER_REJECT             ((uint32_t)0x00000003U)
+      #define FDCAN_FILTER_HP                 ((uint32_t)0x00000004U)
+      #define FDCAN_FILTER_TO_RXFIFO0_HP      ((uint32_t)0x00000005U)
+      #define FDCAN_FILTER_TO_RXFIFO1_HP      ((uint32_t)0x00000006U)
+  - id: fdcan_headers
+    provides: [FDCAN_TxHeaderTypeDef, FDCAN_RxHeaderTypeDef]
+    text: |
+      typedef struct {
+          uint32_t Identifier;
+          uint32_t IdType;
+          uint32_t TxFrameType;
+          uint32_t DataLength;
+          uint32_t ErrorStateIndicator;
+          uint32_t BitRateSwitch;
+          uint32_t FDFormat;
+          uint32_t TxEventFifoControl;
+          uint32_t MessageMarker;
+      } FDCAN_TxHeaderTypeDef;
+      typedef struct {
+          uint32_t Identifier;
+          uint32_t IdType;
+          uint32_t RxFrameType;
+          uint32_t DataLength;
+          uint32_t ErrorStateIndicator;
+          uint32_t BitRateSwitch;
+          uint32_t FDFormat;
+          uint32_t RxTimestamp;
+          uint32_t FilterIndex;
+          uint32_t IsFilterMatchingFrame;
+      } FDCAN_RxHeaderTypeDef;
+  - id: fdcan_status
+    provides: [FDCAN_ProtocolStatusTypeDef, FDCAN_PROTOCOL_ERROR_NONE, FDCAN_PROTOCOL_ERROR_STUFF,
+               FDCAN_PROTOCOL_ERROR_FORM, FDCAN_PROTOCOL_ERROR_ACK, FDCAN_PROTOCOL_ERROR_BIT1, FDCAN_PROTOCOL_ERROR_BIT0,
+               FDCAN_PROTOCOL_ERROR_CRC, FDCAN_PROTOCOL_ERROR_NO_CHANGE, FDCAN_COM_STATE_SYNC, FDCAN_COM_STATE_IDLE,
+               FDCAN_COM_STATE_RX, FDCAN_COM_STATE_TX]
+    text: |
+      typedef struct {
+          uint32_t LastErrorCode;
+          uint32_t DataLastErrorCode;
+          uint32_t Activity;
+          uint32_t ErrorPassive;
+          uint32_t Warning;
+          uint32_t BusOff;
+          uint32_t RxESIflag;
+          uint32_t RxBRSflag;
+          uint32_t RxFDFflag;
+          uint32_t ProtocolException;
+          uint32_t TDCvalue;
+      } FDCAN_ProtocolStatusTypeDef;
+      #define FDCAN_PROTOCOL_ERROR_NONE       ((uint32_t)0x00000000U)
+      #define FDCAN_PROTOCOL_ERROR_STUFF      ((uint32_t)0x00000001U)
+      #define FDCAN_PROTOCOL_ERROR_FORM       ((uint32_t)0x00000002U)
+      #define FDCAN_PROTOCOL_ERROR_ACK        ((uint32_t)0x00000003U)
+      #define FDCAN_PROTOCOL_ERROR_BIT1       ((uint32_t)0x00000004U)
+      #define FDCAN_PROTOCOL_ERROR_BIT0       ((uint32_t)0x00000005U)
+      #define FDCAN_PROTOCOL_ERROR_CRC        ((uint32_t)0x00000006U)
+      #define FDCAN_PROTOCOL_ERROR_NO_CHANGE  ((uint32_t)0x00000007U)
+      #define FDCAN_COM_STATE_SYNC            ((uint32_t)0x00000000U)
+      #define FDCAN_COM_STATE_IDLE            ((uint32_t)0x00000008U)
+      #define FDCAN_COM_STATE_RX              ((uint32_t)0x00000010U)
+      #define FDCAN_COM_STATE_TX              ((uint32_t)0x00000018U)
+  - id: fdcan_interrupts
+    provides: [FDCAN_IT_RX_FIFO0_NEW_MESSAGE, FDCAN_IT_RX_FIFO0_FULL, FDCAN_IT_RX_FIFO0_MESSAGE_LOST,
+               FDCAN_IT_RX_FIFO1_NEW_MESSAGE, FDCAN_IT_RX_FIFO1_FULL, FDCAN_IT_RX_FIFO1_MESSAGE_LOST,
+               FDCAN_IT_RX_HIGH_PRIORITY_MSG, FDCAN_IT_TX_COMPLETE, FDCAN_IT_TX_ABORT_COMPLETE, FDCAN_IT_TX_FIFO_EMPTY,
+               FDCAN_IT_TX_EVT_FIFO_NEW_DATA, FDCAN_IT_TX_EVT_FIFO_FULL, FDCAN_IT_TX_EVT_FIFO_ELT_LOST,
+               FDCAN_IT_TIMESTAMP_WRAPAROUND, FDCAN_IT_RAM_ACCESS_FAILURE, FDCAN_IT_TIMEOUT_OCCURRED,
+               FDCAN_IT_ERROR_LOGGING_OVERFLOW, FDCAN_IT_ERROR_PASSIVE, FDCAN_IT_ERROR_WARNING, FDCAN_IT_BUS_OFF,
+               FDCAN_IT_RAM_WATCHDOG, FDCAN_IT_ARB_PROTOCOL_ERROR, FDCAN_IT_DATA_PROTOCOL_ERROR,
+               FDCAN_IT_RESERVED_ADDRESS_ACCESS]
+    text: |
+      #define FDCAN_IT_RX_FIFO0_NEW_MESSAGE     ((uint32_t)0x00000001U)
+      #define FDCAN_IT_RX_FIFO0_FULL            ((uint32_t)0x00000002U)
+      #define FDCAN_IT_RX_FIFO0_MESSAGE_LOST    ((uint32_t)0x00000004U)
+      #define FDCAN_IT_RX_FIFO1_NEW_MESSAGE     ((uint32_t)0x00000008U)
+      #define FDCAN_IT_RX_FIFO1_FULL            ((uint32_t)0x00000010U)
+      #define FDCAN_IT_RX_FIFO1_MESSAGE_LOST    ((uint32_t)0x00000020U)
+      #define FDCAN_IT_RX_HIGH_PRIORITY_MSG     ((uint32_t)0x00000040U)
+      #define FDCAN_IT_TX_COMPLETE              ((uint32_t)0x00000080U)
+      #define FDCAN_IT_TX_ABORT_COMPLETE        ((uint32_t)0x00000100U)
+      #define FDCAN_IT_TX_FIFO_EMPTY            ((uint32_t)0x00000200U)
+      #define FDCAN_IT_TX_EVT_FIFO_NEW_DATA     ((uint32_t)0x00000400U)
+      #define FDCAN_IT_TX_EVT_FIFO_FULL         ((uint32_t)0x00000800U)
+      #define FDCAN_IT_TX_EVT_FIFO_ELT_LOST     ((uint32_t)0x00001000U)
+      #define FDCAN_IT_TIMESTAMP_WRAPAROUND     ((uint32_t)0x00002000U)
+      #define FDCAN_IT_RAM_ACCESS_FAILURE       ((uint32_t)0x00004000U)
+      #define FDCAN_IT_TIMEOUT_OCCURRED         ((uint32_t)0x00008000U)
+      #define FDCAN_IT_ERROR_LOGGING_OVERFLOW   ((uint32_t)0x00010000U)
+      #define FDCAN_IT_ERROR_PASSIVE            ((uint32_t)0x00020000U)
+      #define FDCAN_IT_ERROR_WARNING            ((uint32_t)0x00040000U)
+      #define FDCAN_IT_BUS_OFF                  ((uint32_t)0x00080000U)
+      #define FDCAN_IT_RAM_WATCHDOG             ((uint32_t)0x00100000U)
+      #define FDCAN_IT_ARB_PROTOCOL_ERROR       ((uint32_t)0x00200000U)
+      #define FDCAN_IT_DATA_PROTOCOL_ERROR      ((uint32_t)0x00400000U)
+      #define FDCAN_IT_RESERVED_ADDRESS_ACCESS  ((uint32_t)0x00800000U)
+  # FDCAN_INTERRUPT_LINE0 and 1 are written only for firmware that names them outside a conditional: the scan of the
+  # firmware cannot see a name behind #ifdef, so defining them always would bring calls into the build that no
+  # stand-in answers. HAL_FDCAN_ConfigInterruptLines only routes interrupts to a line; it changes nothing here.
+  - id: fdcan_interrupt_lines
+    provides: [FDCAN_INTERRUPT_LINE0, FDCAN_INTERRUPT_LINE1]
+    text: |
+      #define FDCAN_INTERRUPT_LINE0             ((uint32_t)0x00000001U)
+      #define FDCAN_INTERRUPT_LINE1             ((uint32_t)0x00000002U)
+  - id: fdcan_callbacks
+    needs: [fdcan_handle]
+    text: |
+      void HAL_FDCAN_RxFifo0Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo0ITs);
+      void HAL_FDCAN_RxFifo1Callback(FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo1ITs);
+      void HAL_FDCAN_TxBufferCompleteCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t BufferIndexes);
+      void HAL_FDCAN_ErrorCallback(FDCAN_HandleTypeDef *hfdcan);
+      void HAL_FDCAN_ErrorStatusCallback(FDCAN_HandleTypeDef *hfdcan, uint32_t ErrorStatusITs);
+      void HAL_FDCAN_MspInit(FDCAN_HandleTypeDef *hfdcan);
+      void HAL_FDCAN_MspDeInit(FDCAN_HandleTypeDef *hfdcan);
+  # UART (2026-11-28): what the firmware sends; nothing is received. The values are the bits of the USART control
+  # registers that the HAL names (positions checked against the device header of the STM32G0B1); nothing a stand-in
+  # does depends on them. An instance is a key of the platform part sim_serial.
+  - id: usart_instance
+    provides: [USART_TypeDef]
+    text: |
+      typedef struct { uint32_t sil_key; } USART_TypeDef;
+      extern USART_TypeDef SilStm32_Usart[13];
+  - id: usart_instance_object
+    pattern: '^U(S)?ART([1-9]|10)$'
+    text: |
+      #define {0} (&SilStm32_Usart[{2}U])
+    needs: [usart_instance]
+  - id: lpuart_instance_object
+    pattern: '^LPUART([12])$'
+    text: |
+      #define {0} (&SilStm32_Usart[10U + {1}U])
+    needs: [usart_instance]
+  - id: uart_handle
+    provides: [HAL_UART_StateTypeDef, HAL_UART_STATE_RESET, HAL_UART_STATE_READY, HAL_UART_STATE_BUSY,
+               HAL_UART_STATE_BUSY_TX, HAL_UART_STATE_BUSY_RX, HAL_UART_STATE_BUSY_TX_RX, HAL_UART_STATE_TIMEOUT,
+               HAL_UART_STATE_ERROR, UART_InitTypeDef, UART_AdvFeatureInitTypeDef, UART_HandleTypeDef]
+    needs: [usart_instance]
+    text: |
+      typedef uint32_t HAL_UART_StateTypeDef;
+      #define HAL_UART_STATE_RESET            0x00000000U
+      #define HAL_UART_STATE_READY            0x00000020U
+      #define HAL_UART_STATE_BUSY             0x00000024U
+      #define HAL_UART_STATE_BUSY_TX          0x00000021U
+      #define HAL_UART_STATE_BUSY_RX          0x00000022U
+      #define HAL_UART_STATE_BUSY_TX_RX       0x00000023U
+      #define HAL_UART_STATE_TIMEOUT          0x000000A0U
+      #define HAL_UART_STATE_ERROR            0x000000E0U
+      typedef struct {
+          uint32_t BaudRate;
+          uint32_t WordLength;
+          uint32_t StopBits;
+          uint32_t Parity;
+          uint32_t Mode;
+          uint32_t HwFlowCtl;
+          uint32_t OverSampling;
+          uint32_t OneBitSampling;
+          uint32_t ClockPrescaler;
+      } UART_InitTypeDef;
+      typedef struct {
+          uint32_t AdvFeatureInit;
+          uint32_t TxPinLevelInvert;
+          uint32_t RxPinLevelInvert;
+          uint32_t DataInvert;
+          uint32_t Swap;
+          uint32_t OverrunDisable;
+          uint32_t DMADisableonRxError;
+          uint32_t AutoBaudRateEnable;
+          uint32_t AutoBaudRateMode;
+          uint32_t MSBFirst;
+      } UART_AdvFeatureInitTypeDef;
+      typedef struct {
+          USART_TypeDef *Instance;
+          UART_InitTypeDef Init;
+          UART_AdvFeatureInitTypeDef AdvancedInit;
+          const uint8_t *pTxBuffPtr;
+          uint16_t TxXferSize;
+          uint16_t TxXferCount;
+          uint8_t *pRxBuffPtr;
+          uint16_t RxXferSize;
+          uint16_t RxXferCount;
+          HAL_UART_StateTypeDef gState;
+          HAL_UART_StateTypeDef RxState;
+          uint32_t ErrorCode;
+      } UART_HandleTypeDef;
+  - id: uart_constants
+    provides: [UART_WORDLENGTH_7B, UART_WORDLENGTH_8B, UART_WORDLENGTH_9B, UART_STOPBITS_0_5, UART_STOPBITS_1,
+               UART_STOPBITS_1_5, UART_STOPBITS_2, UART_PARITY_NONE, UART_PARITY_EVEN, UART_PARITY_ODD, UART_MODE_RX,
+               UART_MODE_TX, UART_MODE_TX_RX, UART_HWCONTROL_NONE, UART_HWCONTROL_RTS, UART_HWCONTROL_CTS,
+               UART_HWCONTROL_RTS_CTS, UART_OVERSAMPLING_16, UART_OVERSAMPLING_8, UART_ONE_BIT_SAMPLE_DISABLE,
+               UART_ONE_BIT_SAMPLE_ENABLE, UART_PRESCALER_DIV1, UART_ADVFEATURE_NO_INIT]
+    text: |
+      #define UART_WORDLENGTH_7B              0x10000000U
+      #define UART_WORDLENGTH_8B              0x00000000U
+      #define UART_WORDLENGTH_9B              0x00001000U
+      #define UART_STOPBITS_0_5               0x00001000U
+      #define UART_STOPBITS_1                 0x00000000U
+      #define UART_STOPBITS_1_5               0x00003000U
+      #define UART_STOPBITS_2                 0x00002000U
+      #define UART_PARITY_NONE                0x00000000U
+      #define UART_PARITY_EVEN                0x00000400U
+      #define UART_PARITY_ODD                 0x00000600U
+      #define UART_MODE_RX                    0x00000004U
+      #define UART_MODE_TX                    0x00000008U
+      #define UART_MODE_TX_RX                 0x0000000CU
+      #define UART_HWCONTROL_NONE             0x00000000U
+      #define UART_HWCONTROL_RTS              0x00000100U
+      #define UART_HWCONTROL_CTS              0x00000200U
+      #define UART_HWCONTROL_RTS_CTS          0x00000300U
+      #define UART_OVERSAMPLING_16            0x00000000U
+      #define UART_OVERSAMPLING_8             0x00008000U
+      #define UART_ONE_BIT_SAMPLE_DISABLE     0x00000000U
+      #define UART_ONE_BIT_SAMPLE_ENABLE      0x00000800U
+      #define UART_PRESCALER_DIV1             0x00000000U
+      #define UART_ADVFEATURE_NO_INIT         0x00000000U
 
 helpers:                      # platform code in the stub file, which the rows may call
   - id: gpio_storage
@@ -280,6 +639,18 @@ helpers:                      # platform code in the stub file, which the rows m
     for: [system_core_clock]
     text: |
       uint32_t SystemCoreClock = 16000000U;
+  - id: fdcan_storage
+    for: [fdcan_instance]
+    text: |
+      FDCAN_GlobalTypeDef SilStm32_Fdcan[2] = {{0U}, {1U}};
+  - id: fdcan3_storage
+    for: [fdcan3_instance_object]
+    text: |
+      FDCAN_GlobalTypeDef SilStm32_Fdcan3 = {2U};
+  - id: usart_storage
+    for: [usart_instance]
+    text: |
+      USART_TypeDef SilStm32_Usart[13] = {{0U}, {1U}, {2U}, {3U}, {4U}, {5U}, {6U}, {7U}, {8U}, {9U}, {10U}, {11U}, {12U}};
 
 functions:
   - name: HAL_Init
@@ -448,3 +819,344 @@ functions:
       steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1', 'sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U',
               'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)']
       expect: '(HAL_I2C_Mem_Write(&sil_bus, 0x16U, 0x00U, I2C_MEMADD_SIZE_8BIT, sil_tx, 2U, 10U) == HAL_OK) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'
+  # ---------------------------------------------- FDCAN of the STM32G0 and the STM32G4 (platform part sim_can)
+  - name: HAL_FDCAN_Init
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *hfdcan)'
+    kind: translate
+    op: can_init
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'the FDCAN of the STM32G0 and of the STM32G4, with a message RAM of fixed layout (3 transmit buffers, 2 receive FIFOs of 3 frames); the FDCAN of other families is not described yet'
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    error: HAL_ERROR
+    controller: 'hfdcan->Instance->sil_controller'
+    tx_buffers: '3U'
+    fifo0: '3U'
+    fifo1: '3U'
+    sets: ['hfdcan->State = HAL_FDCAN_STATE_READY', 'hfdcan->ErrorCode = HAL_FDCAN_ERROR_NONE', 'hfdcan->LatestTxFifoQRequest = 0U']
+    ok: HAL_OK
+    needs: [status, fdcan_handle, fdcan_constants, fdcan_callbacks]
+    probe:
+      says: FDCAN1 set up by HAL_FDCAN_Init has 3 free transmit buffers and a ready handle
+      locals: ['FDCAN_HandleTypeDef sil_can']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1']
+      expect: '(HAL_FDCAN_Init(&sil_can) == HAL_OK) && (SimCan_TxFree(0U) == 3U) && (sil_can.State == HAL_FDCAN_STATE_READY)'
+  - name: HAL_FDCAN_DeInit
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *hfdcan)'
+    kind: constant
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    sets: ['hfdcan->State = HAL_FDCAN_STATE_RESET']
+    needs: [status, fdcan_handle]
+  - name: HAL_FDCAN_ConfigGlobalFilter
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *hfdcan, uint32_t NonMatchingStd, uint32_t NonMatchingExt, uint32_t RejectRemoteStd, uint32_t RejectRemoteExt)'
+    kind: translate
+    op: can_filter_global
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    standard: '(NonMatchingStd == FDCAN_ACCEPT_IN_RX_FIFO1) ? SIM_CAN_TO_FIFO1 : ((NonMatchingStd == FDCAN_REJECT) ? SIM_CAN_REJECT : SIM_CAN_TO_FIFO0)'
+    extended: '(NonMatchingExt == FDCAN_ACCEPT_IN_RX_FIFO1) ? SIM_CAN_TO_FIFO1 : ((NonMatchingExt == FDCAN_REJECT) ? SIM_CAN_REJECT : SIM_CAN_TO_FIFO0)'
+    remote_standard: '(RejectRemoteStd == FDCAN_REJECT_REMOTE)'
+    remote_extended: '(RejectRemoteExt == FDCAN_REJECT_REMOTE)'
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_constants]
+    probe:
+      says: with extended identifiers rejected, an extended frame does not reach a FIFO and a standard one does
+      locals: ['FDCAN_HandleTypeDef sil_can', 'SimCanFrame sil_ext', 'SimCanFrame sil_std']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              'memset(&sil_ext, 0, sizeof(sil_ext))', 'sil_ext.id = 0x18FF50E5U', 'sil_ext.extended = 1', 'sil_ext.dlc = 1U',
+              'memset(&sil_std, 0, sizeof(sil_std))', 'sil_std.id = 0x030U', 'sil_std.dlc = 1U']
+      expect: '(HAL_FDCAN_ConfigGlobalFilter(&sil_can, FDCAN_ACCEPT_IN_RX_FIFO0, FDCAN_REJECT, FDCAN_REJECT_REMOTE, FDCAN_REJECT_REMOTE) == HAL_OK) && (SimCan_Start(0U, &sil_can) == 0) && (SimCan_Deliver(0U, &sil_ext) == SIM_CAN_REJECTED) && (SimCan_Deliver(0U, &sil_std) == SIM_CAN_DELIVERED) && (SimCan_RxLevel(0U, 0U) == 1U)'
+  - name: HAL_FDCAN_ConfigFilter
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *hfdcan, const FDCAN_FilterTypeDef *sFilterConfig)'
+    kind: translate
+    op: can_filter
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'a filter that only sets the high priority (FDCAN_FILTER_HP) is not modelled and is refused'
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'sFilterConfig != NULL',
+               'sFilterConfig->FilterIndex < ((sFilterConfig->IdType == FDCAN_EXTENDED_ID) ? hfdcan->Init.ExtFiltersNbr : hfdcan->Init.StdFiltersNbr)',
+               'sFilterConfig->FilterConfig != FDCAN_FILTER_HP']
+    error: HAL_ERROR
+    controller: 'hfdcan->Instance->sil_controller'
+    extended: '(sFilterConfig->IdType == FDCAN_EXTENDED_ID)'
+    index: 'sFilterConfig->FilterIndex'
+    type: '(sFilterConfig->FilterType == FDCAN_FILTER_DUAL) ? SIM_CAN_FILTER_DUAL : ((sFilterConfig->FilterType == FDCAN_FILTER_MASK) ? SIM_CAN_FILTER_MASK : SIM_CAN_FILTER_RANGE)'
+    id1: 'sFilterConfig->FilterID1'
+    id2: 'sFilterConfig->FilterID2'
+    to: '(sFilterConfig->FilterConfig == FDCAN_FILTER_DISABLE) ? SIM_CAN_FILTER_OFF : (((sFilterConfig->FilterConfig == FDCAN_FILTER_TO_RXFIFO1) || (sFilterConfig->FilterConfig == FDCAN_FILTER_TO_RXFIFO1_HP)) ? SIM_CAN_TO_FIFO1 : ((sFilterConfig->FilterConfig == FDCAN_FILTER_REJECT) ? SIM_CAN_REJECT : SIM_CAN_TO_FIFO0))'
+    ok: HAL_OK
+    needs: [status, fdcan_handle, fdcan_constants, fdcan_filter]
+    probe:
+      says: a mask filter to FIFO 1 takes 0x123 into FIFO 1
+      locals: ['FDCAN_HandleTypeDef sil_can', 'FDCAN_FilterTypeDef sil_filter', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', 'sil_can.Init.StdFiltersNbr = 1U',
+              '(void)SimCan_Configure(0U, 3U, 3U, 3U)', 'memset(&sil_filter, 0, sizeof(sil_filter))',
+              'sil_filter.IdType = FDCAN_STANDARD_ID', 'sil_filter.FilterIndex = 0U', 'sil_filter.FilterType = FDCAN_FILTER_MASK',
+              'sil_filter.FilterConfig = FDCAN_FILTER_TO_RXFIFO1', 'sil_filter.FilterID1 = 0x120U', 'sil_filter.FilterID2 = 0x7F0U',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x123U', 'sil_frame.dlc = 1U']
+      expect: '(HAL_FDCAN_ConfigFilter(&sil_can, &sil_filter) == HAL_OK) && (SimCan_Start(0U, &sil_can) == 0) && (SimCan_Deliver(0U, &sil_frame) == SIM_CAN_DELIVERED) && (SimCan_RxLevel(0U, 1U) == 1U)'
+  - name: HAL_FDCAN_ConfigInterruptLines
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigInterruptLines(FDCAN_HandleTypeDef *hfdcan, uint32_t ITList, uint32_t InterruptLine)'
+    kind: constant
+    headers: ['^stm32g0', '^stm32g4']
+    note: routes interrupts to a line of the MCU; nothing changes in the simulation
+    requires: ['hfdcan != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    needs: [status, fdcan_handle, fdcan_interrupts, fdcan_interrupt_lines]
+  - name: HAL_FDCAN_ActivateNotification
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *hfdcan, uint32_t ActiveITs, uint32_t BufferIndexes)'
+    kind: translate
+    op: can_notify_on
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'a new frame in a FIFO and the transmission of the buffers in BufferIndexes call back; other interrupts of the controller are not modelled'
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    notify: '(((ActiveITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO0 : 0U) | (((ActiveITs & FDCAN_IT_RX_FIFO1_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO1 : 0U) | (((ActiveITs & FDCAN_IT_TX_COMPLETE) != 0U) ? SIM_CAN_NOTIFY_TX_DONE : 0U)'
+    buffers: 'BufferIndexes'
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_interrupts, fdcan_constants]
+    probe:
+      says: with the new-message notification of FIFO 0 on, a delivered frame records one event
+      locals: ['FDCAN_HandleTypeDef sil_can', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U',
+              'sil_frame.dlc = 2U']
+      expect: '(HAL_FDCAN_ActivateNotification(&sil_can, FDCAN_IT_RX_FIFO0_NEW_MESSAGE, 0U) == HAL_OK) && (SimCan_Deliver(0U, &sil_frame) == SIM_CAN_DELIVERED) && (SimCan_EventsWaiting() == 1U)'
+  - name: HAL_FDCAN_DeactivateNotification
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_DeactivateNotification(FDCAN_HandleTypeDef *hfdcan, uint32_t InactiveITs)'
+    kind: translate
+    op: can_notify_off
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    notify: '(((InactiveITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO0 : 0U) | (((InactiveITs & FDCAN_IT_RX_FIFO1_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO1 : 0U) | (((InactiveITs & FDCAN_IT_TX_COMPLETE) != 0U) ? SIM_CAN_NOTIFY_TX_DONE : 0U)'
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_interrupts]
+    probe:
+      says: with the new-message notification of FIFO 0 off again, a delivered frame records no event
+      locals: ['FDCAN_HandleTypeDef sil_can', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', '(void)SimCan_NotifyOn(0U, SIM_CAN_NOTIFY_RX_FIFO0, 0U)',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U', 'sil_frame.dlc = 2U']
+      expect: '(HAL_FDCAN_DeactivateNotification(&sil_can, FDCAN_IT_RX_FIFO0_NEW_MESSAGE) == HAL_OK) && (SimCan_Deliver(0U, &sil_frame) == SIM_CAN_DELIVERED) && (SimCan_EventsWaiting() == 0U)'
+  - name: HAL_FDCAN_Start
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *hfdcan)'
+    kind: translate
+    op: can_start
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    handle: 'hfdcan'
+    sets: ['hfdcan->State = HAL_FDCAN_STATE_BUSY']
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle]
+    probe:
+      says: a started FDCAN1 takes part in the bus, once
+      locals: ['FDCAN_HandleTypeDef sil_can']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)']
+      expect: '(HAL_FDCAN_Start(&sil_can) == HAL_OK) && (SimCan_Started(0U) == 1) && (sil_can.State == HAL_FDCAN_STATE_BUSY) && (HAL_FDCAN_Start(&sil_can) == HAL_ERROR)'
+  - name: HAL_FDCAN_Stop
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef *hfdcan)'
+    kind: translate
+    op: can_stop
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    sets: ['hfdcan->State = HAL_FDCAN_STATE_READY']
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle]
+    probe:
+      says: a stopped FDCAN1 takes part in the bus no more
+      locals: ['FDCAN_HandleTypeDef sil_can']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)']
+      expect: '(HAL_FDCAN_Stop(&sil_can) == HAL_OK) && (SimCan_Started(0U) == 0)'
+  - name: HAL_FDCAN_AddMessageToTxFifoQ
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *hfdcan, const FDCAN_TxHeaderTypeDef *pTxHeader, const uint8_t *pTxData)'
+    kind: translate
+    op: can_send
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'classic frames of at most 8 bytes; a frame in the FD format is refused'
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'pTxHeader != NULL', 'pTxData != NULL',
+               'pTxHeader->FDFormat == FDCAN_CLASSIC_CAN', 'pTxHeader->DataLength <= 8U']
+    controller: 'hfdcan->Instance->sil_controller'
+    id: 'pTxHeader->Identifier'
+    extended: '(pTxHeader->IdType == FDCAN_EXTENDED_ID)'
+    remote: '(pTxHeader->TxFrameType == FDCAN_REMOTE_FRAME)'
+    dlc: 'pTxHeader->DataLength'
+    data: 'pTxData'
+    sets: ['hfdcan->LatestTxFifoQRequest = (1UL << (uint32_t)sil_buffer)']
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_constants, fdcan_headers]
+    probe:
+      says: a frame put in the transmit FIFO is sent with its identifier and bytes when the bus acknowledges
+      locals: ['FDCAN_HandleTypeDef sil_can', 'FDCAN_TxHeaderTypeDef sil_header', 'uint8_t sil_data[8]', 'HAL_StatusTypeDef sil_status', 'uint32_t sil_i']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_header, 0, sizeof(sil_header))', 'sil_header.Identifier = 0x123U',
+              'sil_header.IdType = FDCAN_STANDARD_ID', 'sil_header.TxFrameType = FDCAN_DATA_FRAME',
+              'sil_header.DataLength = FDCAN_DLC_BYTES_8', 'sil_header.FDFormat = FDCAN_CLASSIC_CAN',
+              'for (sil_i = 0U; sil_i < 8U; ++sil_i) { sil_data[sil_i] = (uint8_t)(sil_i + 1U); }',
+              'sil_status = HAL_FDCAN_AddMessageToTxFifoQ(&sil_can, &sil_header, sil_data)', 'SimCan_BusTick(0U, 1)']
+      expect: '(sil_status == HAL_OK) && (SimCan_LogEntries() == 1U) && (SimCan_LogDirection(0U) == SIM_CAN_LOG_SENT) && (SimCan_LogId(0U) == 0x123U) && (SimCan_LogDlc(0U) == 8U) && (SimCan_LogByte(0U, 7U) == 8U)'
+  - name: HAL_FDCAN_GetTxFifoFreeLevel
+    prototype: 'uint32_t HAL_FDCAN_GetTxFifoFreeLevel(const FDCAN_HandleTypeDef *hfdcan)'
+    kind: translate
+    op: can_tx_free
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    error: '0U'
+    controller: 'hfdcan->Instance->sil_controller'
+    returns: 'sil_count'
+    needs: [fdcan_handle]
+    probe:
+      says: one waiting frame leaves 2 of the 3 transmit buffers free
+      locals: ['FDCAN_HandleTypeDef sil_can', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.dlc = 1U',
+              '(void)SimCan_Send(0U, &sil_frame)']
+      expect: 'HAL_FDCAN_GetTxFifoFreeLevel(&sil_can) == 2U'
+  - name: HAL_FDCAN_GetRxFifoFillLevel
+    prototype: 'uint32_t HAL_FDCAN_GetRxFifoFillLevel(const FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo)'
+    kind: translate
+    op: can_rx_level
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
+    error: '0U'
+    controller: 'hfdcan->Instance->sil_controller'
+    fifo: '(RxFifo == FDCAN_RX_FIFO1) ? 1U : 0U'
+    returns: 'sil_count'
+    needs: [fdcan_handle, fdcan_constants]
+    probe:
+      says: one frame delivered to FIFO 0 gives a fill level of 1
+      locals: ['FDCAN_HandleTypeDef sil_can', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U',
+              'sil_frame.dlc = 2U', '(void)SimCan_Deliver(0U, &sil_frame)']
+      expect: '(HAL_FDCAN_GetRxFifoFillLevel(&sil_can, FDCAN_RX_FIFO0) == 1U) && (HAL_FDCAN_GetRxFifoFillLevel(&sil_can, FDCAN_RX_FIFO1) == 0U)'
+  - name: HAL_FDCAN_GetRxMessage
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *hfdcan, uint32_t RxLocation, FDCAN_RxHeaderTypeDef *pRxHeader, uint8_t *pRxData)'
+    kind: translate
+    op: can_receive
+    headers: ['^stm32g0', '^stm32g4']
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'pRxHeader != NULL', 'pRxData != NULL',
+               '(RxLocation == FDCAN_RX_FIFO0) || (RxLocation == FDCAN_RX_FIFO1)']
+    controller: 'hfdcan->Instance->sil_controller'
+    fifo: '(RxLocation == FDCAN_RX_FIFO1) ? 1U : 0U'
+    data: 'pRxData'
+    sets: ['pRxHeader->Identifier = sil_frame.id',
+           'pRxHeader->IdType = (sil_frame.extended != 0) ? FDCAN_EXTENDED_ID : FDCAN_STANDARD_ID',
+           'pRxHeader->RxFrameType = (sil_frame.remote != 0) ? FDCAN_REMOTE_FRAME : FDCAN_DATA_FRAME',
+           'pRxHeader->DataLength = sil_frame.dlc', 'pRxHeader->ErrorStateIndicator = FDCAN_ESI_ACTIVE',
+           'pRxHeader->BitRateSwitch = FDCAN_BRS_OFF', 'pRxHeader->FDFormat = FDCAN_CLASSIC_CAN',
+           'pRxHeader->RxTimestamp = 0U',
+           'pRxHeader->FilterIndex = (sil_frame.filter == SIM_CAN_NO_FILTER) ? 0U : sil_frame.filter',
+           'pRxHeader->IsFilterMatchingFrame = (sil_frame.filter == SIM_CAN_NO_FILTER) ? 1U : 0U']
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_constants, fdcan_headers]
+    probe:
+      says: the oldest frame of FIFO 0 comes out with its identifier, its length and its bytes
+      locals: ['FDCAN_HandleTypeDef sil_can', 'FDCAN_RxHeaderTypeDef sil_header', 'SimCanFrame sil_frame', 'uint8_t sil_data[8]']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U',
+              'sil_frame.dlc = 2U', 'sil_frame.data[0] = 1U', '(void)SimCan_Deliver(0U, &sil_frame)',
+              'memset(&sil_header, 0, sizeof(sil_header))', 'memset(sil_data, 0, sizeof(sil_data))']
+      expect: '(HAL_FDCAN_GetRxMessage(&sil_can, FDCAN_RX_FIFO0, &sil_header, sil_data) == HAL_OK) && (sil_header.Identifier == 0x030U) && (sil_header.IdType == FDCAN_STANDARD_ID) && (sil_header.DataLength == FDCAN_DLC_BYTES_2) && (sil_data[0] == 1U) && (sil_header.IsFilterMatchingFrame == 1U) && (HAL_FDCAN_GetRxMessage(&sil_can, FDCAN_RX_FIFO0, &sil_header, sil_data) == HAL_ERROR)'
+  - name: HAL_FDCAN_GetProtocolStatus
+    prototype: 'HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(const FDCAN_HandleTypeDef *hfdcan, FDCAN_ProtocolStatusTypeDef *ProtocolStatus)'
+    kind: translate
+    op: can_status
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'the last error code is NONE after a frame went over the bus, ACK while no node acknowledges, NO_CHANGE once read; error counters and bus-off are not modelled'
+    requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'ProtocolStatus != NULL']
+    controller: 'hfdcan->Instance->sil_controller'
+    sets: ['ProtocolStatus->LastErrorCode = (sil_error == SIM_CAN_ERROR_ACK) ? FDCAN_PROTOCOL_ERROR_ACK : ((sil_error == SIM_CAN_ERROR_NONE) ? FDCAN_PROTOCOL_ERROR_NONE : FDCAN_PROTOCOL_ERROR_NO_CHANGE)',
+           'ProtocolStatus->DataLastErrorCode = FDCAN_PROTOCOL_ERROR_NO_CHANGE', 'ProtocolStatus->Activity = FDCAN_COM_STATE_IDLE',
+           'ProtocolStatus->ErrorPassive = 0U', 'ProtocolStatus->Warning = 0U',
+           'ProtocolStatus->BusOff = (sil_bus_off != 0) ? 1U : 0U', 'ProtocolStatus->RxESIflag = 0U',
+           'ProtocolStatus->RxBRSflag = 0U', 'ProtocolStatus->RxFDFflag = 0U', 'ProtocolStatus->ProtocolException = 0U',
+           'ProtocolStatus->TDCvalue = 0U']
+    ok: HAL_OK
+    error: HAL_ERROR
+    needs: [status, fdcan_handle, fdcan_status]
+    probe:
+      says: a frame no node acknowledges gives the last error ACK, and NO_CHANGE when read again
+      locals: ['FDCAN_HandleTypeDef sil_can', 'FDCAN_ProtocolStatusTypeDef sil_first', 'FDCAN_ProtocolStatusTypeDef sil_second', 'SimCanFrame sil_frame']
+      steps: ['memset(&sil_can, 0, sizeof(sil_can))', 'sil_can.Instance = FDCAN1', '(void)SimCan_Configure(0U, 3U, 3U, 3U)',
+              '(void)SimCan_Start(0U, &sil_can)', 'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.dlc = 1U',
+              '(void)SimCan_Send(0U, &sil_frame)', 'SimCan_BusTick(0U, 0)']
+      expect: '(HAL_FDCAN_GetProtocolStatus(&sil_can, &sil_first) == HAL_OK) && (sil_first.LastErrorCode == FDCAN_PROTOCOL_ERROR_ACK) && (sil_first.BusOff == 0U) && (HAL_FDCAN_GetProtocolStatus(&sil_can, &sil_second) == HAL_OK) && (sil_second.LastErrorCode == FDCAN_PROTOCOL_ERROR_NO_CHANGE)'
+  # ------------------------------------------------------------------ UART: what the firmware sends (platform part sim_serial)
+  - name: HAL_UART_Init
+    prototype: 'HAL_StatusTypeDef HAL_UART_Init(UART_HandleTypeDef *huart)'
+    kind: constant
+    requires: ['huart != NULL', 'huart->Instance != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    sets: ['huart->gState = HAL_UART_STATE_READY', 'huart->RxState = HAL_UART_STATE_READY', 'huart->ErrorCode = 0U']
+    needs: [status, uart_handle, uart_constants]
+  - name: HAL_HalfDuplex_Init
+    prototype: 'HAL_StatusTypeDef HAL_HalfDuplex_Init(UART_HandleTypeDef *huart)'
+    kind: constant
+    requires: ['huart != NULL', 'huart->Instance != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    sets: ['huart->gState = HAL_UART_STATE_READY', 'huart->RxState = HAL_UART_STATE_READY', 'huart->ErrorCode = 0U']
+    needs: [status, uart_handle, uart_constants]
+  - name: HAL_UART_DeInit
+    prototype: 'HAL_StatusTypeDef HAL_UART_DeInit(UART_HandleTypeDef *huart)'
+    kind: constant
+    requires: ['huart != NULL']
+    error: HAL_ERROR
+    returns: HAL_OK
+    sets: ['huart->gState = HAL_UART_STATE_RESET', 'huart->RxState = HAL_UART_STATE_RESET']
+    needs: [status, uart_handle]
+  - name: HAL_UART_Transmit
+    prototype: 'HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pData, uint16_t Size, uint32_t Timeout)'
+    kind: translate
+    op: serial_write
+    note: every byte goes out at once; the time of the MCU does not move
+    requires: ['huart != NULL', 'huart->Instance != NULL', 'pData != NULL', 'Size != 0U']
+    error: HAL_ERROR
+    key: 'huart->Instance->sil_key'
+    data: 'pData'
+    size: 'Size'
+    ok: HAL_OK
+    needs: [status, uart_handle]
+    probe:
+      says: three bytes sent on USART2 are kept on the port of USART2
+      locals: ['UART_HandleTypeDef sil_uart', 'uint8_t sil_tx[3]']
+      steps: ['memset(&sil_uart, 0, sizeof(sil_uart))', 'sil_uart.Instance = USART2', 'sil_tx[0] = 0x41U', 'sil_tx[1] = 0x42U',
+              'sil_tx[2] = 0x43U']
+      expect: '(HAL_UART_Transmit(&sil_uart, sil_tx, 3U, 10U) == HAL_OK) && (SimSerial_LogChannels() == 1U) && (SimSerial_LogKey(0U) == 2U) && (SimSerial_LogBytes(0U) == 3U) && (SimSerial_LogByte(0U, 2U) == 0x43U)'
+  - name: HAL_UART_Receive
+    prototype: 'HAL_StatusTypeDef HAL_UART_Receive(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size, uint32_t Timeout)'
+    kind: constant
+    note: nothing is received on a serial port of the simulation
+    returns: HAL_TIMEOUT
+    needs: [status, uart_handle]
+  - name: HAL_UART_Receive_IT
+    prototype: 'HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)'
+    kind: constant
+    note: the reception starts and never completes; nothing is received on a serial port of the simulation
+    requires: ['huart != NULL', 'pData != NULL', 'Size != 0U']
+    error: HAL_ERROR
+    returns: HAL_OK
+    needs: [status, uart_handle]
+  - name: HAL_UART_Receive_DMA
+    prototype: 'HAL_StatusTypeDef HAL_UART_Receive_DMA(UART_HandleTypeDef *huart, uint8_t *pData, uint16_t Size)'
+    kind: constant
+    note: the reception starts and never completes; nothing is received on a serial port of the simulation
+    requires: ['huart != NULL', 'pData != NULL', 'Size != 0U']
+    error: HAL_ERROR
+    returns: HAL_OK
+    needs: [status, uart_handle]

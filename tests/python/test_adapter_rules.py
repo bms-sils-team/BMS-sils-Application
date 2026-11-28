@@ -84,12 +84,12 @@ def test_a_row_names_only_its_parameters_the_names_of_its_table_and_c():
     assert "names thresholds" in ar.check_row(bad["a word of the contract"], table)
     assert "names SimMcu_PinLevel" in ar.check_row(bad["a call of a platform part"], table)
     assert "names s_somewhere" in ar.check_row(bad["a name of nothing"], table)
-    body = {"name": "HAL_UART_Transmit", "kind": "body",
-            "prototype": "HAL_StatusTypeDef HAL_UART_Transmit(void *huart, const uint8_t *pData, uint16_t Size, uint32_t Timeout)",
-            "body": "(void)huart; (void)pData; (void)Size; (void)Timeout;\nreturn HAL_OK;"}
+    body = {"name": "HAL_SPI_Transmit", "kind": "body",
+            "prototype": "HAL_StatusTypeDef HAL_SPI_Transmit(void *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)",
+            "body": "(void)hspi; (void)pData; (void)Size; (void)Timeout;\nreturn HAL_OK;"}
     assert ar.check_row(body, table) is None
     assert "names VGauge_ChargeFetOn" in ar.check_row(dict(body, body="return VGauge_ChargeFetOn() ? HAL_OK : HAL_ERROR;"), table)
-    assert "has no return" in ar.check_row(dict(body, body="(void)huart;"), table)
+    assert "has no return" in ar.check_row(dict(body, body="(void)hspi;"), table)
 
 
 def test_the_table_is_chosen_by_the_missing_vendor_headers():
@@ -103,27 +103,27 @@ def test_the_table_is_chosen_by_the_missing_vendor_headers():
 NEEDS = {
     "missing_headers": ["stm32f4xx_hal.h", "FreeRTOS.h"],
     "functions": [{"name": "HAL_GPIO_WritePin", "calls": 3, "where": ["app.c:10"]},
-                  {"name": "HAL_UART_Transmit", "calls": 1, "where": ["app.c:20"]},
+                  {"name": "HAL_SPI_Transmit", "calls": 1, "where": ["app.c:20"]},
                   {"name": "__HAL_RCC_GPIOA_CLK_ENABLE", "calls": 1, "where": ["main.c:40"]}],
     "types": [{"name": "GPIO_InitTypeDef", "uses": 1, "where": ["main.c:30"]}],
     "identifiers": [{"name": "GPIOA", "uses": 2, "where": ["app.c:10"]},
                     {"name": "GPIO_PIN_5", "uses": 2, "where": ["app.c:10"]},
-                    {"name": "UART_WORDLENGTH_8B", "uses": 1, "where": ["main.c:50"]}],
+                    {"name": "SPI_DATASIZE_8BIT", "uses": 1, "where": ["main.c:50"]}],
     "members": [{"type": "GPIO_InitTypeDef", "member": "Pin", "uses": 1},
                 {"type": "GPIO_InitTypeDef", "member": "Nope", "uses": 1}],
 }
 
-UART_ROW = {"name": "HAL_UART_Transmit", "kind": "constant", "returns": "HAL_OK", "needs": ["status"],
-            "prototype": "HAL_StatusTypeDef HAL_UART_Transmit(void *huart, const uint8_t *pData, uint16_t Size, uint32_t Timeout)"}
+SPI_ROW = {"name": "HAL_SPI_Transmit", "kind": "constant", "returns": "HAL_OK", "needs": ["status"],
+           "prototype": "HAL_StatusTypeDef HAL_SPI_Transmit(void *hspi, const uint8_t *pData, uint16_t Size, uint32_t Timeout)"}
 
 
 def test_what_the_tables_lack_is_red_with_its_places():
     res = ar.resolve(NEEDS, ar.load_table("stm32_hal"))
     red = {(r["what"], r["name"]) for r in res.red}
-    assert red == {("header", "FreeRTOS.h"), ("function", "HAL_UART_Transmit"), ("identifier", "UART_WORDLENGTH_8B"),
+    assert red == {("header", "FreeRTOS.h"), ("function", "HAL_SPI_Transmit"), ("identifier", "SPI_DATASIZE_8BIT"),
                    ("member", "GPIO_InitTypeDef.Nope")}
-    uart = next(r for r in res.red if r["name"] == "HAL_UART_Transmit")
-    assert uart["where"] == ["app.c:20"]
+    spi = next(r for r in res.red if r["name"] == "HAL_SPI_Transmit")
+    assert spi["where"] == ["app.c:20"]
     clock = next(f for f in res.functions if f["name"] == "__HAL_RCC_GPIOA_CLK_ENABLE")
     assert clock["kind"] == "declaration" and clock["declaration"] == "rcc_clock_enable"
     with pytest.raises(ar.RulesError, match="have no answer"):
@@ -133,28 +133,28 @@ def test_what_the_tables_lack_is_red_with_its_places():
 def test_a_team_row_fills_a_red_function_until_a_person_marks_it_wrong(tmp_path):
     table = ar.load_table("stm32_hal")
     path = ar.team_table_path(tmp_path / "adapter_rows", "stm32_hal")
-    kept = ar.record_team_row(path, table, UART_ROW, review="unsure", by="tester", utc="2026-11-27T10:00:00Z")
+    kept = ar.record_team_row(path, table, SPI_ROW, review="unsure", by="tester", utc="2026-11-27T10:00:00Z")
     assert kept["review"] == "unsure" and kept["origin"] == "picked"
     merged = ar.with_team_rows(table, path)
-    assert merged.team["rows"] == ["HAL_UART_Transmit"] and "HAL_UART_Transmit" not in table.rows
+    assert merged.team["rows"] == ["HAL_SPI_Transmit"] and "HAL_SPI_Transmit" not in table.rows
     res = ar.resolve(NEEDS, merged)
-    assert ("function", "HAL_UART_Transmit") not in {(r["what"], r["name"]) for r in res.red}
-    assert next(f for f in res.functions if f["name"] == "HAL_UART_Transmit")["source"] == "team"
-    ar.mark_team_row(path, "stm32_hal", "HAL_UART_Transmit", review="wrong", by="reviewer", utc="2026-11-27T11:00:00Z")
+    assert ("function", "HAL_SPI_Transmit") not in {(r["what"], r["name"]) for r in res.red}
+    assert next(f for f in res.functions if f["name"] == "HAL_SPI_Transmit")["source"] == "team"
+    ar.mark_team_row(path, "stm32_hal", "HAL_SPI_Transmit", review="wrong", by="reviewer", utc="2026-11-27T11:00:00Z")
     res = ar.resolve(NEEDS, ar.with_team_rows(table, path))
-    uart = next(r for r in res.red if r["name"] == "HAL_UART_Transmit")
-    assert "marked the row of HAL_UART_Transmit wrong" in uart["why"]
-    body = dict(UART_ROW, kind="body", body="(void)huart; (void)pData; (void)Size; (void)Timeout;\nreturn HAL_OK;")
+    spi = next(r for r in res.red if r["name"] == "HAL_SPI_Transmit")
+    assert "marked the row of HAL_SPI_Transmit wrong" in spi["why"]
+    body = dict(SPI_ROW, kind="body", body="(void)hspi; (void)pData; (void)Size; (void)Timeout;\nreturn HAL_OK;")
     body.pop("returns")
     ar.record_team_row(path, table, body, review="unsure", by="tester", utc="2026-11-27T12:00:00Z", origin="model")
     merged = ar.with_team_rows(table, path)
-    assert "counts only when a person marked it right" in merged.team["refused"]["HAL_UART_Transmit"]
-    ar.mark_team_row(path, "stm32_hal", "HAL_UART_Transmit", review="right", by="reviewer", utc="2026-11-27T13:00:00Z")
-    assert ar.with_team_rows(table, path).rows["HAL_UART_Transmit"]["kind"] == "body"
+    assert "counts only when a person marked it right" in merged.team["refused"]["HAL_SPI_Transmit"]
+    ar.mark_team_row(path, "stm32_hal", "HAL_SPI_Transmit", review="right", by="reviewer", utc="2026-11-27T13:00:00Z")
+    assert ar.with_team_rows(table, path).rows["HAL_SPI_Transmit"]["kind"] == "body"
     with pytest.raises(ar.RulesError, match="has a row of HAL_GPIO_WritePin itself"):
         ar.record_team_row(path, table, table.rows["HAL_GPIO_WritePin"], review="right", by="x", utc="now")
     with pytest.raises(ar.RulesError, match="names thresholds"):
-        ar.record_team_row(path, table, dict(UART_ROW, returns="thresholds[0]"), review="right", by="x", utc="now")
+        ar.record_team_row(path, table, dict(SPI_ROW, returns="thresholds[0]"), review="right", by="x", utc="now")
 
 
 def test_a_suggestion_takes_the_row_of_the_same_types_with_the_names_of_the_function():
@@ -164,9 +164,9 @@ def test_a_suggestion_takes_the_row_of_the_same_types_with_the_names_of_the_func
     assert (row["port"], row["pins"], row["level"], row["requires"]) == (
         "port->sil_port", "mask", "(state != GPIO_PIN_RESET)", ["port != NULL"])
     assert ar.check_row(dict(row, source="team"), table) is None
-    uart = ar.suggest_row(table, "HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *huart, const uint8_t *pData, "
-                                 "uint16_t Size, uint32_t Timeout)", "constant")
-    assert uart["returns"] == "HAL_OK" and uart["needs"] == ["status"] and "requires" not in uart
+    spi = ar.suggest_row(table, "HAL_StatusTypeDef HAL_SPI_Transmit(SPI_HandleTypeDef *hspi, const uint8_t *pData, "
+                                "uint16_t Size, uint32_t Timeout)", "constant")
+    assert spi["returns"] == "HAL_OK" and spi["needs"] == ["status"] and "requires" not in spi
     other = ar.suggest_row(table, "uint8_t Board_Pin(uint8_t which)", "translate", "pin_read")
     assert other["op"] == "pin_read" and "GPIOx" in other["port"]      # no row of these types: fields to edit
 
@@ -174,14 +174,14 @@ def test_a_suggestion_takes_the_row_of_the_same_types_with_the_names_of_the_func
 def test_a_team_declaration_gives_the_names_its_text_declares(tmp_path):
     table = ar.load_table("stm32_hal")
     path = ar.team_table_path(tmp_path, "stm32_hal")
-    kept = ar.record_team_declaration(path, table, ident="uart", by="tester", utc="2026-11-27T10:00:00Z",
-                                      text="typedef struct { uint32_t sil_unused; } UART_HandleTypeDef;\n"
-                                           "#define UART_WORDLENGTH_8B (0x00000000U)\n")
-    assert kept["provides"] == ["UART_HandleTypeDef", "UART_WORDLENGTH_8B"]
+    kept = ar.record_team_declaration(path, table, ident="spi", by="tester", utc="2026-11-27T10:00:00Z",
+                                      text="typedef struct { uint32_t sil_unused; } SPI_HandleTypeDef;\n"
+                                           "#define SPI_DATASIZE_8BIT (0x00000700U)\n")
+    assert kept["provides"] == ["SPI_DATASIZE_8BIT", "SPI_HandleTypeDef"]
     merged = ar.with_team_rows(table, path)
-    assert merged.declaration_for("UART_WORDLENGTH_8B").source == "team"
+    assert merged.declaration_for("SPI_DATASIZE_8BIT").source == "team"
     res = ar.resolve(NEEDS, merged)
-    assert ("identifier", "UART_WORDLENGTH_8B") not in {(r["what"], r["name"]) for r in res.red}
+    assert ("identifier", "SPI_DATASIZE_8BIT") not in {(r["what"], r["name"]) for r in res.red}
     for text, words in (("static int f(void) { return 1; }", "defines no function"), ("#include <stdio.h>", "includes nothing"),
                         ("#define GPIO_PIN_SET 1U", "declares GPIO_PIN_SET already"), ("/* nothing */", "declares no name")):
         with pytest.raises(ar.RulesError, match=words):

@@ -96,9 +96,11 @@ def test_an_attached_copy_gets_the_library_the_schedule_and_the_table_of_a_scan_
     assert "| **Event** | `HAL_GPIO_EXTI_Falling_Callback`, `SysTick_Handler` | found |" in rows
     assert "| **Not sorted** | `BSP_Board_Rev`, `HAL_IncTick` | 2 to sort |" in rows
     quiet = next(r for r in rows if r.startswith("| **No effect** |"))
-    assert "`HAL_FDCAN_AddMessageToTxFifoQ`" in quiet and quiet.endswith("| listed |") and "and 2 more" in quiet
+    assert "`HAL_FDCAN_AddMessageToTxFifoQ`" not in quiet and quiet.endswith("| listed |") and "and 1 more" in quiet
+    assert "| **Bus (CAN, serial)** | `HAL_FDCAN_AddMessageToTxFifoQ` | found |" in rows       # since 2026-11-28
     said = _texts(at.caption)
-    assert "A scan by name of the 3 copied file(s), made without a language model" in said and "CAN is not modelled" in said
+    assert "A scan by name of the 3 copied file(s), made without a language model" in said
+    assert "CAN and UART functions are \"Bus (CAN, serial)\": the platform parts sim_can and sim_serial take them" in said
     assert "The draft of the adapter does not use this table; it reads the sources itself." in said
     assert "provided by the compiler of this PC (C library): `memset`." in said
     assert [e for e in at.expander if e.label == "Every function of the table with its places (18)"]
