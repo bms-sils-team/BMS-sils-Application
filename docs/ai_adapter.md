@@ -27,7 +27,9 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
   - 승인 전 탐침이 펌웨어가 보낸 프레임과 보드가 보낸 프레임을 ID별 표로 남기고, ② 화면이 그 표를 보여 줍니다(실행
     기록과 계약은 그대로).
   - 사용자 펌웨어 원본(STM32G0 + FDCAN)을 포함한 네 펌웨어가 첫 시도에 빌드됐고, 승인된 모델 어댑터와 비교한
-    판정용 출력이 Tier A 174건에서 모두 같았습니다. 자세한 것과 한계는 아래 "CAN and serial ports".
+    판정용 출력이 Tier A 174건에서 모두 같았습니다. 같은 날 사람이 승인한 뒤의 공식 실행에서도 네 펌웨어 모두
+    Tier A 174건과 폐루프의 판정이 모델 어댑터와 같았고, 폐루프의 신호·플랜트 파일은 바이트까지 같았습니다.
+    자세한 것과 한계는 아래 "CAN and serial ports".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -1191,7 +1193,14 @@ six rows and the others folded; then the serial ports and the notes.
     `cyhal_syspm_sleep`, marked unsure): 7 probes passed each, 1,807 bytes in 139 writes on each port with the same
     last 32 bytes, and the same outputs in all 174 scenarios, the four sequences and the 100,000 ticks.
   - The telemetry and the report differ in every one of them, which no check reads.
-- Not yet: the approval of these drafts by a person, and the official runs after it.
+- The lead approved the four drafts the same day, and the official runs followed (Python engine, platform
+  `e883457`), each against a run of the approved model adapter of the same firmware under the same conditions:
+  - Tier A, all 174 scenarios with the verdict of the model adapter in each of the four: the firmware of the lead
+    72 PASS / 95 FAIL / 7 INCONCLUSIVE, its single-pack version 109 / 57 / 8, the vendor example 167 / 0 / 7 on
+    each MCU. The FAILs are those of the firmware; its model adapter has them in the same scenarios.
+  - Every closed loop (REGEN, CHARGER and SHUTDOWN of the firmware of the lead, LOWBAT of the single-pack version,
+    OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
+    equal byte for byte to those of the model adapter.
 
 ## Limits
 
