@@ -86,6 +86,28 @@ def test_a_draft_from_the_tables_asks_no_consent_and_is_shown_with_its_probes(tm
     assert "the start-up of the MCU ends and the MCU does not halt" in texts
 
 
+def test_the_probes_say_in_one_line_which_values_the_firmware_has_and_fold_the_rest(tmp_path, ui, msvc, monkeypatch):
+    """The telemetry of a draft from the tables on the page (2026-11-28, the sample the lead approved that day: one
+    line, the table behind a fold). The made-up firmware of test_adapter_telemetry reads two cells of DAStatus1 and
+    the temperature, and neither the current nor the state of charge; the pack of page 1 has three cells in series."""
+    from test_adapter_telemetry import DIRECT_FW
+    monkeypatch.setenv("BMS_SILS_DRAFT_WAIT", "1")
+    at = _attached(tmp_path, DIRECT_FW)
+    _board(at, "MCU.HOLD = Low", "rise(Cmd.BUTTON)", "MCU.KEY := NOT Cmd.BUTTON")
+    _button(at, "Draft with the platform rules").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built", record.get("reason")
+    texts = _texts(at.markdown)
+    assert "**Firmware values in a run**: – cell voltages · – current · ✓ temperature · – state of charge" in texts
+    assert [e.label for e in at.expander if "gauge" in e.label] == ["What your firmware read from the gauge"]
+    assert "| Cell voltages | DAStatus1 `0x71` · 140 read(s) | no value: too few bytes read | 3.7 V |" in texts
+    assert "| Current | Current `0x0A` · not read | no value | -40 to 0 A |" in texts
+    assert ("| Temperature | Temperature `0x08` · 70 read(s); DAStatus2 `0x72` · 70 through `0x44` | 25.05 degC | "
+            "25 degC |") in texts
+    assert "| State of charge | RelativeStateOfCharge `0x0D` · not read | no value | — |" in texts
+
+
 def test_a_function_the_tables_lack_is_red_until_a_row_of_the_team_fills_it(tmp_path, ui, msvc):
     files = dict(FIRMWARE, **{"Core/Src/app.c": APP_C.replace(
         "void App_RequestShutdown(void)\n{\n",

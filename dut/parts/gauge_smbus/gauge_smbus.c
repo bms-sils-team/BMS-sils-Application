@@ -33,6 +33,36 @@ static uint32_t s_subcommands_lost;
 static int s_tap_state = GAUGE_SMBUS_TAP_NONE;
 static uint32_t s_tap_status;
 
+/* the tap of the measurement registers: what a read left, by kind (0 before the first read, so a build that never
+   clears the tap starts with an empty one) */
+#define GAUGE_SMBUS_KIND_NONE     0U
+#define GAUGE_SMBUS_KIND_REFUSED  1U
+#define GAUGE_SMBUS_KIND_READ     2U
+#define GAUGE_SMBUS_TAP_BLOCKS    2U
+
+#if GAUGE_SMBUS_TAP_BLOCK_BYTES != GAUGE_SMBUS_BLOCK_BYTES
+#error "the tap holds a whole block"
+#endif
+
+typedef struct {
+    uint8_t kind;
+    uint16_t value;
+    uint32_t order;
+} GaugeSmbusWordTap;
+
+typedef struct {
+    uint8_t kind;
+    uint32_t order;
+    uint32_t length;
+    uint8_t data[GAUGE_SMBUS_BLOCK_BYTES];
+} GaugeSmbusBlockTap;
+
+static GaugeSmbusWordTap s_tap_words[256];
+static GaugeSmbusBlockTap s_tap_blocks[GAUGE_SMBUS_TAP_BLOCKS];
+static uint32_t s_tap_order;
+static int s_tap_asked;                 /* a selection of 0x44 for a tapped block was asked for since the clear */
+static uint16_t s_tap_asked_block;
+
 void GaugeSmbus_Reset(void)
 {
     s_mba_selected = 0;
@@ -121,8 +151,23 @@ uint32_t GaugeSmbus_LogSubcommandsLost(void)
 
 void GaugeSmbus_TapClear(void)
 {
+    uint32_t i;
+
     s_tap_state = GAUGE_SMBUS_TAP_NONE;
     s_tap_status = 0U;
+    for (i = 0U; i < 256U; ++i) {
+        s_tap_words[i].kind = (uint8_t)GAUGE_SMBUS_KIND_NONE;
+        s_tap_words[i].value = 0U;
+        s_tap_words[i].order = 0U;
+    }
+    for (i = 0U; i < GAUGE_SMBUS_TAP_BLOCKS; ++i) {
+        s_tap_blocks[i].kind = (uint8_t)GAUGE_SMBUS_KIND_NONE;
+        s_tap_blocks[i].order = 0U;
+        s_tap_blocks[i].length = 0U;
+    }
+    s_tap_order = 0U;
+    s_tap_asked = 0;
+    s_tap_asked_block = 0U;
 }
 
 int GaugeSmbus_TapSafetyStatus(uint32_t *status)
@@ -131,6 +176,124 @@ int GaugeSmbus_TapSafetyStatus(uint32_t *status)
         *status = s_tap_status;
     }
     return s_tap_state;
+}
+
+static int tap_state(uint8_t kind)
+{
+    if (kind == (uint8_t)GAUGE_SMBUS_KIND_READ) {
+        return GAUGE_SMBUS_TAP_READ;
+    }
+    return (kind == (uint8_t)GAUGE_SMBUS_KIND_REFUSED) ? GAUGE_SMBUS_TAP_REFUSED : GAUGE_SMBUS_TAP_NONE;
+}
+
+/* 0 for DAStatus1, 1 for DAStatus2, -1 for a block the tap does not hold */
+static int tap_block_index(uint16_t block)
+{
+    if (block == (uint16_t)GAUGE_SMBUS_DA_STATUS_1) {
+        return 0;
+    }
+    return (block == (uint16_t)GAUGE_SMBUS_DA_STATUS_2) ? 1 : -1;
+}
+
+int GaugeSmbus_TapWord(uint8_t command, uint16_t *value, uint32_t *order)
+{
+    const GaugeSmbusWordTap *tap = &s_tap_words[command];
+
+    if (order != NULL) {
+        *order = tap->order;
+    }
+    if ((value != NULL) && (tap->kind == (uint8_t)GAUGE_SMBUS_KIND_READ)) {
+        *value = tap->value;
+    }
+    return tap_state(tap->kind);
+}
+
+int GaugeSmbus_TapBlock(uint8_t block, uint8_t *data, uint32_t size, uint32_t *length, uint32_t *order)
+{
+    const GaugeSmbusBlockTap *tap;
+    int index = tap_block_index((uint16_t)block);
+    uint32_t i;
+
+    if (length != NULL) {
+        *length = 0U;
+    }
+    if (order != NULL) {
+        *order = 0U;
+    }
+    if (index < 0) {
+        return GAUGE_SMBUS_TAP_NONE;
+    }
+    tap = &s_tap_blocks[index];
+    if (order != NULL) {
+        *order = tap->order;
+    }
+    if (tap->kind == (uint8_t)GAUGE_SMBUS_KIND_READ) {
+        if (length != NULL) {
+            *length = tap->length;
+        }
+        if (data != NULL) {
+            for (i = 0U; (i < tap->length) && (i < size); ++i) {
+                data[i] = tap->data[i];
+            }
+        }
+    }
+    return tap_state(tap->kind);
+}
+
+/* a read of a word command: refused, or the two bytes the firmware took */
+static void tap_word(uint8_t command, int result, const uint8_t *data, uint32_t size)
+{
+    GaugeSmbusWordTap *tap = &s_tap_words[command];
+
+    if (result != GAUGE_SMBUS_OK) {
+        tap->kind = (uint8_t)GAUGE_SMBUS_KIND_REFUSED;
+    } else if (size >= 2U) {
+        tap->kind = (uint8_t)GAUGE_SMBUS_KIND_READ;
+        tap->value = (uint16_t)((uint16_t)data[0] | (uint16_t)((uint16_t)data[1] << 8));
+    } else {
+        return;     /* fewer bytes than a word */
+    }
+    ++s_tap_order;
+    tap->order = s_tap_order;
+}
+
+/* a read of a tapped block: refused, or the first count of its data bytes */
+static void tap_block(uint16_t block, int result, const uint8_t *bytes, uint32_t count)
+{
+    GaugeSmbusBlockTap *tap;
+    int index = tap_block_index(block);
+    uint32_t i;
+
+    if (index < 0) {
+        return;
+    }
+    tap = &s_tap_blocks[index];
+    ++s_tap_order;
+    tap->order = s_tap_order;
+    tap->length = 0U;
+    if (result != GAUGE_SMBUS_OK) {
+        tap->kind = (uint8_t)GAUGE_SMBUS_KIND_REFUSED;
+        return;
+    }
+    tap->kind = (uint8_t)GAUGE_SMBUS_KIND_READ;
+    for (i = 0U; (i < count) && (i < GAUGE_SMBUS_BLOCK_BYTES); ++i) {
+        tap->data[i] = bytes[i];
+    }
+    tap->length = i;
+}
+
+/* The data bytes of a block that a read of size bytes handed over. The frame begins with header bytes that are no
+   data; its first byte counts the data bytes and extra bytes of the header (the subcommand of 0x44). */
+static uint32_t tap_taken(const uint8_t *data, uint32_t size, uint32_t header, uint32_t extra)
+{
+    uint32_t count;
+
+    if (size <= header) {
+        return 0U;
+    }
+    count = (uint32_t)data[0];
+    count = (count > extra) ? (count - extra) : 0U;
+    return (count < (size - header)) ? count : (size - header);
 }
 
 uint8_t GaugeSmbus_Pec(uint8_t crc, const uint8_t *data, uint32_t length)
@@ -188,6 +351,26 @@ int GaugeSmbus_Read(uint8_t address_7bit, uint8_t command, uint8_t *data, uint32
         } else {
             s_tap_state = GAUGE_SMBUS_TAP_REFUSED;
         }
+    }
+    /* the tap of the measurement registers: what this read handed to the firmware */
+    if (command == GAUGE_SMBUS_MBA_COMMAND) {
+        if (result == GAUGE_SMBUS_OK) {
+            /* [count + 2][subcommand low][subcommand high][data ...] */
+            tap_block(s_mba_subcommand, result, (size > 3U) ? &data[3] : data, tap_taken(data, size, 3U, 2U));
+        } else if (s_tap_asked != 0) {
+            tap_block(s_tap_asked_block, result, NULL, 0U);
+        } else {
+            /* no block was asked for */
+        }
+    } else if (is_block_command(command) != 0) {
+        /* [count][data ...] */
+        if (result == GAUGE_SMBUS_OK) {
+            tap_block((uint16_t)command, result, (size > 1U) ? &data[1] : data, tap_taken(data, size, 1U, 0U));
+        } else {
+            tap_block((uint16_t)command, result, NULL, 0U);
+        }
+    } else {
+        tap_word(command, result, data, size);
     }
     return result;
 }
@@ -261,6 +444,7 @@ static int write_frame(uint8_t command, const uint8_t *data, uint32_t size);
 
 int GaugeSmbus_Write(uint8_t address_7bit, uint8_t command, const uint8_t *data, uint32_t size)
 {
+    uint16_t subcommand;
     int result;
 
     if (address_7bit != GAUGE_SMBUS_ADDRESS_7BIT) {
@@ -268,7 +452,16 @@ int GaugeSmbus_Write(uint8_t address_7bit, uint8_t command, const uint8_t *data,
     }
     result = logged(command, GAUGE_SMBUS_LOG_WRITE_OK, write_frame(command, data, size));
     if ((data != NULL) && (command == GAUGE_SMBUS_MBA_COMMAND) && (size >= 3U)) {
-        log_subcommand(command, (uint16_t)((uint16_t)data[1] | (uint16_t)((uint16_t)data[2] << 8)), result);
+        subcommand = (uint16_t)((uint16_t)data[1] | (uint16_t)((uint16_t)data[2] << 8));
+        log_subcommand(command, subcommand, result);
+        if (tap_block_index(subcommand) >= 0) {
+            /* the firmware asks for a tapped block: a selection that is refused is a read it did not get */
+            s_tap_asked = 1;
+            s_tap_asked_block = subcommand;
+            if (result != GAUGE_SMBUS_OK) {
+                tap_block(subcommand, result, NULL, 0U);
+            }
+        }
     } else if ((data != NULL) && (command == GAUGE_SMBUS_MANUFACTURER_ACCESS) && (size >= 2U)) {
         log_subcommand(command, (uint16_t)((uint16_t)data[0] | (uint16_t)((uint16_t)data[1] << 8)), result);
     } else {

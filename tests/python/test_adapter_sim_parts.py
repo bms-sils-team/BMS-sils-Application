@@ -194,8 +194,8 @@ int T_GaugeStep(float max_v, float min_v, float current_a, float temperature_c)
 GAUGE_EXPORTS = ["GaugeSmbus_Reset", "GaugeSmbus_Read", "GaugeSmbus_Write", "GaugeSmbus_Pec", "GaugeSmbus_LogClear",
                  "GaugeSmbus_LogCount", "GaugeSmbus_LogSubcommands", "GaugeSmbus_LogSubcommandCommand",
                  "GaugeSmbus_LogSubcommandValue", "GaugeSmbus_LogSubcommandCount", "GaugeSmbus_LogSubcommandsLost",
-                 "GaugeSmbus_TapClear", "GaugeSmbus_TapSafetyStatus", "VGauge_ReadWord", "VGauge_ReadBlock",
-                 "VGauge_WriteWord", "T_GaugeOn", "T_GaugeStep"]
+                 "GaugeSmbus_TapClear", "GaugeSmbus_TapSafetyStatus", "GaugeSmbus_TapWord", "GaugeSmbus_TapBlock",
+                 "VGauge_ReadWord", "VGauge_ReadBlock", "VGauge_WriteWord", "VGauge_SetBusLost", "T_GaugeOn", "T_GaugeStep"]
 
 
 def _build(compiler: str, tmp: Path, name: str, sources, include_dirs, exports):
@@ -388,7 +388,12 @@ def bus(request, tmp_path_factory):
     lib.GaugeSmbus_LogSubcommandValue.restype = ctypes.c_uint16
     lib.GaugeSmbus_LogSubcommandCount.argtypes = [ctypes.c_uint32, ctypes.c_uint32]
     lib.GaugeSmbus_TapSafetyStatus.argtypes = [ctypes.POINTER(ctypes.c_uint32)]
+    u32p = ctypes.POINTER(ctypes.c_uint32)
+    lib.GaugeSmbus_TapWord.argtypes = [ctypes.c_uint8, ctypes.POINTER(ctypes.c_uint16), u32p]
+    lib.GaugeSmbus_TapBlock.argtypes = [ctypes.c_uint8, u8p, ctypes.c_uint32, u32p, u32p]
+    lib.VGauge_SetBusLost.argtypes = [ctypes.c_int]
     yield lib
+    lib.VGauge_SetBusLost(0)
     _free(lib)
 
 
@@ -498,6 +503,115 @@ def test_the_tap_holds_the_last_read_of_safety_status(bus):
     assert status.value == int.from_bytes(block[:4], "little")
     assert bus.T_GaugeStep(float("nan"), 3.69, -2.0, 25.0) == 0          # the gauge cannot measure: it answers nothing
     assert _read(bus, 0x51, 6)[0] == 1 and bus.GaugeSmbus_TapSafetyStatus(ctypes.byref(status)) == 0
+
+
+# the tap of the measurement registers (2026-11-28): what the firmware last read, for the telemetry of an adapter
+TAP_NONE, TAP_REFUSED, TAP_READ = -1, 0, 1
+
+
+def _tap_word(lib, command: int) -> tuple:
+    value, order = ctypes.c_uint16(0xBEEF), ctypes.c_uint32(0xDEAD)
+    state = lib.GaugeSmbus_TapWord(command, ctypes.byref(value), ctypes.byref(order))
+    return state, (value.value if state == TAP_READ else None), order.value
+
+
+def _tap_block(lib, block: int, size: int = 32) -> tuple:
+    data, length, order = (ctypes.c_uint8 * 32)(*([0xEE] * 32)), ctypes.c_uint32(0xDEAD), ctypes.c_uint32(0xDEAD)
+    state = lib.GaugeSmbus_TapBlock(block, data, size, ctypes.byref(length), ctypes.byref(order))
+    return state, bytes(data), length.value, order.value
+
+
+def test_the_tap_holds_the_last_read_of_every_word_and_which_read_came_last(bus):
+    _measuring(bus)                                                    # 3.71 and 3.69 V, -2 A, 25 degC
+    bus.GaugeSmbus_TapClear()
+    assert _tap_word(bus, 0x0A) == (TAP_NONE, None, 0)                 # nothing read since the clear
+    word = ctypes.c_uint16(0)
+    assert _read(bus, 0x0A, 3)[0] == 0 and bus.VGauge_ReadWord(0x0A, ctypes.byref(word)) == 0     # Current
+    assert word.value == 0x10000 - 2000                                # -2000 mA as the 16 bits of the register
+    assert _tap_word(bus, 0x0A) == (TAP_READ, word.value, 1)
+    kelvin = ctypes.c_uint16(0)
+    assert _read(bus, 0x08, 2)[0] == 0 and bus.VGauge_ReadWord(0x08, ctypes.byref(kelvin)) == 0   # Temperature, no PEC byte
+    assert kelvin.value in (2981, 2982)                                # 25 degC in 0.1 K
+    assert _tap_word(bus, 0x08) == (TAP_READ, kelvin.value, 2)         # the later read has the higher number
+    assert _read(bus, 0x0A, 1)[0] == 0                                 # one byte is no word: the tap keeps the last one
+    assert _tap_word(bus, 0x0A) == (TAP_READ, word.value, 1)
+    assert _read(bus, 0x0A, 3, address=0x0C)[0] == 1                   # another device: not a read of the gauge
+    assert _tap_word(bus, 0x0A) == (TAP_READ, word.value, 1)
+    assert _read(bus, 0x0E, 3)[0] == 1                                 # AbsoluteStateOfCharge: the gauge has no answer
+    assert _tap_word(bus, 0x0E) == (TAP_REFUSED, None, 3)
+    assert _tap_word(bus, 0x0D) == (TAP_NONE, None, 0)                 # RelativeStateOfCharge was never asked for
+    assert bus.GaugeSmbus_TapWord(0x08, None, None) == TAP_READ        # the state alone
+    assert bus.T_GaugeStep(float("nan"), 3.69, -2.0, 25.0) == 0        # the gauge cannot measure: it answers nothing
+    assert _read(bus, 0x0A, 3)[0] == 1
+    assert _tap_word(bus, 0x0A) == (TAP_REFUSED, None, 4)              # the firmware did not get the current this time
+    assert _tap_word(bus, 0x08) == (TAP_READ, kelvin.value, 2)         # and has not asked for the temperature again
+    for command in (0x44, 0x51, 0x71):                                 # blocks and block access are no words
+        assert _tap_word(bus, command)[0] == TAP_NONE
+    bus.GaugeSmbus_TapClear()
+    assert _tap_word(bus, 0x0A) == (TAP_NONE, None, 0) and _tap_word(bus, 0x0E) == (TAP_NONE, None, 0)
+
+
+def test_the_tap_holds_the_two_blocks_directly_and_through_block_access_with_the_bytes_the_firmware_took(bus):
+    _measuring(bus)
+    bus.GaugeSmbus_TapClear()
+    cells, temperatures = _block(bus, 0x71), _block(bus, 0x72)        # DAStatus1 (32 bytes), DAStatus2 (26 bytes)
+    assert (len(cells), len(temperatures)) == (32, 26)
+    assert int.from_bytes(cells[0:2], "little") == 3710 and int.from_bytes(cells[2:4], "little") == 3690
+    assert _tap_block(bus, 0x71) == (TAP_NONE, bytes([0xEE] * 32), 0, 0)
+    assert _read(bus, 0x71, 40)[0] == 0                                # the whole block, directly
+    assert _tap_block(bus, 0x71) == (TAP_READ, cells, 32, 1)
+    assert _read(bus, 0x71, 9)[0] == 0                                 # the count and the four cell voltages only
+    state, data, length, order = _tap_block(bus, 0x71)
+    assert (state, data[:8], data[8:], length, order) == (TAP_READ, cells[:8], bytes([0xEE] * 24), 8, 2)
+    assert _read(bus, 0x71, 1)[0] == 0                                 # the count byte alone: a read of no data
+    assert _tap_block(bus, 0x71)[2:] == (0, 3)
+    assert _write(bus, 0x44, bytes([2, 0x72, 0x00])) == 0              # DAStatus2 through block access
+    assert _tap_block(bus, 0x72)[0] == TAP_NONE                        # a selection is no read
+    assert _read(bus, 0x44, 40)[0] == 0
+    state, data, length, order = _tap_block(bus, 0x72)
+    assert (state, data[:26], length, order) == (TAP_READ, temperatures, 26, 4)
+    kelvin = ctypes.c_uint16(0)
+    assert bus.VGauge_ReadWord(0x08, ctypes.byref(kelvin)) == 0
+    assert int.from_bytes(data[10:12], "little") == kelvin.value       # the cell temperature is Temperature, 0.1 K
+    assert _read(bus, 0x44, 15)[0] == 0                                # count, subcommand and 12 data bytes
+    assert _tap_block(bus, 0x72)[2:] == (12, 5)
+    state, data, length, _ = _tap_block(bus, 0x72, size=4)             # a small buffer takes what fits
+    assert (state, data[:4], data[4:], length) == (TAP_READ, temperatures[:4], bytes([0xEE] * 28), 12)
+    assert bus.GaugeSmbus_TapBlock(0x72, None, 0, None, None) == TAP_READ
+    assert _read(bus, 0x54, 8)[0] == 0 and _tap_block(bus, 0x54) == (TAP_NONE, bytes([0xEE] * 32), 0, 0)
+    assert _tap_block(bus, 0x51)[0] == TAP_NONE                        # SafetyStatus has its own tap
+    bus.GaugeSmbus_TapClear()
+    assert _tap_block(bus, 0x71)[0] == TAP_NONE and _tap_block(bus, 0x72)[0] == TAP_NONE
+
+
+def test_a_register_the_firmware_asked_for_and_did_not_get_is_a_refused_read(bus):
+    """A lost bus: every read the firmware tries is refused, also a block it asks for through block access, whose
+    selection is refused before any read of 0x44 comes. The block that was selected before is not the one asked for."""
+    _measuring(bus)
+    bus.GaugeSmbus_TapClear()
+    assert _write(bus, 0x44, bytes([2, 0x72, 0x00])) == 0 and _read(bus, 0x44, 40)[0] == 0    # DAStatus2, read
+    assert _read(bus, 0x0A, 3)[0] == 0 and _read(bus, 0x71, 40)[0] == 0
+    assert [_tap_block(bus, 0x72)[0], _tap_block(bus, 0x71)[0], _tap_word(bus, 0x0A)[0]] == [TAP_READ] * 3
+    bus.VGauge_SetBusLost(1)
+    try:
+        assert _write(bus, 0x44, bytes([2, 0x71, 0x00])) == 1          # the firmware asks for DAStatus1: refused
+        assert _tap_block(bus, 0x71)[0] == TAP_REFUSED
+        assert _tap_block(bus, 0x72)[0] == TAP_READ                    # not asked for again: what it read stays
+        order = _tap_block(bus, 0x71)[3]
+        assert _read(bus, 0x44, 40)[0] == 1                            # and its read of 0x44 is refused too
+        assert _tap_block(bus, 0x71)[0] == TAP_REFUSED and _tap_block(bus, 0x71)[3] == order + 1
+        assert _tap_block(bus, 0x72)[0] == TAP_READ
+        assert _read(bus, 0x72, 40)[0] == 1 and _tap_block(bus, 0x72)[0] == TAP_REFUSED          # directly
+        assert _read(bus, 0x0A, 3)[0] == 1 and _tap_word(bus, 0x0A)[0] == TAP_REFUSED
+    finally:
+        bus.VGauge_SetBusLost(0)
+    assert _write(bus, 0x44, bytes([2, 0x71, 0x00])) == 0 and _read(bus, 0x44, 40)[0] == 0    # the bus is back
+    assert _tap_block(bus, 0x71)[:3] == (TAP_READ, _block(bus, 0x71), 32)
+    assert _read(bus, 0x0A, 3)[0] == 0 and _tap_word(bus, 0x0A)[0] == TAP_READ
+    bus.GaugeSmbus_TapClear()                                          # a clear also forgets which block was asked for
+    bus.GaugeSmbus_Reset()
+    assert _read(bus, 0x44, 40)[0] == 1                                # nothing selected: a refused read of no block
+    assert _tap_block(bus, 0x71)[0] == TAP_NONE and _tap_block(bus, 0x72)[0] == TAP_NONE
 
 
 # --------------------------------------------------------------------------------------------- in a draft

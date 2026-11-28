@@ -40,6 +40,15 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
   - ② 화면의 "Frame table"은 플랫폼이 정한 행(값 5개, 스위치 2개, MCU 전원 차단)을 코드 스캔이 먼저 채우고, 빈칸은
     요청하면 모델(이 PC의 claude 명령줄 도구)이 채웁니다. 사람이 "Use"를 체크한 행만 보드 논리가 됩니다.
   - 이 줄이 없는 보드의 진입 함수는 전과 바이트까지 같습니다. 자세한 것과 한계는 아래 "The frame table".
+- **펌웨어가 가진 값(텔레메트리, 2026-11-28)**: 표로 쓰는 초안이 실행 화면의 "펌웨어가 가진 값"을 채웁니다.
+  - 그전에는 전원 유지 신호 하나만 채워서, 실행 화면의 펌웨어 값 칸과 그래프가 비어 있었습니다.
+  - 값은 펌웨어가 게이지에서 **마지막으로 읽은 것**입니다. 플랫폼의 버스 부품이 모든 읽기를 보므로, 펌웨어 코드의
+    변수 이름도 모델도 필요 없습니다: DAStatus1(0x71)의 셀 전압 → 최고·최저 셀 전압, Current(0x0A) → 팩 전류,
+    Temperature(0x08) 또는 DAStatus2(0x72)의 셀 온도 → 온도, RelativeStateOfCharge(0x0D) → 잔량.
+  - 펌웨어가 읽지 않은 값, 마지막 읽기가 거절된 값(버스 단절 등), MCU 전원이 없거나 멈춘 동안의 값은 "값 없음"입니다.
+    펌웨어 자체의 상태 워드와 펌웨어가 읽은 뒤 가공한 값은 가져오지 않습니다.
+  - 승인 전 탐침이 "이 펌웨어가 어느 레지스터를 몇 번 읽었고 값이 어땠는지"를 기록합니다. 판정용 출력은 바뀌지
+    않습니다. 자세한 것은 아래 "The values the firmware has".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -1020,8 +1029,8 @@ What the draft holds, and where it comes from:
   `rise()`, `fall()`. Every name is checked and every line turned into C; no other C is taken from the page.
 - **Platform parts**: `virtual_gauge` (the gauge IC: protections, FET pins, registers), `sim_mcu` (pins, the
   time of the MCU, timers, pin edges, a halt) and `gauge_smbus` (the bytes of the bus to the gauge, with a log of
-  the commands and a tap of the last read of SafetyStatus); since 2026-11-28 `sim_can` and `sim_serial` for
-  firmware that uses a CAN controller or sends on a serial port.
+  the commands and a tap of the last read of SafetyStatus and, since 2026-11-28, of the measurement registers);
+  since 2026-11-28 `sim_can` and `sim_serial` for firmware that uses a CAN controller or sends on a serial port.
 
 One call of `bms_dut_step_v2` is one control period: the commands of the period and the charger; a latched supply
 that MCU_Wake gives back; the virtual gauge; a supply that is a level (without MCU_Wake: NOT MCU_Power_off); after a
@@ -1071,7 +1080,9 @@ python -m bms_core adapter-approve <work folder> --by <name>
   fault mask, the trip states and the delay counters) were the same for both drafts from the tables in all 174
   generated Tier A scenarios (19,559 ticks), in four sequences with commands from outside the pack and in 100,000
   ticks at and around the thresholds. The telemetry differs, which no check reads: the entry from the tables gives
-  the supply hold only, the model adapters read voltages and the state of charge from a structure of the firmware.
+  the supply hold only, the model adapters read voltages and the state of charge from a structure of the firmware
+  (as of that day; since 2026-11-28 the entry gives what the firmware read from the gauge, section "The values the
+  firmware has").
   The bus log of both names the commands the firmware sends and the virtual gauge does not answer (0x0E, 0x17, 0x4F,
   0x77 and six blocks of 0x44), as for the model adapters.
 - After a person approved both drafts, the runs of the platform on the approved builds, under the conditions of
@@ -1314,6 +1325,85 @@ node to cut its supply, drafted from the tables with MSVC and with clang.
 - The six drafts from the tables of 2026-11-27 and 2026-11-28, drafted again with this code, have the same drafted
   files and part copies, byte for byte.
 
+### The values the firmware has (telemetry, 2026-11-28)
+
+The contract has an optional entry with which a DUT hands the platform the values its firmware works with
+(`bms_dut_telemetry_v2`, `dut/interface/bms_dut_v2_telemetry.h`): eight values that are logged next to the judged
+signals and drawn as "the firmware has" in the plots and the Run page. No check reads them. Until 2026-11-28 the entry
+of a draft from the tables filled one of them, the supply of the MCU, so a run with such an adapter showed no firmware
+value. A model draft fills them from a structure of the firmware, which takes the names of that firmware.
+
+**Where the values come from.** Firmware of a pack with a gauge IC has what it read from that IC, and every read goes
+through the bus part of the platform. So the part keeps what the firmware last read (`dut/parts/gauge_smbus`, its tap),
+and the entry gives that back in the units of the contract. No name of the firmware is used, nothing is typed on
+page 2, and no model is asked:
+
+| Value of the telemetry | Register of the gauge the firmware reads | What is taken |
+|---|---|---|
+| highest and lowest cell voltage [V] | DAStatus1 `0x71`, directly or through ManufacturerBlockAccess `0x44` | the highest and the lowest of the cell voltages of the cells the pack has (page 1), mV |
+| pack current [A] | Current `0x0A` | the signed word, mA, + charge |
+| temperature [degC] | Temperature `0x08`, or DAStatus2 `0x72` (directly or through `0x44`) | the word, or the cell temperature of the block, 0.1 K: whichever the firmware asked for last |
+| state of charge [%] | RelativeStateOfCharge `0x0D` | the word |
+| supply hold | (the board) | 1 while the MCU has its supply |
+| status word, spare | (the firmware's own) | not filled |
+
+**When a value has none.** A register the firmware has not read since its last start has no value. A register whose
+last read was refused has none either: a lost bus, a gauge that answers nothing in that period, and for a block
+through `0x44` a selection that was refused. A read that takes fewer bytes than the value needs gives none (two cells
+of DAStatus1 for a pack of four). While the MCU has no supply, and while it stands in a halt (the endless loop of an
+error handler), nothing has a value but the supply. A value the firmware reads only now and then stays the one it read
+last, as it does in the firmware.
+
+**The tap of the bus part.** `GaugeSmbus_TapWord` gives the last read of a word command, `GaugeSmbus_TapBlock` that of
+DAStatus1 or DAStatus2 with the data bytes the firmware took, each as read, refused or none since `GaugeSmbus_TapClear`
+(the start of the MCU), with a number that counts the reads so that the later of two is known. The tap changes
+nothing on the bus, and the entry only reads it: the outputs of the contract and the firmware are the same with and
+without a call of the telemetry entry.
+
+**Before the approval.** The probe of a draft calls the entry after every period of its run of the contract and
+keeps, in `probes.telemetry`, for each value the periods in which the firmware had it, the first of them, its range
+and the range of the pack, and how often the firmware read each register. Notes (information, no verdict) name a
+value whose register the firmware never read, a value that never came although it asked, and a value that was
+missing in some periods. `adapter-draft` prints them, and the mapping of the draft has a row for the telemetry.
+Page 2 says it in one line under the probes, "Firmware values in a run" with a `✓` or a `–` for the cell voltages,
+the current, the temperature and the state of charge, and keeps the registers, the reads and the ranges behind a
+fold: few words on the page on purpose (the sample the lead approved on 2026-11-28).
+
+**What does not change.** The outputs the checks read are the same as before. An adapter that was approved before
+keeps its approval and runs as it did, without these values: its copies of the bus part and its entry are the ones
+that were approved. A new draft has them.
+
+**What was checked on 2026-11-28.**
+
+- `tests/python/test_adapter_sim_parts.py`: the tap of the part with MSVC and with clang (words, the two blocks
+  directly and through `0x44`, the bytes the firmware took, the number of the read, a refused read, a refused
+  selection on a lost bus while the block selected before is left alone).
+- `tests/python/test_adapter_telemetry.py`, with firmware made up for it that keeps what it reads in variables of its
+  own and hands them to the test: in every period the telemetry equals the firmware's own values exactly, and the
+  pack's within the step of the register; a value read every fourth pass stays what the firmware keeps; a current of
+  -40 A reads -32.768 A, the end of the register. On a lost bus, in a halt and without a supply nothing has a value,
+  and the values come back with the bus, a restart and the wake. A firmware that reads two cells directly for a pack
+  of two; the temperature from the word and the block in turn, where the one asked for last counts. Three runs of
+  one sequence with trips, a shutdown and a wake, with no call, one call and three calls of the entry after every
+  period: the same outputs and the same passes of the firmware. A draft from the tables with its mapping, its probe
+  and its notes, and the command line.
+- Page 2 in AppTest (`tests/python/test_app_adapter_slots.py`: the line and the rows behind the fold for the firmware
+  that reads two cells and the temperature) and in the running app with both made-up firmware projects (Edge
+  headless, a separate port; the pictures are kept outside the repository).
+- The six drafts from the tables of 2026-11-27 and 2026-11-28 (the firmware of the lead and its single-pack
+  versions, the two vendor examples; outside the repository, nothing approved), drafted again: in each of them only
+  `sil_entry.c` and the copy of `gauge_smbus` differ from the approved draft. The outputs the checks read are those
+  of the approved draft, bit for bit, in the 174 generated Tier A scenarios, in four sequences with commands and in
+  100,000 ticks at and around the thresholds. In its probe each of the six has all five values: 3.7 V for the cells,
+  the current from -32.768 A (the end of the register, for the pulse of -40 A) to 0 A, 25.05 degC and 47 %.
+- Against the model adapters of the same firmware, which read the firmware's own variables, over the 19,559 ticks
+  of those scenarios: where both have a value, the highest cell voltage, the current and the state of charge are
+  equal in every tick for four of the five pairs, and within 5e-7 V and 2e-6 A for the fifth, whose model adapter
+  converts with other arithmetic; the temperature is within 2.3e-5 degC. The lowest cell voltage differs in 3 ticks
+  of one scenario with an input of 0 V: the tap gives the 0 V the firmware read, the model adapter the firmware's
+  own lowest value, which leaves a cell at 0 out (the first limit of this section's values, below). Where a read
+  failed, a model adapter goes on giving the value the firmware keeps (46 to 220 ticks), and the tap gives none.
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
@@ -1432,8 +1522,17 @@ node to cut its supply, drafted from the tables with MSVC and with clang.
   acknowledge the frames wait and the last error is ACK, nothing more. Frames of other packs on the same bus and the
   faults of a bus (a stuck level, a lost frame) are not modelled either.
 - The frames are in the record of the draft (`probes.frames`), not in the record of a run: what the firmware sends
-  during a scenario is neither kept nor read, and its telemetry and report frames are not interpreted. That is the
-  next step (telemetry slots).
+  during a scenario is neither kept nor read, and its telemetry and report frames are not interpreted. The lead
+  decided on 2026-11-28 not to add a trace of the frames to the run record. The values the firmware has come from
+  its reads of the gauge instead (section "The values the firmware has").
+- The values the firmware has, in a draft from the tables (2026-11-28): they are the registers of the gauge as the
+  firmware read them, so a value the firmware works out itself after the read (a filter, a calibration, a state of
+  charge of its own) is not shown, and neither is its status word; a draft of a model can fill those from the
+  firmware's variables. Only the registers of the table above count: firmware that reads AverageCurrent `0x0B`
+  instead of Current, or only the stack voltage `0x09`, gets no current or no cell voltage. The virtual gauge gives
+  cell 1 the highest and cell 2 the lowest cell voltage and the others their mean, so the highest and the lowest are
+  the pack's, and which cell holds them is not. The register front of another IC (a model draft with a document)
+  and the virtual AFE have no tap.
 - A constant that the vendor header defines and the firmware tests only inside `#ifdef` (for example
   `FDCAN_INTERRUPT_LINE0` around `HAL_FDCAN_ConfigInterruptLines`) is not seen by the scan of the firmware, and the
   stand-in header does not define it: the code inside that `#ifdef` is left out of the build, where the MCU build has
