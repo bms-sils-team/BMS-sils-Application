@@ -30,6 +30,16 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
     판정용 출력이 Tier A 174건에서 모두 같았습니다. 같은 날 사람이 승인한 뒤의 공식 실행에서도 네 펌웨어 모두
     Tier A 174건과 폐루프의 판정이 모델 어댑터와 같았고, 폐루프의 신호·플랜트 파일은 바이트까지 같았습니다.
     자세한 것과 한계는 아래 "CAN and serial ports".
+- **통신 프레임 표(2026-11-28)**: 프레임 안의 값을 보드 논리가 다룹니다. 번역만 하고, 판단은 펌웨어 몫입니다.
+  - 펌웨어로 가는 프레임에 이 팩의 측정값을 싣습니다. 예: `CAN.RX 0x100 bytes 0-1 little signed := Pack.Current_A * 100`.
+    값은 계약 입력 네 개와 가상 게이지와 같은 스택 전압이고, 카운터와 체크섬(sum8, xor8, crc8)도 넣을 수 있습니다.
+    측정값은 조건에 쓸 수 없고, 값이 유한한 수가 아닌 주기에는 그 프레임을 보내지 않습니다.
+  - 펌웨어가 보낸 프레임의 비트를 신호로 읽습니다(`CAN.TX 0x200 byte 0 bit 1`). 처음 오기 전에는 0이고, 다음
+    프레임까지 유지되며, 시간 초과는 없습니다. `CHG_SWITCH`·`DSG_SWITCH`는 가상 게이지 FET과 직렬인 스위치이고,
+    `MCU_Power_off`도 이 신호로 쓸 수 있습니다.
+  - ② 화면의 "Frame table"은 플랫폼이 정한 행(값 5개, 스위치 2개, MCU 전원 차단)을 코드 스캔이 먼저 채우고, 빈칸은
+    요청하면 모델(이 PC의 claude 명령줄 도구)이 채웁니다. 사람이 "Use"를 체크한 행만 보드 논리가 됩니다.
+  - 이 줄이 없는 보드의 진입 함수는 전과 바이트까지 같습니다. 자세한 것과 한계는 아래 "The frame table".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -1202,6 +1212,108 @@ six rows and the others folded; then the serial ports and the notes.
     OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
     equal byte for byte to those of the model adapter.
 
+### The frame table (2026-11-28)
+
+Firmware that gets measured values of the pack in CAN frames (from a current sensor, a measuring board) or that opens
+a contactor or cuts its own supply through another node over CAN gets that from the board logic too (plan of
+2026-11-28; the lead decided: values of this pack only, firmware with a gauge IC only, CAN only, DBC files later). The
+board translates between bits and values; what the firmware decides with them stays the firmware's: a measured value
+never stands in a condition, and a field compares nothing.
+
+**Values in the frames of the board.** A `CAN.RX` line with `byte` or `bytes` after the identifier is a field of the
+frame that the line with `every` or `on` sends; that line gives 0 in the bytes of its fields:
+
+```
+CAN.RX 0x100 every 100 ms while Cmd.HEARTBEAT := 0, 0, 0, 0, 0
+CAN.RX 0x100 bytes 0-1 little signed := Pack.Current_A * 100
+CAN.RX 0x100 byte 2 := Pack.Temperature_C + 40
+CAN.RX 0x100 byte 3 bits 0-3 := counter
+CAN.RX 0x100 byte 4 := crc8 0x1D init 0xFF xor 0xFF
+```
+
+| part | what it is |
+|---|---|
+| place | `byte n`, `bytes n-m little` or `big` (2 to 4 bytes; little: byte n is the least significant), `byte n bit k`, `byte n bits k-l`; `signed` for two's complement |
+| measured value | `Pack.Current_A` (+ while charging), `Pack.MaxCell_V`, `Pack.MinCell_V`, `Pack.Voltage_V` (the stack as the virtual gauge gives it: cell 1 the highest, cell 2 the lowest, the others their mean), `Pack.Temperature_C`: the inputs of the contract in this period, with at most one factor (`* k`, `/ k`) and one offset (`+ c`, `- c`), rounded to the nearest integer (halves away from 0) and kept in the range of the field |
+| other values | a number; a condition (0 or 1); `counter` (one more in every frame the board sends of that line, from 0 at the power-on); a checksum of the other bytes of the frame, written last: `sum8`, `xor8`, `crc8 <polynomial> [init x] [xor y]` (most significant bit first, not reflected) |
+
+A frame is not sent in a period in which one of its measured values is not a finite number: the board makes up no
+value, and the probe counts such periods. A factor of 0 is not taken.
+
+**Frames of the firmware.** `CAN.TX <id> [extended] byte n bit k`, or `byte n = v` and `byte n bits k-l = v`, reads
+the last frame of that identifier the firmware sent on the bus, from the log of `sim_can` (`CAN2.TX`: the second
+controller): 0 before the first frame, then held until the next. There is no time-out: the platform adds no protection
+of another node. Such a signal stands in any condition:
+
+```
+CHG_SWITCH := CAN.TX 0x200 byte 0 bit 0
+DSG_SWITCH := CAN.TX 0x200 byte 0 bit 1
+MCU_Power_off := CAN.TX 0x201 byte 0 = 0xA5 OR MCU.PWR_HOLD = Low
+```
+
+`CHG_SWITCH` and `DSG_SWITCH` are switches in series with the FETs of the virtual gauge (a contactor, a relay, a FET
+that another node or a pin drives): a FET permission is that of the gauge AND its switch. A switch can open a path,
+never close one the gauge opened; the trip states and the fault mask stay those of the gauge. A frame the firmware
+queues in one period goes out at the bus tick of the next: a switch follows one period after the firmware queued it,
+the supply two (the supply is decided before the bus moves in a period).
+
+A board without these lines gets the entry it got before, byte for byte (20 boards with and without CAN and serial
+lines compared with the code of `fc353ae`), and `sim_can` is unchanged. The entry still names no contract input in a
+comparison: `review_items` finds only its NULL check.
+
+**Page 2.** For firmware with CAN rows the board logic has a frame table under its CAN part (the sample the lead
+approved on 2026-11-28): one row per value the platform can carry and per thing a frame of the firmware can do on the
+board (the charge switch, the discharge switch, and the cut of the MCU supply, which goes OR with `MCU_Power_off` of
+the slots); the frames of the values with their length, when they are sent, the counter and the checksum.
+
+- A scan of the frames (`adapter_split.frame_scan`) reads the syntax tree of the .c files that call a send or receive
+  function of the table, with the stand-in headers: the identifiers the firmware compares or sets, the bytes it
+  assembles or fills (order, sign, factor and offset from the code) and the variables. A function the bytes are handed
+  to is read one call deep; so is a function that gets the header and the bytes of a received frame together (its
+  comparisons split the frames), and a send function that takes the identifier and the bytes as parameters is read
+  at its callers (one call up). An identifier the firmware computes while it runs stays unknown. A variable whose name
+  says what it is (current, a cell voltage, temperature; dsg, chg, power) fills its row, with the factor of a unit in
+  the name (mA, cA, mV); the cells say "scan" and the place.
+- "Ask a language model for the blanks" sends, after a consent that names it, the blank rows, the frames found and the
+  lines of the firmware around them (and the functions a received frame is checked with) to the claude command line
+  tool of this PC (`adapter_rules.frames_request`, `FRAMES_SCHEMA`). Its cells go into blank cells only and are marked
+  "model"; an answer at a place the board language does not take is left out with the reason (`frames_answer`).
+- A row counts only when its Use is ticked; its lines join the other lines of the board logic and are checked with
+  them.
+
+**Probes before the approval.** The system probe adds to `probes.frames`, through functions of the entry that only the
+probe build exports: per field of a measured value the frames that carried it, the lowest and the highest value (raw and
+in its unit) and how often it was kept in range; per frame of the board the periods it was held back; per signal how
+often it was 1 and whether its frame came; per switch the periods it was closed. Notes: a field kept in range, a frame
+held back, a frame of the firmware never sent, a switch never closed. `adapter-draft` prints them, and page 2 shows
+them under the frames of the probe.
+
+**What was checked on 2026-11-28** (`tests/python/test_adapter_frames.py`, `test_app_adapter_slots.py`; made-up
+firmware): an STM32G0 application with a gauge that hears a CAN current sensor (frame 0x100: the current in 10 mA, the
+temperature, a 4-bit counter and a CRC-8 SAE J1850 that it checks), closes a contactor node over CAN and asks a power
+node to cut its supply, drafted from the tables with MSVC and with clang.
+
+- The probe: the sensor frame carried -40 to 0 A in its 140 frames, the switches were closed in 139 of 140 periods,
+  and the power frame the firmware never sent has a note.
+- At -60 A the firmware's own limit (-50 A for three frames) opens the discharge path one period after its third
+  frame; at -40 A its path stays closed and the virtual gauge cuts after its five periods; the power frame takes the
+  supply two periods after the command.
+- With a wrong checksum the firmware never takes the sensor; with a counter that stands still it takes the first frame
+  and lets go after its 500 ms.
+- The scan finds the frames of that firmware and of three others: identifiers in cases and in an if/else if, a value
+  in big-endian order, an extended frame, a helper one call deep (read) and one two calls deep (not read), a send
+  function that takes the identifier (read at its callers), a handler that gets the header and the bytes; the bytes
+  of an I2C word are no frame.
+- Page 2 in AppTest: the cells from the scan, a refused cell, the lines of the rows in use, a draft and its probe, and
+  a model (replaced) that fills only the blanks, with an answer at a place no frame has left out.
+- The firmware of the lead and its single-pack version (outside the repository, read only): the scan reads their CAN
+  file in 0.3 s and finds the command frame 0x30 (byte 0 → `chg`, byte 1 → `dsg`, the layout of the CAN line its
+  draft has), the fan frame, and the 18 identifiers they send (those of the probe; one identifier computed while the
+  firmware runs stays unknown). It fills no row: these firmware projects get no measured value over CAN and drive no
+  node with a frame, so their rows stay empty, as they should.
+- The six drafts from the tables of 2026-11-27 and 2026-11-28, drafted again with this code, have the same drafted
+  files and part copies, byte for byte.
+
 ## Limits
 
 - The two fixtures are one-file firmware. A project with several drivers, a main loop instead of a step function
@@ -1283,6 +1395,14 @@ six rows and the others folded; then the serial ports and the notes.
   three drafts show, and rule 7 asks for it, but no check of the clang build enforces it.
 - The answers of a model differ from call to call. A draft is therefore fixed as files, hashed, and bound to the
   approval; drafting again gives another adapter that needs its own approval.
+- The frame table (section "The frame table") carries the values of this pack only: the four inputs of the contract
+  and the stack voltage the virtual gauge gives; a cell voltage of each cell, a second temperature or a value of
+  another pack or node has no row. It writes classic frames of at most 8 bytes with fields at fixed places: no
+  multiplexed signal, no transport over several frames, no request and answer, no time-out of another node and no
+  fault of the bus. It is for firmware with a gauge IC: the trip states and the fault mask stay those of the virtual
+  gauge, and a switch only opens a path. The scan of the frames reads one call deep and fills rows by the names of
+  variables, which can be wrong: a person reads every row before ticking Use. DBC files and UART frames are not read
+  yet. No approved adapter has used these lines so far; they were checked with made-up firmware.
 - An adapter can build and pass a suite and still map something wrongly (a swapped channel, a wrong period). The
   platform shows the mapping and the lines to read first; whether the mapping is right is the reviewer's decision.
 - The HTML report names the adapter behind a DUT since 2026-11-18, by a look-up when the report is built

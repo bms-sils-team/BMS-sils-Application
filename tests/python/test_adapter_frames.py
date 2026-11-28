@@ -331,6 +331,70 @@ void Error_Handler(void)
 }
 
 
+#: made-up firmware for the scan of frames with helpers: a send function that takes the identifier, the bytes and the
+#: length (its callers give them: one call up), and a handler of received frames that takes the header and the bytes
+HELPER_FIRMWARE = {
+    "Core/Inc/main.h": MAIN_H,
+    "Core/Inc/scan.h": "#ifndef SCAN_H\n#define SCAN_H\n#include \"main.h\"\n\nvoid Scan_Receive(void);\nvoid Scan_Send(void);\n#endif\n",
+    "Core/Src/scan.c": """\
+#include "scan.h"
+
+#define POWER_ID 0x0F0U
+
+typedef struct {
+    uint8_t flags;
+} Status;
+
+extern FDCAN_HandleTypeDef hfdcan1;
+static int16_t s_pack_temp_c;
+static uint8_t s_contactor_cmd;
+static Status g_status;
+
+static HAL_StatusTypeDef tx_std(uint16_t id, const uint8_t *bytes, uint32_t len)
+{
+    FDCAN_TxHeaderTypeDef h = {0};
+
+    h.Identifier = id;
+    h.IdType = FDCAN_STANDARD_ID;
+    h.TxFrameType = FDCAN_DATA_FRAME;
+    h.DataLength = len;
+    h.FDFormat = FDCAN_CLASSIC_CAN;
+    return HAL_FDCAN_AddMessageToTxFifoQ(&hfdcan1, &h, bytes);
+}
+
+static void on_frame(const FDCAN_RxHeaderTypeDef *h, const uint8_t *b)
+{
+    if (h->Identifier == 0x0C1U) {
+        s_pack_temp_c = (int16_t)((int16_t)b[0] - 40);
+    }
+}
+
+void Scan_Receive(void)
+{
+    FDCAN_RxHeaderTypeDef rx;
+    uint8_t rx_data[8];
+
+    while (HAL_FDCAN_GetRxMessage(&hfdcan1, FDCAN_RX_FIFO0, &rx, rx_data) == HAL_OK) {
+        on_frame(&rx, rx_data);
+    }
+}
+
+void Scan_Send(void)
+{
+    uint8_t d[8] = {0};
+    uint8_t p[8] = {0};
+
+    d[0] = (uint8_t)((s_contactor_cmd != 0U) ? 0x01U : 0x00U);
+    d[1] = g_status.flags;
+    (void)tx_std(0x18AU, d, FDCAN_DLC_BYTES_2);
+    p[0] = 0xA5U;
+    (void)tx_std(POWER_ID, p, FDCAN_DLC_BYTES_1);
+}
+""",
+    "Core/Src/main.c": SCAN_FIRMWARE["Core/Src/main.c"],
+}
+
+
 def _scan(tmp_path: Path, files: dict) -> dict:
     from bms_core import adapter_surface
     from bms_core import dut_build_clang as dbc
@@ -543,6 +607,25 @@ def test_the_scan_reads_ifs_both_byte_orders_and_one_call_deep(tmp_path):
     assert set(got) == {("receives", 0x123), ("sends", 0x100)}               # the bytes of the I2C words are no frame
     assert [(f["kind"], f["variable"]) for f in got[("receives", 0x123)]["fields"]] == [("flag", "s_host_ok")]
     assert [f["variable"] for f in got[("sends", 0x100)]["fields"]] == ["s_passes", "s_output_on"]
+
+
+@needs_clang
+def test_the_scan_reads_a_send_helper_one_call_up_and_a_handler_of_received_frames(tmp_path):
+    scan = _scan(tmp_path, HELPER_FIRMWARE)
+    got = {(f["direction"], f["id"]): f for f in scan["frames"]}
+    assert set(got) == {("sends", 0x18A), ("sends", 0x0F0), ("receives", 0x0C1)}
+    status, power = got[("sends", 0x18A)], got[("sends", 0x0F0)]
+    # the identifier, the length and the bytes come from the callers of tx_std
+    assert (status["dlc"], status["via"], status["where"]) == (2, "tx_std()", "Core/Src/scan.c:50")
+    assert [(f["kind"], f["first"], f["variable"]) for f in status["fields"]] == [("bit", 0, "s_contactor_cmd"),
+                                                                                  ("value", 8, "g_status.flags")]
+    assert (power["dlc"], [(f["kind"], f["value"]) for f in power["fields"]]) == (1, [("constant", 0xA5)])
+    # the header and the bytes are handed to on_frame together: its comparison splits the frames
+    temperature = got[("receives", 0x0C1)]
+    assert temperature["where"] == "Core/Src/scan.c:28"
+    # (int16_t)b[0] - 40: a byte made wider, no signed field of 8 bits
+    assert [(f["bytes"], f["signed"], f["variable"], f["suggest"]) for f in temperature["fields"]] == [
+        ([0], False, "s_pack_temp_c", {"row": "Temperature_C", "factor": 1.0, "offset": 40.0})]
 
 
 def test_the_scan_waits_for_a_resolution_without_red_names():
