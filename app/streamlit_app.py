@@ -3982,6 +3982,8 @@ def _probes_block(probes: dict, controllers=()) -> None:
     rows += [["✓" if r["ok"] else "✗", f"`{r['function']}`", r["says"]] for r in probes.get("rows") or []]
     if rows:
         st.markdown(_md_table(["", "Probe", "Result"], rows))
+    if probes.get("telemetry"):
+        _telemetry_block(probes["telemetry"])
     if probes.get("frames"):
         _frames_block(probes["frames"], controllers, (probes.get("system") or {}).get("periods"))
     bus = probes.get("bus") or []
@@ -3990,6 +3992,58 @@ def _probes_block(probes: dict, controllers=()) -> None:
                    + "; ".join((f"{b['command']}/{b['value']}" if b.get("subcommand") else b["command"])
                                + (f" ({', '.join(b['places'])})" if b.get("places") else "") for b in bus)
                    + ". For the firmware such a transfer fails, as with a gauge that does not answer.")
+
+
+#: the values of the telemetry a run shows as "the firmware has", as page ② names them, with the values of the record
+#: (bms_core.adapter_board.TELEMETRY_SOURCES) each of them stands for
+TELEMETRY_SHOWN = (("cell voltages", ("max_group_voltage_v", "min_group_voltage_v")), ("current", ("pack_current_a",)),
+                   ("temperature", ("temperature_c",)), ("state of charge", ("soc_pct",)))
+
+
+def _telemetry_block(telemetry: dict) -> None:
+    """The values the firmware has in a run, as the system probe saw them (record "probes.telemetry", 2026-11-28): one
+    line that says which of them the firmware read from the gauge, and behind a fold the registers, the reads and the
+    range of each next to that of the pack. Information, no verdict; few words on the page on purpose (the sample the
+    lead approved on 2026-11-28, after the feedback that the pages hold too much text)."""
+    by_name = {v["name"]: v for v in telemetry.get("values") or []}
+    n = int(telemetry.get("periods") or 0)
+
+    def span(low, high, unit: str) -> str:
+        return f"{low:g} {unit}" if low == high else f"{low:g} to {high:g} {unit}"
+
+    marks, rows = [], []
+    for label, names in TELEMETRY_SHOWN:
+        values = [by_name[k] for k in names if k in by_name]
+        if not values:
+            continue
+        has = all(v["periods"] for v in values)
+        marks.append(f"{'✓' if has else '–'} {label}")
+        first = values[0]
+        registers = []
+        for r in first["registers"]:
+            name, code = r["register"].rsplit(" ", 1)
+            reads = ([f"{r['reads']} read(s)"] if r["reads"] else []) + (
+                [f"{r['through_0x44']} through `0x44`"] if r.get("through_0x44") else []) + (
+                [f"{r['refused']} refused"] if r["refused"] else [])
+            registers.append(f"{name} `{code}` · " + (", ".join(reads) or "not read"))
+        if has:
+            seen = span(min(v["low"] for v in values), max(v["high"] for v in values), first["unit"])
+            gap = max(n - int(v["first"]) - v["periods"] for v in values)
+            seen += f" (none in {gap} of {n} periods)" if gap > 0 else ""
+        else:
+            answered = any(r["reads"] or r.get("through_0x44") for r in first["registers"])
+            refused = any(r["refused"] for r in first["registers"])
+            seen = "no value" + (": too few bytes read" if answered else ": every read was refused" if refused else "")
+        packs = [v["pack"] for v in values if v.get("pack")]
+        pack = span(min(p[0] for p in packs), max(p[1] for p in packs), first["unit"]) if packs else "—"
+        rows.append([label.capitalize(), "; ".join(registers), seen, pack])
+    if not rows:
+        return
+    st.markdown("**Firmware values in a run**: " + " · ".join(marks))
+    with st.expander("What your firmware read from the gauge"):
+        st.markdown(_md_table(["Value", "Read from the gauge", "In the probe", "The pack"], rows))
+        st.caption("The values are the registers of the gauge as your firmware last read them. A value it does not read, "
+                   "or whose last read failed, is empty in a run.")
 
 
 def _frames_block(frames: dict, controllers, periods) -> None:

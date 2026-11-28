@@ -1365,6 +1365,9 @@ keeps, in `probes.telemetry`, for each value the periods in which the firmware h
 and the range of the pack, and how often the firmware read each register. Notes (information, no verdict) name a
 value whose register the firmware never read, a value that never came although it asked, and a value that was
 missing in some periods. `adapter-draft` prints them, and the mapping of the draft has a row for the telemetry.
+Page 2 says it in one line under the probes, "Firmware values in a run" with a `✓` or a `–` for the cell voltages,
+the current, the temperature and the state of charge, and keeps the registers, the reads and the ranges behind a
+fold: few words on the page on purpose (the sample the lead approved on 2026-11-28).
 
 **What does not change.** The outputs the checks read are the same as before. An adapter that was approved before
 keeps its approval and runs as it did, without these values: its copies of the bus part and its entry are the ones
@@ -1384,6 +1387,9 @@ that were approved. A new draft has them.
   one sequence with trips, a shutdown and a wake, with no call, one call and three calls of the entry after every
   period: the same outputs and the same passes of the firmware. A draft from the tables with its mapping, its probe
   and its notes, and the command line.
+- Page 2 in AppTest (`tests/python/test_app_adapter_slots.py`: the line and the rows behind the fold for the firmware
+  that reads two cells and the temperature) and in the running app with both made-up firmware projects (Edge
+  headless, a separate port; the pictures are kept outside the repository).
 - The six drafts from the tables of 2026-11-27 and 2026-11-28 (the firmware of the lead and its single-pack
   versions, the two vendor examples; outside the repository, nothing approved), drafted again: in each of them only
   `sil_entry.c` and the copy of `gauge_smbus` differ from the approved draft. The outputs the checks read are those
