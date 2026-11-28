@@ -3834,14 +3834,14 @@ def _frame_table(fw: dict, analysis: dict, sha12: str, controllers: list) -> tup
     st.markdown("Values your firmware gets in frames")
     widths = [2.6, 1.0, 2.0, 0.8, 0.8, 2.6, 0.5]
     head = st.columns(widths)
-    for c, words in zip(head, ["Value of the pack", "Frame", "Where in the frame", "× factor", "+ offset", "Filled by", "Use"]):
+    for c, words in zip(head, ["Value of the pack", "Frame", "Where in the frame", "× factor", "\\+ offset", "Filled by", "Use"]):
         c.caption(words)
     for row, label, _unit in FRAME_VALUE_ROWS:
         c = st.columns(widths)
         c[0].markdown(label)
-        c[1].text_input("Frame", key=f"ft_v_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x100")
+        c[1].text_input("Frame", key=f"ft_v_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x…")
         c[2].text_input("Where in the frame", key=f"ft_v_{row}_where_{sha12}", label_visibility="collapsed",
-                        placeholder="bytes 0-1 little signed")
+                        placeholder="e.g. bytes 0-1 little signed")
         c[3].text_input("Factor", key=f"ft_v_{row}_factor_{sha12}", label_visibility="collapsed", placeholder="1")
         c[4].text_input("Offset", key=f"ft_v_{row}_offset_{sha12}", label_visibility="collapsed", placeholder="0")
         c[5].caption(_filled_by(sha12, row, [f"v_{row}_{k}" for k in ("id", "where", "factor", "offset")]))
@@ -3863,13 +3863,13 @@ def _frame_table(fw: dict, analysis: dict, sha12: str, controllers: list) -> tup
             c[0].markdown(f"`{key}`")
             c[1].text_input("Bytes", key=f"ft_f_{key}_bytes_{sha12}", label_visibility="collapsed", placeholder="8")
             c[3].text_input("Sent", key=f"ft_f_{key}_sent_{sha12}", label_visibility="collapsed",
-                            placeholder="every 100 ms while Cmd.HEARTBEAT")
+                            placeholder="every 100 ms")
             c[4].text_input("Counter", key=f"ft_f_{key}_counter_{sha12}", label_visibility="collapsed",
-                            placeholder="byte 3 bits 0-3")
+                            placeholder="e.g. byte 3 bits 0-3")
             c[5].text_input("Checksum byte", key=f"ft_f_{key}_checksum_byte_{sha12}", label_visibility="collapsed",
-                            placeholder="byte 4")
+                            placeholder="e.g. byte 4")
             c[6].text_input("Checksum", key=f"ft_f_{key}_checksum_{sha12}", label_visibility="collapsed",
-                            placeholder="crc8 0x1D init 0xFF xor 0xFF")
+                            placeholder="e.g. crc8 0x1D init 0xFF xor 0xFF")
             if len(names) > 1:
                 c[7].selectbox("Bus", names, key=f"ft_f_{key}_bus_{sha12}", label_visibility="collapsed")
     st.markdown("Frames of your firmware that act on the board")
@@ -3881,9 +3881,9 @@ def _frame_table(fw: dict, analysis: dict, sha12: str, controllers: list) -> tup
     for row, label in FRAME_SIGNAL_ROWS:
         c = st.columns(sw_widths)
         c[0].markdown(label)
-        c[1].text_input("Frame", key=f"ft_s_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x200")
+        c[1].text_input("Frame", key=f"ft_s_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x…")
         c[2].text_input("Where in the frame", key=f"ft_s_{row}_where_{sha12}", label_visibility="collapsed",
-                        placeholder="byte 0 bit 1")
+                        placeholder="e.g. byte 0 bit 1")
         c[3].text_input("Is", key=f"ft_s_{row}_is_{sha12}", label_visibility="collapsed", placeholder="1")
         c[4].caption(_filled_by(sha12, row, [f"s_{row}_{k}" for k in ("id", "where", "is")]))
         c[5].checkbox("Use", key=f"ft_s_{row}_use_{sha12}", label_visibility="collapsed")
