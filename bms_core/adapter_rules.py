@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -742,6 +743,151 @@ def body_request(table: Table, prototype: str, places: Sequence[str], texts: Map
     ])
 
 
+#: the request for the blanks of the frame table of page 2 (2026-11-28): what a model is asked with
+FRAMES_SYSTEM = ("You fill the blanks of the frame table of a platform that runs battery management firmware on a PC: "
+                 "where in which CAN frame the firmware finds a measured value, and which bit of a frame the firmware "
+                 "sends opens a path or cuts its supply. You answer only through the structured output.")
+_ID = {"type": "string", "description": "the identifier of the frame, hexadecimal like 0x100"}
+_WHY = {"type": "string", "description": "the lines of the firmware that show it, in a few words"}
+FRAMES_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["values", "frames", "signals"],
+    "properties": {
+        "values": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["row", "id", "where", "factor", "offset", "why"],
+            "properties": {"row": {"type": "string", "enum": ["Current_A", "MaxCell_V", "MinCell_V", "Voltage_V",
+                                                              "Temperature_C"]},
+                           "id": _ID,
+                           "where": {"type": "string", "description": "byte <n>, byte <n> bits <k>-<l> or bytes <n>-<m> "
+                                                                      "little|big, then signed when it is signed"},
+                           "factor": {"type": "number", "description": "raw = value * factor + offset, the value in A, V "
+                                                                       "or degC"},
+                           "offset": {"type": "number"}, "why": _WHY}}},
+        "frames": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["id", "bytes", "counter", "checksum", "why"],
+            "properties": {"id": _ID, "bytes": {"type": "integer", "minimum": 1, "maximum": 8},
+                           "counter": {"type": "string", "description": "the place of a counter the firmware checks "
+                                                                        "(byte <n> bits <k>-<l>), or empty"},
+                           "checksum": {"type": "string", "description": "byte <n> := crc8 <polynomial> init <x> xor <y>, "
+                                                                         "or := sum8, or := xor8; empty without one"},
+                           "why": _WHY}}},
+        "signals": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["row", "id", "where", "is", "why"],
+            "properties": {"row": {"type": "string", "enum": ["CHG_SWITCH", "DSG_SWITCH", "MCU_Power_off"]},
+                           "id": _ID, "where": {"type": "string", "description": "byte <n>, byte <n> bit <k> or byte <n> "
+                                                                                  "bits <k>-<l>"},
+                           "is": {"type": "integer", "minimum": 0, "description": "the value there that closes the path "
+                                                                                   "(or cuts the supply)"},
+                           "why": _WHY}}},
+    }}
+
+
+def frames_request(blanks: Mapping, frames: Sequence[dict], texts: Mapping[str, str]) -> str:
+    """The request for the blanks of the frame table (page 2): the empty rows, the frames the scan found, the lines of
+    the firmware around their places (3 before and after) and the definitions of the functions a received frame is
+    checked with. This text is what is sent, nothing else."""
+    places, functions = [], set()
+    for f in frames:
+        places.append(f["where"])
+        places += [x["where"] for x in f.get("fields") or []]
+        if f.get("counter"):
+            places.append(f["counter"]["where"])
+        if f.get("checksum"):
+            places.append(f["checksum"]["where"])
+            functions.add(f["checksum"]["function"])
+    shown, seen = [], set()
+    for place in places:
+        path, _, number = str(place).rpartition(":")
+        rows = str(texts.get(path) or "").splitlines()
+        k = int(number) - 1 if number.isdigit() else -1
+        if 0 <= k < len(rows) and (path, k) not in seen:
+            seen.add((path, k))
+            shown.append(f"{path}, lines {max(0, k - 3) + 1} to {min(len(rows), k + 4)}:\n" + "\n".join(rows[max(0, k - 3):k + 4]))
+    for name in sorted(functions):
+        for path, text in sorted(texts.items()):
+            rows = text.splitlines()
+            k = next((i for i, r in enumerate(rows) if re.match(rf"\s*(static\s+)?[\w\s\*]+\b{re.escape(name)}\s*\(", r)
+                      and not r.rstrip().endswith(";")), None)
+            if k is not None:
+                shown.append(f"{path}, the function {name} (lines {k + 1} to {min(len(rows), k + 30)}):\n"
+                             + "\n".join(rows[k:k + 30]))
+                break
+    found = []
+    for f in frames:
+        ident = "?" if f.get("id") is None else (f"0x{f['id']:X}")
+        found.append(f"- the firmware {f['direction']} {ident} ({f['where']}): "
+                     + "; ".join(f"{x['kind']} at bit {x['first']}, {x['length']} bit(s), {x.get('variable') or 'no variable'}"
+                                 for x in f.get("fields") or []) or "- (no frame was found)")
+    return "\n\n".join([
+        "Fill these empty rows of the frame table, from the C code of the firmware below:\n"
+        + "\n".join(f"- value {r}" for r in blanks.get("values") or []) + ("\n" if blanks.get("values") else "")
+        + "\n".join(f"- signal {r}" for r in blanks.get("signals") or []) + ("\n" if blanks.get("signals") else "")
+        + "\n".join(f"- frame {i}: its length, counter and checksum" for i in blanks.get("frames") or []),
+        "What the values are: Current_A the pack current in A (+ while charging), MaxCell_V and MinCell_V the highest and "
+        "the lowest cell voltage in V, Voltage_V the stack voltage in V, Temperature_C the temperature in degC. A field "
+        "holds raw = value * factor + offset; give factor and offset in those units. The signals: CHG_SWITCH a bit of a "
+        "frame the firmware sends that closes the charge path, DSG_SWITCH the same for the discharge path, MCU_Power_off a "
+        "field whose value asks a power node to cut the supply of the MCU; \"is\" is the value that closes (or cuts).",
+        "Rules. Answer only what the code shows and leave a row out when it does not show it. Bytes are counted from 0, "
+        "bits of a byte from 0 (the least significant). You translate places and units; you decide nothing about the "
+        "protection of the pack.",
+        "What a scan of the code found:\n" + "\n".join(found),
+        "The firmware there:\n\n" + ("\n\n".join(shown) or "(no place is known)"),
+    ])
+
+
+def frames_answer(answer: Mapping, blanks: Mapping) -> tuple:
+    """(cells, dropped) of an answer to frames_request: the entries for rows that were blank and whose places the
+    board language takes, and one sentence for each entry left out."""
+    from bms_core import adapter_board as ab
+    cells: dict = {"values": {}, "frames": {}, "signals": {}}
+    dropped = []
+
+    def ident(text) -> Optional[int]:
+        try:
+            v = int(str(text).strip(), 0)
+        except ValueError:
+            return None
+        return v if 0 <= v <= 0x1FFFFFFF else None
+
+    for e in answer.get("values") or []:
+        problem = (None if e.get("row") in (blanks.get("values") or []) else f"the row {e.get('row')} was not blank")
+        problem = problem or (None if ident(e.get("id")) is not None else f"{e.get('id')!r} is no identifier")
+        problem = problem or ab.field_where_problem(str(e.get("where") or ""))
+        factor, offset = e.get("factor"), e.get("offset")
+        if not problem and not (isinstance(factor, (int, float)) and math.isfinite(factor) and factor != 0
+                                and isinstance(offset, (int, float)) and math.isfinite(offset)):
+            problem = "the factor is 0 or a number is not finite"
+        if problem:
+            dropped.append(f"value {e.get('row')}: {problem}")
+        else:
+            cells["values"][e["row"]] = {"id": f"0x{ident(e['id']):X}", "where": " ".join(str(e["where"]).split()),
+                                         "factor": float(factor), "offset": float(offset), "why": str(e.get("why") or "")}
+    for e in answer.get("frames") or []:
+        key = ident(e.get("id"))
+        counter, checksum = str(e.get("counter") or "").strip(), str(e.get("checksum") or "").strip()
+        place, _, algo = checksum.partition(":=")
+        problem = None if key is not None and f"0x{key:X}" in (blanks.get("frames") or []) else f"the frame {e.get('id')} was not asked for"
+        problem = problem or (ab.field_where_problem(counter) if counter else None)
+        if not problem and checksum and (ab.field_where_problem(place.strip()) or not ab._CHECKSUM.match(" ".join(algo.split()))):
+            problem = f"{checksum!r} is no checksum (byte <n> := crc8 <polynomial> init <x> xor <y>, sum8 or xor8)"
+        if problem:
+            dropped.append(f"frame {e.get('id')}: {problem}")
+        else:
+            cells["frames"][f"0x{key:X}"] = {"bytes": int(e.get("bytes") or 8), "counter": counter,
+                                              "checksum_byte": " ".join(place.split()), "checksum": " ".join(algo.split()),
+                                              "why": str(e.get("why") or "")}
+    for e in answer.get("signals") or []:
+        problem = (None if e.get("row") in (blanks.get("signals") or []) else f"the row {e.get('row')} was not blank")
+        problem = problem or (None if ident(e.get("id")) is not None else f"{e.get('id')!r} is no identifier")
+        problem = problem or ab.signal_where_problem(str(e.get("where") or ""), int(e.get("is") or 0))
+        if problem:
+            dropped.append(f"signal {e.get('row')}: {problem}")
+        else:
+            cells["signals"][e["row"]] = {"id": f"0x{ident(e['id']):X}", "where": " ".join(str(e["where"]).split()),
+                                          "is": int(e.get("is") or 0), "why": str(e.get("why") or "")}
+    return cells, dropped
+
+
 # ------------------------------------------------------------------------------------------------ resolution
 @dataclass
 class Resolution:
@@ -983,6 +1129,44 @@ def can_controllers(res: Resolution) -> list:
             c = int(m.group(1)) - 1
             found[c] = {"controller": c, "name": n["name"], "where": list(n["where"])}
     return [found[c] for c in sorted(found)]
+
+
+def frame_arguments(res: Resolution) -> tuple:
+    """({function: (header at, data at)} of the rows that send one frame, the same of the rows that take one): the
+    positions of the header (the parameter whose identifier a row reads or sets) and of the data in the prototype."""
+    sends, receives = {}, {}
+    for f in res.functions:
+        row = res.table.rows.get(f["name"])
+        if not row or row.get("op") not in ("can_send", "can_receive"):
+            continue
+        params = [p["name"] for p in parse_prototype(row["prototype"])["params"]]
+        # the header: the parameter the identifier is read from (a send) or set in (a receive)
+        said = str(row.get("id") or "") or " ".join(s for s in row.get("sets") or [] if re.search(r"->\s*\w*Id", s))
+        header = next((p for p in params if re.search(rf"\b{re.escape(p)}\s*->", said)), None)
+        data = str(row.get("data") or "").strip()
+        if header in params and data in params:
+            (sends if row["op"] == "can_send" else receives)[f["name"]] = (params.index(header), params.index(data))
+    return sends, receives
+
+
+def frame_scan(res: Resolution, texts: Mapping[str, str], root, *, clang, defines: Sequence[str] = (),
+               left_out: Sequence[str] = ()) -> dict:
+    """The CAN frames the firmware in ``root`` sends and receives (bms_core.adapter_split.frame_scan), read with the
+    stand-in headers of this resolution, for the frame table of page 2; {"frames": []} when its rows send and take
+    no frame. A resolution with red names is not read (the stand-ins would not be complete)."""
+    from bms_core import adapter_split
+    sends, receives = frame_arguments(res)
+    if res.red or not (sends or receives):
+        return {"frames": [], "read": [], "failed": [], "seconds": 0.0}
+    root = Path(root)
+    sources = [p for p in sorted(texts) if p.lower().endswith(".c") and p not in set(left_out)]
+    with tempfile.TemporaryDirectory(prefix="bms_frames_") as tmp:
+        for f in standin_files(res, texts):
+            target = Path(tmp) / f["path"]
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(f["content"], encoding="ascii", newline="\n")
+        include_dirs = sorted({(root / p).parent for p in texts if p.lower().endswith(".h")}) + [Path(tmp)]
+        return adapter_split.frame_scan(clang, root, sources, include_dirs, list(defines), sends, receives)
 
 
 def _can_event_text(event: Optional[dict]) -> str:
@@ -1526,7 +1710,8 @@ class RulesBackend:
         pins = adapter_board.pin_names(table.pins, texts)
         functions = adapter_board.functions_without_arguments(texts)
         try:
-            board = adapter_board.parse_board(self.board_text, pins=pins, pins_spec=table.pins, functions=sorted(functions))
+            board = adapter_board.parse_board(self.board_text, pins=pins, pins_spec=table.pins, functions=sorted(functions),
+                                              period_ms=self.period_ms)
             call = board.slots["SHUTDOWN_REQUEST"]
             entry = adapter_board.entry_file(board, series_cells=self.series_cells, charger_voltage_v=self.charger_voltage_v,
                                              period_ms=self.period_ms,
@@ -1656,9 +1841,11 @@ class RulesBackend:
     def probe(self, *, work, root, sources, include_dirs, toolchain: str = "msvc", flags=None) -> dict:
         """Build the draft once more with the probes of its rows and run them, with a short run of the contract and
         the bus log, in a child process (module docstring). Returns what the record keeps as ``probes``."""
+        from bms_core import adapter_board
         if self.last is None:
             return {"error": "the draft was not made by this backend in this process"}
         res = self.last["resolution"]
+        layout = adapter_board.probe_layout(self.last["board"])
         text, probes = probe_source(res)
         out = Path(work) / PROBE_DIR
         if out.exists():
@@ -1673,6 +1860,7 @@ class RulesBackend:
                    "GaugeSmbus_LogSubcommandCount", "GaugeSmbus_LogSubcommandsLost"]
         exports += list(CAN_LOG_EXPORTS) if can else []
         exports += list(SERIAL_LOG_EXPORTS) if serial else []
+        exports += adapter_board.probe_exports(layout)
         exports += [p["export"] for p in probes]
         def_file = out / f"{PROBE_NAME}.def"
         def_file.write_text(f"LIBRARY {PROBE_NAME}\nEXPORTS\n" + "".join(f"    {e}\n" for e in exports), encoding="ascii",
@@ -1689,6 +1877,8 @@ class RulesBackend:
         manifest = {"probes": probes, "phases": [list(p) for p in PROBE_PHASES], "thresholds": list(PROBE_THRESHOLDS),
                     "period_ms": self.period_ms,
                     "delay_ticks": PROBE_DELAY_TICKS, "can": can, "serial": serial}
+        if layout:                                    # the lines of the frame table (2026-11-28)
+            manifest["board"] = layout
         (out / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8", newline="\n")
         env = dict(os.environ)
         env["PYTHONPATH"] = str(ROOT) + (os.pathsep + env["PYTHONPATH"] if env.get("PYTHONPATH") else "")
@@ -1810,6 +2000,23 @@ def frame_notices(frames: Mapping) -> list:
         out.append(f"the log keeps {SIM_CAN_LOG_ENTRIES} identifiers; {frames['can_lost']} frame(s) of others are not in it")
     if frames.get("serial_lost"):
         out.append(f"the log keeps {SIM_SERIAL_CHANNELS} serial ports; {frames['serial_lost']} write(s) to others are not in it")
+    # the lines of the frame table (2026-11-28)
+    for f in frames.get("fields") or []:
+        if f.get("clamped"):
+            out.append(f"the field {f['line']!r} was kept in the range of its {f['length']} bit(s) in {f['clamped']} of the "
+                       f"{f['sent']} frame(s) that went: the value left what the field holds (a factor too large?)")
+    for f in frames.get("held") or []:
+        if f.get("held"):
+            out.append(f"the frame {f['id']} of the board was held back in {f['held']} period(s): a value of it was not a "
+                       "finite number")
+    for s in frames.get("signals") or []:
+        if not s.get("seen"):
+            out.append(f"the firmware sent no frame {s['id']} on CAN controller {s['controller']}, which {s['signal']} "
+                       "reads: it stayed 0")
+    for w in frames.get("switches") or []:
+        if not w.get("periods_closed"):
+            out.append(f"{w['slot']} never closed in the {w.get('periods', 0)} periods of the probe: no current could "
+                       f"flow through {w['path']}")
     return out
 
 
@@ -1818,9 +2025,10 @@ SIM_CAN_LOG_ENTRIES, SIM_SERIAL_CHANNELS = 64, 8
 
 
 def _frames_of(lib, manifest: Mapping) -> Optional[dict]:
-    """The logs of sim_can and sim_serial after the system probe (the child process), or None without either."""
+    """The logs of sim_can and sim_serial after the system probe (the child process), with what the lines of the frame
+    table did (the "board" of the manifest), or None without any of them."""
     import ctypes
-    if not (manifest.get("can") or manifest.get("serial")):
+    if not (manifest.get("can") or manifest.get("serial") or manifest.get("board")):
         return None
     u32 = ctypes.c_uint32
     frames: dict = {}
@@ -1860,7 +2068,52 @@ def _frames_of(lib, manifest: Mapping) -> Optional[dict]:
                           "last": " ".join(f"{int(lib.SimSerial_LogByte(i, k)):02X}" for k in range(kept))})
         frames["serial"] = ports
         frames["serial_lost"] = int(lib.SimSerial_LogLost())
+    if manifest.get("board"):
+        frames.update(_table_stats(lib, manifest["board"], sum(int(p[1]) for p in manifest["phases"])))
     return frames
+
+
+def _table_stats(lib, layout: Mapping, periods: int) -> dict:
+    """What the lines of the frame table did in the system probe (the SilBoard_ functions of the entry, layout of
+    bms_core.adapter_board.probe_layout): the range of every field of a measured value, the frames held back, how
+    often every signal of a frame of the firmware was 1, and how long every switch was closed."""
+    import ctypes
+    u32, i64 = ctypes.c_uint32, ctypes.c_int64
+    out: dict = {"periods": periods}
+    if layout.get("fields"):
+        lib.SilBoard_FieldStats.argtypes = [u32, ctypes.POINTER(i64), ctypes.POINTER(i64), ctypes.POINTER(u32),
+                                            ctypes.POINTER(u32)]
+        lib.SilBoard_FieldStats.restype = ctypes.c_int
+        lib.SilBoard_FrameHeld.argtypes = [u32]
+        lib.SilBoard_FrameHeld.restype = u32
+        fields = []
+        for v, fd in enumerate(layout["fields"]):
+            low, high, sent, clamped = i64(), i64(), u32(), u32()
+            lib.SilBoard_FieldStats(v, ctypes.byref(low), ctypes.byref(high), ctypes.byref(sent), ctypes.byref(clamped))
+            value = (lambda raw, fd=fd: round((raw - fd["offset"]) / fd["factor"], 6))
+            fields.append(dict(fd, sent=int(sent.value), clamped=int(clamped.value), raw_low=int(low.value),
+                               raw_high=int(high.value), low=value(low.value) if sent.value else None,
+                               high=value(high.value) if sent.value else None))
+        out["fields"] = fields
+        out["held"] = [dict(f, held=int(lib.SilBoard_FrameHeld(int(f["index"])))) for f in layout["value_frames"]]
+    if layout.get("signals"):
+        lib.SilBoard_SignalStats.argtypes = [u32, ctypes.POINTER(u32), ctypes.POINTER(u32)]
+        lib.SilBoard_SignalStats.restype = ctypes.c_int
+        lib.SilBoard_FrameSeen.argtypes = [u32]
+        lib.SilBoard_FrameSeen.restype = ctypes.c_int
+        signals = []
+        for k, s in enumerate(layout["signals"]):
+            on, changes = u32(), u32()
+            lib.SilBoard_SignalStats(k, ctypes.byref(on), ctypes.byref(changes))
+            signals.append(dict(s, periods_on=int(on.value), changes=int(changes.value),
+                                seen=bool(lib.SilBoard_FrameSeen(int(s["frame"])))))
+        out["signals"] = signals
+    if layout.get("switches"):
+        lib.SilBoard_SwitchClosed.argtypes = [u32]
+        lib.SilBoard_SwitchClosed.restype = u32
+        out["switches"] = [dict(w, periods_closed=int(lib.SilBoard_SwitchClosed(int(w["which"]))), periods=periods)
+                           for w in layout["switches"]]
+    return out
 
 
 def _probe_child(dll: str, manifest_path: str, out_path: str) -> int:

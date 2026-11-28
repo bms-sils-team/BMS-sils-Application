@@ -481,7 +481,8 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "adapter_refresh_parts_", "response_add", "response_remove_", "response_download",
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
-              "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_")      # buttons
+              "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_",      # buttons
+              "ft_ask_")
 KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
                  "run_board_ma")
 KEPT_STATE = "_kept"            # session entry of this mechanism: "known" {key of a widget: the page that drew it last},
@@ -3154,7 +3155,7 @@ def _slot_analysis(fw: dict) -> dict:
     root = Path(fw["src"])
     texts = ar.firmware_texts(root)
     out = {"key": key, "error": "", "sdk": None, "title": None, "slots": [], "red": [], "pins": {}, "pins_spec": {},
-           "functions": {}, "missing_headers": [], "team": [], "can_controllers": [], "seconds": 0.0}
+           "functions": {}, "missing_headers": [], "team": [], "can_controllers": [], "frames": {}, "seconds": 0.0}
     try:
         scan = adapter_surface.scan_copy(root, texts)
     except adapter_surface.SurfaceError as e:
@@ -3178,6 +3179,13 @@ def _slot_analysis(fw: dict) -> dict:
                    pins=adapter_board.pin_names(table.pins, texts), pins_spec=dict(table.pins),
                    functions=adapter_board.functions_without_arguments(texts),
                    team=list((table.team or {}).get("rows") or []), can_controllers=ar.can_controllers(res))
+        if _uses_can(out) and not res.red:          # the frames of the firmware, for the frame table (2026-11-28)
+            from bms_core import dut_build_clang
+            try:
+                out["frames"] = ar.frame_scan(res, texts, root, clang=dut_build_clang.find_clang(),
+                                              left_out=[o["path"] for o in scan["left_out"]])
+            except Exception as e:  # noqa: BLE001 - the scan is a help: the table says it was not read
+                out["frames"] = {"frames": [], "read": [], "failed": [{"path": "the copy", "why": f"{type(e).__name__}: {e}"}]}
     out["seconds"] = round(time.monotonic() - started, 1)
     fw["slot_analysis"] = out
     return out
@@ -3447,11 +3455,16 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
     charger = st.text_input("CHARGER := (a charger is at the pack terminal)", key=f"slot_charger_{sha12}")
     controllers = analysis.get("can_controllers") or []
     can = _uses_can(analysis)
+    table_lines, table_power = [], ""
     if can:
         can_lines, can_ack, can_off = _can_inputs(sha12, controllers)
+        table_lines, table_power = _frame_table(fw, analysis, sha12, controllers)
     lines = [ln.strip() for ln in names.splitlines() if ln.strip()]
-    if power_off.strip():
-        lines.append(f"MCU_Power_off := {power_off.strip()}")
+    supply_off = power_off.strip()
+    if table_power:                                  # the frame table: a frame of the firmware cuts the supply too
+        supply_off = f"({supply_off}) OR {table_power}" if supply_off else table_power
+    if supply_off:
+        lines.append(f"MCU_Power_off := {supply_off}")
     if wake.strip():
         lines.append(f"MCU_Wake := {wake.strip()}")
     lines += [ln.strip() for ln in inputs.splitlines() if ln.strip()]
@@ -3460,13 +3473,16 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
         lines.append(f"CHARGER := {charger.strip()}")
     if can:
         lines += [ln.strip() for ln in can_lines.splitlines() if ln.strip()]
+        lines += table_lines
         if can_ack.strip():
             lines.append(f"CAN_ACK := {can_ack.strip()}")
         if can_off.strip():
             lines.append(f"CAN_Power_off := {can_off.strip()}")
     text = "\n".join(lines)
+    period_ms = max(1, int(round(1000.0 * float(_reqset().ts_s))))      # the CAN lines go in multiples of it
     try:
-        board = ab.parse_board(text, pins=pins, pins_spec=analysis.get("pins_spec") or {}, functions=sorted(funcs))
+        board = ab.parse_board(text, pins=pins, pins_spec=analysis.get("pins_spec") or {}, functions=sorted(funcs),
+                               period_ms=period_ms)
         problem = ""
     except ab.BoardError as e:
         board, problem = None, str(e)
@@ -3518,14 +3534,393 @@ def _can_lines_text(board, controllers: list) -> str:
         bus = names.get(f["controller"], f"controller {f['controller'] + 1} (your firmware names none)")
         when = re.search(r"(?i)\b(every\s+\d+\s*ms.*|on\s+.*)$", f["text"].partition(":=")[0].strip())
         n = len(f["data"])
-        said.append(f"{ident} to {bus}, {n} byte{'' if n == 1 else 's'}" + (f", {when.group(1)}" if when else ""))
+        said.append(f"{ident} to {bus}, {n} byte{'' if n == 1 else 's'}" + (f", {when.group(1)}" if when else "")
+                    + _fields_said(f))
     k = len(said)
     text = (f" {k} CAN line{'' if k == 1 else 's'}: " + "; ".join(said)) if said else " No CAN line: the system sends no frame"
     ack, off = "CAN_ACK" in board.given, "CAN_Power_off" in board.given
+    users = _signal_users(board)
+    signals = (f" {len(users)} signal{'' if len(users) == 1 else 's'} of your firmware's frames: {', '.join(users)}."
+               if users else "")
     if ack and off:
-        return text + "; CAN_ACK and CAN_Power_off given."
+        return text + "; CAN_ACK and CAN_Power_off given." + signals
     return (text + "; " + ("CAN_ACK given" if ack else "CAN_ACK empty: a node always acknowledges") + "; "
-            + ("CAN_Power_off given" if off else "CAN_Power_off empty: the transceiver always has its supply") + ".")
+            + ("CAN_Power_off given" if off else "CAN_Power_off empty: the transceiver always has its supply") + "."
+            + signals)
+
+
+def _fields_said(frame: dict) -> str:
+    """", with 4 fields (Pack.Current_A, Pack.Temperature_C, a counter, crc8)" of a CAN line with fields, else ""."""
+    fields = frame.get("fields") or []
+    if not fields:
+        return ""
+    said = [f"Pack.{fd['value']}" if fd["kind"] == "value" else
+            ("a counter" if fd["kind"] == "counter" else fd["algo"] if fd["kind"] == "checksum" else
+             "a constant" if fd["kind"] == "const" else "a condition") for fd in fields]
+    return f", with {len(fields)} field{'' if len(fields) == 1 else 's'} ({', '.join(said)})"
+
+
+def _signal_users(board) -> list:
+    """The slots of the board logic that read a frame of the firmware (CAN.TX), in the order of the page."""
+    def reads(tree) -> bool:
+        return isinstance(tree, tuple) and (tree[0] == "tx" or any(reads(t) for t in tree[1:] if isinstance(t, tuple)))
+    trees = dict(board.switches)
+    for slot in ("MCU_Power_off", "MCU_Wake", "CHARGER"):
+        trees[slot] = board.slots.get(slot)
+    trees.update({f"MCU.{name}": tree for name, _, tree in board.inputs})
+    trees.update({"CAN_ACK": board.can_ack, "CAN_Power_off": board.can_power_off})
+    return [slot for slot, tree in trees.items() if reads(tree)]
+
+
+# ------------------------------------------------------------------------------------------------ the frame table
+#: the rows of the frame table of page ② (the sample the lead approved on 2026-11-28): the values of the pack the
+#: platform puts into frames, and what a frame of the firmware does on the board
+FRAME_VALUE_ROWS = (("Current_A", "Pack current (A, + while charging)", "A"),
+                    ("MaxCell_V", "Highest cell voltage (V)", "V"),
+                    ("MinCell_V", "Lowest cell voltage (V)", "V"),
+                    ("Voltage_V", "Stack voltage (V, as the virtual gauge gives it)", "V"),
+                    ("Temperature_C", "Temperature (°C)", "°C"))
+FRAME_SIGNAL_ROWS = (("CHG_SWITCH", "Closes the charge path (CHG_SWITCH, in series with the charge FET of the gauge)"),
+                     ("DSG_SWITCH", "Closes the discharge path (DSG_SWITCH)"),
+                     ("MCU_Power_off", "Cuts the supply of the MCU (OR with MCU_Power_off above)"))
+FRAME_CONSENT = ("I agree that the rows of this table, the frames the scan found and the lines of the firmware around them "
+                 "(±3 lines) are sent to Anthropic through the claude command line tool of this PC")
+
+
+def _id_key(text: str) -> str:
+    """An identifier as typed ("0x100", "256") in one spelling ("0x100"), or the text when it is no number."""
+    try:
+        return f"0x{int(str(text).strip(), 0):X}"
+    except ValueError:
+        return str(text).strip()
+
+
+def _field_where(f: dict) -> str:
+    """The place of a field the scan found, as a CAN.RX line writes it ("bytes 0-1 little signed", "byte 3 bits 0-3")."""
+    first, length = int(f["first"]), int(f["length"])
+    sign = " signed" if f.get("signed") else ""
+    byte, bit = divmod(first, 8)
+    if length >= 16 and bit == 0 and length % 8 == 0:
+        return f"bytes {byte}-{byte + length // 8 - 1} {f.get('order') or 'little'}{sign}"
+    if length == 8 and bit == 0:
+        return f"byte {byte}{sign}"
+    if length == 1:
+        return f"byte {byte} bit {bit}"
+    return f"byte {byte} bits {bit}-{bit + length - 1}{sign}"
+
+
+def _frame_prefill(scan: dict) -> list:
+    """[(key, value, row, origin)] that the scan of the frames gives the table: the rows its variables name, and the
+    length, counter and checksum byte of the frames that carry them."""
+    out, rows, frames = [], set(), {}
+    for f in scan.get("frames") or []:
+        if f.get("id") is None:
+            continue
+        ident = f"0x{f['id']:X}"
+        for x in f.get("fields") or []:
+            row = (x.get("suggest") or {}).get("row")
+            if not row or row in rows:
+                continue
+            rows.add(row)
+            how = ("scan", x["where"])
+            if f["direction"] == "receives":
+                s = x["suggest"]
+                out += [(f"v_{row}_id", ident, row, how), (f"v_{row}_where", _field_where(x), row, how),
+                        (f"v_{row}_factor", f"{s['factor']:g}", row, how), (f"v_{row}_offset", f"{s['offset']:g}", row, how)]
+                frames[ident] = f
+            else:
+                out += [(f"s_{row}_id", ident, row, how), (f"s_{row}_where", _field_where(x), row, how),
+                        (f"s_{row}_is", "1", row, how)]
+    for ident, f in frames.items():
+        used = [b for x in f.get("fields") or [] for b in x.get("bytes") or []]
+        if f.get("counter"):
+            used += f["counter"].get("bytes") or []
+            out.append((f"f_{ident}_counter", _field_where(f["counter"]), ident, ("scan", f["counter"]["where"])))
+        if f.get("checksum"):
+            used.append(int(f["checksum"]["byte"]))
+            out.append((f"f_{ident}_checksum_byte", f"byte {f['checksum']['byte']}", ident, ("scan", f["checksum"]["where"])))
+        if used:
+            out.append((f"f_{ident}_bytes", str(max(used) + 1), ident, ("scan", f["where"])))
+    return out
+
+
+def _found_text(scan: dict) -> str:
+    """The frames the scan found, one line each (page ②, "Found in your firmware")."""
+    lines = []
+    for f in scan.get("frames") or []:
+        ident = "an identifier the scan did not find" if f.get("id") is None else f"`0x{f['id']:X}`"
+        parts = []
+        for x in f.get("fields") or []:
+            where = _field_where(x)
+            if f["direction"] == "receives":
+                parts.append(f"{where} → `{x.get('variable') or '?'}`")
+            elif x["kind"] == "constant":
+                parts.append(f"{where} = `0x{int(x['value']):02X}`")
+            else:
+                parts.append(f"{where} ← `{x.get('variable') or '?'}`")
+        if f.get("counter"):
+            parts.append(f"{_field_where(f['counter'])} → a counter (`{f['counter'].get('variable')}`)")
+        if f.get("checksum"):
+            parts.append(f"byte {f['checksum']['byte']} compared with `{f['checksum']['function']}(...)`")
+        lines.append(f"- {f['direction']} {ident} ({f['where']})" + (": " + ", ".join(parts) if parts else
+                                                                       ": its bytes were not found (handed on deeper, or in a structure)"))
+    return "\n".join(lines)
+
+
+def _frame_fill_start(sha12: str, blanks: dict, frames: list, texts: dict) -> dict:
+    """Ask the command line tool of this PC (the account's subscription, never an API key) for the blanks of the frame
+    table, in a thread beside the page; the job: {"started", "done", "cells", "dropped", "error", "thread"}."""
+    from bms_core import adapter_ai as aa
+    from bms_core import adapter_rules as ar
+    job = {"started": time.time(), "done": False, "cells": None, "dropped": [], "error": "", "thread": None}
+
+    def run() -> None:
+        try:
+            backend = aa.backend_by_name("cli")
+            problem = backend.problem()
+            if problem:
+                job["error"] = problem
+                return
+            answer, _info = backend.draft(ar.FRAMES_SYSTEM, ar.frames_request(blanks, frames, texts), ar.FRAMES_SCHEMA)
+            job["cells"], job["dropped"] = ar.frames_answer(answer or {}, blanks)
+        except Exception as e:  # noqa: BLE001 - the page says what went wrong; the table keeps what it has
+            job["error"] = f"{type(e).__name__}: {e}"
+        finally:
+            job["done"] = True
+
+    job["thread"] = threading.Thread(target=run, name="frame-table-fill", daemon=True)
+    st.session_state[f"ft_job_{sha12}"] = job
+    job["thread"].start()
+    return job
+
+
+def _frame_fill_take(sha12: str) -> None:
+    """The cells of a model's answer that came back go into the blanks of the table (before its widgets are drawn); a
+    cell a person filled stays as it is."""
+    job = st.session_state.get(f"ft_job_{sha12}")
+    if job is None:
+        return
+    if not job["done"] and _draft_waits():
+        job["thread"].join()
+    if not job["done"]:
+        return
+    st.session_state.pop(f"ft_job_{sha12}", None)
+    origin = st.session_state.setdefault(f"ft_origin_{sha12}", {})
+    given = st.session_state.setdefault(f"ft_given_{sha12}", {})
+    put = []
+    for kind, prefix, cols in (("values", "v", ("id", "where", "factor", "offset")),
+                               ("signals", "s", ("id", "where", "is")),
+                               ("frames", "f", ("bytes", "counter", "checksum_byte", "checksum"))):
+        for row, cell in ((job["cells"] or {}).get(kind) or {}).items():
+            for col in cols:
+                key = f"ft_{prefix}_{row}_{col}_{sha12}"
+                value = cell.get(col)
+                value = (f"{value:g}" if isinstance(value, float) else str(value)) if value not in (None, "") else ""
+                if value and not str(st.session_state.get(key) or "").strip():
+                    st.session_state[key] = value
+                    given[f"{prefix}_{row}_{col}"] = value
+                    origin[row] = ("model", cell.get("why") or "")
+                    put.append(row)
+    st.session_state[f"ft_said_{sha12}"] = {"put": sorted(set(put)), "dropped": job["dropped"], "error": job["error"]}
+
+
+@st.fragment(run_every=1)
+def _frame_fill_watch(sha12: str) -> None:
+    """While a model fills the blanks: the time so far; the whole page again when it has answered."""
+    job = st.session_state.get(f"ft_job_{sha12}")
+    if job is None:
+        return
+    if job["done"]:
+        st.rerun()
+    st.info(f"A language model is filling the blanks of the frame table ({_elapsed(time.time() - job['started'])} so far).")
+
+
+def _filled_by(sha12: str, row: str, keys: list) -> str:
+    """Who filled a row: the scan (with the place) or a model (unsure until a person ticks Use), or you."""
+    ss = st.session_state
+    given = ss.get(f"ft_given_{sha12}") or {}
+    values = {k: str(ss.get(f"ft_{k}_{sha12}") or "").strip() for k in keys}
+    if not any(values.values()):
+        return "—"
+    if any(k in given and values[k] != given[k] for k in keys) or not any(k in given for k in keys):
+        return "you"
+    how, what = (ss.get(f"ft_origin_{sha12}") or {}).get(row, ("you", ""))
+    return f"{how} · {what}" if how == "scan" else (f"model · {what}" if what else "model")
+
+
+def _frame_lines(sha12: str, controllers: list) -> tuple:
+    """(lines, power condition) the ticked rows of the frame table give the board logic: the CAN.RX line of every frame
+    with its fields, counter and checksum, CHG_SWITCH and DSG_SWITCH, and the condition that cuts the MCU supply."""
+    ss = st.session_state
+
+    def get(key: str) -> str:
+        return " ".join(str(ss.get(f"ft_{key}_{sha12}") or "").split())
+
+    def bus(key: str, way: str) -> str:
+        name = ss.get(f"ft_{key}_bus_{sha12}")
+        c = next((x["controller"] for x in controllers if x["name"] == name), 0)
+        return f"CAN{c + 1 if c else ''}.{way}"
+
+    def ident(text: str) -> str:
+        key = _id_key(text)
+        try:
+            return key + (" extended" if int(key, 16) > 0x7FF else "")
+        except ValueError:
+            return text
+
+    lines, frames = [], {}
+    for row, _label, _unit in FRAME_VALUE_ROWS:
+        if ss.get(f"ft_v_{row}_use_{sha12}") and get(f"v_{row}_id"):
+            frames.setdefault(_id_key(get(f"v_{row}_id")), []).append(row)
+    for key, rows in frames.items():
+        spaces = [int(x) for r in rows for x in re.findall(r"\d", get(f"v_{r}_where").split(" bit")[0])]
+        for extra in (get(f"f_{key}_counter"), get(f"f_{key}_checksum_byte")):
+            spaces += [int(x) for x in re.findall(r"\d", extra.split(" bit")[0])]
+        n = get(f"f_{key}_bytes") or str(max(spaces, default=7) + 1)
+        n = int(n) if n.isdigit() and 1 <= int(n) <= 8 else 8
+        head = f"{bus('f_' + key, 'RX')} {ident(key)}"
+        lines.append(f"{head} {get(f'f_{key}_sent') or 'every 100 ms'} := " + ", ".join(["0"] * n))
+        for r in rows:
+            expr = f"Pack.{r}"
+            factor, offset = get(f"v_{r}_factor"), get(f"v_{r}_offset")
+            if factor and factor not in ("1", "1.0"):
+                expr += f" * {factor}"
+            try:
+                o = float(offset) if offset else 0.0
+                expr += f" + {offset}" if o > 0 else (f" - {offset.lstrip('-')}" if o < 0 else "")
+            except ValueError:
+                expr += f" + {offset}"
+            lines.append(f"{head} {get(f'v_{r}_where')} := {expr}")
+        if get(f"f_{key}_counter"):
+            lines.append(f"{head} {get(f'f_{key}_counter')} := counter")
+        if get(f"f_{key}_checksum_byte") and get(f"f_{key}_checksum"):
+            lines.append(f"{head} {get(f'f_{key}_checksum_byte')} := {get(f'f_{key}_checksum')}")
+    power = ""
+    for row, _label in FRAME_SIGNAL_ROWS:
+        if not (ss.get(f"ft_s_{row}_use_{sha12}") and get(f"s_{row}_id") and get(f"s_{row}_where")):
+            continue
+        cond = f"{bus('s_' + row, 'TX')} {ident(get(f's_{row}_id'))} {get(f's_{row}_where')} = {get(f's_{row}_is') or '1'}"
+        if row == "MCU_Power_off":
+            power = cond
+        else:
+            lines.append(f"{row} := {cond}")
+    return lines, power
+
+
+def _frame_table(fw: dict, analysis: dict, sha12: str, controllers: list) -> tuple:
+    """Page ②, simulation slots 3, the frame table (the sample the lead approved on 2026-11-28): one row per value the
+    platform can put into a frame and per thing a frame of the firmware can do on the board, pre-filled by the scan of
+    the frames, blanks filled by a model on request or by the person; a row counts when its Use is ticked. Returns
+    (lines, power condition) for the board logic (_frame_lines)."""
+    ss = st.session_state
+    scan = analysis.get("frames") or {}
+    _frame_fill_take(sha12)
+    given = ss.setdefault(f"ft_given_{sha12}", {})
+    origin = ss.setdefault(f"ft_origin_{sha12}", {})
+    if not ss.get(f"ft_prefilled_{sha12}"):
+        for key, value, row, how in _frame_prefill(scan):
+            ss.setdefault(f"ft_{key}_{sha12}", value)
+            given[key] = value
+            origin.setdefault(row, how)
+        ss[f"ft_prefilled_{sha12}"] = True
+    names = [c["name"] for c in controllers]
+    st.markdown("**Frame table** · values of your pack in the frames your firmware gets, and the frames of your firmware "
+                "that act on the board")
+    st.caption("The platform has one row for each value it can put into a frame, and one for each thing a frame of your "
+               "firmware can do on the board. Fill the rows your firmware uses and leave the others empty (empty: it does "
+               "not get or send that on CAN). A scan of your code fills what it finds, a language model the blanks if you "
+               "ask, you the rest; a row counts only when you tick **Use**. The board translates bits and values; what the "
+               "firmware decides with them stays the firmware's.")
+    st.markdown("Values your firmware gets in frames")
+    widths = [2.6, 1.0, 2.0, 0.8, 0.8, 2.6, 0.5]
+    head = st.columns(widths)
+    for c, words in zip(head, ["Value of the pack", "Frame", "Where in the frame", "× factor", "\\+ offset", "Filled by", "Use"]):
+        c.caption(words)
+    for row, label, _unit in FRAME_VALUE_ROWS:
+        c = st.columns(widths)
+        c[0].markdown(label)
+        c[1].text_input("Frame", key=f"ft_v_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x…")
+        c[2].text_input("Where in the frame", key=f"ft_v_{row}_where_{sha12}", label_visibility="collapsed",
+                        placeholder="e.g. bytes 0-1 little signed")
+        c[3].text_input("Factor", key=f"ft_v_{row}_factor_{sha12}", label_visibility="collapsed", placeholder="1")
+        c[4].text_input("Offset", key=f"ft_v_{row}_offset_{sha12}", label_visibility="collapsed", placeholder="0")
+        c[5].caption(_filled_by(sha12, row, [f"v_{row}_{k}" for k in ("id", "where", "factor", "offset")]))
+        c[6].checkbox("Use", key=f"ft_v_{row}_use_{sha12}", label_visibility="collapsed")
+    carried = []
+    for row, _label, _unit in FRAME_VALUE_ROWS:
+        key = _id_key(str(ss.get(f"ft_v_{row}_id_{sha12}") or ""))
+        if key and key not in carried:
+            carried.append(key)
+    if carried:
+        st.markdown("The frames that carry them")
+        fw_widths = [0.8, 1.0, 0.6, 2.4, 1.6, 1.0, 2.4] + ([1.2] if len(names) > 1 else [])
+        head = st.columns(fw_widths)
+        for c, words in zip(head, ["Frame", "Bytes", "", "Sent", "Counter", "Checksum byte", "Checksum"]
+                            + (["Bus"] if len(names) > 1 else [])):
+            c.caption(words)
+        for key in carried:
+            c = st.columns(fw_widths)
+            c[0].markdown(f"`{key}`")
+            c[1].text_input("Bytes", key=f"ft_f_{key}_bytes_{sha12}", label_visibility="collapsed", placeholder="8")
+            c[3].text_input("Sent", key=f"ft_f_{key}_sent_{sha12}", label_visibility="collapsed",
+                            placeholder="every 100 ms")
+            c[4].text_input("Counter", key=f"ft_f_{key}_counter_{sha12}", label_visibility="collapsed",
+                            placeholder="e.g. byte 3 bits 0-3")
+            c[5].text_input("Checksum byte", key=f"ft_f_{key}_checksum_byte_{sha12}", label_visibility="collapsed",
+                            placeholder="e.g. byte 4")
+            c[6].text_input("Checksum", key=f"ft_f_{key}_checksum_{sha12}", label_visibility="collapsed",
+                            placeholder="e.g. crc8 0x1D init 0xFF xor 0xFF")
+            if len(names) > 1:
+                c[7].selectbox("Bus", names, key=f"ft_f_{key}_bus_{sha12}", label_visibility="collapsed")
+    st.markdown("Frames of your firmware that act on the board")
+    sw_widths = [3.4, 1.0, 1.8, 0.8, 2.6, 0.5] + ([1.2] if len(names) > 1 else [])
+    head = st.columns(sw_widths)
+    for c, words in zip(head, ["What it does on the board", "Frame", "Where in the frame", "Is", "Filled by", "Use"]
+                        + (["Bus"] if len(names) > 1 else [])):
+        c.caption(words)
+    for row, label in FRAME_SIGNAL_ROWS:
+        c = st.columns(sw_widths)
+        c[0].markdown(label)
+        c[1].text_input("Frame", key=f"ft_s_{row}_id_{sha12}", label_visibility="collapsed", placeholder="0x…")
+        c[2].text_input("Where in the frame", key=f"ft_s_{row}_where_{sha12}", label_visibility="collapsed",
+                        placeholder="e.g. byte 0 bit 1")
+        c[3].text_input("Is", key=f"ft_s_{row}_is_{sha12}", label_visibility="collapsed", placeholder="1")
+        c[4].caption(_filled_by(sha12, row, [f"s_{row}_{k}" for k in ("id", "where", "is")]))
+        c[5].checkbox("Use", key=f"ft_s_{row}_use_{sha12}", label_visibility="collapsed")
+        if len(names) > 1:
+            c[6].selectbox("Bus", names, key=f"ft_s_{row}_bus_{sha12}", label_visibility="collapsed")
+    found = _found_text(scan)
+    st.markdown("Found in your firmware (read by the compiler; one call deep)" + (":\n\n" + found if found else
+                ": no frame (the scan reads the calls of the send and receive functions of the table)."))
+    for f in scan.get("failed") or []:
+        st.caption(f"Not read: {f['path']}: {f['why']}")
+    said = ss.pop(f"ft_said_{sha12}", None)
+    if said:
+        if said.get("error"):
+            st.error(f"The language model gave no cells: {said['error']}.")
+        else:
+            st.success("The language model filled the rows " + (", ".join(said["put"]) or "(none: nothing was blank that "
+                       "it could fill)") + ". They count only when you tick Use."
+                       + (" Left out: " + "; ".join(said["dropped"]) + "." if said.get("dropped") else ""))
+    blanks = {"values": [r for r, _l, _u in FRAME_VALUE_ROWS if not str(ss.get(f"ft_v_{r}_id_{sha12}") or "").strip()],
+              "signals": [r for r, _l in FRAME_SIGNAL_ROWS if not str(ss.get(f"ft_s_{r}_id_{sha12}") or "").strip()],
+              "frames": [k for k in carried if not (str(ss.get(f"ft_f_{k}_checksum_{sha12}") or "").strip()
+                                                    and str(ss.get(f"ft_f_{k}_bytes_{sha12}") or "").strip())]}
+    consent = st.checkbox(FRAME_CONSENT, key=f"ft_consent_{sha12}")
+    job = ss.get(f"ft_job_{sha12}")
+    if st.button("Ask a language model for the blanks", key=f"ft_ask_{sha12}", disabled=not consent or job is not None
+                 or not any(blanks.values())):
+        from bms_core import adapter_rules as ar
+        _frame_fill_start(sha12, blanks, scan.get("frames") or [], ar.firmware_texts(fw["src"]))
+        st.rerun()
+    if ss.get(f"ft_job_{sha12}") is not None:
+        _frame_fill_watch(sha12)
+    st.caption("Its cells are marked model and count only when you tick Use. Nothing else of the firmware is sent.")
+    lines, power = _frame_lines(sha12, controllers)
+    if lines or power:
+        st.markdown("Lines the table gives the board logic (checked with the other lines)")
+        st.code("\n".join(lines + ([f"MCU_Power_off := ... OR {power}"] if power else [])), language="text")
+    return lines, power
 
 
 def _simulation_slots(fw: dict, rs) -> dict:
@@ -3631,11 +4026,38 @@ def _frames_block(frames: dict, controllers, periods) -> None:
         last = p["last"].split()
         st.markdown(f"**Serial port {p['key']}**: the firmware sent {p['bytes']} byte(s) in {p['writes']} write(s)"
                     + (f"; the last {len(last)}: `{p['last']}`" if last else "") + ".")
+    table = _frame_table_rows(frames)
+    if table:
+        n = frames.get("periods") or periods
+        st.markdown("**What the lines of the frame table did**")
+        st.markdown(_md_table(["Line of the frame table", f"In the {n} periods of the probe"], table))
     notes = frames.get("notices") or []
     if notes:
         st.warning("Notes on the frames (information, no verdict): " + "; ".join(notes) + ".")
     else:
         st.caption("Notes on the frames (information, no verdict): none.")
+
+
+def _frame_table_rows(frames: dict) -> list:
+    """[line, what it did] of the lines of the frame table in the system probe (record "probes.frames", 2026-11-28):
+    the range every field of a measured value carried, how long every switch was closed, and how often a signal that
+    no switch reads was 1."""
+    units = {row: unit for row, _label, unit in FRAME_VALUE_ROWS}
+    out = []
+    for f in frames.get("fields") or []:
+        did = (f"{f['sent']} frames carried {f['low']:g} to {f['high']:g} {units.get(f['value'], '')} (raw {f['raw_low']} "
+               f"to {f['raw_high']})" if f.get("sent") else "no frame went")
+        out.append([f"`{f['line']}`", did + (f"; {f['clamped']} kept in the range of the field" if f.get("clamped") else "")])
+    switches = frames.get("switches") or []
+    for w in switches:
+        out.append([f"`{w['line']}`", f"closed in {w['periods_closed']} of {w['periods']} periods"])
+    read = " ".join(w["line"] for w in switches)
+    for s in frames.get("signals") or []:
+        if s["signal"] in read:
+            continue
+        out.append([f"`{s['signal']}`", (f"1 in {s['periods_on']} of {frames.get('periods')} periods" if s.get("seen")
+                                         else f"0 all along: the firmware never sent {s['id']}")])
+    return out
 
 
 def _adapter_section(fw: dict, ic=None, form_lines=()) -> None:
