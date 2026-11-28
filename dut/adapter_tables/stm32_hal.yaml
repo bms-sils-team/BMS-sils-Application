@@ -33,9 +33,12 @@ pin_events:                   # what an edge of a pin calls: the first entry who
     firmware: true
 can_events:                   # what an event of a CAN controller (platform part sim_can) calls, as the HAL's FDCAN
                               # interrupt handler does: the first entry whose header pattern matches a missing header; a
-                              # callback the firmware does not define is not called (the HAL's own is empty). Only the
-                              # STM32G0 for now, as the FDCAN rows below.
-  - header: '^stm32g0'
+                              # callback the firmware does not define is not called (the HAL's own is empty). The
+                              # STM32G0 and the STM32G4, as the FDCAN rows below. "controllers": the names of the
+                              # firmware for the controllers of sim_can (group 1 counts them from 1), for what page 2
+                              # shows.
+  - header: '^stm32g[04]'
+    controllers: '^FDCAN([1-3])$'
     rx_fifo0: 'HAL_FDCAN_RxFifo0Callback((FDCAN_HandleTypeDef *)handle, FDCAN_IT_RX_FIFO0_NEW_MESSAGE)'
     rx_fifo1: 'HAL_FDCAN_RxFifo1Callback((FDCAN_HandleTypeDef *)handle, FDCAN_IT_RX_FIFO1_NEW_MESSAGE)'
     tx_done: 'HAL_FDCAN_TxBufferCompleteCallback((FDCAN_HandleTypeDef *)handle, flags)'
@@ -275,9 +278,14 @@ declarations:
       void HAL_GPIO_EXTI_Callback(uint16_t GPIO_Pin);
       void HAL_GPIO_EXTI_Rising_Callback(uint16_t GPIO_Pin);
       void HAL_GPIO_EXTI_Falling_Callback(uint16_t GPIO_Pin);
-  # FDCAN (2026-11-28): the HAL of the STM32G0 (stm32g0xx_hal_fdcan.h of STM32Cube FW_G0), whose controller has a
-  # message RAM of fixed layout. The fields and types of the structures and the values of the constants are those of
-  # that HAL; a value of an FDCAN_IT_* constant is the bit of the interrupt enable register (RM0444, FDCAN_IE).
+  # FDCAN (2026-11-28): the HAL of the STM32G0 (stm32g0xx_hal_fdcan.h of STM32Cube FW_G0 V1.6.3), whose controller has
+  # a message RAM of fixed layout. The fields and types of the structures and the values of the constants are those of
+  # that HAL; a value of an FDCAN_IT_* constant is the bit of the interrupt enable register (RM0444, FDCAN_IE). The
+  # STM32G4 has the same FDCAN: compared on 2026-11-28 with STM32Cube FW_G4 V1.6.0, the 200 definitions, the
+  # structures and the functions of its stm32g4xx_hal_fdcan.h, the 92 bit positions of the FDCAN registers in its
+  # device header (stm32g474xx.h against stm32g0b1xx.h) and the message RAM of its stm32g4xx_hal_fdcan.c (28 standard
+  # and 8 extended filters, 2 receive FIFOs of 3, 3 transmit buffers) are those of the STM32G0; only the address of
+  # the message RAM differs. Its FDCAN3 (STM32G47x, G48x) is a third controller of sim_can.
   - id: fdcan_instance
     provides: [FDCAN_GlobalTypeDef]
     text: |
@@ -287,6 +295,12 @@ declarations:
     pattern: '^FDCAN([12])$'
     text: |
       #define {0} (&SilStm32_Fdcan[{1}U - 1U])
+    needs: [fdcan_instance]
+  - id: fdcan3_instance_object
+    pattern: '^FDCAN(3)$'
+    text: |
+      extern FDCAN_GlobalTypeDef SilStm32_Fdcan3;
+      #define {0} (&SilStm32_Fdcan3)
     needs: [fdcan_instance]
   - id: fdcan_handle
     provides: [HAL_FDCAN_StateTypeDef, HAL_FDCAN_STATE_RESET, HAL_FDCAN_STATE_READY, HAL_FDCAN_STATE_BUSY,
@@ -629,6 +643,10 @@ helpers:                      # platform code in the stub file, which the rows m
     for: [fdcan_instance]
     text: |
       FDCAN_GlobalTypeDef SilStm32_Fdcan[2] = {{0U}, {1U}};
+  - id: fdcan3_storage
+    for: [fdcan3_instance_object]
+    text: |
+      FDCAN_GlobalTypeDef SilStm32_Fdcan3 = {2U};
   - id: usart_storage
     for: [usart_instance]
     text: |
@@ -801,13 +819,13 @@ functions:
       steps: ['memset(&sil_bus, 0, sizeof(sil_bus))', 'sil_bus.Instance = I2C1', 'sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U',
               'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)']
       expect: '(HAL_I2C_Mem_Write(&sil_bus, 0x16U, 0x00U, I2C_MEMADD_SIZE_8BIT, sil_tx, 2U, 10U) == HAL_OK) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'
-  # ------------------------------------------------------------------ FDCAN of the STM32G0 (platform part sim_can)
+  # ---------------------------------------------- FDCAN of the STM32G0 and the STM32G4 (platform part sim_can)
   - name: HAL_FDCAN_Init
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_Init(FDCAN_HandleTypeDef *hfdcan)'
     kind: translate
     op: can_init
-    headers: ['^stm32g0']
-    note: 'the FDCAN of the STM32G0, with a message RAM of fixed layout (3 transmit buffers, 2 receive FIFOs of 3 frames); the FDCAN of other families is not described yet'
+    headers: ['^stm32g0', '^stm32g4']
+    note: 'the FDCAN of the STM32G0 and of the STM32G4, with a message RAM of fixed layout (3 transmit buffers, 2 receive FIFOs of 3 frames); the FDCAN of other families is not described yet'
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     error: HAL_ERROR
     controller: 'hfdcan->Instance->sil_controller'
@@ -825,7 +843,7 @@ functions:
   - name: HAL_FDCAN_DeInit
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_DeInit(FDCAN_HandleTypeDef *hfdcan)'
     kind: constant
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL']
     error: HAL_ERROR
     returns: HAL_OK
@@ -835,7 +853,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigGlobalFilter(FDCAN_HandleTypeDef *hfdcan, uint32_t NonMatchingStd, uint32_t NonMatchingExt, uint32_t RejectRemoteStd, uint32_t RejectRemoteExt)'
     kind: translate
     op: can_filter_global
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     controller: 'hfdcan->Instance->sil_controller'
     standard: '(NonMatchingStd == FDCAN_ACCEPT_IN_RX_FIFO1) ? SIM_CAN_TO_FIFO1 : ((NonMatchingStd == FDCAN_REJECT) ? SIM_CAN_REJECT : SIM_CAN_TO_FIFO0)'
@@ -856,7 +874,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigFilter(FDCAN_HandleTypeDef *hfdcan, const FDCAN_FilterTypeDef *sFilterConfig)'
     kind: translate
     op: can_filter
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     note: 'a filter that only sets the high priority (FDCAN_FILTER_HP) is not modelled and is refused'
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'sFilterConfig != NULL',
                'sFilterConfig->FilterIndex < ((sFilterConfig->IdType == FDCAN_EXTENDED_ID) ? hfdcan->Init.ExtFiltersNbr : hfdcan->Init.StdFiltersNbr)',
@@ -883,7 +901,7 @@ functions:
   - name: HAL_FDCAN_ConfigInterruptLines
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_ConfigInterruptLines(FDCAN_HandleTypeDef *hfdcan, uint32_t ITList, uint32_t InterruptLine)'
     kind: constant
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     note: routes interrupts to a line of the MCU; nothing changes in the simulation
     requires: ['hfdcan != NULL']
     error: HAL_ERROR
@@ -893,7 +911,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_ActivateNotification(FDCAN_HandleTypeDef *hfdcan, uint32_t ActiveITs, uint32_t BufferIndexes)'
     kind: translate
     op: can_notify_on
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     note: 'a new frame in a FIFO and the transmission of the buffers in BufferIndexes call back; other interrupts of the controller are not modelled'
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     controller: 'hfdcan->Instance->sil_controller'
@@ -913,7 +931,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_DeactivateNotification(FDCAN_HandleTypeDef *hfdcan, uint32_t InactiveITs)'
     kind: translate
     op: can_notify_off
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     controller: 'hfdcan->Instance->sil_controller'
     notify: '(((InactiveITs & FDCAN_IT_RX_FIFO0_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO0 : 0U) | (((InactiveITs & FDCAN_IT_RX_FIFO1_NEW_MESSAGE) != 0U) ? SIM_CAN_NOTIFY_RX_FIFO1 : 0U) | (((InactiveITs & FDCAN_IT_TX_COMPLETE) != 0U) ? SIM_CAN_NOTIFY_TX_DONE : 0U)'
@@ -931,7 +949,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_Start(FDCAN_HandleTypeDef *hfdcan)'
     kind: translate
     op: can_start
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     controller: 'hfdcan->Instance->sil_controller'
     handle: 'hfdcan'
@@ -948,7 +966,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_Stop(FDCAN_HandleTypeDef *hfdcan)'
     kind: translate
     op: can_stop
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     controller: 'hfdcan->Instance->sil_controller'
     sets: ['hfdcan->State = HAL_FDCAN_STATE_READY']
@@ -965,7 +983,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_AddMessageToTxFifoQ(FDCAN_HandleTypeDef *hfdcan, const FDCAN_TxHeaderTypeDef *pTxHeader, const uint8_t *pTxData)'
     kind: translate
     op: can_send
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     note: 'classic frames of at most 8 bytes; a frame in the FD format is refused'
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'pTxHeader != NULL', 'pTxData != NULL',
                'pTxHeader->FDFormat == FDCAN_CLASSIC_CAN', 'pTxHeader->DataLength <= 8U']
@@ -993,7 +1011,7 @@ functions:
     prototype: 'uint32_t HAL_FDCAN_GetTxFifoFreeLevel(const FDCAN_HandleTypeDef *hfdcan)'
     kind: translate
     op: can_tx_free
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     error: '0U'
     controller: 'hfdcan->Instance->sil_controller'
@@ -1010,7 +1028,7 @@ functions:
     prototype: 'uint32_t HAL_FDCAN_GetRxFifoFillLevel(const FDCAN_HandleTypeDef *hfdcan, uint32_t RxFifo)'
     kind: translate
     op: can_rx_level
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL']
     error: '0U'
     controller: 'hfdcan->Instance->sil_controller'
@@ -1028,7 +1046,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_GetRxMessage(FDCAN_HandleTypeDef *hfdcan, uint32_t RxLocation, FDCAN_RxHeaderTypeDef *pRxHeader, uint8_t *pRxData)'
     kind: translate
     op: can_receive
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'pRxHeader != NULL', 'pRxData != NULL',
                '(RxLocation == FDCAN_RX_FIFO0) || (RxLocation == FDCAN_RX_FIFO1)']
     controller: 'hfdcan->Instance->sil_controller'
@@ -1057,7 +1075,7 @@ functions:
     prototype: 'HAL_StatusTypeDef HAL_FDCAN_GetProtocolStatus(const FDCAN_HandleTypeDef *hfdcan, FDCAN_ProtocolStatusTypeDef *ProtocolStatus)'
     kind: translate
     op: can_status
-    headers: ['^stm32g0']
+    headers: ['^stm32g0', '^stm32g4']
     note: 'the last error code is NONE after a frame went over the bus, ACK while no node acknowledges, NO_CHANGE once read; error counters and bus-off are not modelled'
     requires: ['hfdcan != NULL', 'hfdcan->Instance != NULL', 'ProtocolStatus != NULL']
     controller: 'hfdcan->Instance->sil_controller'

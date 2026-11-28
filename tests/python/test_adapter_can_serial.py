@@ -3,8 +3,9 @@ the CAN lines of the board logic, the entry that moves the CAN bus, and whole dr
 bms_core/adapter_board.py; docs/ai_adapter.md).
 
 The firmware is made up for these tests: an STM32G0 application that lets current flow only while a host on the CAN
-bus allows it (frame 0x123, byte 0 = 1, at least once a second) and sends a status frame 0x100 in every pass, and an
-application that sends three bytes on USART2 in every pass. No real firmware and no model.
+bus allows it (frame 0x123, byte 0 = 1, at least once a second) and sends a status frame 0x100 in every pass (also as
+an STM32G4 application on FDCAN3), and an application that sends three bytes on USART2 in every pass. No real firmware
+and no model.
 """
 
 from __future__ import annotations
@@ -381,15 +382,16 @@ class Contract:
 
 
 # --------------------------------------------------------------------------------------------- the tables
-def test_the_fdcan_rows_answer_only_for_the_stm32g0():
+def test_the_fdcan_rows_answer_only_for_the_stm32g0_and_the_stm32g4():
     table = ar.load_table("stm32_hal")
     assert {r["name"] for r in table.rows.values() if r.get("op", "").startswith("can_")} >= {
         "HAL_FDCAN_Init", "HAL_FDCAN_Start", "HAL_FDCAN_AddMessageToTxFifoQ", "HAL_FDCAN_GetRxMessage"}
     needs = {"missing_headers": ["stm32g0xx_hal.h"], "functions": [{"name": "HAL_FDCAN_Start", "calls": 1, "where": []}]}
     assert not ar.resolve(needs, table).red
+    assert not ar.resolve(dict(needs, missing_headers=["stm32g4xx_hal.h"]), table).red     # the same FDCAN (2026-11-28)
     other = ar.resolve(dict(needs, missing_headers=["stm32h7xx_hal.h"]), table)
     assert [(r["what"], r["name"]) for r in other.red] == [("function", "HAL_FDCAN_Start")]
-    assert "for firmware with a header like ^stm32g0 only" in other.red[0]["why"]
+    assert "for firmware with a header like ^stm32g0 or ^stm32g4 only" in other.red[0]["why"]
     uart = {"missing_headers": ["stm32f4xx_hal.h"], "functions": [{"name": "HAL_UART_Transmit", "calls": 1, "where": []}]}
     assert not ar.resolve(uart, table).red                  # the UART rows answer on every family
 
@@ -404,6 +406,20 @@ def test_a_row_never_calls_the_bus_parts_itself():
     assert "headers is a list" in ar.check_row(row, table)
     entry = {"header": "^stm32g0", "rx_fifo0": "HAL_FDCAN_RxFifo0Callback(handle, thresholds)"}
     assert "names thresholds" in ar._check_can_event(entry, table)
+
+
+def test_the_can_controllers_are_named_by_the_names_the_firmware_uses():
+    table = ar.load_table("stm32_hal")
+    needs = {"missing_headers": ["stm32g4xx_hal.h"], "functions": [{"name": "HAL_FDCAN_Start", "calls": 1, "where": []}],
+             "identifiers": [{"name": "FDCAN3", "uses": 1, "where": ["Core/Src/main.c:12"]},
+                             {"name": "FDCAN1", "uses": 2, "where": ["Core/Src/main.c:9", "Core/Src/main.c:40"]}]}
+    res = ar.resolve(needs, table)
+    assert not res.red and res.instances == {"fdcan_instance_object": ["FDCAN1"], "fdcan3_instance_object": ["FDCAN3"]}
+    assert ar.can_controllers(res) == [
+        {"controller": 0, "name": "FDCAN1", "where": ["Core/Src/main.c:9", "Core/Src/main.c:40"]},
+        {"controller": 2, "name": "FDCAN3", "where": ["Core/Src/main.c:12"]}]
+    assert ar.can_controllers(ar.resolve(dict(needs, missing_headers=["stm32h7xx_hal.h"]), table)) == []
+    assert "has 0 groups" in ar._check_can_event({"header": "^stm32g0", "controllers": "^FDCAN[1-3]$"}, table)
 
 
 def test_only_a_firmware_with_can_gets_the_can_files():
@@ -497,6 +513,28 @@ def test_a_can_firmware_from_the_tables_hears_the_host_and_lets_go_without_it(tm
         assert gone[-1] == (0, 0, 0)                             # then it lets go
     finally:
         _free(lib)
+
+
+@needs_clang
+def test_an_stm32g4_firmware_on_fdcan3_takes_the_same_rows_and_the_third_controller(tmp_path):
+    files = {rel: text.replace("stm32g0xx_hal.h", "stm32g4xx_hal.h").replace("hfdcan1.Instance = FDCAN1;",
+                                                                             "hfdcan1.Instance = FDCAN3;")
+             for rel, text in CAN_FIRMWARE.items()}
+    fw = _firmware(tmp_path, files)
+    backend = ar.RulesBackend(folder=fw, board=CAN_BOARD.replace("CAN.RX", "CAN3.RX"), series_cells=4,
+                              charger_voltage_v=16.8, team_dir=tmp_path / "rows")
+    record = aa.draft_adapter(fw, tmp_path / "work", backend, toolchain="clang")
+    assert record["status"] == "draft_built", record["reason"]
+    assert [f["path"] for f in record["draft"]["files"]][:2] == ["sil_sdk.h", "stm32g4xx_hal.h"]
+    sdk = (tmp_path / "work" / aa.ADAPTER_DIR / "sil_sdk.h").read_text(encoding="ascii")    # the declarations
+    stubs = (tmp_path / "work" / aa.ADAPTER_DIR / "sil_stubs.c").read_text(encoding="ascii")
+    assert "#define FDCAN3 (&SilStm32_Fdcan3)" in sdk and "FDCAN_GlobalTypeDef SilStm32_Fdcan3 = {2U};" in stubs
+    probes = record["probes"]
+    assert probes.get("error") is None and probes["table"]["probed"] == probes["table"]["passed"] >= 7, probes["rows"]
+    assert all(c["ok"] for c in probes["system"]["checks"]), probes["system"]["checks"]
+    frames = {(e["controller"], e["direction"], e["id"]): e for e in probes["frames"]["can"]}
+    assert frames[(2, "board", "0x123")]["frames"] == 140 and frames[(2, "sent", "0x100")]["frames"] >= 130
+    assert probes["frames"]["can_started"] == [2] and probes["frames"]["notices"] == []
 
 
 @needs_clang

@@ -912,13 +912,21 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
     """None when an entry of a table's can_events may generate code, else one sentence."""
     if not isinstance(entry, dict):
         return "an entry of can_events is no map"
-    unknown = sorted(set(entry) - {"header", "firmware", *CAN_EVENT_KINDS})
+    unknown = sorted(set(entry) - {"header", "firmware", "controllers", *CAN_EVENT_KINDS})
     if unknown:
         return f"an entry of can_events has the key {unknown[0]!r}"
     try:
         re.compile(str(entry.get("header", ".*")))
     except re.error as e:
         return f"the header pattern {entry.get('header')!r} of can_events is not accepted ({e})"
+    if "controllers" in entry:
+        try:
+            groups = re.compile(str(entry["controllers"])).groups
+        except re.error as e:
+            return f"the controllers pattern {entry['controllers']!r} of can_events is not accepted ({e})"
+        if groups != 1:
+            return (f"the controllers pattern {entry['controllers']!r} of can_events has {groups} groups; it has one, the "
+                    "number of the controller counted from 1")
     for kind in CAN_EVENT_KINDS:
         call = entry.get(kind)
         if call is None:
@@ -935,23 +943,46 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
     return None
 
 
+def _can_events_entry(res: Resolution) -> Optional[dict]:
+    """The first entry of the table's can_events whose header pattern matches a header the firmware misses."""
+    names = [PurePosixPath(h["name"]).name for h in res.headers]
+    for entry in res.table.can_events:
+        if any(re.search(entry.get("header", ".*"), n) for n in names):
+            return entry
+    return None
+
+
 def _can_event(res: Resolution, firmware_functions: set) -> Optional[dict]:
     """The entry of the table's can_events for this firmware with the calls it makes ({kind: C call}); None when no
     entry fits its headers."""
-    names = [PurePosixPath(h["name"]).name for h in res.headers]
-    for entry in res.table.can_events:
-        if not any(re.search(entry.get("header", ".*"), n) for n in names):
+    entry = _can_events_entry(res)
+    if entry is None:
+        return None
+    calls = {}
+    for kind in CAN_EVENT_KINDS:
+        call = entry.get(kind)
+        if not call:
             continue
-        calls = {}
-        for kind in CAN_EVENT_KINDS:
-            call = entry.get(kind)
-            if not call:
-                continue
-            if entry.get("firmware") and str(call).split("(", 1)[0].strip() not in firmware_functions:
-                continue
-            calls[kind] = str(call).strip()
-        return {"calls": calls, "entry": entry}
-    return None
+        if entry.get("firmware") and str(call).split("(", 1)[0].strip() not in firmware_functions:
+            continue
+        calls[kind] = str(call).strip()
+    return {"calls": calls, "entry": entry}
+
+
+def can_controllers(res: Resolution) -> list:
+    """The CAN controllers the firmware names, by the ``controllers`` pattern of the table's can_events entry for its
+    headers (page 2 names the controllers of the CAN lines and of the frames with it): [{"controller" (of sim_can,
+    from 0), "name", "where"}] in the order of the controllers; [] without such an entry or pattern."""
+    pattern = (_can_events_entry(res) or {}).get("controllers")
+    if not pattern:
+        return []
+    found = {}
+    for n in res.names:
+        m = re.fullmatch(str(pattern), n["name"])
+        if m and n["declaration"]:
+            c = int(m.group(1)) - 1
+            found[c] = {"controller": c, "name": n["name"], "where": list(n["where"])}
+    return [found[c] for c in sorted(found)]
 
 
 def _can_event_text(event: Optional[dict]) -> str:
