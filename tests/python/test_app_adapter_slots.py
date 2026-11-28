@@ -152,6 +152,127 @@ def test_the_can_part_of_the_slots_is_checked_as_typed_and_the_probes_show_the_f
     assert "Notes on the frames (information, no verdict): none." in _texts(at.caption)
 
 
+def _table_code(at) -> str:
+    """The lines the frame table gives the board logic, as page ② shows them ("" while it gives none)."""
+    return next((c.value for c in at.code if "CAN." in c.value and ":=" in c.value), "")
+
+
+def test_the_frame_table_fills_from_the_scan_and_gives_lines_for_the_rows_in_use(tmp_path, ui, msvc, monkeypatch):
+    from test_adapter_frames import FRAME_FIRMWARE
+    monkeypatch.setenv("BMS_SILS_DRAFT_WAIT", "1")
+    at = _attached(tmp_path, FRAME_FIRMWARE)
+    s = _sha12(at)
+    shown = _texts(at.markdown)
+    assert "**Frame table** · values of your pack in the frames your firmware gets" in shown
+    assert ("- receives `0x100` (Core/Src/app.c:116): bytes 0-1 little signed → `s_current_ma`, byte 2 → "
+            "`s_temperature_c`, byte 3 bits 0-3 → a counter (`counter`), byte 4 compared with `crc8_j1850(...)`") in shown
+    assert "- sends `0x200` (Core/Src/app.c:141): byte 0 bit 0 ← `heard`, byte 0 bit 1 ← `heard, s_tripped`" in shown
+    # what the scan found is in the cells, and it is no line of the board logic before a person ticks Use
+    value = {k: at.text_input(key=f"ft_v_Current_A_{k}_{s}").value for k in ("id", "where", "factor", "offset")}
+    assert value == {"id": "0x100", "where": "bytes 0-1 little signed", "factor": "100", "offset": "0"}
+    assert at.text_input(key=f"ft_v_Temperature_C_offset_{s}").value == "40"
+    assert [at.text_input(key=f"ft_f_0x100_{k}_{s}").value for k in ("bytes", "counter", "checksum_byte", "checksum")] == [
+        "5", "byte 3 bits 0-3", "byte 4", ""]
+    assert "scan · Core/Src/app.c:89" in _texts(at.caption) and _table_code(at) == ""
+    at.checkbox(key=f"ft_v_Current_A_use_{s}").check()
+    at.text_input(key=f"ft_v_Current_A_where_{s}").set_value("bytes 0-1 signed").run()
+    assert ("Not taken: `CAN.RX 0x100 bytes 0-1 signed := Pack.Current_A * 100`: bytes 0-1 is little or big (little: "
+            "byte 0 is the least significant).") in _texts(at.error)
+    assert "you" in [c.value for c in at.caption]                     # an edited row is the person's
+    at.text_input(key=f"ft_v_Current_A_where_{s}").set_value("bytes 0-1 little signed")
+    at.checkbox(key=f"ft_v_Temperature_C_use_{s}").check()
+    at.text_input(key=f"ft_f_0x100_sent_{s}").set_value("every 100 ms while Cmd.HEARTBEAT")
+    at.text_input(key=f"ft_f_0x100_checksum_{s}").set_value("crc8 0x1D init 0xFF xor 0xFF")
+    for row, where in (("CHG_SWITCH", "byte 0 bit 0"), ("DSG_SWITCH", "byte 0 bit 1")):
+        at.text_input(key=f"ft_s_{row}_id_{s}").set_value("0x200")
+        at.text_input(key=f"ft_s_{row}_where_{s}").set_value(where)
+        at.checkbox(key=f"ft_s_{row}_use_{s}").check()
+    at.text_input(key=f"ft_s_MCU_Power_off_id_{s}").set_value("0x201")
+    at.text_input(key=f"ft_s_MCU_Power_off_where_{s}").set_value("byte 0")
+    at.text_input(key=f"ft_s_MCU_Power_off_is_{s}").set_value("0xA5")
+    at.checkbox(key=f"ft_s_MCU_Power_off_use_{s}").check()
+    at.selectbox(key=f"slot_shutdown_{s}").set_value("call App_RequestShutdown()").run()
+    assert not at.exception, at.exception
+    assert _table_code(at) == "\n".join([
+        "CAN.RX 0x100 every 100 ms while Cmd.HEARTBEAT := 0, 0, 0, 0, 0",
+        "CAN.RX 0x100 bytes 0-1 little signed := Pack.Current_A * 100", "CAN.RX 0x100 byte 2 := Pack.Temperature_C + 40",
+        "CAN.RX 0x100 byte 3 bits 0-3 := counter", "CAN.RX 0x100 byte 4 := crc8 0x1D init 0xFF xor 0xFF",
+        "CHG_SWITCH := CAN.TX 0x200 byte 0 bit 0 = 1", "DSG_SWITCH := CAN.TX 0x200 byte 0 bit 1 = 1",
+        "MCU_Power_off := ... OR CAN.TX 0x201 byte 0 = 0xA5"])
+    assert ("1 CAN line: 0x100 to FDCAN1, 5 bytes, every 100 ms while Cmd.HEARTBEAT, with 4 fields (Pack.Current_A, "
+            "Pack.Temperature_C, a counter, crc8); CAN_ACK empty: a node always acknowledges; CAN_Power_off empty: the "
+            "transceiver always has its supply. 3 signals of your firmware's frames: CHG_SWITCH, DSG_SWITCH, "
+            "MCU_Power_off.") in _texts(at.success)
+    _button(at, "Draft with the platform rules").click().run()
+    assert not at.exception, at.exception
+    record = at.session_state["team_fw"]["adapter"]["record"]
+    assert record["status"] == "draft_built", record.get("reason")
+    texts = _texts(at.markdown)
+    assert "**What the lines of the frame table did**" in texts
+    assert ("| `CAN.RX 0x100 bytes 0-1 little signed := Pack.Current_A * 100` | 140 frames carried -40 to 0 A (raw -4000 "
+            "to 0) |") in texts
+    assert "| `DSG_SWITCH := CAN.TX 0x200 byte 0 bit 1 = 1` | closed in 139 of 140 periods |" in texts
+    assert "| `CAN.TX 0x201 byte 0 = 0xA5` | 0 all along: the firmware never sent 0x201 |" in texts
+
+
+class FramesOnly:
+    """The command line tool of this PC, replaced: it answers the request for the blanks of the frame table once (one
+    of its cells at a place no frame has) and keeps what it got."""
+
+    def __init__(self):
+        self.asked = []
+
+    def problem(self):
+        return None
+
+    def describe(self):
+        return {"backend": "cli", "model": "canned"}
+
+    def draft(self, system, prompt, schema):
+        self.asked.append((system, prompt, schema))
+        return ({"values": [],
+                 "frames": [{"id": "0x100", "bytes": 5, "counter": "byte 3 bits 0-3",
+                             "checksum": "byte 4 := crc8 0x1D init 0xFF xor 0xFF", "why": "crc8_j1850 of take_sensor"}],
+                 "signals": [{"row": "DSG_SWITCH", "id": "0x200", "where": "byte 0 bit 1", "is": 1,
+                              "why": "bit 1 of 0x200 while not tripped"},
+                             {"row": "MCU_Power_off", "id": "0x201", "where": "byte 0", "is": 165, "why": "0xA5 of send_power"},
+                             {"row": "CHG_SWITCH", "id": "0x200", "where": "byte 9 bit 0", "is": 1, "why": "a wrong place"}]},
+                {"models": ["canned"]})
+
+
+def test_a_model_fills_only_the_blanks_of_the_frame_table_and_they_count_once_ticked(tmp_path, ui, msvc, monkeypatch):
+    from bms_core import adapter_ai as aa
+    from test_adapter_frames import FRAME_FIRMWARE
+    tool = FramesOnly()
+    monkeypatch.setattr(aa, "backend_by_name", lambda name, model=None: tool if name == "cli" else None)
+    monkeypatch.setenv("BMS_SILS_DRAFT_WAIT", "1")                   # the page waits for the thread of the request
+    at = _attached(tmp_path, FRAME_FIRMWARE)
+    s = _sha12(at)
+    assert _button(at, "Ask a language model for the blanks").disabled          # not before the consent
+    at.checkbox(key=f"ft_consent_{s}").check().run()
+    _button(at, "Ask a language model for the blanks").click().run()
+    assert not at.exception, at.exception
+    assert len(tool.asked) == 1
+    prompt = tool.asked[0][1]
+    assert "- signal CHG_SWITCH" in prompt and "- value Current_A" not in prompt     # the scan filled that row
+    assert "crc8_j1850" in prompt and "static uint8_t crc8_j1850(const uint8_t *data, uint32_t n)" in prompt
+    assert [at.text_input(key=f"ft_s_DSG_SWITCH_{k}_{s}").value for k in ("id", "where", "is")] == ["0x200", "byte 0 bit 1", "1"]
+    assert at.text_input(key=f"ft_s_MCU_Power_off_is_{s}").value == "165"
+    assert at.text_input(key=f"ft_f_0x100_checksum_{s}").value == "crc8 0x1D init 0xFF xor 0xFF"
+    assert at.text_input(key=f"ft_s_CHG_SWITCH_id_{s}").value == ""
+    assert ("The language model filled the rows 0x100, DSG_SWITCH, MCU_Power_off. They count only when you tick Use. Left "
+            "out: signal CHG_SWITCH: 'byte 9 bit 0' = 1: a classic CAN frame has the bytes 0 to 7, not 9.") in _texts(at.success)
+    assert "model · bit 1 of 0x200 while not tripped" in _texts(at.caption)
+    assert "DSG_SWITCH" not in _table_code(at)                       # not before a person ticks Use
+    at.checkbox(key=f"ft_s_DSG_SWITCH_use_{s}").check().run()
+    assert "DSG_SWITCH := CAN.TX 0x200 byte 0 bit 1 = 1" in _table_code(at)
+
+
+def test_firmware_without_can_gets_no_frame_table(tmp_path, ui, msvc):
+    at = _attached(tmp_path)
+    assert "Frame table" not in _texts(at.markdown) and not [c for c in at.checkbox if str(c.key or "").startswith("ft_")]
+
+
 BODY = ("uint32_t pin;\nif (port == NULL) {\n    return;\n}\nfor (pin = 0U; pin < 16U; ++pin) {\n"
         "    if ((((uint32_t)mask >> pin) & 1U) != 0U) {\n"
         "        SimMcu_PinWrite(port->sil_port, pin, (state != GPIO_PIN_RESET) ? 1 : 0);\n    }\n}")

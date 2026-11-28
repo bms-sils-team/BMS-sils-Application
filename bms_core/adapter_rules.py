@@ -43,6 +43,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import os
 import re
 import shutil
@@ -740,6 +741,151 @@ def body_request(table: Table, prototype: str, places: Sequence[str], texts: Map
         "Platform part sim_mcu (sim_mcu.h):\n\n" + (parts / "sim_mcu" / "sim_mcu.h").read_text(encoding="utf-8"),
         "Platform part gauge_smbus (gauge_smbus.h):\n\n" + (parts / "gauge_smbus" / "gauge_smbus.h").read_text(encoding="utf-8"),
     ])
+
+
+#: the request for the blanks of the frame table of page 2 (2026-11-28): what a model is asked with
+FRAMES_SYSTEM = ("You fill the blanks of the frame table of a platform that runs battery management firmware on a PC: "
+                 "where in which CAN frame the firmware finds a measured value, and which bit of a frame the firmware "
+                 "sends opens a path or cuts its supply. You answer only through the structured output.")
+_ID = {"type": "string", "description": "the identifier of the frame, hexadecimal like 0x100"}
+_WHY = {"type": "string", "description": "the lines of the firmware that show it, in a few words"}
+FRAMES_SCHEMA = {
+    "type": "object", "additionalProperties": False, "required": ["values", "frames", "signals"],
+    "properties": {
+        "values": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["row", "id", "where", "factor", "offset", "why"],
+            "properties": {"row": {"type": "string", "enum": ["Current_A", "MaxCell_V", "MinCell_V", "Voltage_V",
+                                                              "Temperature_C"]},
+                           "id": _ID,
+                           "where": {"type": "string", "description": "byte <n>, byte <n> bits <k>-<l> or bytes <n>-<m> "
+                                                                      "little|big, then signed when it is signed"},
+                           "factor": {"type": "number", "description": "raw = value * factor + offset, the value in A, V "
+                                                                       "or degC"},
+                           "offset": {"type": "number"}, "why": _WHY}}},
+        "frames": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["id", "bytes", "counter", "checksum", "why"],
+            "properties": {"id": _ID, "bytes": {"type": "integer", "minimum": 1, "maximum": 8},
+                           "counter": {"type": "string", "description": "the place of a counter the firmware checks "
+                                                                        "(byte <n> bits <k>-<l>), or empty"},
+                           "checksum": {"type": "string", "description": "byte <n> := crc8 <polynomial> init <x> xor <y>, "
+                                                                         "or := sum8, or := xor8; empty without one"},
+                           "why": _WHY}}},
+        "signals": {"type": "array", "items": {
+            "type": "object", "additionalProperties": False, "required": ["row", "id", "where", "is", "why"],
+            "properties": {"row": {"type": "string", "enum": ["CHG_SWITCH", "DSG_SWITCH", "MCU_Power_off"]},
+                           "id": _ID, "where": {"type": "string", "description": "byte <n>, byte <n> bit <k> or byte <n> "
+                                                                                  "bits <k>-<l>"},
+                           "is": {"type": "integer", "minimum": 0, "description": "the value there that closes the path "
+                                                                                   "(or cuts the supply)"},
+                           "why": _WHY}}},
+    }}
+
+
+def frames_request(blanks: Mapping, frames: Sequence[dict], texts: Mapping[str, str]) -> str:
+    """The request for the blanks of the frame table (page 2): the empty rows, the frames the scan found, the lines of
+    the firmware around their places (3 before and after) and the definitions of the functions a received frame is
+    checked with. This text is what is sent, nothing else."""
+    places, functions = [], set()
+    for f in frames:
+        places.append(f["where"])
+        places += [x["where"] for x in f.get("fields") or []]
+        if f.get("counter"):
+            places.append(f["counter"]["where"])
+        if f.get("checksum"):
+            places.append(f["checksum"]["where"])
+            functions.add(f["checksum"]["function"])
+    shown, seen = [], set()
+    for place in places:
+        path, _, number = str(place).rpartition(":")
+        rows = str(texts.get(path) or "").splitlines()
+        k = int(number) - 1 if number.isdigit() else -1
+        if 0 <= k < len(rows) and (path, k) not in seen:
+            seen.add((path, k))
+            shown.append(f"{path}, lines {max(0, k - 3) + 1} to {min(len(rows), k + 4)}:\n" + "\n".join(rows[max(0, k - 3):k + 4]))
+    for name in sorted(functions):
+        for path, text in sorted(texts.items()):
+            rows = text.splitlines()
+            k = next((i for i, r in enumerate(rows) if re.match(rf"\s*(static\s+)?[\w\s\*]+\b{re.escape(name)}\s*\(", r)
+                      and not r.rstrip().endswith(";")), None)
+            if k is not None:
+                shown.append(f"{path}, the function {name} (lines {k + 1} to {min(len(rows), k + 30)}):\n"
+                             + "\n".join(rows[k:k + 30]))
+                break
+    found = []
+    for f in frames:
+        ident = "?" if f.get("id") is None else (f"0x{f['id']:X}")
+        found.append(f"- the firmware {f['direction']} {ident} ({f['where']}): "
+                     + "; ".join(f"{x['kind']} at bit {x['first']}, {x['length']} bit(s), {x.get('variable') or 'no variable'}"
+                                 for x in f.get("fields") or []) or "- (no frame was found)")
+    return "\n\n".join([
+        "Fill these empty rows of the frame table, from the C code of the firmware below:\n"
+        + "\n".join(f"- value {r}" for r in blanks.get("values") or []) + ("\n" if blanks.get("values") else "")
+        + "\n".join(f"- signal {r}" for r in blanks.get("signals") or []) + ("\n" if blanks.get("signals") else "")
+        + "\n".join(f"- frame {i}: its length, counter and checksum" for i in blanks.get("frames") or []),
+        "What the values are: Current_A the pack current in A (+ while charging), MaxCell_V and MinCell_V the highest and "
+        "the lowest cell voltage in V, Voltage_V the stack voltage in V, Temperature_C the temperature in degC. A field "
+        "holds raw = value * factor + offset; give factor and offset in those units. The signals: CHG_SWITCH a bit of a "
+        "frame the firmware sends that closes the charge path, DSG_SWITCH the same for the discharge path, MCU_Power_off a "
+        "field whose value asks a power node to cut the supply of the MCU; \"is\" is the value that closes (or cuts).",
+        "Rules. Answer only what the code shows and leave a row out when it does not show it. Bytes are counted from 0, "
+        "bits of a byte from 0 (the least significant). You translate places and units; you decide nothing about the "
+        "protection of the pack.",
+        "What a scan of the code found:\n" + "\n".join(found),
+        "The firmware there:\n\n" + ("\n\n".join(shown) or "(no place is known)"),
+    ])
+
+
+def frames_answer(answer: Mapping, blanks: Mapping) -> tuple:
+    """(cells, dropped) of an answer to frames_request: the entries for rows that were blank and whose places the
+    board language takes, and one sentence for each entry left out."""
+    from bms_core import adapter_board as ab
+    cells: dict = {"values": {}, "frames": {}, "signals": {}}
+    dropped = []
+
+    def ident(text) -> Optional[int]:
+        try:
+            v = int(str(text).strip(), 0)
+        except ValueError:
+            return None
+        return v if 0 <= v <= 0x1FFFFFFF else None
+
+    for e in answer.get("values") or []:
+        problem = (None if e.get("row") in (blanks.get("values") or []) else f"the row {e.get('row')} was not blank")
+        problem = problem or (None if ident(e.get("id")) is not None else f"{e.get('id')!r} is no identifier")
+        problem = problem or ab.field_where_problem(str(e.get("where") or ""))
+        factor, offset = e.get("factor"), e.get("offset")
+        if not problem and not (isinstance(factor, (int, float)) and math.isfinite(factor) and factor != 0
+                                and isinstance(offset, (int, float)) and math.isfinite(offset)):
+            problem = "the factor is 0 or a number is not finite"
+        if problem:
+            dropped.append(f"value {e.get('row')}: {problem}")
+        else:
+            cells["values"][e["row"]] = {"id": f"0x{ident(e['id']):X}", "where": " ".join(str(e["where"]).split()),
+                                         "factor": float(factor), "offset": float(offset), "why": str(e.get("why") or "")}
+    for e in answer.get("frames") or []:
+        key = ident(e.get("id"))
+        counter, checksum = str(e.get("counter") or "").strip(), str(e.get("checksum") or "").strip()
+        place, _, algo = checksum.partition(":=")
+        problem = None if key is not None and f"0x{key:X}" in (blanks.get("frames") or []) else f"the frame {e.get('id')} was not asked for"
+        problem = problem or (ab.field_where_problem(counter) if counter else None)
+        if not problem and checksum and (ab.field_where_problem(place.strip()) or not ab._CHECKSUM.match(" ".join(algo.split()))):
+            problem = f"{checksum!r} is no checksum (byte <n> := crc8 <polynomial> init <x> xor <y>, sum8 or xor8)"
+        if problem:
+            dropped.append(f"frame {e.get('id')}: {problem}")
+        else:
+            cells["frames"][f"0x{key:X}"] = {"bytes": int(e.get("bytes") or 8), "counter": counter,
+                                              "checksum_byte": " ".join(place.split()), "checksum": " ".join(algo.split()),
+                                              "why": str(e.get("why") or "")}
+    for e in answer.get("signals") or []:
+        problem = (None if e.get("row") in (blanks.get("signals") or []) else f"the row {e.get('row')} was not blank")
+        problem = problem or (None if ident(e.get("id")) is not None else f"{e.get('id')!r} is no identifier")
+        problem = problem or ab.signal_where_problem(str(e.get("where") or ""), int(e.get("is") or 0))
+        if problem:
+            dropped.append(f"signal {e.get('row')}: {problem}")
+        else:
+            cells["signals"][e["row"]] = {"id": f"0x{ident(e['id']):X}", "where": " ".join(str(e["where"]).split()),
+                                          "is": int(e.get("is") or 0), "why": str(e.get("why") or "")}
+    return cells, dropped
 
 
 # ------------------------------------------------------------------------------------------------ resolution

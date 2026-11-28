@@ -649,6 +649,39 @@ def parse_board(text: str, *, pins: Mapping, pins_spec: Mapping, functions: Sequ
                  signals=signals, tx_frames=tx_frames, switches={s: switches[s] for s in SWITCH_SLOTS if s in switches})
 
 
+def field_where_problem(where: str) -> Optional[str]:
+    """None when ``where`` is the place of a field in a frame as a CAN.RX line writes it ("byte 2", "bytes 0-1
+    little signed", "byte 3 bits 0-3"), else why not (the frame table of page 2)."""
+    m = _CAN_FIELD.match(" ".join(f"CAN.RX 0x100 {where}".split()))
+    if m is None:
+        return f"{where!r} is no place of a field (byte <n> [bit <k> | bits <k>-<l>] [signed], or bytes <n>-<m> little|big [signed])"
+    try:
+        if m.group("b0") is not None:
+            b0, b1 = int(m.group("b0")), int(m.group("b1"))
+            if not b0 < b1 <= 7 or b1 - b0 > 3 or m.group("order") is None:
+                return f"{where!r}: 2 to 4 bytes among the bytes 0 to 7, the lower first, little or big"
+        elif int(m.group("byte")) > 7:
+            return f"{where!r}: a classic CAN frame has the bytes 0 to 7"
+        else:
+            _bits_in_byte(m, 0)
+    except BoardError as e:
+        return f"{where!r}: {str(e).split(': ', 1)[-1]}"
+    return None
+
+
+def signal_where_problem(where: str, equals: int) -> Optional[str]:
+    """None when ``where`` (``byte n``, ``byte n bit k``, ``byte n bits k-l``) with ``= equals`` is a signal of a frame
+    of the firmware as CAN.TX reads it, else why not (the frame table of page 2)."""
+    m = _CAN_TX.fullmatch(" ".join(f"CAN.TX 0x200 {where} = {int(equals)}".split()))
+    if m is None:
+        return f"{where!r} is no place of a signal (byte <n>, byte <n> bit <k> or byte <n> bits <k>-<l>)"
+    try:
+        _tx_substitute(m.group(0), 0, [], [])
+    except BoardError as e:
+        return f"{where!r} = {equals}: {str(e).split(': ', 1)[-1]}"
+    return None
+
+
 def probe_layout(board: Board) -> dict:
     """What the probe of a draft reads of the lines of the frame table (the SilBoard_ functions of the entry): the
     fields of measured values, the frames with such fields, the signals of the frames of the firmware and the
