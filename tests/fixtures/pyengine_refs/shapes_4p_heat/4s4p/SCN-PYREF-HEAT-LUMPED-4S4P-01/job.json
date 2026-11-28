@@ -1,0 +1,187 @@
+{
+  "id": "JOB-SCN-PYREF-HEAT-LUMPED-4S4P-01",
+  "pack": {
+    "ns": 4,
+    "np": 4,
+    "cell_stage": "S5",
+    "initial_soc": 0.9,
+    "temperature_c": 50.0,
+    "deviation": {
+      "capacity_pct": 0,
+      "r0_pct": 0,
+      "ocv_pct": 0,
+      "rc_pct": 0,
+      "tau_pct": 0
+    },
+    "thermal": {
+      "model": "lumped",
+      "topology": "square",
+      "cell_spacing_mm": 2.0,
+      "cooling": "forced",
+      "h_w_per_m2k": 30.0,
+      "ambient_c": 85.0,
+      "initial_temperature_c": 50.0,
+      "temperature_source": "sensor",
+      "temperature_cells": [
+        [
+          3,
+          2
+        ],
+        [
+          1,
+          1
+        ]
+      ],
+      "temperature_split_c": 17.5,
+      "thermal_mass_j_per_k": 70.0,
+      "r_ambient_k_per_w": [
+        [
+          13.1805336,
+          22.4557239,
+          22.4557239,
+          13.1805336
+        ],
+        [
+          22.4557239,
+          75.7880681,
+          75.7880681,
+          22.4557239
+        ],
+        [
+          22.4557239,
+          75.7880681,
+          75.7880681,
+          22.4557239
+        ],
+        [
+          13.1805336,
+          22.4557239,
+          22.4557239,
+          13.1805336
+        ]
+      ],
+      "r_intercell_k_per_w": 66.6268731,
+      "r_intergroup_k_per_w": 66.6268731,
+      "intergroup_paths": [
+        [
+          1,
+          1,
+          1
+        ],
+        [
+          1,
+          2,
+          2
+        ],
+        [
+          1,
+          3,
+          3
+        ],
+        [
+          1,
+          4,
+          4
+        ],
+        [
+          2,
+          1,
+          1
+        ],
+        [
+          2,
+          2,
+          2
+        ],
+        [
+          2,
+          3,
+          3
+        ],
+        [
+          2,
+          4,
+          4
+        ],
+        [
+          3,
+          1,
+          1
+        ],
+        [
+          3,
+          2,
+          2
+        ],
+        [
+          3,
+          3,
+          3
+        ],
+        [
+          3,
+          4,
+          4
+        ]
+      ],
+      "parameters_sha256": "437d8ea3340f06731117e81c4e25b969bbaf97c849f6567ba663df55d83a5fc5",
+      "assumptions": "layout exposure model, not validated against a measured pack"
+    }
+  },
+  "dut": {
+    "entry": "bms_dut_step_v2",
+    "sources": [
+      "dut/examples/protection_v2/bms_protection_v2.c"
+    ],
+    "include_dirs": [
+      "dut/interface"
+    ],
+    "params": {
+      "thresholds": [
+        4.2,
+        4.1,
+        2.5,
+        2.7,
+        12.22,
+        1.0,
+        -26.19,
+        -1.0,
+        55.0,
+        50.0,
+        -20.0,
+        -15.0
+      ],
+      "delays": [
+        50,
+        20,
+        50,
+        20,
+        20,
+        10,
+        20,
+        10,
+        50,
+        50,
+        50,
+        50
+      ]
+    }
+  },
+  "stimulus": {
+    "mode": "plant",
+    "stop_time_s": 150.0,
+    "request": {
+      "t": [
+        0.0
+      ],
+      "i_a": [
+        -24.0
+      ]
+    },
+    "ts_s": 0.1
+  },
+  "faults": [],
+  "sim": {
+    "coverage": false
+  }
+}

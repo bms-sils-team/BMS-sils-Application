@@ -31,6 +31,13 @@ MATLAB 실행과 비교했습니다(아래 "Compared with MATLAB"). 묶음은 `t
   - 사람이 할 일이 남아 있습니다: 다른 PC에서 한 번 실행해 보기, 누구에게 줄지 정하기. 이 정리는 법률 검토가
     아닙니다.
 
+2026-11-28에 더한 것:
+
+- **직렬 수가 다른 팩도 MATLAB과 대조했습니다**: 직렬 1·2·4개에 병렬 4개인 팩(1S4P, 2S4P, 4S4P)에서 생성 폐루프
+  시나리오 11개씩(33건)과 열 모델을 켠 실행 1건씩(3건)을 MATLAB R2026a로 기록해 Python 엔진과 비교했습니다. 결과는
+  아래 "Compared with MATLAB" 표에 있습니다. 직렬 3개는 폐루프 기준선에 이미 있습니다. 직렬 5개 이상인 팩과 병렬이
+  4개·2개가 아닌 팩은 아직 대조하지 않았습니다.
+
 ## What it is
 
 One folder, `dist\bms_sils`, with `bms_sils.exe`:
@@ -120,9 +127,16 @@ runs recorded MATLAB runs again with the Python engine:
 | code coverage of two recorded runs | 2 | MC/DC 1 of 43 conditions in both tools |
 | heat model "lumped" (layout options, forced cooling, eight paths between the groups), two sensor cells, air profile; recorded for this comparison on 2026-11-23 (tests/fixtures/pyengine_refs/heat_lumped_500s) | 1 | within the tolerances; DUT outputs equal on every tick (OT trip at 365.2 s in both); cell temperatures within 5e-6 K; verdict (INCONCLUSIVE, ONSET_AMBIGUOUS) and checks equal |
 | a pack that starts with its FETs off (the spread job of the baseline, startup_s 5; recorded on 2026-11-23, tests/fixtures/pyengine_refs/fets_off_spread_12s) | 1 | within the tolerances (largest voltage difference 1.3e-8 V); no current in the first tick in both; verdict PASS and checks equal, CHK-STARTUP-CONNECT included |
+| packs of 1, 2 and 4 cells in series with 4 in parallel: the 11 generated closed-loop scenarios of each shape (`generate-b --ns <N> --np 4`), recorded for this comparison in the night of 2026-11-28 (tests/fixtures/pyengine_refs/shapes_4p) | 33 | every run within the tolerances (largest voltage difference 1.0e-7 V, currents equal); DUT outputs equal on every tick; verdicts (8 PASS and 3 INCONCLUSIVE on each shape), checks and plant envelope equal |
+| the heat model "lumped" on the same three shapes: hot air until the over-temperature trip, two sensor cells; recorded in the same night (tests/fixtures/pyengine_refs/shapes_4p_heat) | 3 | within the tolerances; cell temperatures and the temperature the firmware gets within 1.1e-6 K (tolerance 0.1 K), largest voltage difference 6.3e-8 V; DUT outputs equal on every tick (OT trip at 81.4 s, 102.2 s and 102.5 s in both engines); verdict (INCONCLUSIVE: the pack does not cool down within the run, CHK-RECOVERY-COND CONDITION_NEVER_MET) and checks equal |
 
 The heat of a cell in the Python engine is i²R0 + v1²/R1 + v2²/R2; with i²R0 alone the cell temperatures of a recorded
 run were 1.7 K off.
+
+Which packs these comparisons hold for: 3 cells in series with 4 in parallel (the baseline, and one job of it with 4 in
+series and 2 in parallel), and 1, 2 and 4 in series with 4 in parallel (the two rows above). No pack with more than 4
+cells in series, and no pack with another number in parallel than 4 or 2, was compared with MATLAB, while page ① of the
+app takes 1 to 16 in series and 1 to 8 in parallel.
 
 ## What differs from the full installation
 
