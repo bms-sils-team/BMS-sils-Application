@@ -131,7 +131,8 @@ def test_the_options_of_the_page_reach_the_closed_loop_run(ui_dir, recorder):
     at = _start()
     at.checkbox(key="pack_thermal_on").check().run()
     assert not at.exception, at.exception
-    table = at.dataframe[0].value
+    # by its columns: since 2026-11-29 the table of the cells' capacities stands above the heat model on the page
+    table = next(d.value for d in at.dataframe if str(d.value.columns[0]).endswith("to air [K/W]"))
     assert table.shape == (3, 4) and list(table.index) == ["group 1", "group 2", "group 3"]
     assert table.iloc[1, 1] > table.iloc[0, 1] > table.iloc[0, 0] > 0          # inner, edge, corner cell
     assert "was not compared with a measured pack" in _texts(at.caption)

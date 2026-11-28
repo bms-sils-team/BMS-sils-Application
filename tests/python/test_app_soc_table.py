@@ -107,7 +107,8 @@ def _rest_voltage(soc: float) -> float:
 
 def test_the_first_pack_starts_as_it_always_did(ui_dir, recorder):
     at = _start()
-    assert "Initial state of charge" in _texts(at.subheader)
+    # since 2026-11-29 the groups stand behind a fold whose title says what is in use; the value of the pack stands open
+    assert "**State of charge of each group** :gray[G1 99 % · G2 93 % · G3 90 %]" in [e.label for e in at.expander]
     assert at.number_input(key="pack_soc_base").value == 93.0 and at.number_input(key="pack_soc_spread").value == 15.0
     assert at.number_input(key="pack_soc_seed").value == 1
     assert [at.checkbox(key=f"pack_soc_override_{k}").value for k in range(3)] == [True, True, True]

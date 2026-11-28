@@ -1,0 +1,143 @@
+"""The pages of the app after the simplification of 2026-11-29, headless with Streamlit AppTest.
+
+The feedback on the presentation of 2026-11-24 was that the pages hold too much text and too many inputs at once. The
+lead approved a sample on 2026-11-29 with one condition: only the look changes, every function stays. So:
+
+* what a person sets most often stands open, the rest stands behind a fold whose title says in one line what is set;
+* every input of before is on the page with the key it had, open or behind a fold, and gives the pack what it gave;
+* a value changed inside a fold is in the title of the fold after the same step, and the fold keeps its key.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+st_testing = pytest.importorskip("streamlit.testing.v1")
+AppTest = st_testing.AppTest
+
+ROOT = Path(__file__).resolve().parents[2]
+APP = ROOT / "app" / "streamlit_app.py"
+
+
+def _texts(elements) -> str:
+    return "\n".join(str(e.value) for e in elements)
+
+
+def _page(at, page: str):
+    at.sidebar.radio[0].set_value(page).run()
+    assert not at.exception, f"{page}: {at.exception}"
+    return at
+
+
+@pytest.fixture
+def ui_dir(tmp_path, monkeypatch):
+    d = tmp_path / "ui"
+    monkeypatch.setenv("BMS_SILS_UI_DIR", str(d))
+    return d
+
+
+def _start(page: str = "① Pack & cell") -> AppTest:
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # a new session starts with team firmware
+    at.run()
+    assert not at.exception, at.exception
+    return _page(at, page)
+
+
+def _folds(at) -> list[str]:
+    return [e.label for e in at.expander]
+
+
+def _keys(at) -> set:
+    widgets = [*at.number_input, *at.selectbox, *at.checkbox, *at.radio, *at.text_input, *at.multiselect]
+    return {w.key for w in widgets if w.key}
+
+
+# ----------------------------------------------------------------------------- page 1
+#: the inputs page ① had before the simplification, by key, for a new pack of 3S4P with the heat model off
+PACK_KEYS = {"pack_ns", "pack_np", "pack_temperature", "pack_stage", "pack_soc_base", "pack_soc_spread", "pack_soc_seed",
+             "pack_soc_override_0", "pack_soc_override_1", "pack_soc_override_2",
+             "pack_soc_value_0", "pack_soc_value_1", "pack_soc_value_2",
+             "pack_initial_fets", "pack_startup_s", "pack_fet_arrangement", "pack_body_diode_forward_voltage_v",
+             "pack_body_diode_max_power_w", "pack_body_diode_for_s", "pack_regenerates",
+             "pack_regeneration_bus_capacitance_uf", "pack_regeneration_max_fet_voltage_v",
+             "pack_seed", "pack_capacity_spread", "pack_r0_spread", "pack_rc_spread", "pack_tau_spread",
+             "pack_topology", "pack_spacing", "pack_thermal_on"}
+#: and the ones the heat model adds when it is on
+HEAT_KEYS = {"pack_cooling", "pack_temperature_source", "pack_h_own", "pack_ambient_same", "pack_ambient_profile_on"}
+
+
+def test_page_1_shows_the_pack_open_and_the_rest_behind_folds_that_say_what_is_set(ui_dir):
+    at = _start()
+    assert _folds(at) == [
+        "**The cells this gives** :gray[capacity of each cell -0.50 to +0.35 %]",
+        "**Layout of the cells** :gray[square, gap 2 mm]",
+        "**Layout file of the pack repository** :gray[none]",
+        "**State of charge of each group** :gray[G1 99 % · G2 93 % · G3 90 %]",
+        "**FETs at the start** :gray[on from the first tick]",
+        "**Body diodes and regeneration** :gray[not checked]",
+        "**Cell model** :gray[LG M50T, stage S5]",
+    ]
+    assert [e.value for e in at.subheader] == ["Differences between the cells", "Cell layout and heat model"]
+    assert "3S4P · LG M50T cell model, stage S5 · 4.86 Ah per cell" in _texts(at.caption)
+    # only the look changed: every input of before is on the page, with its key and the value a new pack had
+    assert PACK_KEYS <= _keys(at) and not (HEAT_KEYS & _keys(at))
+    pack = at.session_state["pack"]
+    assert (pack["ns"], pack["np"], pack["temperature_c"], pack["cell_stage"]) == (3, 4, 25.0, "S5")
+    assert pack["initial_soc"] == [0.99, 0.93, 0.9] and pack["thermal"]["thermal_model"] == "none"
+
+
+def test_a_value_changed_inside_a_fold_is_in_its_title_after_the_same_step(ui_dir):
+    at = _start()
+    at.number_input(key="pack_soc_value_0").set_value(88.0).run()
+    assert not at.exception, at.exception
+    assert "**State of charge of each group** :gray[G1 88 % · G2 93 % · G3 90 %]" in _folds(at)
+    assert at.session_state["pack"]["initial_soc"] == [0.88, 0.93, 0.9]
+    at.radio(key="pack_initial_fets").set_value("off").run()
+    at.number_input(key="pack_startup_s").set_value(3.0).run()
+    assert "**FETs at the start** :gray[off, connected by 3 s]" in _folds(at)
+    at.radio(key="pack_fet_arrangement").set_value(
+        "In series, back to back: one path with both FETs (their body diodes are checked)").run()
+    at.checkbox(key="pack_regenerates").check().run()
+    assert not at.exception, at.exception
+    assert "**Body diodes and regeneration** :gray[body diodes: limit 2.5 W · regeneration: limit 40 V]" in _folds(at)
+    at.number_input(key="pack_spacing").set_value(3.0).run()
+    assert "**Layout of the cells** :gray[square, gap 3 mm]" in _folds(at)
+
+
+def test_the_heat_model_box_opens_the_layout_the_gap_and_the_cooling_and_folds_the_rest(ui_dir):
+    at = _start()
+    at.checkbox(key="pack_thermal_on").check().run()
+    assert not at.exception, at.exception
+    assert PACK_KEYS | HEAT_KEYS <= _keys(at)
+    folds = _folds(at)
+    assert "**More of the heat model** :gray[h 8 W/(m²·K) · ambient 25 °C]" in folds
+    assert not [f for f in folds if f.startswith("**Layout of the cells**")]       # the layout stands open with the model
+    at.checkbox(key="pack_h_own").check().run()
+    at.number_input(key="pack_h").set_value(20.0).run()
+    at.checkbox(key="pack_ambient_profile_on").check().run()
+    assert not at.exception, at.exception
+    assert "**More of the heat model** :gray[h 20 W/(m²·K) · air temperature changes during the run]" in _folds(at)
+    assert at.session_state["pack"]["thermal"]["h_w_per_m2k"] == 20.0
+
+
+def test_a_problem_inside_the_fold_of_the_heat_model_shows_outside_it(ui_dir):
+    at = _start()
+    at.checkbox(key="pack_thermal_on").check().run()
+    at.checkbox(key="pack_ambient_profile_on").check().run()
+    at.text_input(key="pack_ambient_profile").set_value("no numbers").run()
+    assert not at.exception, at.exception
+    assert "Air temperature:" in _texts(at.error)
+
+
+def test_the_stage_of_the_cell_model_stands_behind_its_fold_and_the_page_follows_it(ui_dir):
+    at = _start()
+    stage = at.selectbox(key="pack_stage")
+    assert stage.value == "S5" and "S3" in stage.options
+    stage.set_value("S3").run()
+    assert not at.exception, at.exception
+    assert "**Cell model** :gray[LG M50T, stage S3]" in _folds(at)
+    assert "3S4P · LG M50T cell model, stage S3 ·" in _texts(at.caption)
+    assert at.session_state["pack"]["cell_stage"] == "S3"

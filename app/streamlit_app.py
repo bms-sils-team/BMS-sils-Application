@@ -772,11 +772,16 @@ def _start_state(pack: dict) -> dict:
     return {"initial_fets": "off", "startup_s": float(pack.get("startup_s", STARTUP_S_DEFAULT))}
 
 
+def _start_line(pack: dict) -> str:
+    """The state of the FETs at the start in one line: for the title of its fold on page ①."""
+    start = _start_state(pack)
+    return f"off, connected by {start['startup_s']:g} s" if start else "on from the first tick"
+
+
 def _start_state_input(p: dict) -> None:
     """Page ①: the state of the FETs when a run starts, and for a pack that starts with its FETs off the time by which
     it has connected. Both go to every run of the app: the closed loop through the pack section, Tier A through the
     run conditions (_start_state)."""
-    st.subheader("State of the FETs at the start")
     c1, c2 = st.columns([3, 2])
     states = list(START_STATES)
     current = p.get("initial_fets") if p.get("initial_fets") in START_STATES else "on"
@@ -848,7 +853,7 @@ def _body_diode_input(p: dict) -> None:
     series what a body diode takes, typed by the person from the data sheet of the FET. It goes to every closed-loop
     run of the app through the pack section: FETs in series declare the limit (_body_diode) and the judge adds
     CHK-BODY-DIODE; separate paths declare pack.fet_arrangement "parallel", and the run names no body diode."""
-    st.subheader("Body diodes of the FETs")
+    st.markdown("**Body diodes of the FETs**")
     st.caption("Choose how the charge FET and the discharge FET of the pack are arranged. In series, back to back: their "
                "body diodes are checked against the limit below. In parallel: no body diode carries the pack current, "
                "nothing is checked and the picture of a run shows none. Until one is chosen nothing is checked.")
@@ -910,11 +915,21 @@ def _regeneration(pack: dict) -> dict:
             "max_fet_voltage_v": float(pack.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"]))}
 
 
+def _diode_line(pack: dict) -> str:
+    """What page ① checks about the body diodes and a load that regenerates, in one line: for the title of their fold."""
+    arrangement, limit, regen = _fet_arrangement(pack), _body_diode(pack), _regeneration(pack)
+    if arrangement is None and not regen:
+        return "not checked"
+    diode = ("not chosen" if arrangement is None else "none in the current (separate paths)" if arrangement == "parallel"
+             else f"limit {limit['max_power_w']:g} W")
+    return f"body diodes: {diode} · regeneration: " + (f"limit {regen['max_fet_voltage_v']:g} V" if regen else "not checked")
+
+
 def _regeneration_input(p: dict) -> None:
     """Page ①: whether the load of the pack can push current back without stopping by itself, and if so the capacitance
     at the pack terminals and the voltage the open charge FET takes, typed by the person. It goes to every closed-loop
     run of the app through the pack section (_regeneration); the judge then adds CHK-REFUSED-CHARGE."""
-    st.subheader("Regeneration into an open charge FET")
+    st.markdown("**Regeneration into an open charge FET**")
     p["regenerates"] = st.checkbox("The load regenerates and does not stop by itself: check what a refused charge current does",
                                    value=bool(p.get("regenerates", False)), key="pack_regenerates",
                                    help="With the charge FET off, a current in the charge direction has no way into the "
@@ -1046,66 +1061,132 @@ def _layout_picture(ns: int, np_: int, options_json: str, temperatures_json: str
         return None
 
 
-def _thermal_inputs(p: dict) -> None:
-    """Page ①: the layout of the cells by numbers, the heat model and what it gives the firmware."""
+def _layout_line(pack: dict) -> str:
+    """The layout of the cells by numbers in one line: for the title of its fold on page ① (heat model off)."""
+    t = pack.get("thermal") or {}
+    return f"{t.get('topology', 'square')}, gap {float(t.get('cell_spacing_mm', 0.0)):g} mm"
+
+
+def _thermal_line(pack: dict) -> str:
+    """What stands behind the fold of the heat model on page ①, in one line: the heat transfer and the air."""
+    t = pack.get("thermal") or {}
+    h = t.get("h_w_per_m2k")
+    if h is None:
+        try:
+            h = float(pack_thermal.load_thermal_parameters()["h_w_per_m2k"][t.get("cooling")])
+        except (ValueError, KeyError):
+            h = None
+    parts = [f"h {float(h):g} W/(m²·K)" if h is not None else "h not known"]
+    if t.get("ambient_profile") is not None:
+        parts.append("air temperature changes during the run")
+    else:
+        ambient = t.get("ambient_c") if t.get("ambient_c") is not None else pack.get("temperature_c", 25.0)
+        parts.append(f"ambient {float(ambient):g} °C")
+    return " · ".join(parts)
+
+
+def _thermal_inputs(p: dict, folds: list):
+    """Page ①: the layout of the cells by numbers and the heat model. One box switches the model on. On: the layout,
+    the gap, the cooling and the temperature the firmware gets in one row, the picture of the layout, and behind a
+    fold the rest (an h and an ambient of one's own, air that changes during the run, the numbers the model works
+    with). Off: the layout and its picture stand behind a fold, since they change nothing then. ``folds`` takes the
+    lines of the folds (_stale_folds). Returns the place for the choice of the sensor cells, which runs after the
+    layout file section because that one gives its default (_sensor_inputs); None while the model is off."""
     st.subheader("Cell layout and heat model")
-    st.caption("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
-               "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
-               "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
-               "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
-               "layout exposure model that is an assumption of this project and was not compared with a measured pack "
-               "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
     ns, np_ = int(p["ns"]), int(p["np"])
     t = p.setdefault("thermal", dict(pack_thermal.OPTION_DEFAULTS))
     for key, default in pack_thermal.OPTION_DEFAULTS.items():
         t.setdefault(key, default)
-    c1, c2, c3 = st.columns(3)
-    layouts = list(pack_thermal.TOPOLOGIES)
-    t["topology"] = c1.selectbox("Layout of the cells", layouts, index=layouts.index(t["topology"]) if t["topology"] in layouts else 0,
-                                 key="pack_topology", help="square: every row straight above the next; hexagonal: every second "
-                                                           "row shifted by half a cell, the rows closer together")
-    t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
-                                           key="pack_spacing")
-    on = c3.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] in ("lumped", "network"),
+    on = st.checkbox("Heat model: a temperature for every cell", value=t["thermal_model"] in ("lumped", "network"),
                      key="pack_thermal_on",
                      help="Off: the existing model, every cell at the cell temperature above. On: the same cell model (the "
                           "same voltages and currents) and every cell with a temperature of its own, an estimate.")
     t["thermal_model"] = "lumped" if on else "none"        # the layout file section below may choose "network"
-    if on:
-        c1, c2, c3, c4 = st.columns(4)
-        coolings = list(pack_thermal.COOLING)
-        t["cooling"] = c1.selectbox("Cooling", coolings, index=coolings.index(t["cooling"]) if t["cooling"] in coolings else 0,
-                                    key="pack_cooling", help="natural: still air; forced: a fan. Each has a heat transfer "
-                                                             "coefficient h in engine/thermal/m50t_thermal.json")
+    layouts = list(pack_thermal.TOPOLOGIES)
+
+    def layout_inputs(c1, c2) -> None:
+        t["topology"] = c1.selectbox("Layout of the cells", layouts, index=layouts.index(t["topology"]) if t["topology"] in layouts else 0,
+                                     key="pack_topology", help="square: every row straight above the next; hexagonal: every second "
+                                                               "row shifted by half a cell, the rows closer together")
+        t["cell_spacing_mm"] = c2.number_input("Gap between two cells [mm]", 0.0, 50.0, float(t["cell_spacing_mm"]), step=0.5,
+                                               key="pack_spacing")
+
+    def picture(where) -> dict | None:
+        """The layout of the options of the page, drawn into ``where``; None when the options cannot be used."""
+        # the sensors are chosen further down (_sensor_inputs, after the layout file): the layout preview here is the same
+        options = {k: v for k, v in _thermal_options(p).items() if k != "sensor_cells"}
+        if options.get("temperature_source") == "sensor":
+            options["temperature_source"] = "stimulus"
+        problems = pack_thermal.option_problems(options, ns, np_)
+        for msg in problems:
+            where.error(f"Heat model: {msg}.")
+        if problems:
+            return None
+        png = _layout_picture(ns, np_, json.dumps(options, sort_keys=True))
+        if png:
+            where.image(png, caption=f"{ns}S{np_}P, {options['topology']} layout, gap {options['cell_spacing_mm']:g} mm "
+                                     "(one colour per series group)")
+        return options
+
+    if not on:
+        t["temperature_source"] = "stimulus"
+        t.pop("ambient_profile", None)
+        shown = _layout_line(p)
+        folds.append((lambda: _layout_line(p), shown))
+        with _fold("Layout of the cells", shown, "pack_fold_layout"):
+            c1, c2 = st.columns(2)
+            layout_inputs(c1, c2)
+            picture(st)
+            st.caption("Heat model off: every cell stays at the cell temperature above, as before; the layout then changes nothing.")
+        return None
+
+    c1, c2, c3, c4 = st.columns(4)
+    layout_inputs(c1, c2)
+    coolings = list(pack_thermal.COOLING)
+    t["cooling"] = c3.selectbox("Cooling", coolings, index=coolings.index(t["cooling"]) if t["cooling"] in coolings else 0,
+                                key="pack_cooling", help="natural: still air; forced: a fan. Each has a heat transfer "
+                                                         "coefficient h in engine/thermal/m50t_thermal.json")
+    labels = list(TEMPERATURE_SOURCE_LABELS)
+    now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
+    t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
+        "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
+        help="The sensor faults of a scenario act on this signal either way.")]
+    sensors = st.container()            # the sensor cells: filled after the layout file section
+    seen = st.container()               # what must not hide in the fold: the problems, and the picture of the layout
+    shown = _thermal_line(p)
+    folds.append((lambda: _thermal_line(p), shown))
+    more = _fold("More of the heat model", shown, "pack_fold_heat")
+    with more:
+        st.caption("Series group k is row k of the layout, the parallel position the place in the row. The heat model gives "
+                   "every cell a temperature of its own: its losses warm it, it gives heat to the air through the part of its "
+                   "side surface that no neighbour blocks, and it exchanges heat with its neighbours. The cell tables do not "
+                   "depend on temperature, so voltages and currents are the same with and without it. The numbers come from a "
+                   "layout exposure model that is an assumption of this project and was not compared with a measured pack "
+                   "(bms_core/pack_thermal.py, engine/thermal/m50t_thermal.json).")
+        c1, c2 = st.columns(2)
         try:
             file_h = float(pack_thermal.load_thermal_parameters()["h_w_per_m2k"][t["cooling"]])
         except ValueError as e:
-            st.error(f"Heat model: {e}.")
+            seen.error(f"Heat model: {e}.")
             file_h = 8.0
-        own_h = c2.checkbox("Set h myself", value=t["h_w_per_m2k"] is not None, key="pack_h_own")
+        own_h = c1.checkbox("Set h myself", value=t["h_w_per_m2k"] is not None, key="pack_h_own")
         if own_h:
-            t["h_w_per_m2k"] = c2.number_input("h [W/(m²·K)]", 1.0, 500.0, float(t["h_w_per_m2k"] or file_h), step=1.0,
+            t["h_w_per_m2k"] = c1.number_input("h [W/(m²·K)]", 1.0, 500.0, float(t["h_w_per_m2k"] or file_h), step=1.0,
                                                key="pack_h")
         else:
             t["h_w_per_m2k"] = None
-            c2.caption(f"h = {file_h:g} W/(m²·K) ({t['cooling']})")
-        same = c3.checkbox("Ambient at the cell temperature", value=t["ambient_c"] is None, key="pack_ambient_same")
+            c1.caption(f"h = {file_h:g} W/(m²·K) ({t['cooling']})")
+        same = c2.checkbox("Ambient at the cell temperature", value=t["ambient_c"] is None, key="pack_ambient_same")
         if same:
             t["ambient_c"] = None
-            c3.caption(f"ambient = {float(p['temperature_c']):g} °C")
+            c2.caption(f"ambient = {float(p['temperature_c']):g} °C")
         else:
             start = float(t["ambient_c"]) if t["ambient_c"] is not None else float(p["temperature_c"])
-            t["ambient_c"] = c3.number_input("Ambient temperature [°C]", -40.0, 85.0, start, step=1.0, key="pack_ambient")
-        labels = list(TEMPERATURE_SOURCE_LABELS)
-        now = next((k for k, v in TEMPERATURE_SOURCE_LABELS.items() if v == t["temperature_source"]), labels[0])
-        t["temperature_source"] = TEMPERATURE_SOURCE_LABELS[c4.selectbox(
-            "Temperature the firmware gets", labels, index=labels.index(now), key="pack_temperature_source",
-            help="The sensor faults of a scenario act on this signal either way.")]
-        c1, c2 = st.columns([1, 3])
-        varying = c1.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
+            t["ambient_c"] = c2.number_input("Ambient temperature [°C]", -40.0, 85.0, start, step=1.0, key="pack_ambient")
+        varying = st.checkbox("Air temperature changes during the run", value=t.get("ambient_profile") is not None,
                               key="pack_ambient_profile_on")
         if varying:
-            text = c2.text_input("Air temperature over the run: time [s] = temperature [°C], ...",
+            text = st.text_input("Air temperature over the run: time [s] = temperature [°C], ...",
                                  value=_profile_text(t.get("ambient_profile")) or PROFILE_EXAMPLE, key="pack_ambient_profile",
                                  help="Linear between the points and held after the last; it replaces the ambient "
                                       "temperature above (the base plate of a thermal network follows it too). Hot air "
@@ -1114,51 +1195,37 @@ def _thermal_inputs(p: dict) -> None:
             t["ambient_c"] = None
             t["ambient_profile"] = profile
             if problem:
-                st.error(f"Air temperature: {problem}.")
+                seen.error(f"Air temperature: {problem}.")
             else:
                 st.caption(f"The air starts at {profile['c'][0]:g} °C and ends at {profile['c'][-1]:g} °C "
                            f"(from {profile['t'][-1]:g} s on).")
         else:
             t.pop("ambient_profile", None)
-    else:
-        t["temperature_source"] = "stimulus"
-        t.pop("ambient_profile", None)
-    # the sensors are chosen further down (_sensor_inputs, after the layout file): the layout preview here is the same
-    options = {k: v for k, v in _thermal_options(p).items() if k != "sensor_cells"}
-    if options.get("temperature_source") == "sensor":
-        options["temperature_source"] = "stimulus"
-    problems = pack_thermal.option_problems(options, ns, np_)
-    for msg in problems:
-        st.error(f"Heat model: {msg}.")
-    if problems:
-        return
-    picture = _layout_picture(ns, np_, json.dumps(options, sort_keys=True))
-    if picture:
-        st.image(picture, caption=f"{ns}S{np_}P, {options['topology']} layout, gap {options['cell_spacing_mm']:g} mm "
-                                  "(one colour per series group)")
-    if not on:
-        st.caption("Heat model off: every cell stays at the cell temperature above, as before; the layout then changes nothing.")
-        return
+    options = picture(seen)
+    if options is None:
+        return sensors
     try:
         section = pack_thermal.job_thermal_section(options, ns, np_, float(p["temperature_c"]))
     except ValueError as e:
-        st.error(f"Heat model: {e}.")
-        return
-    st.dataframe(pd.DataFrame(section["r_ambient_k_per_w"], index=[f"group {k + 1}" for k in range(ns)],
-                              columns=[f"cell {j + 1} to air [K/W]" for j in range(np_)]).round(1), width="stretch")
-    if st.session_state.get("pack_use_network"):
-        st.caption("Closed-loop runs take the numbers of the thermal network file below (Use this thermal network in "
-                   "closed-loop runs); the table shows the numbers of the layout options above, which they then do not use. "
-                   "The ambient above holds for both; the temperature the firmware gets is the one chosen above unless a "
-                   "temperature sensor of the layout file is chosen below.")
-    st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
-               f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
-               f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
-               f"{len(section['intergroup_paths'])} heat path(s) between groups. A larger number in the table is a cell "
-               "that gives its heat to the air worse (more neighbours around it).")
-    if np_ == 1:
-        st.caption("One cell per group: this model has no heat path between the cells of such a pack; each cell exchanges "
-                   "heat with the air only.")
+        seen.error(f"Heat model: {e}.")
+        return sensors
+    with more:
+        st.dataframe(pd.DataFrame(section["r_ambient_k_per_w"], index=[f"group {k + 1}" for k in range(ns)],
+                                  columns=[f"cell {j + 1} to air [K/W]" for j in range(np_)]).round(1), width="stretch")
+        if st.session_state.get("pack_use_network"):
+            st.caption("Closed-loop runs take the numbers of the thermal network file below (Use this thermal network in "
+                       "closed-loop runs); the table shows the numbers of the layout options above, which they then do not use. "
+                       "The ambient above holds for both; the temperature the firmware gets is the one chosen above unless a "
+                       "temperature sensor of the layout file is chosen below.")
+        st.caption(f"Thermal mass {section['thermal_mass_j_per_k']:g} J/K per cell; between two neighbouring cells "
+                   f"{section['r_intercell_k_per_w']:.1f} K/W; h {section['h_w_per_m2k']:g} W/(m²·K); ambient "
+                   f"{section['ambient_c']:g} °C; every cell starts at {section['initial_temperature_c']:g} °C; "
+                   f"{len(section['intergroup_paths'])} heat path(s) between groups. A larger number in the table is a cell "
+                   "that gives its heat to the air worse (more neighbours around it).")
+        if np_ == 1:
+            st.caption("One cell per group: this model has no heat path between the cells of such a pack; each cell exchanges "
+                       "heat with the air only.")
+    return sensors
 
 
 @st.cache_data(show_spinner=False)
@@ -1947,23 +2014,53 @@ def _closed_loop_spec(spec: ScenarioSpec) -> ScenarioSpec:
 
 
 # ----------------------------------------------------------------------------- pages
-def _soc_table(p: dict) -> None:
-    """Page ①: the initial state of charge. One value for the pack and a random difference between the series groups
-    fill a value for every group; a group can have a value of its own (Override). Every value is shown with the rested
-    cell voltage it stands for. The values in use go to every closed-loop run of the app (_soc_values)."""
-    st.subheader("Initial state of charge")
-    st.caption("Give a state of charge: the page shows the rested cell voltage it stands for (the OCV of the stage, with the "
-               "hysteresis state above). The groups of a real pack differ by some tens of millivolts, so every group gets "
-               "the value of the pack with a random difference of at most the given millivolts; the same seed gives the "
-               "same pack. A group with Override has the value you enter.")
+def _fold_label(title: str, line: str) -> str:
+    """The title of a fold of a page: its name, and in grey one line that says what it holds now."""
+    return f"**{title}**" + (f" :gray[{line}]" if line else "")
+
+
+def _fold(title: str, line: str, key: str, *, expanded: bool = False):
+    """A section of a page behind a fold (the pages were said to hold too much text and too many inputs at once,
+    2026-11-28): closed it takes one row, the name of the section and one line about what is set in it. The key keeps
+    the fold open when its line changes. Everything inside is created and runs as before, open or closed."""
+    return st.expander(_fold_label(title, line), expanded=expanded, key=key)
+
+
+def _stale_folds(folds: list) -> None:
+    """``folds``: (function that gives the line of a fold, the line its title shows). A fold is drawn before the
+    inputs inside it run, so a value changed inside is in the line only at the next run: when a line no longer says
+    what is set, the page runs once more."""
+    if any(line() != shown for line, shown in folds):
+        st.rerun()
+
+
+def _soc_start(p: dict) -> None:
+    """The values the state of charge of page ① starts from; a pack of an older session gets them from its list."""
     if not isinstance(p.get("soc_set"), dict):          # a pack of an older session: its values become the groups' own
         p["soc_set"] = dict(enumerate(_group_socs(p["initial_soc"], int(p["ns"]))))
         p.setdefault("soc_base", float(p["initial_soc"][0]) if p.get("initial_soc") else 0.5)
         p.setdefault("soc_spread_mv", SOC_SPREAD_MV)
         p.setdefault("soc_seed", 1)
-    c1, c2, c3 = st.columns(3)
-    p["soc_base"] = c1.number_input("State of charge of the pack [%]", 0.0, 100.0, 100.0 * float(p["soc_base"]), step=1.0,
-                                    key="pack_soc_base") / 100.0
+
+
+def _soc_line(p: dict) -> str:
+    """The states of charge in use, in one line: for the title of their fold."""
+    soc = [100.0 * float(x) for x in _soc_values(p)]
+    if len(soc) <= 6:
+        return " · ".join(f"G{k + 1} {x:.3g} %" for k, x in enumerate(soc))
+    return f"{min(soc):.3g} % to {max(soc):.3g} % over the {len(soc)} groups"
+
+
+def _soc_table(p: dict) -> None:
+    """Page ①: the state of charge of each series group. The value of the pack (the first row of the page) and a random
+    difference between the groups fill a value for every group; a group can have a value of its own (Override). Every
+    value is shown with the rested cell voltage it stands for. The values in use go to every closed-loop run of the
+    app (_soc_values)."""
+    st.caption("The page shows the rested cell voltage a state of charge stands for (the OCV of the stage, with the "
+               "hysteresis state of the cell model). The groups of a real pack differ by some tens of millivolts, so every "
+               "group gets the value of the pack with a random difference of at most the given millivolts; the same seed "
+               "gives the same pack. A group with Override has the value you enter.")
+    c2, c3 = st.columns(2)
     p["soc_spread_mv"] = c2.number_input("Difference between the groups ± [mV]", 0.0, 200.0, float(p["soc_spread_mv"]), step=5.0,
                                          key="pack_soc_spread", help="0: every group without Override starts at the value of "
                                                                      "the pack. The difference is one of rested voltage; the "
@@ -1996,62 +2093,127 @@ def _soc_table(p: dict) -> None:
     st.caption(f"In use: {', '.join(f'G{k + 1} {100.0 * s:g} %' for k, s in enumerate(values))}. Rested pack voltage "
                f"{sum(volts):.3f} V; highest group minus lowest group {1000.0 * (max(volts) - min(volts)):.0f} mV. The cells "
                "of one group are in parallel and start at the same value; what differs between them is their capacity and "
-               "resistance (below).")
+               "resistance (Differences between the cells).")
+
+
+PACK_FOLLOWS_HELP = ("The DUT thresholds follow Np and the temperature: changing either re-derives them from the requirement "
+                     "set (page ③), and runs are blocked when no trip requirement of a channel applies (the M50T over-current "
+                     "requirements are written for one Np).")
+
+
+def _cells_line(pack: dict) -> str:
+    """How far the cells of the pack differ in capacity, in one line: for the title of the fold with their table."""
+    values = [float(v) for row in _deviation_matrices(pack)["capacity_pct"] for v in row]
+    if not values or (min(values) == 0.0 and max(values) == 0.0):
+        return "capacity of every cell as the cell model has it"
+    return f"capacity of each cell {min(values):+.2f} to {max(values):+.2f} %"
+
+
+def _layout_file_line() -> str:
+    """The layout file page ① has read, in one line: for the title of its fold."""
+    upload = st.session_state.get("pack_layout_upload") or {}
+    names = [part["file"] for part in (upload.get("layout"), upload.get("network")) if part]
+    return ", ".join(names) if names else "none"
 
 
 def page_pack() -> None:
+    """Page ①. What a person sets most often stands open: the size of the pack, its temperature and state of charge,
+    how far its cells differ, and the heat model. The rest stands behind folds that say in one line what is set
+    (the feedback of 2026-11-28: too much text and too many inputs at once). Every input of before is there, with its
+    key and its meaning; the parts are filled in the order in which one needs the other, not from top to bottom."""
     st.header("① Pack & cell")
-    st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
-               "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial SOC; "
-               "temperature is a fixed input (decision ②) unless the heat model below is on.")
     p = st.session_state.pack
+    folds: list = []                    # (the function that gives the line of a fold, the line its title shows)
+    s_top, s_cells, s_heat, s_file, s_soc, s_fets, s_diode, s_model = (st.container() for _ in range(8))
+
     # every input has a key: without one, the widget's identity changes with its default (the pack value), and the next
     # change of the same input would be dropped. The pack dict stays the store (keyed widget state ends with the page).
-    c1, c2, c3, c4 = st.columns(4)
-    p["ns"] = c1.number_input("Ns (series groups)", 1, 16, int(p["ns"]), key="pack_ns")
-    p["np"] = c2.number_input("Np (parallel cells)", 1, 8, int(p["np"]), key="pack_np")
-    p["temperature_c"] = c3.number_input("Cell temperature [°C]", -40.0, 80.0, float(p["temperature_c"]), step=1.0,
-                                         key="pack_temperature")
-    stages = available_stages()
-    current = p["cell_stage"] if p["cell_stage"] in stages else default_stage()
-    p["cell_stage"] = c4.selectbox("Cell parameter stage", stages, index=stages.index(current), key="pack_stage",
-                                   help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default: the shipped "
-                                        "stage of engine/plant/shipped_stage.json, fallback S3)")
-    st.caption("The DUT thresholds follow Np and the temperature: changing either re-derives them from the requirement set "
-               "(page ③), and runs are blocked when no trip requirement of a channel applies (the M50T over-current "
-               "requirements are written for one Np).")
-    stage_plant = load_stage_plant(p["cell_stage"], temperature_c=float(p["temperature_c"]))
-    shipped = shipped_stage()
-    ship_txt = (f" Shipped stage: {shipped['stage']} ({shipped.get('rule', '')})." if shipped else "")
-    st.caption(f"Stage {p['cell_stage']}: {stage_plant.capacity_ah:.3f} Ah per cell ({stage_plant.source}); "
-               f"{validity_text(stage_plant.validity)}. A run is inside only when every plant sample is in a validated SOC bin "
-               "with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome bounds become "
-               "INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
-    _hysteresis_input(p, stage_plant)
-    _soc_table(p)
-    _start_state_input(p)
-    _body_diode_input(p)
-    _regeneration_input(p)
-    c1, c2, c3, c4, c5 = st.columns(5)
-    p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
-    p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
-                                               key="pack_capacity_spread")
-    p["r0_spread_pct"] = c3.number_input("R0 spread σ [%]", 0.0, 20.0, float(p["r0_spread_pct"]), step=0.5, key="pack_r0_spread")
-    p["rc_spread_pct"] = c4.number_input("RC resistance spread σ [%]", 0.0, 20.0, float(p.get("rc_spread_pct", 0.0)), step=0.5,
-                                         key="pack_rc_spread")
-    p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
-                                          key="pack_tau_spread")
-    _thermal_inputs(p)
-    _layout_file_section(p)
-    _sensor_inputs(p)
+    _soc_start(p)
+    with s_top:
+        c1, c2, c3, c4 = st.columns(4)
+        p["ns"] = c1.number_input("Ns (series groups)", 1, 16, int(p["ns"]), key="pack_ns")
+        p["np"] = c2.number_input("Np (parallel cells)", 1, 8, int(p["np"]), key="pack_np", help=PACK_FOLLOWS_HELP)
+        p["temperature_c"] = c3.number_input("Cell temperature [°C]", -40.0, 80.0, float(p["temperature_c"]), step=1.0,
+                                             key="pack_temperature", help=PACK_FOLLOWS_HELP)
+        p["soc_base"] = c4.number_input("State of charge of the pack [%]", 0.0, 100.0, 100.0 * float(p["soc_base"]), step=1.0,
+                                        key="pack_soc_base") / 100.0
+
+    with s_model:                       # the stage of the cell model: it gives the capacity and the rested voltages
+        shown = f"LG M50T, stage {p['cell_stage']}"
+        folds.append((lambda: f"LG M50T, stage {p['cell_stage']}", shown))
+        model = _fold("Cell model", shown, "pack_fold_model")
+        with model:
+            st.caption("LG INR21700-M50T cell: S0 = datasheet baseline, S1, S2, ... = stages identified on public M50T data "
+                       "(one engine/plant/m50t_<stage>.json each). Ns x Np pack with per-cell deviations and per-group initial "
+                       "SOC; temperature is a fixed input (decision ②) unless the heat model is on.")
+            stages = available_stages()
+            current = p["cell_stage"] if p["cell_stage"] in stages else default_stage()
+            p["cell_stage"] = st.selectbox("Cell parameter stage", stages, index=stages.index(current), key="pack_stage",
+                                           help="S0 plus every stage with an engine/plant/m50t_<stage>.json file (default: the "
+                                                "shipped stage of engine/plant/shipped_stage.json, fallback S3)")
+            stage_plant = load_stage_plant(p["cell_stage"], temperature_c=float(p["temperature_c"]))
+            shipped = shipped_stage()
+            ship_txt = (f" Shipped stage: {shipped['stage']} ({shipped.get('rule', '')})." if shipped else "")
+            st.caption(f"Stage {p['cell_stage']}: {stage_plant.capacity_ah:.3f} Ah per cell ({stage_plant.source}); "
+                       f"{validity_text(stage_plant.validity)}. A run is inside only when every plant sample is in a validated "
+                       "SOC bin with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome "
+                       "bounds become INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
+            _hysteresis_input(p, stage_plant)
+    s_top.caption(f"{int(p['ns'])}S{int(p['np'])}P · LG M50T cell model, stage {p['cell_stage']} · "
+                  f"{stage_plant.capacity_ah:.2f} Ah per cell")
+
+    with s_cells:
+        st.subheader("Differences between the cells")
+        c1, c2, c3, c4, c5 = st.columns(5)
+        p["seed"] = c1.number_input("Deviation seed", 0, 10_000, int(p["seed"]), key="pack_seed")
+        p["capacity_spread_pct"] = c2.number_input("Capacity spread σ [%]", 0.0, 10.0, float(p["capacity_spread_pct"]), step=0.5,
+                                                   key="pack_capacity_spread")
+        p["r0_spread_pct"] = c3.number_input("R0 spread σ [%]", 0.0, 20.0, float(p["r0_spread_pct"]), step=0.5, key="pack_r0_spread")
+        p["rc_spread_pct"] = c4.number_input("RC resistance spread σ [%]", 0.0, 20.0, float(p.get("rc_spread_pct", 0.0)), step=0.5,
+                                             key="pack_rc_spread")
+        p["tau_spread_pct"] = c5.number_input("RC time constant spread σ [%]", 0.0, 20.0, float(p.get("tau_spread_pct", 0.0)), step=0.5,
+                                              key="pack_tau_spread")
+        shown = _cells_line(p)          # after its inputs: this line is never behind
+        cells = _fold("The cells this gives", shown, "pack_fold_cells")
+
+    with s_heat:
+        sensors = _thermal_inputs(p, folds)
+    with s_file:
+        shown = _layout_file_line()
+        folds.append((_layout_file_line, shown))
+        with _fold("Layout file of the pack repository", shown, "pack_fold_file"):
+            _layout_file_section(p)
+    with sensors if sensors is not None else s_heat:
+        _sensor_inputs(p)
+
+    with s_soc:
+        shown = _soc_line(p)
+        folds.append((lambda: _soc_line(p), shown))
+        with _fold("State of charge of each group", shown, "pack_fold_soc"):
+            _soc_table(p)
+    with s_fets:
+        shown = _start_line(p)
+        folds.append((lambda: _start_line(p), shown))
+        with _fold("FETs at the start", shown, "pack_fold_fets"):
+            _start_state_input(p)
+    with s_diode:
+        shown = _diode_line(p)
+        folds.append((lambda: _diode_line(p), shown))
+        with _fold("Body diodes and regeneration", shown, "pack_fold_diode"):
+            _body_diode_input(p)
+            _regeneration_input(p)
+
     sec = _pack_section(p)
-    st.subheader("Model of the closed-loop runs")
-    title, detail = _plant_model_text(p["cell_stage"], sec.get("thermal"))
-    st.info(f"**{title}.** {detail} Choose with Heat model above; Tier A runs use no plant model.")
-    st.subheader("Resulting pack section (used by every Tier B run)")
-    st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
-                              columns=[f"cell {j+1} cap %" for j in range(sec["np"])]), width="stretch")
-    st.json({k: v for k, v in sec.items() if k != "deviation"}, expanded=False)
+    with model:
+        st.markdown("**Model of the closed-loop runs**")
+        title, detail = _plant_model_text(p["cell_stage"], sec.get("thermal"))
+        st.info(f"**{title}.** {detail} Choose with Heat model above; Tier A runs use no plant model.")
+    with cells:
+        st.markdown("**Resulting pack section (used by every Tier B run)**")
+        st.dataframe(pd.DataFrame(sec["deviation"]["capacity_pct"], index=[f"group {k+1}" for k in range(sec["ns"])],
+                                  columns=[f"cell {j+1} cap %" for j in range(sec["np"])]), width="stretch")
+        st.json({k: v for k, v in sec.items() if k != "deviation"}, expanded=False)
+    _stale_folds(folds)
 
 
 def _builtin_firmware(choice: str) -> None:
