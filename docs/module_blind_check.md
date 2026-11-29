@@ -9,7 +9,9 @@ change of the plan and is committed as such, a change after it is a change of me
 Changes of the plan before the first simulation of a module record (all on 2026-11-29): the wording of rule 5 in
 section 4; the currents (sections 5.1 to 5.3, the limits of criterion I in amperes, section 9), after the charge
 balance of the records showed that the current the tester logs in the discharge is not the current through the
-cells (section 5.2); the report (c) of the cell models (section 10.1).
+cells (section 5.2); the report (c) of the cell models (section 10.1). The lead was shown the criteria and the
+change of the current rules on 2026-11-29 and had no objection, before the first simulation. The criteria as the
+tool reads them are in `tools/module_check/criteria_2026-11-29.json`, committed before the first simulation too.
 
 This file has two parts. Sections 1 to 9 are the check as it was fixed, and they do not change once the first result
 of a module exists. Section 10 holds the results: 10.1 (the cell models on their own single-cell records) was
@@ -170,10 +172,14 @@ the charge pulses).
 ### 5.1 The virtual group
 
 - Four cells in parallel with the cell equations and the state update of the platform's plant
-  (`bms_core/pyengine/pack.py`): one terminal voltage, the cell currents sum to the module current. Because the
+  (`bms_core/pyengine/pack.py`): one terminal voltage, the cell currents sum to the input current. Because the
   platform's `Pack` takes one cell table with per-cell scale factors and this check needs a table per cell, the group
-  is computed by `tools/module_check/group_model.py`, which a test holds equal to `Pack` wherever `Pack` can express
-  the same group.
+  is computed by `tools/module_check/group_model.py`. Its tests hold it equal to `Pack` wherever `Pack` can express
+  the same group (the same bits), and for four different cells against an integration of the cell equations
+  written in the test (the test asserts 0.001 mV). The cell-level numbers of section 10.1 come from another simulator,
+  `ecm_simulate` of the identification: on a constant discharge from SOC 0.97 to 0.02 with the cell files of this
+  check the two differ by at most 0.05 mV, so a difference between the cell-level and the module-level results is
+  not one of the tools.
 - Input: in the discharge the sum of the four measured branch currents times the factor k of section 5.2, held from
   each sample to the next (1 s); zero in the rest after it.
 - Start: the last sample of the rest before the discharge (step 4, 30 min after the end of the charge). The SOC of

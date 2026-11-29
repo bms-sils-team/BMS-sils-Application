@@ -29,7 +29,24 @@ CLI 모듈의 파일로 등록했습니다. 2026-11-23에 MSVC 빌드와 clang �
 DUT 모듈의 파일로 등록했습니다. 같은 날 펌웨어의 main 파일을 시작부와 무한 루프 한 바퀴로 나눈 사본을 만드는
 `bms_core/adapter_split.py`와, ② 화면의 보드 논리를 읽어 계약 진입 함수를 쓰는 `bms_core/adapter_board.py`를 DUT 모듈의
 파일로 등록했습니다.
+2026-11-29에 가상 병렬 그룹을 측정된 모듈 기록과 비교하는 도구 `tools/module_check/*.py`(셀마다 표가 다른 병렬 그룹 계산,
+비교 지표, 명령줄, 플랫폼 팩의 셀별 편차 계산) 네 파일을 RUN 모듈의 파일로 등록했습니다.
 허용 목록, 계층, 기존 파일의 담당은 바뀌지 않았습니다.
+
+## 1, addition of 2026-11-29 (additive)
+
+- New RUN tools `tools/module_check/group_model.py`, `metrics.py`, `run_check.py` and `platform_deviation.py`
+  (`files`, and the `today` list of RUN): the plant of the Python engine as one group of N different cells in
+  parallel, held equal to `bms_core.pyengine.pack.Pack` where `Pack` can express the same group; the metrics of a
+  simulated group against a measured module record; the command line of the check that
+  `docs/module_blind_check.md` describes; and the deviations with which the platform's pack stands for the cells of
+  a module. They import the public names `CellTables`, `load_cell`, `DT_MAX_S` and `Pack` of `bms_core.pyengine`
+  (RUN, the same module), numpy and each other. Nothing in `bms_core` or `app` imports them.
+- The MATLAB side of the same work (`engine/+bms_engine/+data/piombo2024*.m`,
+  `engine/+bms_engine/+ident/identify_piombo_cell.m`, `run_piombo_cells.m`, `engine/tests/test_ident_piombo_cells.m`,
+  `engine/tests/test_data_piombo_module.m`) is covered by the entries of CELL (`+ident/**`, `+data/**`,
+  `test_ident_*.m`, `test_data_*.m`); the map did not change for it.
+- No allowance, layer, owner of an existing file or debt changes.
 
 ## 1, addition of 2026-11-27 (additive)
 
