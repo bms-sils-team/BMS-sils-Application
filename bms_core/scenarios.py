@@ -201,6 +201,60 @@ def load_request(shape: str, *, level_a: float, stop_time_s: float, ts_s: float,
     return {"t": t_out, "i_a": i_out}
 
 
+def request_overview(request: dict, stop_time_s: float, *, points: int = 400) -> dict:
+    """A requested current over its whole run, for a picture: {"t": [...], "i_a": [...]} whose points are joined by
+    straight lines.
+
+    ``request`` is a held curve, {"t", "i_a"} with every value held from its breakpoint to the next and the last one
+    to ``stop_time_s`` (load_request, charge_request). A request of at most ``points`` breakpoints comes back as the
+    curve itself, with a corner at every breakpoint. A longer one (a sine of four hours has tens of thousands of
+    breakpoints) is cut into ``points`` equal parts of the run, and each part gives the value at its start, then its
+    lowest and its highest value in the order they come, and the run ends with its last value: the band a periodic
+    current fills stays the band it is, and nothing is drawn above or below it.
+
+    ValueError for a request that is no held curve, or a run without a length."""
+    try:
+        t = np.asarray(request["t"], dtype=float)
+        i = np.asarray(request["i_a"], dtype=float)
+        stop = float(stop_time_s)
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f"the request must be {{'t': [...], 'i_a': [...]}} with numbers, and the run must have a length: {e}")
+    if t.ndim != 1 or len(t) == 0 or len(t) != len(i) or not np.all(np.isfinite(t)) or not np.all(np.isfinite(i)) \
+            or np.any(np.diff(t) < 0):
+        raise ValueError("the request must have as many times as currents, at least one, in the order of time")
+    if not np.isfinite(stop) or stop <= 0 or int(points) < 1:
+        raise ValueError("the run must have a length above 0 s, and the picture at least one part")
+    keep = t < stop
+    keep[0] = True                                  # the first value also stands before its breakpoint
+    t, i = t[keep], i[keep]
+    t[0] = 0.0
+    if len(t) <= int(points):
+        ts, values = [0.0], [float(i[0])]
+        for tk, ik in zip(t[1:], i[1:]):
+            ts += [float(tk), float(tk)]
+            values += [values[-1], float(ik)]
+        ts.append(stop)
+        values.append(values[-1])
+        return {"t": [round(x, 9) for x in ts], "i_a": values}
+    edges = np.linspace(0.0, stop, int(points) + 1)
+    first = np.clip(np.searchsorted(t, edges[:-1], side="right") - 1, 0, len(t) - 1)       # the value in force at the start
+    last = np.maximum(first, np.searchsorted(t, edges[1:], side="left") - 1)              # and just before the end of a part
+    ts, values = [], []
+    for a, b, j0, j1 in zip(edges[:-1], edges[1:], first, last):
+        part = i[j0:j1 + 1]
+        ts.append(float(a))
+        values.append(float(part[0]))
+        lo, hi = int(np.argmin(part)), int(np.argmax(part))
+        if part[lo] != part[hi]:
+            width = float(b - a)
+            for step, j in zip((1, 2), sorted((lo, hi))):
+                ts.append(float(a) + step * width / 3.0)
+                values.append(float(part[j]))
+    ts.append(stop)
+    values.append(float(i[-1]))
+    return {"t": [round(x, 9) for x in ts], "i_a": values}
+
+
 def load_commands(changes, *, stop_time_s: float, ts_s: float) -> dict:
     """The command schedule of a closed-loop scenario, ``{"t": [...], "values": {<command>: [...]}}`` (what reaches the
     pack from outside, held from each breakpoint to the next; every time a whole number of ticks), from a list of

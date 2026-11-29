@@ -132,3 +132,78 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
     again = _queued_pack(at, recorder)
     assert "regeneration" not in again and "body_diode" not in again
     assert again == {**{k: v for k, v in first.items() if k != "regeneration"}, "fet_arrangement": "parallel"}
+
+
+# ----------------------------------------------------------------------------- a load that returns current (2026-11-29)
+REFUSED_NOTE = ("- `SCN-LOAD-SINE-01` returns current to the pack in a part of the run, and page ① does not say that the load "
+                "regenerates: what that current does when the charge FET is off is not checked. To have it checked, declare "
+                "the load on page ① (Body diodes and regeneration).")
+REFUSED_LINE = ("- Refused charge check: on, limit 40 V across the open charge FET with 1000 µF at the terminals (a load that "
+                "regenerates, page ①)")
+
+
+def _with_a_load(shape: str) -> AppTest:
+    at = AppTest.from_file(str(APP), default_timeout=180)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"
+    at.run()
+    assert not at.exception, at.exception
+    _page(at, "④ Scenarios")
+    if shape != "constant":
+        at.selectbox(key="load_shape").set_value(shape).run()
+        at.number_input(key="load_level").set_value(10.0).run()         # a sine of 10 A around 0 A: it charges in every period
+    at.button(key="load_add").click().run()
+    assert not at.exception, at.exception
+    return at
+
+
+def test_page_5_says_before_a_run_when_a_load_that_returns_current_is_not_checked(ui_dir):
+    """Asked for by the lead on 2026-11-29. A load whose request has a charging part returns current, and with the
+    charge FET off that current has nowhere to go. The check for it is on only when page ① declares the load, so the
+    box of page ⑤ says it when a selected load returns current and nothing is declared. With the declaration the box
+    names the check and its limit, and a queue with neither reads as before."""
+    at = _with_a_load("sine")
+    _page(at, "⑤ Run")
+    said = _texts(at.markdown)
+    assert REFUSED_NOTE in said and "Refused charge check" not in said
+    _page(at, "① Pack & cell")
+    at.checkbox(key="pack_regenerates").set_value(True).run()
+    _page(at, "⑤ Run")
+    said = _texts(at.markdown)
+    assert REFUSED_LINE in said and "returns current to the pack" not in said
+    assert said.index("- Body diode check:") < said.index("- Refused charge check:") < said.index("- Scenarios (1)")
+    # a load that only draws current, and nothing declared: neither the line nor the note
+    at = _with_a_load("constant")
+    _page(at, "⑤ Run")
+    said = _texts(at.markdown)
+    assert "- Body diode check: not chosen on page ① (nothing is checked)" in said
+    assert "Refused charge check" not in said and "returns current to the pack" not in said
+
+
+def test_page_6_and_the_report_tell_the_charge_the_open_charge_fet_refused(tmp_path, monkeypatch):
+    """The run folder of a load that returned current while the charge FET was off says so (recovery_advice.json,
+    refused_charge_use), also when the run declared no load that regenerates. Page ⑥ and the report show the line."""
+    from bms_core import recovery
+    from bms_core.report import build_report
+    from bms_core.requirements import load_requirement_set
+    from test_recovery_run import _braking_load, _write_run
+
+    monkeypatch.setenv("BMS_SILS_UI_DIR", str(tmp_path / "ui"))
+    m50t = ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml"
+    log, current, schedule = _braking_load()
+    run = _write_run(tmp_path / "RUN-BRAKES", log, current, rs_path=m50t, verifies=["REQ-CUV-TRIP-01"])
+    assert recovery.run_advice(["REQ-CUV-TRIP-01"], load_requirement_set(m50t), run, scenario_id="SCN-MADE-01",
+                               schedule=schedule) == "recovery_advice.json"
+    line = ("charge FET off while the load asked to charge: 2.9 s in all, 2 s without a break, up to 4.00 A (11.6 A s that "
+            "found no way into the pack; first at 3.1 s).")
+    at = AppTest.from_file(str(APP), default_timeout=300)
+    at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"
+    at.run()
+    _page(at, "⑥ Results")
+    at.text_input(key="results_path").set_value(str(run)).run()
+    assert not at.exception, at.exception
+    assert "Charge the open charge FET refused" in _texts(at.subheader)
+    said = _texts(at.markdown)
+    assert line in said and "The run declares no load that regenerates, so nothing judges it" in said
+    assert "Information, not a verdict: a load that returns current asked to charge while the charge FET was off." in _texts(at.caption)
+    build_report(out=tmp_path / "report.html", runs=[run])
+    assert line in (tmp_path / "report.html").read_text(encoding="utf-8")

@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "bms-sils/recovery-advice/1",
-  "title": "Recovery advice and body diode use of a closed-loop run (recovery_advice.json)",
-  "description": "Information for a person who chooses a recovery level or a FET. It is no check and carries no verdict. Written by bms_core/recovery.py next to the logs of a judged closed-loop run; numbers from bms_core/oracle/recovery_advice.py and bms_core/oracle/body_diode.py (body_diode_use).",
+  "title": "Recovery advice, body diode use and refused charge of a closed-loop run (recovery_advice.json)",
+  "description": "Information for a person who chooses a recovery level or a FET. It is no check and carries no verdict. Written by bms_core/recovery.py next to the logs of a judged closed-loop run; numbers from bms_core/oracle/recovery_advice.py, bms_core/oracle/body_diode.py (body_diode_use) and bms_core/oracle/refused_charge.py (refused_charge_use, addition of 2026-11-29).",
   "type": "object",
   "required": ["schema", "run_id", "what_it_is", "advice"],
   "additionalProperties": false,
@@ -25,7 +25,8 @@
     "what_it_is": {"type": "string"},
     "error": {"type": "string", "description": "why nothing could be worked out; the list of advice is then empty"},
     "advice": {"type": "array", "items": {"$ref": "#/$defs/entry"}},
-    "body_diode_use": {"$ref": "#/$defs/diode_use"}
+    "body_diode_use": {"$ref": "#/$defs/diode_use"},
+    "refused_charge_use": {"$ref": "#/$defs/refused_use"}
   },
   "$defs": {
     "tick": {"type": "integer", "minimum": 0},
@@ -187,6 +188,30 @@
         "tripped_while": {"type": "array", "items": {"type": "string"}},
         "longest_over_limit_s": {"$ref": "#/$defs/seconds"},
         "limit_exceeded": {"type": "boolean"}
+      }
+    },
+    "refused_use": {
+      "type": "object",
+      "description": "Addition of 2026-11-29. The charge a load asked for while the charge FET was off, in a run without a charger whose request returns current (a discharge part and a charge part) or that declares a load that regenerates (pack.regeneration). The ticks are the ones CHK-REFUSED-CHARGE counts. Only in a run in which such a request was refused.",
+      "required": ["request_from", "refused_s", "stretches", "longest_stretch_s", "longest_stretch_from_s", "first_time_s",
+                   "peak_refused_a", "peak_tick", "refused_charge_as", "before_first_connection_s", "declared", "text"],
+      "additionalProperties": false,
+      "properties": {
+        "request_from": {"type": "string"},
+        "refused_s": {"type": "number", "exclusiveMinimum": 0}, "stretches": {"type": "integer", "minimum": 1},
+        "longest_stretch_s": {"$ref": "#/$defs/seconds"}, "longest_stretch_from_s": {"$ref": "#/$defs/seconds"},
+        "first_time_s": {"$ref": "#/$defs/seconds"},
+        "peak_refused_a": {"type": "number", "exclusiveMinimum": 0}, "peak_tick": {"$ref": "#/$defs/tick"},
+        "refused_charge_as": {"type": "number", "exclusiveMinimum": 0},
+        "before_first_connection_s": {"$ref": "#/$defs/seconds"},
+        "declared": {
+          "description": "the load that regenerates as the run declares it (CHK-REFUSED-CHARGE then judges the refused charge), or null: nothing judges it",
+          "oneOf": [{"type": "null"},
+                    {"type": "object", "required": ["bus_capacitance_f", "max_fet_voltage_v"], "additionalProperties": false,
+                     "properties": {"bus_capacitance_f": {"type": "number", "exclusiveMinimum": 0},
+                                    "max_fet_voltage_v": {"type": "number", "exclusiveMinimum": 0}}}]
+        },
+        "text": {"type": "array", "items": {"type": "string"}, "minItems": 1}
       }
     }
   }

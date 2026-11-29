@@ -128,7 +128,10 @@ def test_a_tried_level_becomes_the_level_of_the_session_and_page_3_goes_back(ui_
     # page ③: the copy is the chosen set, a visit undoes nothing, and the page says what the copy is
     _page(at, PAGE_3)
     choice = at.selectbox(key="reqset_select")
-    assert choice.value == copy_path.name and list(choice.options)[-1] == copy_path.name and f"{BASE_ID}.yaml" in choice.options
+    # (since 2026-11-29 a choice says what its set is for in front of its file name)
+    assert choice.value == copy_path.name and [o for o in choice.options if o.endswith(f" · {BASE_ID}.yaml")]
+    assert list(choice.options)[-1] == (f"The copy of this session: {BASE_ID} with the recovery levels chosen on page ⑥ · "
+                                        f"{copy_path.name}")
     assert Path(at.session_state["reqset_path"]) == copy_path
     told = _texts(at.info)
     assert f"This session runs with a copy of a requirement set. {copy_id} is {BASE_ID} v{made.version} (sha256 " in told
@@ -144,7 +147,7 @@ def test_a_tried_level_becomes_the_level_of_the_session_and_page_3_goes_back(ui_
     assert at.session_state["dut_params"]["thresholds"][3] == 2.7
     assert at.session_state["dut_params"]["derived_from"]["reqset"] == BASE_ID
     choice = at.selectbox(key="reqset_select")
-    assert choice.value == f"{BASE_ID}.yaml" and copy_path.name not in choice.options
+    assert choice.value == f"{BASE_ID}.yaml" and not [o for o in choice.options if copy_path.name in o]
     assert f"The session runs with {BASE_ID} again." in _texts(at.info) and "runs with a copy" not in _texts(at.info)
     assert "A copy of this session" not in _texts(at.sidebar.caption) and f"**Requirement set:** {BASE_ID}" in _texts(at.sidebar.markdown)
     assert copy_path.is_file()                                 # the copy stays: a run was judged with it
@@ -193,7 +196,7 @@ def test_twice_with_a_trial_of_the_sessions_copy_and_the_choice_of_a_set_goes_ba
     assert Path(at.session_state["reqset_path"]) == M50T and at.session_state["reqset_session"] is None
     assert at.session_state["dut_params"]["thresholds"][3] == 2.7
     at.run()
-    assert second_copy.name not in at.selectbox(key="reqset_select").options
+    assert not [o for o in at.selectbox(key="reqset_select").options if second_copy.name in o]
     assert "A copy of this session" not in _texts(at.sidebar.caption)
 
 

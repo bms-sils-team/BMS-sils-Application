@@ -561,7 +561,10 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
         checks.append(body_diode_check(slog, fet_path(plant), diode, ",".join(spec.verifies)))      # keep their order
     regen = regeneration_of(cond)                 # None unless the run declares a source that does not stop by itself
     if regen is not None and len(slog.t):
-        checks.append(refused_charge_check(slog, cond.current_schedule, regen, ",".join(spec.verifies)))
+        # a pack that starts with its FETs on is connected from the first tick; one that starts with them off, from the
+        # first turn-on of one of its FETs (2026-11-29: a charge FET the DUT never turns on is judged too)
+        checks.append(refused_charge_check(slog, cond.current_schedule, regen, ",".join(spec.verifies),
+                                           starts_off=startup is not None))
     return aggregate(checks), checks, env
 
 
@@ -1133,8 +1136,12 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         # what a tripped voltage protection did until it recovered or the run ended, as a file of its own next to the
         # logs (recovery_advice.json, bms_core/recovery.py). Information for a person who chooses a recovery level: the
         # record below does not name it, and its results stay the DUT's.
+        # Since 2026-11-29 the file also tells the charge a load asked for while the charge FET was off, with or
+        # without a declared load that regenerates (without one nothing judges it, and the file says so).
         from bms_core.recovery import run_advice
-        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id, parallel=fets_in_parallel(cond))
+        run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id, parallel=fets_in_parallel(cond),
+                   schedule=cond.current_schedule, starts_off=startup_of(cond) is not None,
+                   charger=(job.get("stimulus") or {}).get("charger") is not None, regeneration=regeneration_of(cond))
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

@@ -162,7 +162,9 @@ def test_page_4_is_the_form_of_a_load_with_the_fixed_scenarios_behind_a_fold(ui_
     assert _folds(at) == ["**More** :gray[until Stop · no trip expected]", FIXED + " :gray[none selected]"]
     assert LOAD_KEYS <= _keys(at)
     assert "Runs to make (0)" in _texts(at.subheader)
-    assert "Checks 4 requirement(s) · no trip expected · the first 30 s of at most 3600 s (60 min)" in _texts(at.caption)
+    # (until 2026-11-29: "... the first 30 s of at most 3600 s (60 min)", with one curve; the whole run has a strip now)
+    assert ("Checks 4 requirement(s) · no trip expected · above the first 30 s, below the whole run: at most 3600 s (60 min)"
+            in _texts(at.caption))
     # what the page said about the run before is still said, behind the fold
     said = _texts(at.caption)
     assert "Verifies 4 requirement(s): REQ-CUV-TRIP-01, REQ-OCD-TRIP-01, REQ-OT-TRIP-01, REQ-UT-TRIP-01; expectation no_trip" in said
@@ -178,6 +180,49 @@ def test_the_title_of_the_fold_of_a_load_follows_what_is_set_in_it(ui_dir):
     assert not at.exception, at.exception
     assert "**More** :gray[0.05 Hz · 50 % of the period · a length of its own · OCD trip expected]" in _folds(at)
     assert at.number_input(key="load_duration").value == 60.0           # the length took the place of the longest time
+
+
+def _time_axes(at) -> list:
+    """The titles of the time axes of the curves of a page, in the order of the page."""
+    import json
+
+    out = []
+    for chart in at.get("vega_lite_chart"):
+        spec = json.loads(chart.proto.spec)
+        encoding = spec.get("encoding") or (spec.get("layer") or [{}])[0].get("encoding") or {}
+        out.append((encoding.get("x") or {}).get("title"))
+    return out
+
+
+def test_the_curve_of_page_4_also_shows_the_whole_run(ui_dir):
+    """Asked for by the lead on 2026-11-29. The curve of a load showed its first 30 s, or its first three periods, and
+    nothing of the length of the run: a longest time above 60 minutes changed nothing one could see, and the time axis
+    read as the limit. Under the first curve a strip now shows the whole run, in minutes from ten minutes on. The
+    longest time still goes up to 240 minutes."""
+    at = _start(P4)
+    assert _time_axes(at) == ["t [s]", "whole run: t [min]"]            # until Stop, at the longest 60 min
+    longest = at.number_input(key="load_cap_min")
+    assert (longest.value, longest.max) == (60.0, 240.0)
+    longest.set_value(240.0).run()
+    assert not at.exception, at.exception
+    assert _time_axes(at) == ["t [s]", "whole run: t [min]"]
+    assert "above the first 30 s, below the whole run: at most 14400 s (240 min)" in _texts(at.caption)
+    # a run with a length of its own: the strip is in seconds below ten minutes ...
+    at.checkbox(key="load_until_stop").uncheck().run()
+    at.number_input(key="load_duration").set_value(120.0).run()
+    assert not at.exception, at.exception
+    assert _time_axes(at) == ["t [s]", "whole run: t [s]"]
+    assert "above the first 30 s, below the whole run: 120 s" in _texts(at.caption)
+    # ... and there is none when the first curve shows the run whole
+    at.number_input(key="load_duration").set_value(20.0).run()
+    assert not at.exception, at.exception
+    assert _time_axes(at) == ["t [s]"] and "· the first 20 s of 20 s" in _texts(at.caption)
+    # a sine of three periods in the first curve, and the band of the whole hour under it
+    at.selectbox(key="load_shape").set_value("sine").run()
+    at.checkbox(key="load_until_stop").check().run()
+    assert not at.exception, at.exception
+    assert _time_axes(at) == ["t [s]", "whole run: t [min]"]
+    assert "above the first 60 s, below the whole run: at most 14400 s (240 min)" in _texts(at.caption)
 
 
 def test_a_run_of_the_form_is_listed_and_its_button_takes_it_out(ui_dir):

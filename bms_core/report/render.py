@@ -826,6 +826,9 @@ def _run_recovery(run_dir: Path) -> Optional[dict]:
     changes = _str_list(use.get("changes"))               # only in the file of a run whose declared diode limit was exceeded
     if changes:
         lines = [*lines, "What can be changed (information, not a verdict):", *changes]
+    # since 2026-11-29: the charge a load asked for while the charge FET was off (refused_charge_use), with the same lines
+    refused = doc.get("refused_charge_use") if isinstance(doc.get("refused_charge_use"), dict) else {}
+    lines = [*lines, *_str_list(refused.get("text"))]
     if not advice and not lines and not doc.get("error"):
         return None
     return {"what_it_is": str(doc.get("what_it_is") or ""), "advice": advice, "diode_use": lines,

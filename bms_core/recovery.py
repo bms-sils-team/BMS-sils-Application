@@ -39,6 +39,7 @@ from bms_core.oracle.body_diode import body_diode_limit, body_diode_use
 from bms_core.oracle.checks import CHANNELS, SignalLog
 from bms_core.oracle.physical import load_plant_csv
 from bms_core.oracle.recovery_advice import advice_of_run
+from bms_core.oracle.refused_charge import refused_charge_use, regeneration_limit, returns_current
 from bms_core.requirements import RequirementSet, load_requirement_set, load_yaml, oracle_view
 
 SCHEMA = "bms-sils/recovery-advice/1"
@@ -168,6 +169,28 @@ def diode_use_lines(use: Optional[dict]) -> list:
     return out
 
 
+def refused_use_lines(use: Optional[dict]) -> list:
+    """One line for a run in which a load that returns current asked to charge while the charge FET was off (``use``:
+    refused_charge_use of the oracle with ``declared``, the regeneration the run declares or None): for how long in all
+    and without a break, and how much; with a declaration that CHK-REFUSED-CHARGE judges it, without one what to do
+    to have it judged."""
+    if not use:
+        return []
+    line = (f"charge FET off while the load asked to charge: {use['refused_s']:g} s in all, {use['longest_stretch_s']:g} s "
+            f"without a break, up to {use['peak_refused_a']:.2f} A ({use['refused_charge_as']:g} A s that found no way into "
+            f"the pack; first at {use['first_time_s']:g} s). The pack model lets that current vanish; a load that does "
+            "not stop by itself would raise the voltage at the terminals with it.")
+    declared = use.get("declared")
+    if declared:
+        line += (f" The run declares such a load ({declared['bus_capacitance_f'] * 1e6:g} uF at the terminals, "
+                 f"{declared['max_fet_voltage_v']:g} V across the open charge FET): CHK-REFUSED-CHARGE of this run judges it.")
+    else:
+        line += (" The run declares no load that regenerates, so nothing judges it: declare the load on the pack page of "
+                 "the app (pack.regeneration of a scenario file: the capacitance at the terminals and the voltage the open "
+                 "charge FET takes) to have it judged.")
+    return [line]
+
+
 def advice_lines(doc: Optional[dict]) -> list:
     """The lines the command line prints for a run that has a document; none for a run without."""
     if not doc:
@@ -189,18 +212,29 @@ def advice_lines(doc: Optional[dict]) -> list:
     if changes:                                         # only for a run whose declared limit was exceeded
         out.append(f"  {CHANGES_TITLE}")
         out += [f"    {line}" for line in changes]
+    refused = doc.get("refused_charge_use")
+    for line in (refused or {}).get("text") or refused_use_lines(refused):
+        out.append(f"  {line}")
     return out
 
 
 # ----------------------------------------------------------------------------------------------- the document of a run
 def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "",
-                    parallel: bool = False) -> Optional[dict]:
+                    parallel: bool = False, schedule=None, starts_off: bool = False, charger: bool = False,
+                    regeneration: Optional[dict] = None) -> Optional[dict]:
     """The document of a judged closed-loop run folder (signals.csv, plant.csv): the recovery advice for the trip
-    requirements of ``verifies`` (requirement ids) and the body diode use of the run. None when no voltage protection
-    among them tripped and no current passed a body diode. ``diode``: the body diode the run declares
+    requirements of ``verifies`` (requirement ids), the body diode use of the run and, since 2026-11-29, the charge a
+    load asked for while the charge FET was off. None when no voltage protection among them tripped, no current passed
+    a body diode and no such charge was refused. ``diode``: the body diode the run declares
     (bms_core.oracle.applicability.body_diode_of), or None. A requirement that does not apply to the run's conditions is
     read all the same, and so is the part of a run after a command from outside: this says what happened, it judges
-    nothing."""
+    nothing.
+
+    The refused charge (``refused_charge_use``) is told for a run without a charger (``charger``: the job declares
+    stimulus.charger, a source that stops by itself) whose request returns current (``schedule``: the requested current
+    of the run as its conditions hold it; a discharge part and a charge part) or that declares a load that regenerates
+    (``regeneration``: bms_core.oracle.applicability.regeneration_of, or None). ``starts_off``: the pack starts with its
+    FETs off. The ticks are the ones CHK-REFUSED-CHARGE counts."""
     run_dir = Path(run_dir)
     log = SignalLog.from_csv(run_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(run_dir / "plant.csv") if (run_dir / "plant.csv").is_file() else None
@@ -219,7 +253,11 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
             for level in e.get("levels") or []:
                 level.pop("diode", None)
     use = None if parallel or log.check_grid() else body_diode_use(log, plant, diode)
-    if not entries and not use:
+    refused = None
+    if not charger and not log.check_grid() and (regeneration is not None
+                                                 or returns_current([s.get("a") for s in schedule or []])):
+        refused = refused_charge_use(log, schedule, starts_off=starts_off)
+    if not entries and not use and not refused:
         return None
     for e in entries:
         e["text"] = sentences(e)
@@ -234,6 +272,9 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
         changes = diode_change_lines(use, entries)
         if changes:                                     # a run within its limit, or without a declaration, has no such key
             doc["body_diode_use"]["changes"] = changes
+    if refused:                                         # a run in which no such charge was refused has no such key
+        told = {**refused, "declared": None if regeneration is None else dict(regeneration)}
+        doc["refused_charge_use"] = {**told, "text": refused_use_lines(told)}
     return doc
 
 
@@ -244,12 +285,13 @@ def write_advice(run_dir, doc: dict) -> str:
 
 
 def run_advice(verifies, rs: RequirementSet, run_dir, *, diode: Optional[dict] = None, scenario_id: str = "",
-               parallel: bool = False) -> Optional[str]:
+               parallel: bool = False, **refused) -> Optional[str]:
     """Works the document of a run folder out and writes it; the file name, or None for a run that has none (no file
     is written). It is information: when it cannot be worked out, the run keeps its record, and the file says why
-    instead (``error``)."""
+    instead (``error``). ``refused``: what advice_document needs to tell a refused charge (schedule, starts_off,
+    charger, regeneration)."""
     try:
-        doc = advice_document(verifies, rs, run_dir, diode=diode, scenario_id=scenario_id, parallel=parallel)
+        doc = advice_document(verifies, rs, run_dir, diode=diode, scenario_id=scenario_id, parallel=parallel, **refused)
     except Exception as e:  # noqa: BLE001 - never at the cost of the run's record
         doc = {"schema": SCHEMA, "run_id": Path(run_dir).name, "scenario_id": str(scenario_id), "what_it_is": WHAT_IT_IS,
                "advice": [], "error": f"{type(e).__name__}: {e}"}
@@ -264,6 +306,21 @@ def read_advice(run_dir) -> Optional[dict]:
     except (OSError, ValueError):
         return None
     return doc if isinstance(doc, dict) and doc.get("schema") == SCHEMA else None
+
+
+def _refused_inputs(run_dir: Path, pack: dict) -> dict:
+    """What advice_document needs to tell a refused charge, read from a run folder: the requested current of its job on
+    the tick grid, whether the job declares a charger, and the start state and the regeneration of its pack. A folder
+    without a job that can be read gives nothing, and the document then says nothing of a refused charge."""
+    try:
+        from bms_core.oracle.applicability import tier_b_conditions
+        job = json.loads((Path(run_dir) / "job.json").read_text(encoding="utf-8-sig"))
+        stimulus = job.get("stimulus") if isinstance(job.get("stimulus"), dict) else {}
+        return {"schedule": tier_b_conditions(job.get("pack"), stimulus).current_schedule,
+                "starts_off": pack.get("initial_fets") == "off", "charger": stimulus.get("charger") is not None,
+                "regeneration": regeneration_limit(pack.get("regeneration"))}
+    except Exception:  # noqa: BLE001 - an old or foreign folder
+        return {}
 
 
 def advice_of_folder(run_dir, record: Optional[dict] = None) -> Optional[dict]:
@@ -284,10 +341,11 @@ def advice_of_folder(run_dir, record: Optional[dict] = None) -> Optional[dict]:
         rs = load_requirement_set(Path(str((record.get("reqset") or {})["path"])))
         if rs.sha256 != (record.get("reqset") or {}).get("sha256"):
             return None                                    # the set has changed since the run: its levels are not the run's
-        diode = body_diode_limit((scenario.get("pack") or {}).get("body_diode"))
-        parallel = (scenario.get("pack") or {}).get("fet_arrangement") == "parallel"
+        pack = scenario.get("pack") or {}
+        diode = body_diode_limit(pack.get("body_diode"))
+        parallel = pack.get("fet_arrangement") == "parallel"
         return advice_document(scenario.get("verifies") or [], rs, run_dir, diode=diode, scenario_id=str(scenario.get("id") or ""),
-                               parallel=parallel)
+                               parallel=parallel, **_refused_inputs(run_dir, pack))
     except Exception:  # noqa: BLE001 - an old or foreign folder: nothing rather than an error on a results page
         return None
 
