@@ -24,7 +24,9 @@ Expectations, every number worked out by hand from the description in virtual_ga
 * what the gauge answered before it got these registers is unchanged: on long random sequences of pack values and
   of the commands it had, the three words, the three blocks (of DAStatus1 the two cell voltages it carried), the FET
   pins and the protection state are byte for byte those of the gauge files as they were (taken from the history of
-  the repository). A charge termination is the one thing that pack values alone change, and only the CHG FET.
+  the repository, with the open-circuit voltages of today's table: the table is data of the cell the platform ships,
+  which was stage S5 at that commit and is S7 since 2026-11-30, and it is no part of what the gauge got with its
+  registers). A charge termination is the one thing that pack values alone change, and only the CHG FET.
 
 Builds need MSVC x64 (found with vswhere or BMS_VCVARS64).
 """
@@ -267,9 +269,30 @@ def gauge(builds):
     return get
 
 
+_OCV_MV = r"static const uint16_t OCV_MV\[OCV_POINTS\] = \{([^}]*)\};"
+_OCV_SOC = r"static const uint16_t OCV_SOC_PERMILLE\[OCV_POINTS\] = \{([^}]*)\};"
+
+
+def _with_the_voltages_of_todays_table(earlier: bytes) -> bytes:
+    """The earlier gauge file with the 25 open-circuit voltages of today's file in its table, and nothing else of today.
+
+    The table is data: the open-circuit voltages of the cell model the platform ships, which was stage S5 at
+    FIRST_GAUGE_COMMIT and is S7 since 2026-11-30 (that the table is the shipped cell's is the test
+    test_the_data_flash_of_the_virtual_gauge_is_the_shipped_cell of tests/python/test_dut_gauge_host_smbus.py). With the
+    table of its commit the earlier gauge would answer the state of charge of another cell for the same cell voltage, and
+    the comparison of the words would show the cell and not the code. The code that reads the table, the SOC points of
+    the table and every other line are those of the commit."""
+    old, new = earlier.decode("utf-8"), (SIM / "virtual_gauge.c").read_text(encoding="utf-8")
+    (at,), (today,) = list(re.finditer(_OCV_MV, old)), list(re.finditer(_OCV_MV, new))        # one table in each file
+    assert re.search(_OCV_SOC, old).group(1).split() == re.search(_OCV_SOC, new).group(1).split()     # the same SOC points
+    assert len(re.findall(r"\d+U", at.group(1))) == len(re.findall(r"\d+U", today.group(1))) == 25
+    return (old[:at.start(1)] + today.group(1) + old[at.end(1):]).encode("utf-8")
+
+
 @pytest.fixture(scope="module")
 def first_gauge(tmp_path_factory) -> Gauge:
-    """The gauge as it was before it got these registers: its two files at FIRST_GAUGE_COMMIT, built with the wrapper."""
+    """The gauge as it was before it got these registers: its two files at FIRST_GAUGE_COMMIT, built with the wrapper.
+    One thing of the .c file is today's: the open-circuit voltages of its table (_with_the_voltages_of_todays_table)."""
     if not HAVE_MSVC:
         pytest.skip("MSVC x64 not found (vswhere / BMS_VCVARS64)")
     root = tmp_path_factory.mktemp("virtual_gauge_first")
@@ -281,7 +304,7 @@ def first_gauge(tmp_path_factory) -> Gauge:
             pytest.skip(f"git could not be run to read the earlier gauge files ({e})")
         if p.returncode != 0:
             pytest.skip(f"the earlier gauge files are not in the history of this clone (commit {FIRST_GAUGE_COMMIT[:7]})")
-        (root / name).write_bytes(p.stdout)
+        (root / name).write_bytes(_with_the_voltages_of_todays_table(p.stdout) if name == "virtual_gauge.c" else p.stdout)
     r = _build("vgauge_first", root / "out", [root / "virtual_gauge.c", PROBE], root, ("/DVGAUGE_PROBE_FIRST_GAUGE=1",))
     return Gauge(r.dll, 3, first=True)
 
@@ -343,7 +366,8 @@ def test_every_data_flash_constant_of_the_header_has_a_default_that_a_build_can_
 # ----------------------------------------------------------------------------- words and blocks
 def _half_a_second_at_rest_and_half_a_second_at_2_5_a(g: Gauge) -> None:
     """4.101 V and 3.722 V on the highest and the lowest cell, 25 degC: five ticks without current, five with -2.5 A.
-    3722 mV at rest is 50 % in the table of the cell; the mean of 4101 and 3722 is 3911.5, rounded 3912."""
+    3722 mV at rest is 51.354 % in the table of the cell (13 mV above its point of 50 %, 3709 mV, of the 48 mV up to the
+    point of 55 %); the mean of 4101 and 3722 is 3911.5, rounded 3912."""
     g.step(4.101, 3.722, 0.0, ticks=5)
     g.step(4.101, 3.722, -2.5, ticks=5)
 
@@ -355,9 +379,9 @@ def test_the_words_of_a_gauge_of_three_cells(gauge):
     assert g.word(VOLTAGE) == 4101 + 3722 + 3912 == 11735           # the sum of the three cells
     assert g.signed(CURRENT) == -2500
     assert g.signed(AVERAGE_CURRENT) == -1250                       # ten ticks in the last second, five of them at -2500 mA
-    # -2500 mA for 0.5 s are 0.347 mAh of 19440 mAh, 18 ppm: 49.998 % of the design capacity
-    assert g.word(RSOC) == 50
-    assert g.word(REMAINING_CAPACITY) == 9720                       # 0.49998 x 19440 = 9719.7 mAh
+    # -2500 mA for 0.5 s are 0.347 mAh of 19440 mAh, 18 ppm: 51.352 % of the design capacity
+    assert g.word(RSOC) == 51
+    assert g.word(REMAINING_CAPACITY) == 9983                       # 0.51352 x 19440 = 9982.9 mAh
     assert g.word(FULL_CHARGE_CAPACITY) == 19440
     for command in (0x00, 0x01, 0x0C, 0x0E, 0x11, 0x16, 0x53, 0x71):   # MaxError, AbsoluteStateOfCharge ...: not in the model
         assert g.word(command) is None, hex(command)
@@ -408,7 +432,7 @@ def test_the_number_of_cells_in_series_shapes_the_voltage_and_both_data_blocks(g
                                          + [_u16(power), _u16(average_power)]), cells
         assert g.values(DA_STATUS_2) == [2982] * 8 + [0] + voltages, cells
         assert (power, average_power) == (_cw(stack, -2500), _cw(stack, -1250)), cells
-    assert g.word(RSOC) == 50 and g.word(REMAINING_CAPACITY) == 9720    # the capacity is that of the pack, not of a cell
+    assert g.word(RSOC) == 51 and g.word(REMAINING_CAPACITY) == 9983    # the capacity is that of the pack, not of a cell
 
 
 def test_the_cell_count_is_data_flash_it_stays_over_a_power_on_and_takes_one_to_four(gauge):
@@ -676,29 +700,29 @@ def test_an_injected_permanent_failure_is_added_to_the_status(gauge):
 
 # ----------------------------------------------------------------------------- the flags of GaugingStatus
 def test_td_and_fd_follow_the_state_of_charge(gauge):
-    """3157 mV at rest is 7.5 % in the table. 19.44 A for 36 s is 1 % of the 19440 mAh, so every tick below moves the
+    """3199 mV at rest is 7.5 % in the table. 19.44 A for 36 s is 1 % of the 19440 mAh, so every tick below moves the
     state of charge by one percent: [TD] is set at 6 % and cleared at 8 %, [FD] is set at 0 % and cleared at 5 %."""
     g = gauge()
     seen = []
     for _ in range(9):                                              # the first measurement sets 7.5 %, shown as 8
-        g.step(3.3, 3.157, -ONE_PERCENT_A, period_ms=ONE_PERCENT_MS)
+        g.step(3.3, 3.199, -ONE_PERCENT_A, period_ms=ONE_PERCENT_MS)
         seen.append((g.word(RSOC), g.status(GAUGING_STATUS)))
     assert seen == [(8, DSG), (7, DSG), (6, TD | DSG), (5, TD | DSG), (4, TD | DSG), (3, TD | DSG), (2, TD | DSG),
                     (1, TD | DSG), (0, FD | TD | DSG)]
     assert g.word(REMAINING_CAPACITY) == 0
     seen = []
     for _ in range(8):                                              # charging: [DSG] is 0
-        g.step(3.3, 3.157, ONE_PERCENT_A, period_ms=ONE_PERCENT_MS)
+        g.step(3.3, 3.199, ONE_PERCENT_A, period_ms=ONE_PERCENT_MS)
         seen.append((g.word(RSOC), g.status(GAUGING_STATUS)))
     assert seen == [(1, FD | TD), (2, FD | TD), (3, FD | TD), (4, FD | TD), (5, TD), (6, TD), (7, TD), (8, 0)]
     assert g.word(REMAINING_CAPACITY) == 1458                       # 7.5 % of 19440 mAh
     assert g.fets() == (1, 1) and g.status(OPERATION_STATUS) == FETS_ON     # these flags switch nothing
-    g.step(3.3, 3.157, 0.0)
+    g.step(3.3, 3.199, 0.0)
     assert g.status(GAUGING_STATUS) == DSG                          # at rest again
 
 
 def _full(g: Gauge) -> None:
-    """The first measurement, at rest on 4212 mV: 100 % in the table."""
+    """The first measurement, at rest on 4212 mV: above the last point of the table (4184 mV), which is 100 %."""
     g.step(4.212, 4.212, 0.0)
 
 
@@ -790,17 +814,17 @@ def test_a_current_peak_keeps_the_average_above_the_taper_current_for_a_second(g
 
 def test_a_termination_sets_the_flags_from_96_percent_on(gauge):
     """The model does not move its state of charge to 100 % at a charge termination. A pack whose lowest cell reads
-    4140 mV at the first measurement is at 95.76 %, shown as 96: above the 95 % at which both flags are cleared. One
-    that reads 4127 mV is at 95.0 %: set and clear in the same tick is clear."""
+    4121 mV at the first measurement is at 95.74 %, shown as 96: above the 95 % at which both flags are cleared. One
+    that reads 4110 mV is at 95.0 %: set and clear in the same tick is clear."""
     g = gauge()
-    g.step(4.15, 4.14, 0.1, ticks=799)
+    g.step(4.15, 4.121, 0.1, ticks=799)
     assert g.word(RSOC) == 96 and g.status(GAUGING_STATUS) == 0
-    g.step(4.15, 4.14, 0.1)
+    g.step(4.15, 4.121, 0.1)
     assert g.word(RSOC) == 96 and g.status(GAUGING_STATUS) == TC | FC and g.fets() == (0, 1)
     g.fresh()
-    g.step(4.15, 4.127, 0.1, ticks=800)
+    g.step(4.15, 4.110, 0.1, ticks=800)
     assert g.word(RSOC) == 95 and g.status(GAUGING_STATUS) == 0 and g.fets() == (1, 1)
-    g.step(4.15, 4.127, 0.1, ticks=2000)
+    g.step(4.15, 4.110, 0.1, ticks=2000)
     assert g.word(RSOC) == 95 and g.status(GAUGING_STATUS) == 0 and g.fets() == (1, 1)
 
 
@@ -839,8 +863,8 @@ def test_flags_by_cell_voltage_and_the_state_of_charge_first_where_both_are_enab
     assert g.word(RSOC) == 6 and g.status(GAUGING_STATUS) == FD | TD | DSG
     # a charge termination sets nothing here: these words do not enable it, and 4150 mV is below the set voltage
     g.fresh()
-    g.step(4.15, 4.15, 0.1, ticks=2400)
-    assert g.word(RSOC) == 96 and g.status(GAUGING_STATUS) == 0 and g.fets() == (1, 1)
+    g.step(4.15, 4.15, 0.1, ticks=2400)                             # 4150 mV is 97.70 %; 100 mA for 240 s add 0.03 %
+    assert g.word(RSOC) == 98 and g.status(GAUGING_STATUS) == 0 and g.fets() == (1, 1)
 
 
 # ----------------------------------------------------------------------------- shutdown by command
@@ -950,9 +974,9 @@ def test_a_sealed_gauge_takes_the_command_only_twice_within_four_seconds_and_the
 
 def test_a_charger_wakes_the_gauge_with_a_full_reset(gauge):
     g = gauge(settings=M50T)
-    g.step(3.9, 3.722)                                              # 50 % at rest
+    g.step(3.9, 3.722)                                              # 51.354 % at rest
     g.step(3.9, 3.722, -ONE_PERCENT_A, ticks=2, period_ms=ONE_PERCENT_MS)
-    assert g.word(RSOC) == 48
+    assert g.word(RSOC) == 49                                       # 49.354 %
     g.emergency_fet_shutdown()
     assert g.write(MAC_SHUTDOWN) and g.write(MAC_SHUTDOWN)
     assert _silent_and_off(g)
@@ -966,7 +990,7 @@ def test_a_charger_wakes_the_gauge_with_a_full_reset(gauge):
     # the state after a power-on: no [SDM], no emergency shutdown, the state of charge read from the voltage again;
     # and that tick already measured
     assert g.status(OPERATION_STATUS) == FETS_ON and g.fets() == (1, 1)
-    assert g.word(RSOC) == 50 and g.word(VOLTAGE) == 3900 + 3722 + 3811
+    assert g.word(RSOC) == 51 and g.word(VOLTAGE) == 3900 + 3722 + 3811
     # the protections start from an empty state, although the state handed in was "every protection tripped"
     assert g.state() == ([0] * 6, [0] * 6)
     # the bus voltage was kept

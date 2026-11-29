@@ -80,13 +80,13 @@
 
 /*
  * Open-circuit voltage of one cell at 25 degC against its state of charge: the table of the shipped cell
- * model of the platform (engine/plant/m50t_s5.json, rounded to 1 mV), the same as in the virtual gauge of
+ * model of the platform (engine/plant/m50t_s7.json, rounded to 1 mV), the same as in the virtual gauge of
  * the gauge example. foxBMS 2 keeps such a table in battery_cell_cfg.c (bc_stateOfChargeLookupTable).
  */
 #define SOC_TABLE_POINTS 25U
 static const int16_t TABLE_MV[SOC_TABLE_POINTS] = {
-    2542, 2917, 3064, 3157, 3246, 3326, 3388, 3439, 3470, 3511, 3569, 3612, 3645,
-    3680, 3722, 3771, 3821, 3871, 3921, 3970, 4026, 4076, 4102, 4127, 4212};
+    2690, 3039, 3128, 3199, 3272, 3343, 3397, 3439, 3464, 3499, 3557, 3606, 3639,
+    3670, 3709, 3757, 3810, 3871, 3919, 3963, 4016, 4064, 4088, 4110, 4184};
 static const float TABLE_SOC_PERC[SOC_TABLE_POINTS] = {
     0.0f, 2.5f, 5.0f, 7.5f, 10.0f, 12.5f, 15.0f, 17.5f, 20.0f, 25.0f, 30.0f, 35.0f, 40.0f,
     45.0f, 50.0f, 55.0f, 60.0f, 65.0f, 70.0f, 75.0f, 80.0f, 85.0f, 90.0f, 95.0f, 100.0f};

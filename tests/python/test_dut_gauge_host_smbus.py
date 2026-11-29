@@ -482,7 +482,7 @@ def test_the_days_of_the_readme_follow_from_the_table_and_the_capacity_of_the_ga
     mv_per_minute = (mv[k + 1] - mv[k]) / ((permille[k + 1] - permille[k]) / 10.0) * (0.040 / capacity_ah * 100.0 / 60.0)
     readme = (EXAMPLE / "README.md").read_text(encoding="utf-8")
     assert f"{soc_pct:.2f} %" in readme and f"{days:.1f} days" in readme and f"{mv_per_minute:.1f} mV per minute" in readme
-    assert (f"{soc_pct:.2f}", f"{days:.1f}", f"{mv_per_minute:.1f}") == ("1.05", "9.9", "0.5")
+    assert (f"{soc_pct:.2f}", f"{days:.1f}", f"{mv_per_minute:.1f}") == ("0.07", "10.1", "0.5")
 
 
 # ----------------------------------------------------------------------------- the system: commands and reports
@@ -621,7 +621,9 @@ def test_a_fault_of_the_gauge_shows_in_the_report(built, m50t):
     assert _levels(_report(hot, "fault_pin"), 0, 1, 49, n, n)
     assert _levels(_report(hot, "charge_limit_a"), CHARGE_LIMIT_A, 0, 49, n, n)
     assert _levels(_report(hot, "discharge_limit_a"), DISCHARGE_LIMIT_A, 0, 49, n, n)
-    full = run_sequence(dll, cfg, np.tile(np.array([4.25, 4.2, 0.0, 25.0]), (n, 1)), ts_s=rs.ts_s)     # over-voltage at tick 49
+    # over-voltage at tick 49. The lowest cell at 4.17 V reads 99 % in the table of the gauge: from 4.177 V on it reads
+    # 100 %, and a full pack is asked no charge from its first tick, which would hide what the fault does to the request
+    full = run_sequence(dll, cfg, np.tile(np.array([4.25, 4.17, 0.0, 25.0]), (n, 1)), ts_s=rs.ts_s)
     assert _levels(_report(full, "fault_pin"), 0, 1, 49, n, n) and _levels(_report(full, "charge_voltage_v"), CHARGER_V, 0, 49, n, n)
     assert _levels(_report(full, "charge_limit_a"), CHARGE_LIMIT_A, 0, 49, n, n)
     assert np.allclose(_report(full, "discharge_limit_a"), DISCHARGE_LIMIT_A)                         # discharging stays open

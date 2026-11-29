@@ -8,7 +8,7 @@ version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S5
+  cell_stage: S7
   initial_soc: 0.8
   temperature_c: 25.0
   deviation: {capacity_pct: 0, r0_pct: 0, ocv_pct: 0, rc_pct: 0, tau_pct: 0}

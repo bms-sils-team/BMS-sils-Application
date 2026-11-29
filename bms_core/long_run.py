@@ -25,7 +25,7 @@ A profile (YAML) describes a run::
 
     id: LONG-EXAMPLE-IDLE-PACK-01
     title: ...
-    pack: {ns: 3, np: 4, cell_stage: S5, initial_soc: 0.05, temperature_c: 25.0}    # initial_soc: one number or ns numbers
+    pack: {ns: 3, np: 4, cell_stage: S7, initial_soc: 0.05, temperature_c: 25.0}    # initial_soc: one number or ns numbers
     duration_s: 259200
     current: {t: [0.0], i_a: [0.0]}             # optional: requested pack current, + charge, held from each breakpoint
     board_current_a: 0.04                       # optional: drawn from the pack while the firmware holds its supply
