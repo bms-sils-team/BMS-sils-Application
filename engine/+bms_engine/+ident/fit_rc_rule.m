@@ -31,8 +31,9 @@ function rc = fit_rc_rule(pulses, rule, opts)
 %     differ from the defaults, as a struct)
 %     soc_onset, soc_relax, used (the pulse enters the RC tables: not shorter than 90 % of the
 %     nominal duration and a finite result), order (index into pulses)
-%     r_ohm, tau_s, sat_factor, amp_v (n_rc x n), rmse_relax_mv, window_s, v_inf (NaN for
-%     "one_pair": that fit does not return it), duration_s, i_pulse_a
+%     r_ohm, tau_s, sat_factor, amp_v (n_rc x n), rmse_relax_mv, window_s (for "one_pair" the
+%     rest up to RelaxWindowS, NaN for a pulse without a rest), v_inf (NaN for "one_pair": that
+%     fit does not return it), duration_s, i_pulse_a
 %     v_rest_end  rested voltage at the end of the rest after the pulse: the mean of its last
 %                 RestEndS seconds (bms_engine.ident.rest_voltage); rest_s, relax_n its length
 %     n, n_used, n_excluded_short, n_excluded_no_fit, nominal_duration_s, soc_range (of the
@@ -120,7 +121,15 @@ if rule == "one_pair"
     fac = fit.sat_factor;
     amp = fit.amp_v;
     res = fit.rmse_relax_mv;
-    win = min(rest_s, 600);                         % RelaxWindowS of fit_pulses
+    % the window of the one-pair fit: the rest up to RelaxWindowS of fit_pulses (its default
+    % 600 s unless PulseFit hands another one in); NaN for a pulse without a rest (min would
+    % return the window for its NaN rest length)
+    relax_window_s = 600;
+    if isfield(call, "RelaxWindowS")
+        relax_window_s = call.RelaxWindowS;
+    end
+    win = min(rest_s, relax_window_s);
+    win(isnan(rest_s)) = NaN;
     v_inf = nan(1, n);
 else
     n_rc = 2;

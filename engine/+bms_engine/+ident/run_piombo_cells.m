@@ -46,8 +46,13 @@ function out = run_piombo_cells(cells, opts)
 %   Check (c), under a constant discharge current: the samples of the nine 1C pulses inside that
 %   replay (first to last sample under current), all together inside the SOC window and per
 %   pulse. This is the kind of load of a constant-current discharge. No voltage sample under
-%   the current of a 1C pulse enters a fit, but the RC values come from the rest after the
-%   same pulse, so these samples are neither fitting data nor a hold-out.
+%   the current of a 1C pulse enters the identified parameters, with one exception that does
+%   not act: the onset sample (the first sample under current) is handed to fit_pulses as
+%   v_step of the pulse and marked in info.fit_mask, but the R0 that fit_pulses computes from
+%   it is not used (R0 comes from the 10 s pulses, rule 3 of identify_piombo_cell). The RC
+%   values come from the rest after the same pulse, so these samples are neither fitting data
+%   nor a hold-out. (The definition text written into summary.json says "no voltage sample of
+%   them enters a fit"; it is left as it was so that the files keep their bytes.)
 %   The acceptance criteria of the identification study (20 mV / 50 mV) are NOT applied here:
 %   the criteria of this comparison are not part of this function.
 %

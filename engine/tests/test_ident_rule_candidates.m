@@ -3,19 +3,29 @@
 % select_rule_candidate, run_rule_candidates) on MADE-UP data only. No measured record and no
 % module-level record is read; runs/ and engine/plant are not written.
 %   Part A: fit_pulses. The two new options at their defaults change nothing (the output is
-%           identical, field for field and bit for bit); the bound on tau2 and the cap on the
-%           saturation factor are respected and leave everything else as it was.
+%           identical, field for field and bit for bit, and equal to frozen numbers of the
+%           code of commit eeda7e5); the bound on tau2 and the cap on the saturation factor
+%           are respected and leave everything else as it was.
 %   Part B: a made-up truth whose slow time constant is SHORTER than the pulse: every RC rule
 %           with two pairs recovers it within the stated tolerance; the one-pair rule is the
 %           one-pair fit of fit_pulses.
 %   Part C: a made-up cell whose resistance rises steeply at low SOC, so that its low-rate
 %           curve is biased against its rested voltages: the OCV rule "rest" is closer to the
 %           true OCV at the anchors than the rule "pseudo", with numbers.
-%   Part D: rest_voltage, the corner cases of fit_ocv_rest, the branches of the selection rule.
+%   Part D: rest_voltage, the corner cases of fit_ocv_rest, the branches of the selection rule,
+%           and the table rules of rule_params on hand-made RC points: a row held flat above
+%           the highest relaxation SOC, the 1e-7 Ohm floor (and r_dc with it), the clip of tau2
+%           for the RC rule "tau_pulse" with and without tau1 held.
 %   Part E: run_rule_candidates end to end on a made-up study: ("s5", "pseudo") is stage S5
 %           and ("one_pair", "pseudo") stage S3 of identification_study on the same records,
 %           number for number; maps, rule 3, selection and files. Added 2026-11-30 with stage
 %           S7: ("tau_pulse", "rest") is stage S7 of that study, number for number.
+%   Part F: S7 of that made-up study with PulseFit RelaxSocShift = false (anchors at the true
+%           SOC of the rests) and FitRC = false (the study completes, every stage file as in
+%           the default study), and S7 skipped with its reason when the pulses have no
+%           duration and no capacity is given.
+%   Parts D (the table rules) and F and the frozen numbers of Part A were added after a
+%   review of 2026-11-30.
 % Every output goes to a temporary folder that is removed at the end.
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_rule_candidates.m')"
@@ -41,6 +51,20 @@ f_def = bms_engine.ident.fit_pulses(pa, CapacityAh = cap);
 f_exp = bms_engine.ident.fit_pulses(pa, CapacityAh = cap, Tau2MaxPulseRatio = Inf, SaturationFactorMax = Inf);
 assert(isequaln(f_def, f_exp), "fit_pulses: the new options at their defaults must not change the output");
 assert(isinf(f_def.tau2_max_pulse_ratio) && isinf(f_def.saturation_factor_max), "fit_pulses must return the two options as used");
+% Frozen reference (added after the review of 2026-11-30; the check above compares the new
+% code with itself). The two-pair results of fit_pulses with its defaults on these made-up
+% pulses as the code of commit eeda7e5 gives them, before the two options existed: computed
+% once with that file (git show eeda7e5:engine/+bms_engine/+ident/fit_pulses.m, run outside
+% the repository on the pulses of this test, rng 20261130) and written here with mat2str(x, 17),
+% which gives the doubles back exactly. A change of the default path fails here, without any
+% data set. Compared bit for bit, like the defaults above.
+REF_R = [0.012578836205855544 0.012152423634866629 0.01176087471779139 0.011361108814903839 0.010947941175107787 0.010549320358745002 0.010126840129857663 0.0097404804490918116 0.0093299725847165831;0.01114582891166341 0.010672319050670887 0.010182769778643843 0.0097226776340912074 0.0092654195007060361 0.0087615388020286164 0.0082438265596872541 0.0078118973039901776 0.0071999156432906641];
+REF_TAU = [37.414124253690339 40.180743484462681 42.391741573400516 45.086795685571914 47.75387187564538 50.005033182714868 52.353555024290152 54.752359638506995 57.55640313726002;729.45589061610588 762.22766286954675 786.06744609143664 821.79054898197955 856.80080283381585 880.95987793131599 904.62309506077418 939.55111643694931 973.64361675659734];
+REF_RMSE = [0.30506590585295112 0.29468513441671645 0.2986256061346993 0.29808869515162156 0.30159578314759472 0.29169659896900318 0.29566282263565485 0.30073038089591775 0.29478410476291861];
+tr_def = f_def.two_rc;
+assert(isequal(tr_def.r_ohm, REF_R) && isequal(tr_def.tau_s, REF_TAU) && isequal(tr_def.rmse_relax_mv, REF_RMSE), ...
+    "fit_pulses with its defaults no longer gives the two-pair results of the code of eeda7e5 on the made-up pulses (largest relative difference %.3g)", ...
+    max(abs([tr_def.r_ohm(:) ./ REF_R(:); tr_def.tau_s(:) ./ REF_TAU(:); tr_def.rmse_relax_mv(:) ./ REF_RMSE(:)] - 1)));
 u = f_def.rc_used;
 tw = f_def.two_rc;
 assert(all(u) && all(tw.tau_s(2, :) > 1.5 * f_def.duration_s) && all(tw.sat_factor(2, :) > SAT_CAP), ...
@@ -243,12 +267,61 @@ s6 = bms_engine.ident.select_rule_candidate(nm, ch, [21 22 23 24], [47 20 23 30]
 assert(s6.selected == "" && s6.selected_index == 0 && ~any(s6.eligible) && contains(s6.reasoning, "selects nothing"), "selection: nothing is selected when no candidate keeps H1 inside the limits");
 s7 = bms_engine.ident.select_rule_candidate(nm, ch, [19 10 9 12], [47 20 23 30], [19.6 13.5 NaN 12.6]);
 assert(s7.selected == "b_rest" && ~s7.eligible(3), "selection: a candidate without an H2 number is not eligible");
-fprintf("Part D: rest_voltage, fit_ocv_rest corner cases and the selection rule PASS\n");
+
+% the table rules of rule_params on hand-made RC points (opts.Rc; added after the review of
+% 2026-11-30: no fit of these tests ever made them act). Five points ON the SOC grid (0.1, 0.3,
+% 0.5, 0.7, 0.9), so that a table value at a point is the point value itself.
+idx_h = [5 11 15 19 23];
+s_h = grid(idx_h);
+top = grid > s_h(end);                               % SOC 0.95 and 1: above the highest point
+data_h = struct("c10_dis", c10, "gitt", pc);
+% (1) held flat above and the 1e-7 floor (RC rule s5, OCV rule pseudo). R1: the top two points
+% (10 and 2 mOhm) extrapolate below 0 at SOC 1. R2: exactly 0 at SOC 0.5.
+r_h = [0.012 0.011 0.010 0.010 0.002; 0.008 0.006 0 0.004 0.005];
+tau_h = [20 30 40 50 60; 200 300 400 500 600];
+rc_h = hand_made_rc("s5", s_h, r_h, tau_h, 300 * ones(1, 5));
+[p_h, i_h] = bms_engine.ident.rule_params(data_h, "s5", "pseudo", SocBreakpoints = grid, Rc = rc_h);
+assert(interp1(s_h(4:5), r_h(1, 4:5), 1, "linear", "extrap") < 0 && nnz(top) == 2, "the top two R1 points must extrapolate below 0, or the rule is not tested");
+assert(isequal(i_h.tables.held_flat_above, {'R1'}) && all(p_h.r_rc_ohm(1, top) == r_h(1, end)) && isequal(p_h.r_rc_ohm(1, ~top), interp1(s_h, r_h(1, :), min(max(grid(~top), s_h(1)), s_h(end)))), ...
+    "held flat above: R1, and only R1, must be held at its value at the highest relaxation SOC (%.3f Ohm) above it, and be the linear table below", r_h(1, end));
+assert(i_h.tables.n_r_floored == 1 && i_h.tables.r_floor_ohm == 1e-7 && p_h.r_rc_ohm(2, idx_h(3)) == 1e-7 && nnz(p_h.r_rc_ohm == 1e-7) == 1 && all(p_h.r_rc_ohm(:) >= 1e-7), ...
+    "the 1e-7 floor: the one table value of exactly 0 (R2 at SOC 0.5) must be written as 1e-7 Ohm and counted (%d counted)", i_h.tables.n_r_floored);
+r_unfloored = p_h.r_rc_ohm;
+r_unfloored(2, idx_h(3)) = 0;
+[~, ocv_h] = bms_engine.ident.fit_ocv(c10, R0Correction = i_h.ocv.r_dc_ohm, SocBreakpoints = grid);
+assert(i_h.ocv.r_dc_ohm == mean(p_h.r0_ohm + sum(p_h.r_rc_ohm, 1)) && i_h.ocv.r_dc_ohm ~= mean(p_h.r0_ohm + sum(r_unfloored, 1)) && isequal(p_h.ocv_v, ocv_h), ...
+    "OCV rule pseudo: r_dc must be the grid mean of R0 + R1 + R2 with the floored value, and the OCV table fit_ocv with that r_dc");
+assert(~isfield(i_h.tables, "tau2_clip"), "the clip of tau2 belongs to the RC rule tau_pulse only");
+% (2) the clip of the RC rule tau_pulse. Pulses of 300 s; tau2 rises to 296 s at the highest
+% point, so its extrapolation passes 300 s above it (311 s at SOC 0.95, 326 s at SOC 1), and
+% tau1 rises so that the clipped tau2 is no longer above 3 tau1 there (3 x 100 s, 3 x 105 s).
+% At every point tau2 > 3 tau1 and tau2 <= 300 s.
+tau_c = [20 30 40 75 95; 100 150 200 236 296];
+r_c = 0.01 * ones(2, 5);
+[p_c, i_c] = bms_engine.ident.rule_params(data_h, "tau_pulse", "pseudo", SocBreakpoints = grid, Rc = hand_made_rc("tau_pulse", s_h, r_c, tau_c, 300 * ones(1, 5)));
+[p_c5, i_c5] = bms_engine.ident.rule_params(data_h, "s5", "pseudo", SocBreakpoints = grid, Rc = hand_made_rc("s5", s_h, r_c, tau_c, 300 * ones(1, 5)));
+assert(all(tau_c(2, :) > 3 * tau_c(1, :)) && all(p_c5.tau_rc_s(2, top) > 300) && all(p_c5.tau_rc_s(2, top) > 3 * p_c5.tau_rc_s(1, top)) && ~isfield(i_c5.tables, "tau2_clip"), ...
+    "without the clip (rule s5) the extrapolated tau2 must pass 300 s above the highest point and stay above 3 tau1 there, or the clip is not tested");
+cl = i_c.tables.tau2_clip;
+assert(all(p_c.tau_rc_s(2, top) == 300) && cl.bound_s == 300 && cl.n_clipped == 2 && cl.tau1_held_above && all(p_c.tau_rc_s(1, top) == tau_c(1, end)) && ...
+    all(p_c.tau_rc_s(2, :) > 3 * p_c.tau_rc_s(1, :)), ...
+    "tau_pulse: tau2 above the highest relaxation SOC must be clipped to the longest pulse (2 values counted), tau1 held at its value there, tau2 > 3 tau1 on the whole grid");
+assert(isequal(p_c.tau_rc_s(:, ~top), p_c5.tau_rc_s(:, ~top)) && isequal(p_c.r_rc_ohm, p_c5.r_rc_ohm) && isequal(p_c.ocv_v, p_c5.ocv_v) && isempty(i_c.tables.held_flat_above), ...
+    "tau_pulse: the clip must change nothing but the time constants above the highest relaxation SOC");
+% (3) the same tau2 with a slow tau1: tau2 is clipped, 3 tau1 stays below it, tau1 is left as it is
+tau_d = [20 30 40 50 60; 100 150 200 236 296];
+[p_d, i_d] = bms_engine.ident.rule_params(data_h, "tau_pulse", "pseudo", SocBreakpoints = grid, Rc = hand_made_rc("tau_pulse", s_h, r_c, tau_d, 300 * ones(1, 5)));
+p_d5 = bms_engine.ident.rule_params(data_h, "s5", "pseudo", SocBreakpoints = grid, Rc = hand_made_rc("s5", s_h, r_c, tau_d, 300 * ones(1, 5)));
+assert(i_d.tables.tau2_clip.n_clipped == 2 && ~i_d.tables.tau2_clip.tau1_held_above && isequal(p_d.tau_rc_s(1, :), p_d5.tau_rc_s(1, :)) && ...
+    all(p_d.tau_rc_s(2, top) == 300) && isequal(p_d.tau_rc_s(2, ~top), p_d5.tau_rc_s(2, ~top)), "tau_pulse with a slow tau1: tau2 clipped above the highest point, tau1 not held");
+fprintf("Part D: table rules of rule_params on hand-made points: R1 held at %.0f mOhm above SOC 0.9, %d value floored to 1e-7 Ohm, tau2 %.1f / %.1f s clipped to %.0f s (tau1 held at %.0f s)\n", ...
+    1e3 * r_h(1, end), i_h.tables.n_r_floored, p_c5.tau_rc_s(2, top), cl.bound_s, tau_c(1, end));
+fprintf("Part D: rest_voltage, fit_ocv_rest corner cases, the selection rule and the table rules PASS\n");
 
 % ======================================================================================
 % Part E: run_rule_candidates on a made-up study
 % ======================================================================================
-[c10e, pe] = made_up_records(slow, 9, 360, 3600, noise_mv);
+[c10e, pe, soc_e] = made_up_records(slow, 9, 360, 3600, noise_mv);   % soc_e: the true SOC of the rests (Part F)
 data = struct("datasheet", struct("capacity_ah", 5.2, "v_min", 2.50, "v_max", 4.20, "r_ac_ohm", 0.025), "c10_dis", c10e, "gitt", pe, "gitt_capacity_ah", slow.capacity_ah);
 holdouts = made_up_holdouts(slow, noise_mv);
 study_dir = fullfile(tmp, "study");
@@ -364,6 +437,58 @@ fprintf("Part E: made-up study: (s5, pseudo) = S5 and (one_pair, pseudo) = S3 nu
     strjoin(compose("%s %.2f", cn', out.table.rmse_mv(:, 2))', ", "), sel.selected);
 fprintf("Part E: run_rule_candidates on a made-up study PASS\n");
 
+% ======================================================================================
+% Part F: stage S7 with a non-empty PulseFit, and S7 stopped by a check on the data (added
+% after the review of 2026-11-30: before it, S7 was only ever built with the default PulseFit)
+% ======================================================================================
+% RelaxSocShift = false (a sensitivity run): the RC points of every stage sit at the onset
+% SOC, but a rested voltage still belongs to the SOC after its pulse. The anchors of S7 must
+% sit at the true SOC of the rests, one per rest and a separate one at SOC 1 (at the onset SOC
+% the first rest would fall onto SOC 1 and merge with it), so the OCV table of S7 is the one of
+% the default study; its RC tables move with the points.
+dir_ns = fullfile(tmp, "study_no_soc_shift");
+study_ns = bms_engine.ident.identification_study(data, holdouts, dir_ns, Label = "made-up cell", PulseFit = struct("RelaxSocShift", false));
+q_ns = study_ns.s7;
+assert(isequal(string({study_ns.stages.stage}), stages) && isfield(q_ns, "stage") && max(abs(q_ns.soc_relax - sort([pe.soc]))) < 1e-12, ...
+    "RelaxSocShift = false: every stage, S7 built, its RC points at the onset SOC");
+assert(q_ns.n_anchors == numel(pe) + 1 && max(abs(q_ns.anchors.soc(1:end - 1) - soc_e)) < 1e-9 && abs(q_ns.anchors.soc(end) - 1) < 1e-12 && ...
+    isequal(q_ns.anchors.soc, q7.anchors.soc) && isequal(q_ns.anchors.v_rest, q7.anchors.v_rest), ...
+    "RelaxSocShift = false: the anchors of S7 must sit at the true SOC of the rests (largest deviation %.3g), one per rest and one at SOC 1, as in the default study", ...
+    max(abs(q_ns.anchors.soc(1:min(end - 1, numel(soc_e))) - soc_e(1:min(end, numel(q_ns.anchors.soc) - 1)))));
+p7_ns = jsondecode(fileread(fullfile(dir_ns, "m50t_s7.json")));
+assert(isequal(p7_ns.ocv_v, p7e.ocv_v) && ~isequal(p7_ns.r_rc_ohm, p7e.r_rc_ohm), "RelaxSocShift = false: the OCV table of S7 as in the default study, the RC tables moved to the onset SOC");
+% FitRC = false: S2 and S7 set FitRC = true in their copy of PulseFit (before, S7 handed
+% FitRC = false on and fit_rc_rule stopped the whole study), so the study completes and every
+% stage file is the one of the default study, byte for byte (same Label, same records)
+dir_nf = fullfile(tmp, "study_fitrc_false");
+study_nf = bms_engine.ident.identification_study(data, holdouts, dir_nf, Label = "made-up cell", PulseFit = struct("FitRC", false));
+assert(isequal(string({study_nf.stages.stage}), stages) && isfield(study_nf.s7, "stage"), "FitRC = false: the study must complete with every stage, S7 built");
+for sname = stages
+    f = "m50t_" + lower(sname) + ".json";
+    assert(string(bms_engine.sha256_files(fullfile(dir_nf, f))) == string(bms_engine.sha256_files(fullfile(study_dir, f))), "FitRC = false: %s differs from the default study", f);
+end
+% a check of the identification functions stops S7 on the data: pulses without a duration and
+% no capacity of their SOC axis, so the SOC of a rest is not known. S3 and S5 put their RC
+% values at the onset SOC (fit_pulses warns); the OCV rule rest of S7 stops, and the study goes
+% on without S7 and says why.
+data_nd = rmfield(data, "gitt_capacity_ah");
+data_nd.gitt = rmfield(data.gitt, "duration_s");
+dir_nd = fullfile(tmp, "study_no_duration");
+w_dur = warning("off", "bms_engine:ident:noPulseDuration");
+w_soc = warning("off", "bms_engine:ident:noRelaxSoc");
+study_nd = bms_engine.ident.identification_study(data_nd, holdouts, dir_nd, Label = "made-up cell without pulse durations");
+warning(w_soc);
+warning(w_dur);
+st_nd = string({study_nd.stages.stage});
+assert(isequal(st_nd, stages(stages ~= "S7")) && ~isfield(study_nd.s7, "stage") && isfield(study_nd.s7, "skipped_reason") && ...
+    contains(study_nd.s7.skipped_reason, "bms_engine:ident:ocvAnchors") && ~isfile(fullfile(dir_nd, "m50t_s7.json")) && isfile(fullfile(dir_nd, "m50t_s5.json")), ...
+    "without pulse durations and capacity: S7 must be skipped with its reason and every other stage built (stages %s)", strjoin(st_nd, ", "));
+sj_nd = jsondecode(fileread(fullfile(dir_nd, "study.json")));
+assert(isfield(sj_nd.s7, "skipped_reason") && string(sj_nd.s7.skipped_reason) == study_nd.s7.skipped_reason, "study.json must carry the reason why S7 was skipped");
+fprintf("Part F: RelaxSocShift = false: S7 anchors at the true SOC of the rests (OCV table of S7 unchanged); FitRC = false: every stage file as in the default study; no pulse durations: %s\n", ...
+    study_nd.s7.skipped_reason);
+fprintf("Part F: S7 with a non-empty PulseFit PASS\n");
+
 rmdir(tmp, "s");
 fprintf("identification rule candidates test PASS (%.0f s)\n", toc(t_test));
 
@@ -446,6 +571,23 @@ mk = @(id, label, t, i, v, primary) struct("id", id, "label", label, "record", "
     "soc0", 0.95, "capacity_ah", cap, "capacity_ref_source", "made-up table capacity", "capacity_ref_is_fit", false, "primary", primary, ...
     "aged", false, "other_temperature", false, "cell_type_uncertain", false, "direction", "discharge", "h0", 1, "h0_basis", "made-up");
 h = [mk("H1", "five long pulses (made-up)", t1, i1, v1, true), mk("H2", "0.5C discharge (made-up)", t2, i2, v2, false)];
+end
+
+
+function rc = hand_made_rc(rule, soc_relax, r_ohm, tau_s, duration_s)
+% An RC fit as bms_engine.ident.fit_rc_rule returns it, with hand-made points: the fields that
+% rule_params reads for the OCV rule "pseudo" (every point used; R0 linear over made-up onset
+% SOC values; the options of the rule as fit_pulses reports them: tau2 <= 1 x the pulse for
+% "tau_pulse", tau2 > 3 tau1)
+n = numel(soc_relax);
+soc_on = linspace(0.05, 0.95, n);
+ratio = Inf;
+if rule == "tau_pulse"
+    ratio = 1;
+end
+fit = struct("soc_bp", soc_on, "r0_ohm", 0.030 - 0.005 * soc_on, "tau2_max_pulse_ratio", ratio, "two_rc", struct("tau2_min_ratio", 3));
+rc = struct("rule", rule, "n_rc", 2, "stage", "S5", "soc_relax", soc_relax, "used", true(1, n), "r_ohm", r_ohm, "tau_s", tau_s, ...
+    "duration_s", duration_s, "soc_range", [min(soc_relax), max(soc_relax)], "fit", fit);
 end
 
 

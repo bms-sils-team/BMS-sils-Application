@@ -18,6 +18,9 @@
 %           were, byte for byte; every other combination loads and names its rules.
 %   Part 2b: P7: the default cell file keeps its SHA-256; the rules tau_pulse / rest run.
 %   Part 2c: the aged cell Y1 (reader, step indices 4 / 6 / 8, nine pulses of each kind).
+%   Added after a review of 2026-11-30: in Part 1 the two-pair results of the made-up 1C
+%   pulses against frozen numbers of the code of commit eeda7e5, and in Part 1b the anchor at
+%   SOC 1 of the OCV rule "rest" with an offset on the logged rest current (both need no data).
 % Every output goes to a temporary folder that is removed at the end; runs/ is not written.
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_piombo_cells.m')"
@@ -159,6 +162,21 @@ fprintf("Part 1: RC recovery at the nine rests: R1 %.2f %%, R2 %.2f %%, tau1 %.2
 % The residual of the two-exponential fit must be at the noise level (0.3 mV).
 assert(all(rc_err(1:2) < 0.10) && all(rc_err(3:4) < 0.05), "RC recovery R1 %.2f %%, R2 %.2f %% (limit 10 %%), tau1 %.2f %%, tau2 %.2f %% (limit 5 %%)", 100 * rc_err);
 assert(all(info.rc.rmse_relax_mv < 2 * noise_mv), "two-exponential fit residual %.3f mV above twice the noise", max(info.rc.rmse_relax_mv));
+% Frozen reference (added after the review of 2026-11-30; Part 1b compares the default rules
+% with the new code itself). The two-pair results of fit_pulses with its defaults on these
+% made-up 1C pulses (rng 20261129; CapacityAh = the capacity of the C/20 record) as the code of
+% commit eeda7e5 gives them, before the options Tau2MaxPulseRatio and SaturationFactorMax
+% existed: computed once with that file (git show eeda7e5:engine/+bms_engine/+ident/fit_pulses.m,
+% run outside the repository) and written here with mat2str(x, 17), which gives the doubles
+% back exactly. A change of the default path fails here, without the data set. Bit for bit.
+PC_REF_R = [0.013226228446701046 0.012849122712524695 0.012482009380429798 0.012112050799622699 0.011719023845419398 0.011323270027971117 0.010966210097824208 0.010557678518766066 0.010184612894087178;0.012954642984551214 0.012404242293375551 0.011788610508794635 0.011250839684083016 0.010646387674285872 0.010048089499677042 0.0095084069873195096 0.0089088456239156868 0.0082582009592662656];
+PC_REF_TAU = [42.995833710829231 46.299965727481251 49.152937241635804 52.259340679013356 55.114391115016247 58.141330737760413 61.139522086360266 63.729910092652673 66.848057089097367;729.81158667212685 765.01321852929834 791.69187005209142 825.67651997232781 853.85866400582631 882.06052169915574 916.8097667419778 935.16877409498898 975.92664400696242];
+PC_REF_RMSE = [0.30507635084755469 0.29824901617799493 0.29577507706249823 0.29775324724957786 0.30008335577787099 0.29278103939372313 0.30126812589530366 0.30200544496188814 0.30347070651997404];
+tw_ref = info.fit_rc.two_rc;
+assert(isequal(tw_ref.r_ohm, PC_REF_R) && isequal(tw_ref.tau_s, PC_REF_TAU) && isequal(tw_ref.rmse_relax_mv, PC_REF_RMSE) && ...
+    isequal(info.rc.r_ohm, PC_REF_R) && isequal(info.rc.tau_s, PC_REF_TAU), ...
+    "fit_pulses with its defaults no longer gives the two-pair results of the code of eeda7e5 on the made-up 1C pulses (largest relative difference %.3g)", ...
+    max(abs([tw_ref.r_ohm(:) ./ PC_REF_R(:); tw_ref.tau_s(:) ./ PC_REF_TAU(:); tw_ref.rmse_relax_mv(:) ./ PC_REF_RMSE(:)] - 1)));
 flat_ok = true;
 for row = 1:2
     flat_ok = flat_ok && all(p.r_rc_ohm(row, grid < info.rc.soc_range(1)) == info.rc.r_ohm(row, 1)) && all(p.r_rc_ohm(row, grid > info.rc.soc_range(2)) == info.rc.r_ohm(row, end)) && ...
@@ -344,7 +362,20 @@ for rc_rule = ["s5", "tau_pulse", "sat_cap", "one_pair"]
     end
 end
 assert(n_combo == 8, "eight combinations of the candidate rules");
-fprintf("Part 1b: the eight combinations of RcRule and OcvRule on the made-up records PASS (defaults byte-identical)\n");
+% the anchor at SOC 1 does not hang on the Coulomb-counted SOC of the first 1C pulse (added after
+% the review of 2026-11-30): with an offset of 1e-4 A on every rest-level sample of the made-up
+% pulse record that pulse starts about 1e-5 above SOC 1, and the rest at full charge is still
+% found by the rest test alone
+hppc_off = hppc;
+at_rest = abs(hppc.i) < 0.05;
+hppc_off.i(at_rest) = hppc.i(at_rest) + 1e-4;
+[~, i_off] = bms_engine.ident.identify_piombo_cell("SYN", OcvRecord = ocv, HppcRecord = hppc_off, OcvRule = "rest");
+an_off = i_off.ocv.anchors;
+assert(abs(i_off.rc.soc_onset(end) - 1) > 1e-6 && numel(an_off.soc) == 10 && an_off.soc(end) == 1 && startsWith(an_off.kind(end), "end of the rest at full charge"), ...
+    "OCV rule rest: the anchor at SOC 1 must be kept when the logged rest current has an offset (first 1C pulse at SOC %.7f, %d anchors)", ...
+    i_off.rc.soc_onset(end), numel(an_off.soc));
+fprintf("Part 1b: the eight combinations of RcRule and OcvRule on the made-up records PASS (defaults byte-identical; anchor at SOC 1 kept with a rest-current offset, first pulse at SOC %.7f)\n", ...
+    i_off.rc.soc_onset(end));
 
 % ======================================================================================
 % Part 2: one real cell

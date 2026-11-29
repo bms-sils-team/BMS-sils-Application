@@ -28,6 +28,11 @@ function out = run_rule_candidates(opts)
 %       time constant that is not positive is held flat above that SOC instead
 %     - a resistance below 1e-7 Ohm (the non-negative least squares can return 0) is written
 %       as 1e-7 Ohm, the plant value of an RC pair without effect
+%   A third rule, for "tau_pulse" only, was added after the results (a review of 2026-11-30)
+%   and does not act on the data of that day: tau2 above the highest relaxation SOC is at most
+%   the longest used pulse (bms_engine.ident.rule_params). Its count, tables.tau2_clip, is in
+%   summary.json and the cell file only when it acted; the table_rules text of summary.json
+%   does not name it, so that the files of 2026-11-30 keep their bytes.
 %   Anchors of the OCV rule "rest": the mean of the last 60 s of the rest after every pulse
 %   that enters the RC fit, at its relaxation SOC, and at SOC 1 the v_before of the first
 %   pulse (the last rest sample before its onset). That is the only sample of the rest at
@@ -143,8 +148,8 @@ names = [cands.name];
 
 % ---- reference check: ("s5", "pseudo") is stage S5 and ("one_pair", "pseudo") stage S3 of the committed plant
 ref = struct("s5_pseudo_against", "m50t_s5.json", "one_pair_pseudo_against", "m50t_s3.json");
-ref.s5_max_rel_dev = plant_deviation(cands(names == "s5_pseudo").p, fullfile(opts.PlantDir, "m50t_s5.json"));
-ref.s3_max_rel_dev = plant_deviation(cands(names == "one_pair_pseudo").p, fullfile(opts.PlantDir, "m50t_s3.json"));
+ref.s5_max_rel_dev = plant_deviation(cands(names == "s5_pseudo"), fullfile(opts.PlantDir, "m50t_s5.json"));
+ref.s3_max_rel_dev = plant_deviation(cands(names == "one_pair_pseudo"), fullfile(opts.PlantDir, "m50t_s3.json"));
 assert(ref.s5_max_rel_dev < 1e-12, "bms_engine:ident:reference", ...
     "run_rule_candidates: (s5, pseudo) differs from the committed m50t_s5.json by up to %.3g (relative): the fitting records or the rules are not the ones of the study", ref.s5_max_rel_dev);
 assert(ref.s3_max_rel_dev < 1e-12, "bms_engine:ident:reference", ...
@@ -213,7 +218,7 @@ s7_file = fullfile(opts.PlantDir, "m50t_s7.json");
 if isfile(s7_file)
     c7 = cands(names == "tau_pulse_rest");
     ref.tau_pulse_rest_against = "m50t_s7.json";
-    ref.s7_max_rel_dev = plant_deviation(c7.p, s7_file);
+    ref.s7_max_rel_dev = plant_deviation(c7, s7_file);
     assert(ref.s7_max_rel_dev < 1e-12, "bms_engine:ident:reference", ...
         "run_rule_candidates: (tau_pulse, rest) differs from the stage file m50t_s7.json by up to %.3g (relative)", ref.s7_max_rel_dev);
     if isfield(study_cov, "S7")
@@ -332,9 +337,15 @@ m = struct("rmse_mv", v.rmse_mv, "max_abs_mv", v.max_abs_mv, "mean_mv", mean_win
 end
 
 
-function d = plant_deviation(p, file)
-%PLANT_DEVIATION Largest relative deviation of a parameter set from a committed plant file
-%   (capacity, OCV, R0 and the RC tables; 0 when the candidate is that stage, number for number).
+function d = plant_deviation(cand, file)
+%PLANT_DEVIATION Largest relative deviation of the parameter set of a candidate from a committed
+%   plant file (capacity, OCV, R0 and the RC tables; 0 when the candidate is that stage, number
+%   for number). An RC resistance of exactly 0 in the file against the floor of rule_params in
+%   the candidate (cand.tables.r_floor_ohm, the written-down rule for a resistance below it)
+%   counts as no deviation: without this guard the division gives Inf. With the OCV rule
+%   "pseudo" the floored value is also in the constant of the OCV table, so such a case still
+%   shows as a (finite) deviation of the OCV table.
+p = cand.p;
 c = jsondecode(fileread(file));
 n = numel(c.soc_bp);
 d = max(abs(p.soc_bp(:) - c.soc_bp(:)));
@@ -351,7 +362,9 @@ if ~isequal(size(r), size(p.r_rc_ohm)) || c.n_rc ~= p.n_rc
     d = inf;
     return
 end
-d = max(d, max(abs(p.r_rc_ohm(:) ./ r(:) - 1)));
+dr = abs(p.r_rc_ohm(:) ./ r(:) - 1);
+dr(r(:) == 0 & p.r_rc_ohm(:) == cand.tables.r_floor_ohm) = 0;      % 0 in the file, the floor in the candidate
+d = max(d, max(dr));
 d = max(d, max(abs(p.tau_rc_s(:) ./ tau(:) - 1)));
 end
 

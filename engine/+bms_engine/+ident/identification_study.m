@@ -66,10 +66,15 @@ function study = identification_study(data, holdouts, out_dir, opts)
 %   R, tau, saturation factor, fit residual, pulse duration and rested voltage, their ranges,
 %   n_tau2_at_pulse = the used pulses whose tau2 is at 99 % of the pulse duration or above,
 %   the anchors of the OCV table with D at each, and the table rules that acted); an empty
-%   struct when S7 was not built.
+%   struct when S7 was not attempted (no S5 or no low-rate discharge). When a check of the
+%   identification functions stops S7 on the data (an error bms_engine:ident:*, e.g. fewer
+%   than two usable pulses, a table that is not finite and positive, a rest without the SOC
+%   of the rest), the study goes on without S7: study.s7 then holds only skipped_reason (the
+%   message and its identifier), which is also printed. Any other error stops the study.
 %   opts.PulseFit (struct of fit_pulses name-value options, e.g. SaturationCorrection = false)
-%   is for sensitivity runs only. opts.Source: citation text written into every parameter
-%   file's source field (authors, record titles, DOIs, licences of the datasets used).
+%   is for sensitivity runs only; S2 and S7 set FitRC = true in their copy of it (both need
+%   the RC fits). opts.Source: citation text written into every parameter file's source field
+%   (authors, record titles, DOIs, licences of the datasets used).
 %
 %   Files written into out_dir: study.json, study.csv (primary metrics, one row per stage),
 %   study_holdouts.csv (long format: stage, holdout, metrics), study_regions.csv (long format:
@@ -267,8 +272,27 @@ end
 % Capacity, SOC grid and R0 are those of S5 (asserted); no hysteresis. S7 needs S5 (the
 % two-pair fit) and the low-rate discharge; it does not build on S6.
 s7 = struct();
+q7 = [];
 if exist("p5", "var") && isfield(data, "c10_dis") && ~isempty(data.c10_dis)
-    [q7, i7] = bms_engine.ident.rule_params(data, "tau_pulse", "rest", SocBreakpoints = soc_grid, PulseFit = opts.PulseFit);
+    % the RC rule needs the RC fits whatever a sensitivity run switches off: FitRC = true as in
+    % S2 (handed on as false, fit_rc_rule would stop the whole study); with the default
+    % PulseFit this is the call as it was, field for field
+    pf7 = opts.PulseFit;
+    pf7.FitRC = true;
+    try
+        [q7, i7] = bms_engine.ident.rule_params(data, "tau_pulse", "rest", SocBreakpoints = soc_grid, PulseFit = pf7);
+    catch err
+        % a check of the identification functions on these records (their errors are
+        % bms_engine:ident:*) skips S7 with its reason; any other error is a fault of the code
+        if ~startsWith(string(err.identifier), "bms_engine:ident:")
+            rethrow(err);
+        end
+        q7 = [];
+        s7 = struct("skipped_reason", sprintf("S7 not built: %s (%s)", err.message, err.identifier));
+        fprintf("[bms_engine] identification study %s: %s\n", opts.Label, s7.skipped_reason);
+    end
+end
+if ~isempty(q7)
     assert(q7.capacity_ah == p5.capacity_ah && isequal(q7.soc_bp, p5.soc_bp) && isequal(q7.r0_ohm, p5.r0_ohm), ...
         "bms_engine:ident:stageS7", "identification_study: S7 must have the capacity, the SOC grid and the R0 table of S5");
     p7 = p5;

@@ -45,9 +45,12 @@ function [p, info] = identify_piombo_cell(cell_name, opts)
 %       logging); otherwise the function stops
 %     - a 1C pulse without a finite two-pair result (no rest recorded after it) is left out of
 %       the RC tables like a truncated pulse
-%     - an RC resistance of exactly 0 (the non-negative least squares of fit_pulses can return
-%       it) is written as 1e-7 Ohm, the value the plant uses for an RC pair without effect,
-%       because the plant readers accept only positive resistances
+%     - an RC table value below 1e-7 Ohm is written as 1e-7 Ohm, the value the plant uses for
+%       an RC pair without effect, because the plant readers accept only positive
+%       resistances. The case that occurs is a resistance of exactly 0, which the non-negative
+%       least squares of fit_pulses can return; the line of info.choices names that case
+%       ("exactly 0", "0 or below" for one pair), and its count is of every table value below
+%       1e-7 Ohm
 %
 %   Candidate rules (2026-11-30; the defaults are the six rules above, number for number):
 %     opts.RcRule   how rule 4 gets the RC pairs (bms_engine.ident.fit_rc_rule): "s5"
@@ -59,11 +62,15 @@ function [p, info] = identify_piombo_cell(cell_name, opts)
 %                   constant is mean(R0 + sum of the RC resistances) of the RC rule in use),
 %                   "rest" (bms_engine.ident.fit_ocv_rest: the C/20 curve shifted by D(SOC)
 %                   onto rested voltages. Anchors: for every 1C pulse that enters the RC fit
-%                   the mean of the last 60 s of its rest, at its relaxation SOC, and, when
-%                   the pulse record starts with a rest at full charge, the mean of the last
-%                   60 s of that rest at SOC 1. D is linear in SOC between the anchors and
-%                   held below the lowest and above the highest one. A table that comes out
-%                   non-monotone is returned as it is, with info.ocv.ocv_monotone false.)
+%                   the mean of the last 60 s of its rest, at its relaxation SOC (onset SOC
+%                   plus the charge of the pulse over the capacity), and, when the pulse
+%                   record starts with a rest at full charge (every sample up to the last
+%                   rest sample before the first 1C pulse at rest; SOC 1 by rule 1, whatever
+%                   a small offset of the logged rest current gives by Coulomb counting), the
+%                   mean of the last 60 s of that rest at SOC 1. D is linear in SOC between
+%                   the anchors and held below the lowest and above the highest one. A table
+%                   that comes out non-monotone is returned as it is, with
+%                   info.ocv.ocv_monotone false.)
 %   Capacity (rule 2), R0 (rule 3), the SOC grid and the table rule (rule 5) are the same for
 %   every combination.
 %
@@ -176,12 +183,22 @@ else
     % pulse that enters the RC fit (at its relaxation SOC), and the rest at full charge that
     % the pulse record starts with (at SOC 1)
     r_dc = NaN;
-    a_soc = rc.soc_relax(u);
+    % the SOC of each rest: onset SOC plus the charge of the pulse over the capacity, the
+    % operations of the shift in fit_pulses in the same order (with its defaults, as here,
+    % this is rc.soc_relax(u) bit for bit; computed here so that a pulse without a duration
+    % cannot put its rested voltage at its onset SOC)
+    assert(~isnan(cap) && all(isfinite(rc.duration_s(u))), "bms_engine:ident:ocvAnchors", ...
+        "identify_piombo_cell: %s: the SOC of a rest needs the pulse duration and the capacity", cell_name);
+    a_soc = rc.soc_onset(u) + rc.i_pulse_a(u) .* rc.duration_s(u) / 3600 / cap;
     a_v = rc.v_rest_end(u);
     a_kind = repmat("end of the rest after a 1C pulse", 1, nnz(u));
     k1 = seg.long.before_idx(1);
     th_all = hppc.t(:);
-    if abs(long(1).soc - 1) < 1e-9 && all(abs(hppc.i(1:k1)) < seg.rest_current_a)
+    % the rest at full charge: every sample from the first one to the last rest sample before
+    % the first 1C pulse is at rest. Its SOC is 1 by rule 1; the Coulomb-counted SOC of the
+    % first pulse is not tested, because an offset of the logged rest current (1e-4 A is
+    % enough) moves it off 1 and would drop the anchor without a word
+    if all(abs(hppc.i(1:k1)) < seg.rest_current_a)
         kk = (1:k1)';
         a_soc(end + 1) = 1;
         a_v(end + 1) = bms_engine.ident.rest_voltage(th_all(kk), hppc.v(kk));

@@ -52,8 +52,11 @@ function fit = fit_pulses(pulses, opts)
 %   issued. With a bound tau2_max = Tau2MaxPulseRatio x Tp the time constants are instead
 %   tau1 = tau2_max / Tau2MinRatio x g(a) and tau2 = Tau2MinRatio x tau1 + (tau2_max -
 %   Tau2MinRatio x tau1) x g(b), g the logistic function, so that Tau2MinRatio x tau1 < tau2
-%   <= tau2_max for every (a, b); the start is the same grid restricted to the bound plus, for
-%   every tau1 of the grid, the pair with tau2 on the bound.
+%   < tau2_max for every (a, b) in exact arithmetic; in floating point g rounds to 1 for a
+%   large argument, so the bounds that hold are Tau2MinRatio x tau1 <= tau2 <= tau2_max, up
+%   to about one unit in the last place (the callers that check the upper bound allow 1e-12
+%   relative). The start is the grid of the free fit restricted to the bound plus, for every
+%   tau1 of the grid, a pair with tau2 close to the bound (fit_two_exp_bounded says which).
 %
 %   SOC assignment: R0 belongs to the SOC at the onset (pulses.soc). The relaxation happens
 %   after the pulse charge has moved, so the RC values belong to the relaxation SOC
@@ -293,10 +296,19 @@ function f = fit_two_exp_bounded(t, y, w, s, ratio_min, tau2_max, taus1, ratios,
 %FIT_TWO_EXP_BOUNDED The two-exponential fit with ratio_min * tau1 < tau2 <= tau2_max.
 %   Same model, weights, amplitude solution (non-negative least squares) and optimiser
 %   settings as the unbounded fit; only the two time constants are parameterised so that the
-%   bound holds for every x (bounded_taus). Start: every pair of the unbounded grid (taus1 x
-%   ratios) that lies inside the bound, and for every tau1 of the grid the pair with tau2 on
-%   the bound; when the bound leaves no grid pair, the middle of the allowed region.
-best = struct("sse", inf, "x", [0 0]);              % x = [0 0]: tau1 = tau2_max / (2 ratio_min), tau2 halfway to the bound
+%   bound holds for every x (bounded_taus; strict at the lower end in exact arithmetic only).
+%   Start: the candidate with the smallest residual among, for every tau1 = a of the grid
+%   taus1 with ratio_min * a < tau2_max (room for tau2 below the bound),
+%     - tau2 = r * a for every r of ratios with ratio_min * a < r * a <= tau2_max: the grid of
+%       the unbounded fit inside the bound, without its limit r * a <= 50 x span (which the
+%       bound takes over), so with more pairs than that grid when tau2_max > 50 x span
+%     - tau2 at 99.9 % of the way from ratio_min * a to tau2_max: the start "on the bound",
+%       which the logistic reaches only at x = Inf; every candidate above 99.9 % (a ratio pair
+%       with r * a = tau2_max among them) starts there
+%   When no tau1 of the grid leaves room (tau2_max <= ratio_min x its smallest tau1, which is
+%   0.5 s for a rest of 2 s or more) or no candidate has a residual below Inf, the start is
+%   x = [0 0], the middle of the allowed region.
+best = struct("sse", inf, "x", [0 0]);              % x = [0 0]: tau1 = tau2_max / (2 ratio_min), tau2 halfway between ratio_min * tau1 and the bound
 for a = taus1
     if ratio_min * a >= tau2_max
         continue                                    % tau1 must leave room for tau2 below the bound
@@ -305,7 +317,7 @@ for a = taus1
         if tau2 <= ratio_min * a || tau2 > tau2_max
             continue
         end
-        frac = min((tau2 - ratio_min * a) / (tau2_max - ratio_min * a), 0.999);   % 0.999: the start "on the bound"
+        frac = min((tau2 - ratio_min * a) / (tau2_max - ratio_min * a), 0.999);   % at most 99.9 % of the way: the start "on the bound"
         x = [-log(tau2_max / (ratio_min * a) - 1), -log(1 / frac - 1)];
         [t1, t2] = bounded_taus(x, ratio_min, tau2_max);
         sse = sse_of_taus(t1, t2, t, y, w, s);
@@ -324,7 +336,11 @@ end
 
 
 function [tau1, tau2] = bounded_taus(x, ratio_min, tau2_max)
-% 0 < tau1 < tau2_max / ratio_min and ratio_min * tau1 < tau2 <= tau2_max for every real x
+% For every real x, in exact arithmetic: 0 < tau1 < tau2_max / ratio_min and
+% ratio_min * tau1 < tau2 < tau2_max. In floating point the logistic 1 / (1 + exp(-x)) rounds
+% to 1 above x of about 37 and to 0 below about -710, and the products and sums round, so
+% what holds is 0 <= tau1 <= tau2_max / ratio_min and ratio_min * tau1 <= tau2 <= tau2_max,
+% each up to about one unit in the last place; callers that check the bound allow for it
 tau1 = tau2_max / ratio_min / (1 + exp(-x(1)));
 tau2 = ratio_min * tau1 + (tau2_max - ratio_min * tau1) / (1 + exp(-x(2)));
 end

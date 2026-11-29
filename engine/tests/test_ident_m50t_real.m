@@ -28,7 +28,8 @@
 %     largest
 %   - identified_from.shipped_stage: the files of S1..S6 name the rule-3 decision among
 %     S1..S6 (so that they kept their bytes when S7 was added), the file of S7 the decision
-%     among all stages, with a note that says so
+%     among all stages, with a note that says so; identified_from.first_stage_passing in the
+%     same way (S1..S6: the first stage passing H1 among S0..S6; S7: among all stages)
 %   - capacity error not applicable on H1/H2/H4 (fitting capacity) and on the Oxford records
 %     (no reference), applicable on H3 and H5-H12
 %   - provenance.json: no (file, time range) overlap between fitting and hold-out data
@@ -158,6 +159,10 @@ assert(q7.n_anchors == q7.n_used + 1 && abs(q7.anchors.soc(end) - 1) < 1e-12 && 
     max(abs(sort(q7.anchors.soc(1:end - 1)) - sort(q7.soc_relax(u7)))) < 1e-12 && all(q7.anchors.d_v > 0) && q7.ocv_monotone, ...
     "S7: one anchor per used rest at its relaxation SOC and one at SOC 1 (the rested voltage before the first pulse); D > 0 (a discharge curve lies below the rested voltage)");
 assert(isempty(q7.tables.held_flat_above) && q7.tables.n_r_floored == 0, "S7: the two table rules for cases that S5 never met must not have acted on this data");
+% the third table rule (tau2 above the highest relaxation SOC at most the longest used pulse,
+% added after the review of 2026-11-30) must not act either: tau2 at SOC 1 is below that pulse
+assert(~isfield(q7.tables, "tau2_clip"), "S7: the clip of tau2 above the highest relaxation SOC (%d grid point(s) there) acted on this data: the plant files would change", ...
+    q7.tables.n_grid_above);
 fprintf("S7: %d used pulses of %.1f..%.1f s, tau2 %.1f..%.1f s (%d at 99 %% of the pulse or above), R2 %.2f..%.2f mOhm; %d anchors, D %+.1f..%+.1f mV\n", ...
     q7.n_used, min(q7.duration_s(u7)), max(q7.duration_s(u7)), q7.tau2_range_s, q7.n_tau2_at_pulse, 1e3 * q7.r2_range_ohm, q7.n_anchors, 1e3 * q7.d_range_v);
 hs = study.hysteresis;
@@ -239,6 +244,15 @@ assert(contains(readme, "### Rule-4 sensitivity") && contains(readme, "no_oxford
 % Simscape contract, deterministic identity
 sj = jsondecode(fileread(fullfile(out_dir, "study.json")));
 counted = ids(~[study.holdouts.aged] & ~[study.holdouts.other_temperature] & ~logical([study.holdouts.cell_type_uncertain]));
+% identified_from.first_stage_passing: the files of S1..S6 name the first stage that meets the
+% criteria on H1 among S0..S6 (so that S7 cannot change their bytes), the file of S7 the first
+% among all stages (study.first_stage_passing); on this data the two are the same stage
+h1_pass_s0_s6 = stages([study.stages.pass]);
+h1_pass_s0_s6 = h1_pass_s0_s6(ismember(h1_pass_s0_s6, "S" + (0:6)));
+first_s0_s6 = "";
+if ~isempty(h1_pass_s0_s6)
+    first_s0_s6 = h1_pass_s0_s6(1);
+end
 maps = struct([]);
 idf_shipped = struct();
 idf_note = struct();
@@ -258,7 +272,13 @@ for st = "S" + (1:7)
     assert(idf.rule4_decision.record == "runs/ident_m50t_cellD/oxford_cell_type.json" && ...
         isequal(sort(string(idf.rule4_decision.counted_cells)), sort(string(dec4.counted_cells))), "plant %s identified_from.rule4_decision", st);
     assert(numel(idf.inputs) == numel(prov.fitting) + numel(prov.holdouts) + numel(prov.references), "plant %s identified_from.inputs", st);
-    assert(string(idf.first_stage_passing) == string(study.first_stage_passing), "plant %s identified_from.first_stage_passing", st);
+    first_expected = first_s0_s6;
+    if st == "S7"
+        first_expected = string(study.first_stage_passing);
+    end
+    assert(string(idf.first_stage_passing) == first_expected && first_s0_s6 == string(study.first_stage_passing), ...
+        "plant %s identified_from.first_stage_passing is '%s', expected '%s' (first among S0..S6 '%s', among all stages '%s')", ...
+        st, string(idf.first_stage_passing), first_expected, first_s0_s6, string(study.first_stage_passing));
     idf_shipped.(st) = string(idf.shipped_stage);
     idf_note.(st) = string(idf.note);
     % data sets besides the fitting one: hold-out sources and reference-only sets (Chen: rule-4 reference, not a hold-out)

@@ -79,9 +79,18 @@ function out = run_m50t_study(opts)
 %   of m50t_s1..s6.json is the rule-3 decision AMONG S1..S6 (computed here by
 %   select_shipped_stage on those six maps); the decision among all stages is the one of
 %   shipped_stage.json and of identified_from.shipped_stage of m50t_s7.json, whose
-%   identified_from.note says so. The role texts of the data ("fitting data of S1-S6" in
-%   source, "fit:gitt (S2 R0, S3 RC, S5 two RC)" in identified_from.inputs) are left as they
-%   were for the same reason; S7 uses the same records, as its own source text says.
+%   identified_from.note says so. In the same way identified_from.first_stage_passing of
+%   m50t_s1..s6.json is the first stage that meets the criteria on H1 among S0..S6, and that
+%   of m50t_s7.json is study.first_stage_passing (the first among all stages). The two differ
+%   only when no stage of S0..S6 meets the criteria on H1 and S7 does; then the files of
+%   S1..S6 name "" and the file of S7 names "S7" (its note speaks of shipped_stage only).
+%   When S7 is not built (identification_study skips it with a reason when a check of
+%   rule_params stops on the data), the stages S1..S6 are all the plant stages: rule 3 is
+%   decided among them and their files are written as before S7 existed; a file m50t_s7.json
+%   of an earlier run in PlantDir is not removed. The role texts of the data ("fitting data
+%   of S1-S6" in source, "fit:gitt (S2 R0, S3 RC, S5 two RC)" in identified_from.inputs) are
+%   left as they were for the same reason; S7 uses the same records, as its own source text
+%   says.
 %   Plant files are deterministic: they
 %   hold no wall-clock time and no machine-dependent path (identified_from names the generator,
 %   its options, the default study folder runs/ident_m50t_cellD, the SHA-256 of every input
@@ -368,12 +377,19 @@ shipped = bms_engine.ident.select_shipped_stage(maps(ismember(stage_names, plant
 fprintf("[run_m50t_study] shipped stage (rule 3): %s (%s)\n", shipped.stage, shipped.basis);
 % the rule-3 decision among S1..S6 only: what identified_from.shipped_stage of those six plant
 % files names, so that a later stage does not change their bytes (see the help text). It is
-% the decision itself as long as no later stage exists.
+% the decision itself as long as no later stage exists. Likewise the first stage that meets
+% the criteria on H1 among S0..S6: identified_from.first_stage_passing of those files.
 base_stages = plant_stages(ismember(plant_stages, "S" + (1:6)));
 shipped_base = shipped;
+first_pass_base = study.first_stage_passing;
 if ~isempty(base_stages) && numel(base_stages) < numel(plant_stages)
     shipped_base = bms_engine.ident.select_shipped_stage(maps(ismember(stage_names, base_stages)), h1_pass(ismember(h1_pass, base_stages)));
     fprintf("[run_m50t_study] rule 3 among %s..%s only (recorded in the plant files of these stages): %s\n", base_stages(1), base_stages(end), shipped_base.stage);
+    pass_base = h1_pass(ismember(h1_pass, ["S0", base_stages]));      % in the order of the stages
+    first_pass_base = "";
+    if ~isempty(pass_base)
+        first_pass_base = pass_base(1);
+    end
 end
 % rule-4 sensitivity: reported next to the recorded decision, never used for it
 sens = rule4_sensitivity(study, ox, stage_names, plant_stages, h1_pass, maps, shipped);
@@ -574,8 +590,10 @@ if opts.CopyToPlant
         idf.study_file = "m50t_" + lower(st) + ".json";
         idf_st = idf;
         if ismember(st, base_stages)
-            % the files of S1..S6 name the rule-3 decision among S1..S6, as before S7 existed
+            % the files of S1..S6 name the rule-3 decision among S1..S6 and the first stage
+            % passing H1 among S0..S6, as before S7 existed
             idf_st.shipped_stage = shipped_base.stage;
+            idf_st.first_stage_passing = first_pass_base;
         elseif ~isempty(base_stages)
             idf_st.note = idf.note + " shipped_stage in this file is the rule-3 decision among all stages (" + plant_stages(1) + ".." + plant_stages(end) + ...
                 "), the one of shipped_stage.json; the files of " + base_stages(1) + ".." + base_stages(end) + ...
