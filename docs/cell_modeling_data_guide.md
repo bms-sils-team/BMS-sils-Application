@@ -6,7 +6,7 @@
 - 기본 홀드아웃 H1(SOC 0.1-0.9)의 전압 RMSE는 데이터시트만 쓴 S0 347.03 mV → C/10 방전 OCV를 더한 S1 37.05 mV → GITT 펄스 전압강하(S2) 33.99 mV → 펄스 후 이완 곡선으로 RC 1쌍(S3) 14.37 mV로 줄었고, S3에서 처음으로 판정 기준(RMSE ≤ 20 mV, 최대 오차 ≤ 50 mV)을 통과했습니다. 1시간 이완 전체로 RC 2쌍을 맞춘 S5는 19.18 mV였고(2026-11-30까지 출하 모델), 같은 데이터를 두 가지 규칙만 바꿔 읽은 **출하 모델 S7은 9.13 mV**입니다(느린 시정수를 펄스 길이 이하로 제한, OCV를 휴지 끝 실측 전압에 맞춤).
 - 그러나 10 % SOC 구간별 엄격 검증에서는 출하 모델 S7이 SOC 0.3-0.5 두 구간(-1.50~+0.51 C, 25 °C)만 검증되었습니다(S5는 0.3-0.4 한 구간). 0-10 % 구간은 모든 단계에서 실패했고, 10 °C 주행 기록(H8)은 모든 단계에서 기준을 넘었습니다(최선 27.78 mV). S7은 충전 기록에서 S5보다 나쁩니다(H4 20.61 → 32.38 mV, H10 16.17 → 27.01 mV).
 - 부족했던 데이터: 25 °C 이외 온도의 OCV·펄스, 저 SOC의 휴지 전압과 잘리지 않은 펄스, 펄스보다 긴 정전류 방전이나 긴 펄스(느린 RC 쌍 식별용), 충전 펄스와 그 뒤의 휴지 전압, SOC 중간에서 충·방전 방향이 바뀌는 부분 사이클(히스테리시스 속도), 외부 데이터 셀의 독립 용량 측정, 저항 위치와 모듈 전류가 확실한 모듈 데이터입니다.
-- **이번 작업의 교훈(2.1절)**: 짧은 펄스 뒤 휴지에서 읽은 느린 RC 쌍은 긴 방전에 그대로 맞지 않습니다. 펄스 길이보다 긴 시정수는 그 펄스로 식별할 수 없습니다. 그리고 휴지 끝의 실측 전압이 있어야 OCV 표를 고정할 수 있습니다. 모듈 데이터의 단일 셀 기록에는 SOC 0.1 아래의 휴지 전압이 없어서, 그 구간에서 가상 모듈이 37~113 mV 낮습니다.
+- **이번 작업의 교훈(2.1절)**: 짧은 펄스 뒤 휴지에서 읽은 느린 RC 쌍은 긴 방전에 그대로 맞지 않습니다. 펄스 길이보다 긴 시정수는 그 펄스로 식별할 수 없습니다. 그리고 휴지 끝의 실측 전압이 있어야 OCV 표를 고정할 수 있습니다. 모듈 데이터의 단일 셀 기록에서 가장 낮은 휴지 전압은 SOC 0.087~0.107(노화 셀 Y1은 0.059)에 있고 그 아래에는 없어서, S7 규칙으로 만든 가상 모듈이 SOC 0.1 아래에서 37~113 mV 낮습니다(저항 없는 두 기록과, 단자 쪽에도 저항을 둔 배치로 본 저항 있는 두 기록).
 - 가상 직/병렬 모듈은 같은 셀 모델과의 수치 일치(최대 오차 0.0015 mV 이하)가 검증되었습니다. 실제 측정 모듈과는 2026-11-30에 Mendeley 1S4P 모듈로 비교했습니다(셀 데이터로만 맞추고 모듈 데이터로만 비교, `module_blind_check.md`). 1차(판정 기준을 결과 전에 고정한 블라인드 비교, S5 규칙)에서는 모듈 전압이 기준 밖(RMSE 36.8 mV / 최대 103.2 mV), 셀별 전류는 기준 안이었고, 오차는 긴 연속 방전에서 셀 모델이 내는 것이었습니다. 식별 규칙 두 가지를 바꾼 2차에서는 같은 기록이 17.0 / 47.8 mV(기준 안, 다만 이미 본 기록이라 블라인드 아님), 한 번도 시뮬레이션하지 않았던 기록이 옛 규칙 36.6 / 90.1 mV(기준 밖), 새 규칙 13.2 / 31.1 mV(기준 안)였습니다. 병렬 모듈 한 종류, 25 °C, 방전에 한한 결과입니다.
 - 2장은 새 셀 시험 체크리스트, 3장은 방법상의 교훈, 4장은 "최소 데이터셋" 두 가지(단일 온도 보호 SW SIL용 / SOC·온도·C-rate 전 범위 검증 팩 모델용)입니다. A에는 이 프로젝트 수치로 본 기대 정확도를 적었고, B는 측정 결과가 없어 정확도를 약속할 수 없습니다.
 
@@ -33,9 +33,10 @@ S0..S6.
   model is verified (section 1.4). Measured parallel modules were compared on 2026-11-30
   (`module_blind_check.md`; cell-level data only for fitting, module data only for comparison,
   criteria fixed before any result). With cell models built by the rules of S5 the module voltage
-  was outside the criteria over a full discharge; with the two changed rules of S7 it is within
-  them on the two records without resistors between the cells, one of which neither rule set had
-  seen before. The branch currents are within the criteria on both. That is one type of parallel
+  was outside the criteria in SOC 0.1 to 0.9 of a full discharge; with the two changed rules of S7
+  it is within them on the two records without resistors between the cells, one of which neither
+  rule set had seen before. The branch currents are within criterion I on both; criterion B
+  (closer than the equal split in every cell) is outside on both. That is one type of parallel
   module at 25 degC on discharge: no series connection, no charge, nothing below SOC 0.1;
 - any temperature other than 25 degC;
 - any SOC outside the two validated 10 % bins of the shipped stage (SOC 0.3..0.5), in
@@ -155,7 +156,7 @@ What the ladder says:
 
 ### 1.2 Accuracy is local: the per-bin view
 
-![Figure 2: counted hold-outs that pass per stage and 10 percent SOC bin; only S5 at SOC 0.3-0.4 and S6 at SOC 0.2-0.3 are validated](figures/accuracy/guide_soc_bins.png)
+![Figure 2: counted hold-outs that pass per stage and 10 percent SOC bin; only S5 at SOC 0.3-0.4 and S6 at SOC 0.2-0.3 are validated (state before S7)](figures/accuracy/guide_soc_bins.png)
 
 *Figure 2. Passing / assessed counted hold-outs per stage and 10 % SOC bin; outlined cells are
 validated. The figure shows the state before S7 (rows S0..S6); S7 has 10 of 10 in [0.3, 0.4) and
@@ -198,12 +199,12 @@ hold-outs per cell are in `docs/identification_m50t.md` section 3.6.*
 | gap | what it cost on the M50T | data that would close it (section 2) |
 |---|---|---|
 | **Other temperatures.** All fitting data are 25 degC; the 25 degC tables are copied to 0 and 45 degC. | The same WLTP pass at 10 degC (H8) fails every stage; best S7 27.78 / 65.32 mV. At 40 degC (H9) S2..S7 pass, but H8 and H9 are never counted, so the validity map is 25..25 degC only (Figure 3, `study_holdouts.csv`, `validity_maps.json`). | OCV in both directions and pulse tests at every temperature to be claimed; dynamic hold-outs at each of them. |
-| **Rested voltages and complete pulses at low SOC.** | For S0..S6 the OCV table below about 5 % SOC is a C/10 pseudo-OCV: it ends at 2.5 V, while the cell rested after the discharge to the cut-off sits at 2.938 V. S7 anchors the OCV on the rested voltages of the GITT rests; the lowest one is at SOC 0.0136 (2.9448 V, 190.3 mV above the C/10 curve), nothing holds the table below it, and the three anchors below SOC 0.1 are 4 % of SOC apart. The 25th GITT pulse was cut to 43.9 s by the 2.5 V limit and left out of the RC fits, so the RC values are held flat below SOC 0.0136. The bin [0, 0.1) fails for every stage; over the ten counted hold-outs its RMSE is 33.72..223.26 mV for the shipped S7 and 45.59..176.04 mV for S5. In the module data set the single-cell records have no rested voltage below about SOC 0.1 at all, and the virtual module is 37 to 113 mV too low there (`docs/identification_m50t.md` sections 1, 3.2, 3.9, 7.4; `study_bins.csv`; `docs/module_blind_check.md` section 12.9). | Dense pulses below 20 % SOC that stop before the cut-off truncates a pulse; long rests near empty; rested voltages every few percent of SOC down to the cut-off, and at the end points. |
+| **Rested voltages and complete pulses at low SOC.** | For S0..S6 the OCV table below about 5 % SOC is a C/10 pseudo-OCV: it ends at 2.5 V, while the cell rested after the discharge to the cut-off sits at 2.938 V. S7 anchors the OCV on the rested voltages of the GITT rests; the lowest one is at SOC 0.0136 (2.9448 V, 190.3 mV above the C/10 curve), nothing holds the table below it, and the three anchors below SOC 0.1 are 4 % of SOC apart. The 25th GITT pulse was cut to 43.9 s by the 2.5 V limit and left out of the RC fits, so the RC values are held flat below SOC 0.0136. The bin [0, 0.1) fails for every stage; over the ten counted hold-outs its RMSE is 33.72..223.26 mV for the shipped S7 and 45.59..176.04 mV for S5. In the module data set the lowest rested voltage of the single-cell records is at SOC 0.087 to 0.107 (0.059 for the aged cell Y1), and below SOC 0.1 the virtual module built by the rules of S7 is 37 to 113 mV too low on the two records without resistors and on the two with resistors taken with a resistance at the terminals (`docs/identification_m50t.md` sections 1, 3.2, 3.9, 7.4; `study_bins.csv`; `docs/module_blind_check.md` section 12.9). | Dense pulses below 20 % SOC that stop before the cut-off truncates a pulse; long rests near empty; rested voltages every few percent of SOC down to the cut-off, and at the end points. |
 | **A discharge longer than the pulses, among the fitting records.** | The slow RC pair was identified from rests after 288 s pulses and scaled up for the pulse length (S5: tau2 up to 1689 s, factor up to 6.37). It did not carry over to a long discharge: on a measured module discharged for 90 minutes the cell models were 36.8 mV RMSE and 103.2 mV at most off, too low between SOC 0.5 and 0.8. S7 bounds tau2 by the pulse duration, which is what a 288 s pulse can identify; a slow pair that is really slower than that is under-read by construction (`docs/module_blind_check.md` sections 10.3 and 12.8; `docs/identification_m50t.md` section 7.9). | Pulses of more than one length, the longest longer than the slowest time constant to be claimed, or a constant-current discharge of the length of the intended use among the fitting records; a second one as a hold-out. |
 | **Mid-SOC direction reversals.** | The hysteresis rate (44.53) comes from two full reversals (C/10 discharge from full, 0.3C charge from empty); adding the GITT pulse train moves it to 36.91. H5 fails S6 with an RMSE of 31.52 mV (criterion 20 mV) while S3 fits it at 7.83 mV; the one-state model has no minor loops (`docs/identification_m50t.md` sections 3.2, 3.9). | Partial cycles that reverse direction at several mid SOCs, with and without rests. |
 | **Charge pulses and more than one current level.** | The pulses are 0.5C discharge pulses only; R0 depends on SOC only. The validated C-rate range ends at -1.4979 C (discharge) and +0.5088 C (charge) in [0.3, 0.4) and at -1.4972 and +0.5092 C in [0.4, 0.5). The rested voltages that anchor the OCV of S7 all follow discharge pulses, and S7 is worse than S5 on the charge hold-outs H4 and H10 (32.38 and 27.01 mV RMSE against 20.61 and 16.17 mV) (`docs/identification_m50t.md` sections 1 and 7.7, `validity_maps.json`). | Pulses at two or more current levels in each direction, up to the highest C-rate to be claimed, each followed by a rest, so that rested voltages exist after charge pulses too. |
 | **An independent capacity for every external cell.** | The Oxford Brookes cells have no published capacity, and their archive calls them "LG M50" in one file and "LG M50T" in another. Rule 4 had to decide the cell type, and the shipped stage depends on that decision (section 3). Cell 0036, the one counted, delivered at most 4.6141 Ah to the cut-off against the model's 4.8600 Ah (`runs/ident_m50t_cellD/oxford_cell_type.json`). | A C/10 (or C/20) capacity check of every cell before each test series, and the exact part number in the metadata. |
-| **Module data that can be judged in every record.** | The Mendeley zh58byr53c set (4-cell parallel modules with per-cell currents at 10/25/40 degC and 0/1/3 mOhm interconnects; M50T cells in the NMC family) was used on 2026-11-30 (section 1.4, `docs/module_blind_check.md`). What it could not give: the current the tester logs in the discharge is not the current through the cells in seven of the nine records without the aged-cell folder (by 8 to 15 %), so the input had to be rebuilt from the branch currents with a charge balance; the article does not say where the interconnect resistors sit, so the records with 1 and 3 mOhm cannot be judged; four similar cells share the current equally within the accuracy of the sensors, so the primary record cannot show more than "equal"; there is no series string, the judged part of every record is a discharge, and the 10 and 40 degC records are of no use to a model without temperature dependence. | Module tests with per-cell currents, a module current that closes the charge balance, the positions and values of the interconnect resistances, cells that differ on purpose in at least one module, a charge as well as a discharge, a series string; analysed blind. |
+| **Module data that can be judged in every record.** | The Mendeley zh58byr53c set (4-cell parallel modules with per-cell currents at 10/25/40 degC and 0/1/3 mOhm interconnects; M50T cells in the NMC family) was used on 2026-11-30 (section 1.4, `docs/module_blind_check.md`). What it could not give: the current the tester logs in the discharge is not the current through the cells in seven of the nine records without the aged-cell folder (by 8 to 15 %), so the input had to be rebuilt from the branch currents with a charge balance; the article does not say where the interconnect resistors sit, so the records with 1 and 3 mOhm can be judged only under an assumption about where the resistors sit (the 3 mOhm record is outside under the counted one); four similar cells share the current equally within the accuracy of the sensors, so the primary record cannot show more than "equal"; there is no series string, the judged part of every record is a discharge, and the 10 and 40 degC records are of no use to a model without temperature dependence. | Module tests with per-cell currents, a module current that closes the charge balance, the positions and values of the interconnect resistances, cells that differ on purpose in at least one module, a charge as well as a discharge, a series string; analysed blind. |
 | **Ageing, thermal behaviour, a second identification cell.** | H3 (the identification cell after 78 cycles, C/10 capacity -4.19 %) fails every stage (best S6, 33.56 mV). The plant has no thermal model (`docs/architecture.md`); the M50T cooling-coefficient data (Zenodo 6421061) are downloaded but unused. Every stage is fitted on one cell. | Reference tests at ageing points; thermal tests; fits on more than one cell. |
 
 ![Figure 3: core RMSE per stage for the same WLTP pass at 10, 25 and 40 degC; the 10 degC record stays above 20 mV for every stage](figures/accuracy/guide_temperature_gap.png)
@@ -263,7 +264,9 @@ What this does and does not show:
   - the records with resistors between the cells stay outside or undecided: the article does not
     say where the resistors sit.
 - **Not shown:** a series connection, a module on charge, temperature differences between cells,
-  other temperatures, the range below SOC 0.1 (the virtual module is 37 to 113 mV too low there).
+  other temperatures, the range below SOC 0.1 (with the rules of S7 the virtual module is 37 to
+  113 mV too low there on the two records without resistors and on the two with resistors taken
+  with a resistance at the terminals).
   Real modules add effects the virtual pack does not have: interconnect resistances
   (`engine/+bms_engine/build_pack_library.m` builds the parallel assembly from cells only and sets
   none), cell-to-cell differences beyond the measured spread, and temperature differences between
@@ -314,7 +317,7 @@ be validated for, at least 25 degC.
   the bottom bin fails for every stage (section 1.2). Each pulse also gives one rested voltage,
   so the pulse spacing is the spacing of the OCV anchors: the M50T record has three below SOC 0.1
   (at 0.014, 0.053 and 0.094), and the single-cell records of the module data set, with nine
-  pulses 10 % of SOC apart, have none below about SOC 0.1.
+  pulses 10 % of SOC apart, have their lowest at SOC 0.087 to 0.107 (0.059 for the aged cell Y1).
 - [ ] **Every pulse complete.** Stop the series, or shorten the last pulse, before the voltage
   limit cuts it. *M50T:* the 25th pulse was truncated to 43.9 s by the 2.5 V limit and had to be
   left out of the RC fits (pulses shorter than 90 % of the nominal duration are excluded), so the
@@ -322,14 +325,17 @@ be validated for, at least 25 degC.
   `n_pulses_rc_excluded`, `soc_rc_lowest_used`).
 - [ ] **Rest at least 1 h after each pulse, about 2 h near the SOC ends, and keep the voltage at
   the end of every rest.** The rested voltage is OCV data: it anchors the OCV table at that SOC,
-  and it is needed down to the lower end, below SOC 0.1 as well. *M50T:* the first six stages used
-  the rests for the RC fit only and took the OCV from the C/10 curve plus one constant (+41.52 mV
-  for S5). The 25 rested voltages of the same record ask for +25.2 to +44.0 mV between SOC 0.2
-  and 0.96, +55.0 mV at SOC 0.135 and +190.3 mV at SOC 0.014. An OCV shifted onto them (S7) is one
-  of the two changes that took the 0.5C discharge H2 from 19.62 to 10.00 mV
-  (`docs/identification_m50t.md` section 7.4). Where no rested voltage exists the table is not
-  held: the module data set has none below about SOC 0.1, and there the virtual module is 37 to
-  113 mV too low (`module_blind_check.md` section 12.9).
+  and it is needed down to the lower end, below SOC 0.1 as well. *M50T:* no stage before S7 took
+  its OCV from the rested voltages: S1 and S2 used the C/10 curve as measured, S3 and S5 the curve
+  plus one constant (+25.37 and +41.52 mV), S4 its average with the 0.3C charge, S6 the centre of
+  two branches; the rests served the R0 steps and the RC fits only. The 25 rested voltages of the
+  same record ask for +25.2 to +44.0 mV between SOC 0.2 and 0.96, +55.0 mV at SOC 0.135 and
+  +190.3 mV at SOC 0.014. An OCV shifted onto them (S7) is one of the two changes that took the
+  0.5C discharge H2 from 19.62 to 10.00 mV (`docs/identification_m50t.md` section 7.4). Where no
+  rested voltage exists the table is not held: the module data set has none below SOC 0.087 to
+  0.107 (0.059 for the aged cell Y1), and below SOC 0.1 the virtual module built by the rules of S7
+  is 37 to 113 mV too low on the two records without resistors and on the two with resistors taken
+  with a resistance at the terminals (`module_blind_check.md` section 12.9).
 - [ ] **Do not read a slow RC pair out of the rest after a short pulse.** A pulse of T seconds
   cannot identify a time constant longer than T: the relaxation shows only what built up during
   the pulse, and scaling that up to a full slow pair multiplies something that was never measured.
@@ -340,11 +346,12 @@ be validated for, at least 25 degC.
   (`checks.json`, `two_rc_tau2_range_s`) and scaled the slow pair up by a factor of up to 6.37
   (S5). S5 passed the 0.5C discharge H2 only just (19.62 mV; one pair on the first 10 min, S3:
   20.35 mV), and on a measured module discharged for 90 minutes cell models built this way were
-  36.8 mV RMSE off, too low between SOC 0.5 and 0.8. With tau2 bounded by the pulse duration (S7:
-  193..288 s) the same module record is at 17.0 mV, and a record that neither rule set had seen
-  at 13.2 mV against 36.6 mV (section 1.4). The bound is what the data can carry, not a
-  measurement of the cell: a pair that is really slower than 288 s is under-read by it
-  (`docs/identification_m50t.md` section 7.9).
+  36.8 mV RMSE off, too low between SOC 0.5 and 0.8. With tau2 bounded by the pulse duration (S7,
+  on the cell it is fitted on: 193..288 s; the module cells, with pulses of 360 s: 124..360 s) the
+  same module record is at 17.0 mV, and a record that neither rule set had seen at 13.2 mV against
+  36.6 mV (section 1.4). The bound is what the data can carry, not a measurement of the cell: a
+  pair that is really slower than the pulse is under-read by it (`docs/identification_m50t.md`
+  section 7.9).
 - [ ] **Pulses in both directions and at two or more current levels**, up to the highest C-rate
   to be claimed, so that R0 (and the RC values) can depend on current and direction, and so that
   rested voltages exist after charge pulses too. *M50T:* discharge pulses at 0.5C only, R0 a
@@ -419,7 +426,8 @@ Choose them before any model result and never fit on them.
   is outside the criteria (`module_blind_check.md` sections 5.2 and 12.9).
 - [ ] **Known interconnect resistances, with their positions**, measured or set on purpose (the
   Mendeley set uses 0, 1 and 3 mOhm). *M50T:* the article does not say where the resistors sit,
-  so the records with resistors could not be judged.
+  so the records with resistors can be judged only under an assumption about where the resistors
+  sit (the 3 mOhm record is outside under the counted one).
 - [ ] **A series string if possible** (2 or more groups in series), to check group-to-group
   differences and the group voltages that COV and CUV use.
 - [ ] **Rest periods after load**: currents circulate between parallel cells at rest (up to
@@ -524,13 +532,14 @@ Choose them before any model result and never fit on them.
    in [0.5, 0.7), next to the irregular two-RC values. The irregular values were time constants
    of up to 1689 s read from rests after 288 s pulses: with tau2 bounded by the pulse duration
    H1 and H2 pass in those bins (the candidates of 2026-11-30, `docs/identification_m50t.md`
-   section 7.3). Charge and partial-cycle data for the hysteresis are still the data that could
-   settle the Mmax pattern (not tested).
+   sections 3.9 and 7.5). Charge and partial-cycle data for the hysteresis are still the data that
+   could settle the Mmax pattern (not tested).
 8. **Make the plant files deterministic and traceable.** *M50T:* the 9 files in `engine/plant/`
-   hold no wall-clock time and no machine path, list their 35 inputs with role and SHA-256 (29
-   distinct files), and a test regenerates them and compares them byte for byte with the
-   committed ones (`docs/identification_m50t.md` section 6). Every closed-loop result names the
-   plant file by its SHA-256. Adding a stage did not change the files of the earlier stages.
+   hold no wall-clock time and no machine path, each of the seven stage files lists the 35 inputs
+   of the study with role and SHA-256 (29 distinct files), and a test regenerates them and
+   compares them byte for byte with the committed ones (`docs/identification_m50t.md` section 6).
+   Every closed-loop result names the plant file by its SHA-256. Adding a stage did not change the
+   files of the earlier stages.
 9. **When a comparison fails and the model is changed, say what the second comparison is.**
    *M50T:* after the first module result the candidates for the changed rules were fixed by
    principle, the rule that selects one was fixed before any candidate was evaluated, the choice
@@ -603,10 +612,11 @@ Choose them before any model result and never fit on them.
 > claimed SOC bin, temperature and C-rate range. The M50T shows what the cell model reached at
 > 25 degC in mid SOC (box A) and that the virtual pack adds no measurable numerical error to its
 > cell model (<= 0.0015 mV, Table 3). On the measured 1S4P modules compared so far (the Mendeley
-> set, 2026-11-30) the virtual module was 36.8 mV RMSE away over a full discharge with cell
-> models built by the rules of S5; with the rules of S7 it is 17.0 mV away on that record and
-> 13.2 mV on a record that had never been simulated, both within 20 mV RMSE and 50 mV at most in
-> SOC 0.1 to 0.9. That is one type of parallel module at 25 degC on discharge (section 1.4).
+> set, 2026-11-30) the virtual module was 36.8 mV RMSE away in SOC 0.1 to 0.9 of a full
+> discharge with cell models built by the rules of S5; with the rules of S7 it is 17.0 mV away on
+> that record and 13.2 mV on a record that had never been simulated, both within 20 mV RMSE and
+> 50 mV at most in SOC 0.1 to 0.9. That is one type of parallel module at 25 degC on discharge
+> (section 1.4).
 
 ## 5. Sources and data citations
 

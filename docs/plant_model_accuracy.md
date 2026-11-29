@@ -419,7 +419,7 @@ RMSE is 18.39 mV (H15) and the worst max |error| 36.65 mV (H11); for S6 in [0.2,
 
 ### 3.1 Timeline
 
-| when (UTC) | state | saved in | details |
+| when (UTC; rows marked "local" carry local dates of the team laptop, UTC+9) | state | saved in | details |
 |---|---|---|---|
 | 2026-11-01 16:06 | first real-data study: S0-S4 on H1-H3; spread of 17 cells | `runs/ident_m50t_cellD/before_2026-11-02/`; commit f298a17 | section 3.2 |
 | 2026-11-01 17:02-17:03 | sensitivity runs of the corrections | `runs/ident_m50t_cellD/method_corrections/` | section 3.3 |
@@ -438,8 +438,8 @@ RMSE is 18.39 mV (H15) and the worst max |error| 36.65 mV (H11); for S6 in [0.2,
 | 2026-11-29 and 2026-11-30 (local dates) | module check, first round: the virtual module against measured 1S4P modules, criteria fixed before the result; cell models by the rules of S5; module voltage outside the criteria (2) | `docs/module_blind_check.md` sections 1 to 10 | section 4.4 |
 | 2026-11-30 (local date) | eight candidate identification rules scored on cell-level data; the selection rule, fixed before any number, takes the pair (`tau_pulse`, `rest`) (2) | `runs/rule_candidates/summary.json`; `docs/module_blind_check.md` section 12.8 | section 3.11 |
 | 2026-11-30 (local date) | module check, second round with the selected rules (2) | `docs/module_blind_check.md` sections 12.9 and 12.10 | section 4.4 |
-| 2026-11-29 17:51 | regeneration of the study with an eighth stage, S7 (the selected rules); rule 3 ships S7; no number of S0..S6 changed | `runs/ident_m50t_cellD/`, `engine/plant/` (commit ab2cc59) | section 3.11 |
-| 2026-11-29 18:16 | consistency test rerun on the shipped S7 file | `runs/plant_rc_consistency/consistency.json` | section 4.2 |
+| 2026-11-29 17:51 (02:51 on 2026-11-30 local) | regeneration of the study with an eighth stage, S7 (the selected rules); rule 3 ships S7; no number of S0..S6 changed | `runs/ident_m50t_cellD/`, `engine/plant/` (commit ab2cc59) | section 3.11 |
+| 2026-11-29 18:16 (03:16 on 2026-11-30 local) | consistency test rerun on the shipped S7 file | `runs/plant_rc_consistency/consistency.json` | section 4.2 |
 
 Times from the `README.md` headers and `created_utc` fields of the named folders (model v2: the
 `created_utc` of the 2026-11-02 generation, which the regenerated files replaced by
@@ -802,13 +802,13 @@ validated by any stage.
 
 **In short: the virtual pack is verified to compute the identified cell model correctly, in
 series and in parallel. It was compared with measured parallel modules on 2026-11-30 (section
-4.4). With cell models built by the rules of S5 its voltage was outside the criteria over a full
-discharge, because of the cell model. With the two changed rules that became S7 it is within them
-on the primary record and on a record that had never been simulated before; the platform's pack
-with the shipped S7 is at 17.2 mV RMSE and 50.6 mV at most on the primary record, the largest
-error 0.6 mV above the limit. On the records without resistance between the cells the branch
-currents are within the criterion on the size of the error in both rounds. All of this is for one
-type of parallel module, at 25 degC, on discharge.**
+4.4). With cell models built by the rules of S5 its voltage was outside the criteria in SOC 0.1 to
+0.9 of a full discharge, because of the cell model. With the two changed rules that became S7 it
+is within them on the primary record and on a record that had never been simulated before; the
+platform's pack with the shipped S7 is at 17.2 mV RMSE and 50.6 mV at most on the primary record,
+the largest error 0.6 mV above the limit. On the records without resistance between the cells the
+branch currents are within the criterion on the size of the error in both rounds. All of this is
+for one type of parallel module, at 25 degC, on discharge.**
 
 ### 4.1 What the virtual pack is and what it logs
 
@@ -842,7 +842,7 @@ only a real module has are not covered by the tests:
 
 | test | compared | setup | max difference | tolerance | source |
 |---|---|---|---|---|---|
-| plant / identification consistency | the 3 logged group voltages vs an `ecm_simulate` replay of the logged per-cell current (pack current / Np) | the shipped plant file, 3S4P, 12 identical cells at SOC 0.6, 660 s: 60 s at -1C, rest, 60 s at +0.3C, rest, 300 s of WLTP | shipped S7 (run of 2026-11-30): 0.00042 mV (RMSE 0.00023 mV), while the RC part of the voltage reaches 51.12 mV; shipped S5 (run of 2026-11-06): 0.00044 mV (RMSE 0.00021 mV), RC part 43.95 mV | 3 mV | `runs/plant_rc_consistency/consistency.json` (the file of 2026-11-30 holds the S7 run; the S5 run is kept in `evidence/2026-11-06/model_checks/plant_rc_consistency/`) |
+| plant / identification consistency | the 3 logged group voltages vs an `ecm_simulate` replay of the logged per-cell current (pack current / Np) | the shipped plant file, 3S4P, 12 identical cells at SOC 0.6, 660 s: 60 s at -1C, rest, 60 s at +0.3C, rest, 300 s of WLTP | shipped S7 (run of 2026-11-30, local date; 2026-11-29 18:16 UTC): 0.00042 mV (RMSE 0.00023 mV), while the RC part of the voltage reaches 51.12 mV; shipped S5 (run of 2026-11-06): 0.00044 mV (RMSE 0.00021 mV), RC part 43.95 mV | 3 mV | `runs/plant_rc_consistency/consistency.json` (the file of 2026-11-30 holds the S7 run; the S5 run is kept in `evidence/2026-11-06/model_checks/plant_rc_consistency/`) |
 | ECM / Simscape equivalence | the same, for every model structure a plant file may have | 5 cases: 4 synthetic plant files (1 or 2 RC pairs, with and without hysteresis) plus the two-pair hysteresis file with job deviations of +20 % RC and -25 % tau on every cell and initial hysteresis state +0.4; 3S4P, 1080 s incl. WLTP | worst 0.00147 mV, while the second RC pair contributes 42.00 mV (61.72 mV with the +20 % RC deviation), the hysteresis up to 23.68 mV and the deviations up to 31.99 mV | 1 mV | `runs/ecm_simscape_equivalence/equivalence.json` |
 | heterogeneous parallel group | the 3 group voltages vs an independent group solver (equal terminal voltage, sum = group current, steps of at most 2 ms) | S6 plant file, 3S4P, every cell different: SOC 0.12-0.62, hysteresis state -1..+1, capacity -5..+5 %, R0 +/-3 %, OCV +/-0.3 %, RC +/-10 %, tau +/-10 %; 600 s with -1C, +0.5C and -2C | 0.00032 mV (RMSE 0.00007 mV) | 1 mV | `runs/parallel_group_equivalence/summary.json` |
 
@@ -873,11 +873,11 @@ matched within 0.0009 mV (message of commit e1db124).
 the Simscape pack against the identified cell model, 0.0003-0.0015 mV. Grey: what a wrong
 parallel model or a model without hysteresis would show in the same run, 67.92 and 20.71 mV.
 Orange: the shipped cell model against measured cells, 36.65 mV (worst inside its validated bin)
-and 47.11 mV (H1, SOC 0.1-0.9). The virtual module against a measured module: no number yet.
-The figure shows the state of 2026-11-06, before S7 and before the module check: its orange bars
-are those of S5 (for the shipped S7 they are 32.13 mV and 23.19 mV), and the numbers of the
-virtual module against measured modules are in section 4.4. Sources: the three JSON files above,
-`study_bins.csv`, `study_holdouts.csv`.*
+and 47.11 mV (H1, SOC 0.1-0.9). The figure has no bar for the virtual module against a measured
+module (it was drawn before the module check). It shows the state of 2026-11-06, before S7: its
+orange bars are those of S5 (for the shipped S7 they are 32.13 mV and 23.19 mV), and the numbers
+of the virtual module against measured modules are in section 4.4. Sources: the three JSON files
+above, `study_bins.csv`, `study_holdouts.csv`.*
 
 ![Closed-loop group voltage against the identified model](figures/accuracy/acc_pack_consistency_overlay.png)
 
@@ -948,7 +948,7 @@ minutes; S5 was the shipped stage then:
 | closer to the measurement than the equal split | every cell | one cell of four: outside | two cells of four: outside |
 
 The virtual module is too low between SOC 0.5 and 0.8 (up to 64 mV) and below 0.3 (103 mV at SOC 0.1); above SOC
-0.8 and between 0.3 and 0.5 it is within 16 mV at every sample.
+0.8 and between 0.3 and 0.5 its error is at most 16.0 mV.
 
 What the result is made of (looked at after the result; not part of the check): each cell model alone, driven by
 the current its own cell carried, is off in the same places by the same amounts (RMSE 25.7 to 43.8 mV for the four
@@ -958,12 +958,13 @@ identified from rests after pulses of 6 minutes and holds too much between SOC 0
 SOC 0.3. Both are weak places that section 5.2 named for S5 before the check (the bins [0.5, 0.7) and the low
 SOC).
 
-The branch currents of four similar cells are equal within 2 %, which is also the accuracy of the sensors. The model
-is within 2.5 % of the measurement, and a statement that it reproduces the sharing better than "equal" cannot be
-made from this record. In the secondary record, where a resistance between the cells makes the sharing unequal by up
-to 15 %, a ladder model is closer than the equal split in three of four cells without being within the limit; that
-record is outside in every quantity under the assumption that was counted, and the article does not say where its
-resistors sit (`module_blind_check.md`, section 10.3).
+The branch currents of four similar cells are equal within 2 % by RMSE (the equal split's largest error is 7.22 %),
+which is also the accuracy of the sensors. The model is within 2.5 % of the measurement by RMSE (7.50 % at most),
+and a statement that it reproduces the sharing better than "equal" cannot be made from this record. In the secondary
+record, where a resistance between the cells makes the sharing unequal by up to 15 %, a ladder model is closer than
+the equal split in three of four cells without being within the limit; that record is outside in every quantity
+under the assumption that was counted, and the article does not say where its resistors sit
+(`module_blind_check.md`, section 10.3).
 
 **Second round: two identification rules of the cell model changed, then the same check again.** After the first
 result the lead decided to improve the cell model and to compare again, keeping the first result as the "before".
@@ -1001,9 +1002,11 @@ and 14.23 % at most, with 6 mOhm between neighbours), and the 1 mOhm record is w
 
 What stays weak after the second round:
 
-- **SOC 0.1 to 0.3 and below.** The virtual module is 12 to 45 mV too low between SOC 0.1 and 0.3 in every record,
-  and 37 to 113 mV too low below SOC 0.1. The single-cell records of the module cells hold no rested voltage below
-  SOC 0.1 for the OCV to hold on to.
+- **SOC 0.1 to 0.3 and below.** With the selected rules the virtual module is 12 to 45 mV too low between SOC 0.1
+  and 0.3, and 37 to 113 mV too low below SOC 0.1, on the two records without resistors and on the two with
+  resistors taken with a resistance at the terminals (`module_blind_check.md` section 12.9). The single-cell records
+  of the module cells hold no rested voltage below their lowest anchor (SOC 0.087 to 0.107; 0.059 for the aged cell
+  Y1) for the OCV to hold on to.
 - **The 1 mOhm record at 0.75C** is outside with the selected rules as well (22.5 / 71.8 mV); its error is in SOC
   0.1 to 0.3, and above SOC 0.3 every bin is within 20 mV RMSE.
 - **The platform's pack with the shipped S7** is within by RMSE and 0.6 mV outside by the largest error on the
@@ -1053,7 +1056,7 @@ error is 0.6 mV above the limit).
 | virtual module vs a measured module: voltage, the platform's pack with the shipped S7 | the primary record; the shipped cell file with the capacity and R0 deviations of the four cells | 17.2 mV RMSE / 50.6 mV max; with four equal cells 15.5 / 42.9 mV (shipped S5: 45.3 / 133.6 and 43.5 / 127.1 mV) | `docs/module_blind_check.md` 12.9, 12.10 | RMSE within; **the largest error is 0.6 mV above the limit** with the deviations, within with four equal cells; not blind |
 | virtual module vs a measured module: branch currents | the same two records | every cell within 1.92 % RMSE and 7.43 % max of the mean branch current on the primary record and 2.19 % / 8.19 % on the record never simulated before (limits 5 / 12.5); closer than the equal split in one cell of four on the primary record (four similar cells) and in three of four on the other (one cell differs) | `docs/module_blind_check.md` 12.9 | within the criterion on the size of the error; beyond the equal split nothing is shown on the primary record |
 | modules with resistors between the cells | the 3 mOhm record (secondary) and the 1 mOhm record, 25 degC | 3 mOhm under the counted assumption (3 mOhm between neighbours, none at the terminals): 133.9 / 154.2 mV; taken as 6 mOhm between neighbours and 6 mOhm at the terminals: 11.4 / 29.2 mV with the branch currents outside by the largest error (14.23 %); 1 mOhm, taken as 2 mOhm between neighbours and 2 mOhm at the terminals: 22.5 / 71.8 mV | `docs/module_blind_check.md` 12.9 | **outside the criteria** as counted; where the resistors sit is not known from the article, and the platform's pack has no resistance between parallel cells |
-| a series connection, temperature differences between cells, a module on charge, a module below SOC 0.1, a whole pack vs a measurement | - | none (below SOC 0.1 the virtual module is 37 to 113 mV too low) | - | **not validated** |
+| a series connection, temperature differences between cells, a module on charge, a module below SOC 0.1, a whole pack vs a measurement | - | none (below SOC 0.1 the virtual module with the rules of S7 is 37 to 113 mV too low on the two records without resistors and on the two with resistors taken with a resistance at the terminals) | - | **not validated** |
 | cell-to-cell spread used by the pack | 25 Imperial beginning-of-life cells | capacity 0.387 %, R0 1.582 %, RC 2.356 %, tau 2.076 % (1 sigma) | `engine/plant/m50t_spread.json` | measured statistics |
 
 File paths in this table: `study_*.csv` and `validity_maps.json` are in
@@ -1078,9 +1081,10 @@ File paths in this table: `study_*.csv` and `validity_maps.json` are in
   fails every stage, and its capacity is 4.19 % lower.
 - **Charging.** The shipped S7 has no hysteresis, and its OCV follows voltages rested after
   discharge pulses. It is too low on a charge: H4 32.38 mV and H10 27.01 mV RMSE, against 20.61
-  and 16.17 mV with S5 and 8.52 and 8.60 mV with S6. Charge records are what keeps five of its
-  other bins from being validated (section 2.5). A hysteresis stage on top of S7 was not built,
-  and every module record of section 4.4 is a discharge.
+  and 16.17 mV with S5 and 8.52 and 8.60 mV with S6. H4 and H10 fail in six of the seven bins
+  above SOC 0.1 that S7 does not validate, and in four of them nothing else fails; in a fifth,
+  [0.7, 0.8), only the charge H5 fails (section 2.5). A hysteresis stage on top of S7 was not
+  built, and every module record of section 4.4 is a discharge.
 - **Hysteresis rate from full reversals only (S6).** Both fitting records reverse at the SOC ends;
   no fitting record reverses in mid-SOC. H5 (a partial reversal at SOC 0.77) fails S6 with an RMSE
   of 31.52 mV (criterion 20 mV). The one-state model has no minor loops, the instantaneous term is
@@ -1095,7 +1099,9 @@ File paths in this table: `study_*.csv` and `validity_maps.json` are in
   fail on their maximum near SOC 0.1. S7 anchors its OCV on rested voltages down to SOC 0.0136: it
   is closer than S5 there on the discharges of the fitted cell and further away on the drive
   cycles to the cut-off and on the Oxford cell (section 3.11). On the measured modules the virtual
-  module is 12 to 45 mV too low between SOC 0.1 and 0.3 and 37 to 113 mV below 0.1 (section 4.4).
+  module with the rules of S7 is 12 to 45 mV too low between SOC 0.1 and 0.3 and 37 to 113 mV
+  below 0.1, on the two records without resistors and on the two with resistors taken with a
+  resistance at the terminals (section 4.4).
 - **Mid-SOC dynamics of S5/S6.** Both fail H1 and H2 in [0.5, 0.7) where S3 passes H1. S7 passes
   both there.
 - **Long constant discharge, and what the bound of S7 cannot see.** With the rules of S5 the cell
@@ -1149,8 +1155,9 @@ section 6):
   `runs/rule_candidates/summary.json`. The self-test log quoted in section 1.3,
   `logs/test_ident_synthetic_v2.log`, is of the study of 2026-11-02.
 - Module check: `docs/module_blind_check.md` (every number of section 4.4 and of the module rows
-  of section 5.1 is copied from its sections 10.2, 10.3 and 12.8 to 12.10; its section 11 says
-  how to repeat the runs).
+  of section 5.1 is copied from its sections 5.2, 10.2, 10.3 and 12.8 to 12.10; its section 11
+  gives the commands of the runs of the first round and says what the second round changes in
+  them).
 - Earlier states: `runs/ident_m50t_cellD/before_2026-11-02/`, `before_v2_2026-11-02/`,
   `method_corrections/no_rc_corrections/`, `method_corrections/saturation_only/`; commits f298a17
   and e1db124.

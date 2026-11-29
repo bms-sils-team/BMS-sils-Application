@@ -370,7 +370,8 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
   Np, as the UI does today); or Ns rows of Np numbers (k = series group = `v_group_k`, j = parallel position).
   Refused before MATLAB with an English message: a transposed matrix, a flat list of Ns x Np numbers, any other
   length, SOC outside [0, 1] or not finite, a hysteresis state outside [-1, 1]. Canonical input passes unchanged, so
-  the job.json bytes of committed scenarios stay the same (all 14 committed Tier B scenarios use a scalar or 3 x 4
+  the job.json bytes of committed scenarios stay the same (all 14 committed Tier B scenarios (14 then; 12 and the 11
+  S5 copies since 2026-11-30) use a scalar or 3 x 4
   rows). The UI keeps its own input rule (`app/streamlit_app.py:_group_socs`, committed in `f83560d`: a shorter
   per-group list repeats from its first value, the values after the first Ns of a longer list are not used, and pages
   1 and 5 show a warning) and always hands the job builder full rows.
@@ -1391,8 +1392,8 @@ Gate trees, so that like is compared with like:
 | G-RJ re-judge anchors | `test_applicability.py::test_3s4p_closed_loop_suite_rejudges_exactly_as_recorded` (14 recorded 3S4P runs, every field of every check and the traceability), the K1/K2 fixture tests, `test_failure_semantics` with the recorded `RUN-20261103-0008` | pass, with no wording change |
 | G-PY | full pytest with `BMS_REQUIRE_DLLS=1`, console code page 949 (until `test_app_network` decodes UTF-8), in the tree state named above | no new failure or skip against the count recorded for the same tree state at the S0 gate (main tree at `b6c25e8`: 1264 passed, 2 skipped). The 2026-11-10 count (567 passed, 4 skipped) was measured without the safety core, whose `tests/python/conftest.py` reads `BMS_REQUIRE_DLLS`, so it is not a reference |
 | G-ML MATLAB | `engine/tests`: `smoke_tier_b`, `test_plant_rc_consistency`, `test_ecm_simscape_equivalence`, `test_parallel_group_equivalence`, `test_harness_cache_integrity`, `test_harness_cache_lock`, in a sibling worktree or with `BMS_SILS_DATA` set | PASS with the recorded numbers: COV trip tick 49; max 0.0004 mV (limit 3 mV); worst 0.0015 mV (limit 1 mV); max 0.0003 mV (limit 1 mV). The gate fails if `test_plant_rc_consistency` printed "WLTP profile not found" (l.61): without `..\data` it silently skips its WLTP segment |
-| G-HASH | `test_safety_guardrails` (V0 `0b3d835f...`, POC `29b981b4...`, the SAFETY set bound by the concept, the 611-file manifest of `evidence/2026-11-06`, the fixture manifests), `test_scenario_hashes` (the evidence key and the LF-normalised bytes of the 481 scenario files plus the 9 baseline extras), the snapshot tests | pass in the lead's tree and in a fresh checkout alike |
-| G-JOB | job.json from the old builder and from the new one, for the 14 committed Tier B scenarios and the 9 baseline extras | byte-identical |
+| G-HASH | `test_safety_guardrails` (V0 `0b3d835f...`, POC `29b981b4...`, the SAFETY set bound by the concept, the 611-file manifest of `evidence/2026-11-06`, the fixture manifests), `test_scenario_hashes` (the evidence key and the LF-normalised bytes of the 479 scenario files under `scenarios/`, the 9 baseline extras and the 11 S5 copies of `tests/fixtures/generated_b_s5`: 499 rows; 481 + 9 before 2026-11-30), the snapshot tests | pass in the lead's tree and in a fresh checkout alike |
+| G-JOB | job.json from the old builder and from the new one, for the 12 committed Tier B scenarios (14 before 2026-11-30), the 9 baseline extras and the 11 S5 copies of `tests/fixtures/generated_b_s5` | byte-identical |
 | G-STRUCT | an order-insensitive dump of a freshly built harness: block paths, types, dialog parameters, lines, model settings, model-workspace defaults | identical to the reference dump (from S3b: identical outside the pack) |
 | G-PACK | the conformance kit on a candidate plugin: static, port, electrical, loop, determinism (+ thermal) | every check of the required levels passes; report C31 attached |
 | G-BOUNDARY | `test_oracle_poc_replay`, `test_module_boundaries`, `test_pack_boundary`, and from S3 `test_loop_invariants.m` | pass |
@@ -1751,7 +1752,8 @@ way (the rest of the text is unchanged):
   history; its sign-in was not checked.
 - Contracts: C03 and C04 got their folders in S1, as table 3.2 says (`contracts/plant_file/1/`,
   `contracts/scenario/1/`), although the S1 row of 7.1 does not list them; `tests/python/test_contracts.py` validates
-  the 490 scenario files (M01) and the 8 plant files (9 since 2026-11-30). `bms_core/contracts/` comes with the first code that reads a
+  the 490 scenario files (M01; 499 since 2026-11-30: 9 generated on S7 in place of 11, plus the 11 frozen S5 copies)
+  and the 8 plant files (9 since 2026-11-30). `bms_core/contracts/` comes with the first code that reads a
   contract (S3d): S1 adds no product code, so until then the readers and validators of CON live in
   `tests/python/test_contracts.py`. `contracts/modules.yaml` differs from Appendix A in four places
   (`contracts/modules/1/CHANGELOG.md`).

@@ -96,8 +96,8 @@ The regeneration of 2026-11-30 added S7 and changed no number of S0..S6. `m50t_s
 `m50t_s6.json` and `m50t_spread.json` have the bytes they had before (SHA-256 compared before and
 after), and the S0..S6 cells of the result tables of sections 3.5 and 3.6 were compared with the
 new outputs before the S7 column was added. `m50t_s7.json` is new, and `shipped_stage.json`
-changed: it names S7 and holds the coverage and the rule-4 cases of eight stages (sections 3.4 and
-3.7).
+changed: it names S7, holds the coverage of the stage files S1..S7 and the rule-4 cases of all
+eight stages S0..S7 (sections 3.4 and 3.7).
 
 Related: `docs/data_sources.md` (datasets and the data folder), `docs/references.md` (citations),
 `docs/architecture.md` (where the plant and the validity gate sit), `engine/+bms_engine/+ident/*.m`
@@ -434,10 +434,10 @@ charge from SOC 0.77 straight after the first WLTP discharge (RMSE 31.52 mV agai
 criterion 20 mV).
 
 What S7 changes against S5, on which it is built: the discharge records of the fitted cell and the
-25 degC drive cycles improve by about half (H1 19.18 -> 9.13 mV, H2 19.62 -> 10.00 mV, H6 19.68 ->
-8.79 mV, H7 19.31 -> 8.50 mV) and H5 now passes; the charge hold-outs H4 and H10 get worse (20.61
--> 32.38 mV, 16.17 -> 27.01 mV), and so does the largest error of H11..H17. Section 7.5 has the
-comparison record by record and section 7.7 what is worse.
+25 degC drive cycles from full, H6 and H7, improve by about half (H1 19.18 -> 9.13 mV, H2 19.62 ->
+10.00 mV, H6 19.68 -> 8.79 mV, H7 19.31 -> 8.50 mV) and H5 now passes; the charge hold-outs H4 and
+H10 get worse (20.61 -> 32.38 mV, 16.17 -> 27.01 mV), and so does the largest error of H11..H17.
+Section 7.5 has the comparison record by record and section 7.7 what is worse.
 
 ### 3.6 Per-bin results and the strict validity map of every stage
 
@@ -623,8 +623,10 @@ v2, brought up to the eight stages where it names the shipped stage.
   whose map is empty (SCN-COV-CL-301, SCN-OCD-CL-302, SCN-COV-CL-303), with PLANT_UNVALIDATED. The
   seventh, the positive control SCN-CL-OCD-VALIDITY-INSIDE-01, stayed inside the validated bin and
   was judged PASS (lowest group voltage 3.4154 V against the 2.0 V bound, far from the limit).
-  This document quotes no closed-loop result on S7: the generated scenarios and the recorded
-  closed-loop baselines are made again when the shipped stage changes.
+  This document quotes no closed-loop result on S7: the generated scenarios were made again on S7
+  on 2026-11-30 (9 scenarios, not yet run in the closed loop), and the closed-loop baseline of
+  2026-11-10 keeps the stage it was recorded on, S5 (its suite 1 runs the byte copies in
+  `tests/fixtures/generated_b_s5`).
 - **Bottom bin [0, 0.1) is validated for no stage.** Every counted hold-out that reaches it fails
   there for every stage, with one exception (H2 with S3: 18.81 / 47.39 mV). For S0..S6 the reasons
   are the C/10 pseudo-OCV below about 5 % SOC (the rested cell sits near 2.94 V, the C/10 curve
@@ -661,8 +663,8 @@ v2, brought up to the eight stages where it names the shipped stage.
 | H12 | drive cycle WLTP to 2.5 V (Expt 4 cell E, set 1, 25 degC) | `first_full_discharge` | 25444 | 25429 | 1.0000 | +1 | 4.8505 | applies | mixed |
 
 H4 starts from a rest at 4.0476 V, charges 0.8817 Ah at 0.3C to the CV cut-off, then rests 7260 s;
-soc0 = 1 - 0.8817 / 4.8600 = 0.8186; it ends one sample before the S2/S3/S5 fitting range of the
-same file. H5 is a CC-only 0.3C charge to 4.2 V right after the first WLTP discharge (soc0
+soc0 = 1 - 0.8817 / 4.8600 = 0.8186; it ends one sample before the S2/S3/S5/S7 fitting range of
+the same file. H5 is a CC-only 0.3C charge to 4.2 V right after the first WLTP discharge (soc0
 forward-anchored). H6..H9 are a 5 A step of 250 mAh plus one 3600 s WLTP pass from the rested full
 state. H11/H12 run WLTP to the 2.5 V cut-off right after a CV cut-off; H10 is the CC-CV charge after
 H11 from 2.626 V (soc0 end-anchored). Details per segment: `checks.json` `expt4_records`. Expt 4
@@ -826,9 +828,10 @@ It was traced to two rules of S5 (section 3.2):
    is the relaxation amplitude scaled by 1 / (1 - exp(-Tp / tau2)), because the pair has not
    saturated during a pulse of Tp seconds (correction (a) of section 2). With tau2 several times
    Tp that factor is large, and what it multiplies was never in the data: the pulses last 288 s.
-   In S5 tau2 is longer than the pulse in 22 of the 24 used pulses (193..1689 s) and the factor is
-   1.29..6.37. A discharge that lasts longer than tau2 lets the pair build up fully, and the cells
-   do not drop that much. At SOC 0.65 the S5 table holds R2 = 54.14 mOhm with tau2 = 1237 s.
+   In S5 tau2 is longer than the pulse in 22 of the 24 used pulses (tau2 193..1689 s over the 24,
+   400..1689 s over those 22) and the factor is 1.29..6.37. A discharge that lasts longer than
+   tau2 lets the pair build up fully, and the cells do not drop that much. At SOC 0.65 the S5
+   table holds R2 = 54.14 mOhm with tau2 = 1237 s.
 2. **The OCV table.** It is the C/10 discharge curve plus one constant, mean(R0 + R1 + R2) times
    the C/10 current: +41.52 mV at every SOC. The rested voltages of the same GITT record say that
    the distance between the C/10 curve and the rested cell is not one constant: +25.2..+44.0 mV
@@ -924,8 +927,9 @@ Three pulses where the bound acts, S5 -> S7: at the relaxation SOC 0.629, R2 55.
 631 s). At SOC 0.65: R2 26.67 mOhm with 288 s (S5: 54.14 mOhm with 1237 s).
 
 The rest after a pulse is fitted less closely than by S5: what relaxes more slowly than the pulse
-lasted is no longer taken for an RC pair. The residual is largest where S5 had its longest time
-constants: 11.46 mV at the relaxation SOC 0.014, 4.79 mV at 0.053 and 4.25 mV at 0.671.
+lasted is no longer taken for an RC pair. The residual is largest at the relaxation SOC 0.014
+(11.46 mV), 0.053 (4.79 mV) and 0.671 (4.25 mV), where S5 had R2 184.01, 78.69 and 52.72 mOhm with
+tau2 1249, 1260 and 785 s.
 
 **The OCV** (`study.json` `s7.anchors`). 25 anchors: the 24 rests of the used pulses (relaxation
 SOC 0.0136..0.9588) and the rested voltage before the first pulse, 4.1844 V at SOC 1. The shift D
@@ -1044,15 +1048,15 @@ The decision depends on rule 4 as it did before (section 3.4): as decided, S7; w
 counted, S6 (coverage 0.5405 against 0.3603 for S7 and 0.1802 for S5); with all three counted, S7
 with the one bin [0.4, 0.5) (0.2006), where before S7 no stage had a validated bin.
 
-Replacing the shipped stage had two conditions, fixed by the lead before any result of the round
-(`docs/module_blind_check.md` section 12.7): rule 3 of this study, applied unchanged, selects the
-new stage; and the module check agrees. Both hold. On the primary module record the voltage went
-from 36.8 / 103.2 mV to 17.0 / 47.8 mV (RMSE / largest error, SOC 0.1..0.9), and on the counted
-record that had never been simulated before the selected rules give 13.2 / 31.1 mV where the rules
-of S5 give 36.6 / 90.1 mV (section 12.9 there, which also says what stays weak). The platform's
-pack with the shipped `m50t_s7.json` and the deviations of the four cells of the primary record is
-at 17.2 / 50.6 mV, its largest error 0.6 mV above the limit (S5: 45.3 / 133.6 mV; section 12.10
-there).
+Replacing the shipped stage had two conditions, fixed before any result of the round, after the
+lead had agreed to replace it if the evaluation came out well (`docs/module_blind_check.md` section
+12.7): rule 3 of this study, applied unchanged, selects the new stage; and the module check agrees.
+Both hold. On the primary module record the voltage went from 36.8 / 103.2 mV to 17.0 / 47.8 mV
+(RMSE / largest error, SOC 0.1..0.9), and on the counted record that had never been simulated
+before the selected rules give 13.2 / 31.1 mV where the rules of S5 give 36.6 / 90.1 mV (section
+12.9 there, which also says what stays weak). The platform's pack with the shipped `m50t_s7.json`
+and the deviations of the four cells of the primary record is at 17.2 / 50.6 mV, its largest error
+0.6 mV above the limit (S5: 45.3 / 133.6 mV; section 12.10 there).
 
 ### 7.7 Where S7 is worse, and what keeps its other bins from being validated
 
@@ -1075,10 +1079,10 @@ there).
   (cause not tested).
 - **The aged record H3** (not counted): 38.96 / 139.97 mV -> 42.80 / 167.58 mV.
 - **H2 in the second validated bin**: 10.96 -> 18.39 mV RMSE in [0.4, 0.5), 1.6 mV below the limit.
-- **The module cells under 1C pulses.** Cell models built by the rule `rest` from the single-cell
-  records of the module check sit 16 to 20 mV above the measurement under the 1C pulses of those
-  records (9 to 13 mV with the rules of S5), with every RC rule (`docs/module_blind_check.md`
-  section 12.8).
+- **The module cells under 1C pulses.** Cell models built by the selected rules from the
+  single-cell records of the module check sit 16 to 20 mV above the measurement under the 1C
+  pulses of those records (9 to 13 mV with the rules of S5); the OCV rule `rest` raises this error
+  with every RC rule (`docs/module_blind_check.md` section 12.8).
 
 What keeps the other eight bins of S7 from being validated (failing counted hold-outs with RMSE /
 max in mV, `validity_maps.json`):
@@ -1112,10 +1116,12 @@ Part D, charge hold-out: RMSE 38.73 mV for S7, 30.35 mV for S5, 0.70 mV for S6).
   bytes of those files. In `m50t_s7.json` it reads "S7", the decision among all stages, and the
   `identified_from.note` of that file says so. The shipped stage is read from
   `shipped_stage.json`, never from this field.
-- Two role texts still name the stages of model v2 only, for the same reason (they are part of the
-  bytes of the files of S1..S6): "fitting data of S1-S6" in `source`, and "fit:gitt (S2 R0, S3 RC,
-  S5 two RC)" in `identified_from.inputs` and in `provenance.json`. S7 is fitted on the same
-  records, as its own `source` text says ("the records of S5 by two changed rules").
+- Three role texts still name the stages of model v2 only, for the same reason (they are part of
+  the bytes of the files of S1..S6): "fitting data of S1-S6" in `source`, and "fit:c10_dis (S1,
+  S3/S4/S5 OCV, S6 OCV + hysteresis)" and "fit:gitt (S2 R0, S3 RC, S5 two RC)" in
+  `identified_from.inputs` and in `provenance.json`. S7 is fitted on the same records (the C/10
+  discharge and the GITT25 range), as its own `source` text says ("the records of S5 by two
+  changed rules").
 - `study.csv` is a regular comma-separated file. Since S7 its `data_used` and `model` texts are
   long, and MATLAB's `readtable` with automatic delimiter detection takes the file for
   space-delimited. Read it with `readtable(file, "TextType", "string", "Delimiter", ",")`, as

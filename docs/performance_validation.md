@@ -228,10 +228,10 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
   - First round, the check as it was fixed, with cell models built by the rules of S5 (one module, discharged at
     about 0.66C). In SOC 0.1 to 0.9 the module voltage is off by 36.8 mV RMSE and 103.2 mV at most (limits 20 and
     50): outside, target missed. Every branch current is within 2.45 % RMSE and 7.50 % at most (limits 5 and 12.5),
-    and the model is not closer to the measurement than an equal split, because the measured currents are equal
-    within the accuracy of their sensors. Looked at after the result: one cell model driven by the current its cell
-    carried is off in the same way, so the error is that of the cell model over a long discharge (SOC 0.5 to 0.8 and
-    below 0.3), not of the parallel connection.
+    and the model is closer to the measurement than an equal split in one cell of four only (criterion B outside),
+    because the measured currents are equal within the accuracy of their sensors. Looked at after the result: one
+    cell model driven by the current its cell carried is off in the same way, so the error is that of the cell model
+    over a long discharge (SOC 0.5 to 0.8 and below 0.3), not of the parallel connection.
   - Second round, after two identification rules of the cell model were changed (the slow time constant bounded by
     the pulse duration, the OCV through the rested voltages; chosen on cell-level data by a rule fixed before any
     candidate was evaluated; now stage S7). The same record is at 17.0 mV / 47.8 mV: within. That record was known
@@ -242,7 +242,8 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
   - The platform's pack with the shipped S7 and the deviations of the four cells, on the first record: 17.2 mV /
     50.6 mV, within by RMSE and 0.6 mV outside by the maximum (with S5: 45.3 mV / 133.6 mV); with four equal cells
     15.5 mV / 42.9 mV, within.
-  - What stays weak: SOC 0.1 to 0.3 (12 to 45 mV too low in every record) and below 0.1; the record with 1 mOhm
+  - What stays weak: SOC 0.1 to 0.3 (12 to 45 mV too low with the new rules on the two records without resistors
+    and on the two with resistors taken with a resistance at the terminals) and below 0.1; the record with 1 mOhm
     resistors at 0.75C is outside (22.5 mV / 71.8 mV); every record is a discharge, at one temperature, from one
     laboratory. Nothing was compared about a series connection, temperature differences or charging.
 - **Not done.** A series connection or a whole pack against a measurement, and a thermal model. The cell
@@ -257,7 +258,8 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
 - The mutation test covers the v1 example, not the demo firmware (section 3.1).
 - Seven requirements have no verdict of their own (section 3.4), and the decision coverage is below its
   target (section 3.5).
-- The pack is validated in one SOC bin at 25 °C (section 5).
+- The pack is validated in one SOC bin at 25 °C on S5, the shipped stage of 2026-11-12 (section 5); the shipped S7 is
+  validated in two, SOC 0.3 to 0.5 (`identification_m50t.md` section 7.6).
 - One laptop and one toolchain: MSVC x64, MATLAB R2026a, Python 3.12.
 - The outputs of the runs of 2026-11-12 are on the team laptop under `runs/_perf_2026-11-12/`, which git
   ignores. A dated snapshot under `evidence/` is added only when the team lead asks for one.
