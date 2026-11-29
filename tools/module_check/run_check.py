@@ -8,7 +8,8 @@ The group is one of two:
 
 * ``--cells a.json b.json ...``: one cell file per position, cell k of the list being ``CurrentA_Cell_k`` and
   position 1 the one at the terminals (``ParallelGroup`` of tools/module_check/group_model.py), with an optional
-  resistance between neighbouring positions (``--link-mohm``) and optional deviations (``--deviation``);
+  resistance between neighbouring positions (``--link-mohm``), an optional resistance between the terminals and
+  position 1 (``--terminal-mohm``) and optional deviations (``--deviation``);
 * ``--platform-stage cell.json [--deviation dev.json]``: the platform's own ``Pack`` with that one cell file, one
   series group and as many parallel cells as the record has branch currents, the cells differing by deviations only
   (``PlatformGroup``): the pack exactly as the platform builds it. It has no link resistance.
@@ -27,6 +28,12 @@ at zero and the hysteresis state of its cell file. The input current drives the 
 next, to the last row of the step after the judged step (the rest that follows). The metrics are computed over the
 judged step (``judged``) and, apart from them, over the step after it (``rest_after``). ``start`` says how rested the
 start was (seconds and largest current of the step before) and what the cells started from.
+
+Terminal resistance. ``--terminal-mohm R`` puts a resistance between the module terminals and position 1 (a bar or a
+resistor that carries the whole current). It changes no cell current, so it is not part of the group: the simulated
+terminal voltage is the one of the group plus R times the input current of the row (a discharge current is
+negative, so the terminals sit below the first cell). The cell voltages of ``simulated.csv`` stay those of the
+cells. A rested start is not moved by it.
 
 Input current. With ``--input module`` (the default) the module current of the record, ``CurrentA``, drives the group
 in every row. A tester can log a module current that is not the current through the cells. ``--input branch-sum``
@@ -47,7 +54,7 @@ voltage, the cell currents, the cell voltages and the cell SOCs of the simulatio
 
 Usage (from the root of the working tree, Python 3.12 with -P):
     py -3.12 -P tools/module_check/run_check.py --record <csv> --cells <a.json> <b.json> ... --criteria <json>
-        --out <folder> [--link-mohm 0] [--deviation <json>] [--judged-step 5] [--occurrence K]
+        --out <folder> [--link-mohm 0] [--terminal-mohm 0] [--deviation <json>] [--judged-step 5] [--occurrence K]
         [--input module|branch-sum] [--balance-steps S ...] [--dt-max 0.002] [--temperature-c 25]
     py -3.12 -P tools/module_check/run_check.py --record <csv> --platform-stage <cell file> --deviation <json>
         --criteria <json> --out <folder> [--judged-step 5] [--occurrence K] [--input module|branch-sum]
@@ -323,7 +330,7 @@ class Check:
 def run_check(record_file, criteria_file, *, cells=None, platform_stage=None, deviation_file=None,
               link_mohm: float = 0.0, judged_step: int = 5, occurrence: Optional[int] = None,
               dt_max: float = DT_MAX_S, temperature_c: float = 25.0, input_current: str = "module",
-              balance_steps=None) -> Check:
+              balance_steps=None, terminal_mohm: float = 0.0) -> Check:
     """One check from its files; writes nothing. The arguments are those of the command line: ``input_current`` is
     ``--input`` ("module" or "branch-sum") and ``balance_steps`` the ``Step_Index`` values of ``--balance-steps``."""
     if bool(cells) == bool(platform_stage):
@@ -352,6 +359,9 @@ def run_check(record_file, criteria_file, *, cells=None, platform_stage=None, de
     t, v_meas, module, measured = data["t_s"], data["voltage_v"], data["current_a"], data["branch_a"]
     temperature_k = float(temperature_c) + 273.15
     link_ohm = float(link_mohm) * 1e-3
+    terminal_ohm = float(terminal_mohm) * 1e-3
+    if not (terminal_ohm >= 0 and np.isfinite(terminal_ohm)):
+        raise CheckError("--terminal-mohm must be zero or positive")
 
     offset = span.start
     judged = np.zeros(t.size, dtype=bool)
@@ -407,6 +417,8 @@ def run_check(record_file, criteria_file, *, cells=None, platform_stage=None, de
     else:
         if link_ohm != 0.0:
             raise CheckError("--link-mohm needs --cells: the platform's pack has no link resistance")
+        if terminal_ohm != 0.0:
+            raise CheckError("--terminal-mohm needs --cells: the platform's pack has no resistance at its terminals")
         (cell,) = load_cells([platform_stage])
         soc0 = gm.initial_soc([cell] * n, float(v_meas[0]), deviation=deviation, temperature_k=temperature_k)
         group = gm.PlatformGroup(cell, n, soc0=soc0, deviation=deviation, temperature_k=temperature_k, dt_max=dt_max)
@@ -414,6 +426,8 @@ def run_check(record_file, criteria_file, *, cells=None, platform_stage=None, de
         mode = {"mode": "platform", "platform_stage": _cell_facts(platform_stage, cell), "n_parallel": n}
 
     sim = gm.simulate(group, t, i_in)
+    if terminal_ohm != 0.0:                                  # the whole input current flows through it (+charge)
+        sim.v_term_v = sim.v_term_v + terminal_ohm * i_in
 
     def facts(run: Optional[tuple]) -> Optional[dict]:
         return None if run is None else {"step_index": run[0], "rows": [run[1] + 1, run[2] + 1],
@@ -434,7 +448,8 @@ def run_check(record_file, criteria_file, *, cells=None, platform_stage=None, de
         "record": {"file": record.name, "sha256": record.sha256, "rows": int(record.step.size), "n_cells": n},
         "deviation": None if deviation is None else dict(file_facts(deviation_file), values=deviation),
         "criteria_file": file_facts(criteria_file),
-        "link_mohm": float(link_mohm), "temperature_c": float(temperature_c), "dt_max_s": float(dt_max),
+        "link_mohm": float(link_mohm), "terminal_mohm": float(terminal_mohm),
+        "temperature_c": float(temperature_c), "dt_max_s": float(dt_max),
         "judged_step": int(judged_step), "occurrence": span.occurrence,
         "current": current,
         "hold": "the input current of a row is held to the next row",
@@ -495,7 +510,8 @@ def summary(report: dict) -> list:
         source = (f"k = {cur['factor_k']:.6f} times the sum of the branch currents in the judged step ({how}), "
                   f"the {CURRENT} of the record in the other rows")
     lines = [f"module check, {inp['mode']} mode: {inp['record']['n_cells']} cells in parallel, link "
-             f"{inp['link_mohm']:g} mOhm, sub-step {inp['dt_max_s']:g} s, {inp['temperature_c']:g} degC",
+             f"{inp['link_mohm']:g} mOhm, terminal {inp['terminal_mohm']:g} mOhm, sub-step {inp['dt_max_s']:g} s, "
+             f"{inp['temperature_c']:g} degC",
              f"record {inp['record']['file']}: start at row {span['start_row']} ({start['voltage_v']:.4f} V, "
              f"{start['current_a']:+.3f} A) after a step of {start['rest_seconds']:g} s with at most "
              f"{start['rest_max_abs_current_a']:.3f} A; initial SOC " + " ".join(f"{s:.4f}" for s in start["soc"]),
@@ -538,6 +554,8 @@ def main(argv: Optional[list] = None) -> int:
     ap.add_argument("--criteria", required=True, help="the criteria (JSON)")
     ap.add_argument("--out", required=True, help="folder for report.json and simulated.csv (created)")
     ap.add_argument("--link-mohm", type=float, default=0.0, help="resistance between neighbouring positions, mOhm")
+    ap.add_argument("--terminal-mohm", type=float, default=0.0,
+                    help="resistance between the terminals and position 1, mOhm")
     ap.add_argument("--judged-step", type=int, default=5, help="the Step_Index that is judged")
     ap.add_argument("--occurrence", type=int, default=None, help="which stretch with that Step_Index, counted from 1")
     ap.add_argument("--input", dest="input_current", choices=INPUTS, default="module",
@@ -553,7 +571,8 @@ def main(argv: Optional[list] = None) -> int:
         check = run_check(a.record, a.criteria, cells=a.cells, platform_stage=a.platform_stage,
                           deviation_file=a.deviation, link_mohm=a.link_mohm, judged_step=a.judged_step,
                           occurrence=a.occurrence, dt_max=a.dt_max, temperature_c=a.temperature_c,
-                          input_current=a.input_current, balance_steps=a.balance_steps)
+                          input_current=a.input_current, balance_steps=a.balance_steps,
+                          terminal_mohm=a.terminal_mohm)
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
         (out / REPORT_NAME).write_bytes((json.dumps(check.report, indent=2, allow_nan=False) + "\n").encode("utf-8"))

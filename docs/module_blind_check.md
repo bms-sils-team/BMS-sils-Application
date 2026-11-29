@@ -537,3 +537,92 @@ Each run writes `report.json` (inputs with their hashes, criteria, metrics, outc
 bytes) and `simulated.csv`. The tests of the tools need no data: `tests/python/test_module_check.py`,
 `tests/python/test_module_check_deviation.py`, `engine/tests/test_ident_piombo_cells.m` (its second part and
 `engine/tests/test_data_piombo_module.m` read the data set and are skipped without it).
+
+## 12. Second round: the identification rules of the cell model, changed after the first result
+
+Decided by the lead on 2026-11-30, after the results of section 10.2: improve the cell model, compare again, and
+keep the first result as the "before". This section fixes how, before any candidate was evaluated.
+
+### 12.1 What this round is
+
+The result of section 10.2 stands: it is the outcome of the check as it was fixed. The second round is not blind in
+the sense of sections 1 to 9, because the results of the two records were known when the rules were changed. What
+keeps it from being a fit to those records:
+
+1. Only the identification rules of the cell models change (rules 2 and 4 of section 4). The records, the input
+   current (section 5.2), the quantities, the criteria and the tool stay as they are.
+2. The new rules are chosen from candidates that were fixed by principle, on cell-level data only, by a selection
+   rule fixed here before any candidate was evaluated (12.2 to 12.4). No module record is simulated while the rules
+   are chosen.
+3. The chosen rules and their cell-level results are committed before a module record is simulated again.
+4. All eight runs of section 10.2 are repeated and reported next to the first round, whatever they show.
+5. Records that were never simulated are added if the lead agrees (12.6). On those, the old and the new rules are
+   both run for the first time.
+
+### 12.2 The candidates
+
+Why these: section 10.3 traced the error to two rules. The second RC pair is identified from the rest after a pulse
+and scaled up by 1 / (1 - exp(-T / tau2)) for a pulse of T seconds; with tau2 several times T that factor is about
+five, and what it multiplies was never seen in the data. The OCV table is a low-rate discharge curve with one
+constant correction, which the rested voltages of the pulse record contradict at low SOC.
+
+| RC rule | what it is |
+|---|---|
+| `s5` | the rule of the first round: two exponentials over the rest (up to 3600 s), tau2 above three times tau1, the full correction for the length of the pulse |
+| `tau_pulse` | the same fit with tau2 bounded by the length of the pulse before the rest: a pulse of T seconds cannot identify a time constant longer than T |
+| `sat_cap` | the fit of `s5`; the correction for the length of the pulse capped at 1 / (1 - exp(-1)) = 1.582 for each pair: no pair is scaled up more than a pulse of one time constant would need |
+| `one_pair` | one RC pair only, by the rule of stage S3 of the cell study (the first 600 s of the rest) |
+
+| OCV rule | what it is |
+|---|---|
+| `pseudo` | the rule of the first round: the low-rate discharge curve plus one constant, the mean of R0 + R1 + R2 times the current |
+| `rest` | the low-rate discharge curve shifted so that it goes through the rested voltages: at the end of the rest after every pulse (the mean of its last 60 s), and at full charge when the pulse record starts with a rest; the shift is linear in SOC between these anchors and held beyond them |
+
+Eight combinations. (`s5`, `pseudo`) is the model of the first round and has to reproduce its numbers. R0, the
+capacity, the SOC grid and everything else stay.
+
+### 12.3 The data the choice is made on
+
+- The platform's own cell data, which built the shipped S5 (`identification_m50t.md`): each combination is built
+  from the same fitting records as S5 (cell D: C/10 discharge, GITT pulses of 288 s at 0.5C with their rests) and
+  validated on the hold-outs of the cell study, as the study validates. H2 is a constant discharge at 0.5C that no
+  fit uses: the hold-out closest to the load of the module check. H1 is the primary hold-out of the study.
+- The single-cell records of the seven cells of this check: the reports (a), (b) and (c) of section 10.1 for each
+  combination.
+
+### 12.4 The selection rule
+
+Among the eight combinations: the lowest RMSE on H2 in SOC 0.1 to 0.9, counting only combinations that keep H1 within
+20 mV RMSE and 50 mV at most. If two are within 0.5 mV of each other on H2, the one that changes fewer rules against
+(`s5`, `pseudo`); if still tied, the lower RMSE on H1. Every number of every combination is reported, and it is said
+plainly where the selected one is worse than the first round on another hold-out or on report (c).
+
+### 12.5 The runs of the second round
+
+- The eight runs of section 10.2 again, with cell models made by the selected rules. For the two runs of the
+  platform's pack: the cell file that the selected rules give from the platform's own fitting data, in place of the
+  shipped S5, with the deviations of section 7 recomputed against it. The shipped stage itself is not changed by
+  this round; replacing it is a separate decision with the gates of a plant change.
+- Declared now and reported next to the counted run of the secondary record: 6 mOhm between neighbours with 6 mOhm
+  between the terminals and the first position (`--terminal-mohm`, added to the tool for this), the reading of
+  section 10.3. In the first round this reading was found after the result; here it is declared before the run.
+- Reported as "before" and "after": every quantity of section 10.2.
+
+### 12.6 Records never simulated (only if the lead agrees)
+
+The M50T records at 25 degC that have not been simulated all hold the aged cell Y1 at position 4, and the lead left
+aged cells out on 2026-11-29. Asked on 2026-11-30: whether to use them here as records the rules have never seen,
+with Y1 identified from its own single-cell records like every other cell (no ageing is modelled). Until the lead
+agrees none of them is simulated; cell models may be prepared from single-cell records.
+
+If agreed, fixed now:
+
+- `M1_NMC_Aged_R0_T25` (P4, P6, P2, Y1; no resistance between the cells): counted, with the input rule of section
+  5.2 and the criteria of section 8, once with the rules of the first round and once with the selected rules.
+- `M2_NMC_Unaged_R1_T25` (P20, P11, P17, Y1; 1 mOhm): reported, with 2 mOhm between neighbours and 2 mOhm at the
+  terminals (the reading of section 10.3 carried over to 1 mOhm resistors), and with 1 mOhm between neighbours and
+  none at the terminals next to it.
+
+### 12.7 Results of the second round
+
+Empty until the rules are chosen (cell-level results first) and the runs are done.
