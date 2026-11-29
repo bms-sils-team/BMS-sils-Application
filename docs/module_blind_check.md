@@ -608,14 +608,13 @@ plainly where the selected one is worse than the first round on another hold-out
   section 10.3. In the first round this reading was found after the result; here it is declared before the run.
 - Reported as "before" and "after": every quantity of section 10.2.
 
-### 12.6 Records never simulated (only if the lead agrees)
+### 12.6 Records never simulated
 
 The M50T records at 25 degC that have not been simulated all hold the aged cell Y1 at position 4, and the lead left
-aged cells out on 2026-11-29. Asked on 2026-11-30: whether to use them here as records the rules have never seen,
-with Y1 identified from its own single-cell records like every other cell (no ageing is modelled). Until the lead
-agrees none of them is simulated; cell models may be prepared from single-cell records.
-
-If agreed, fixed now:
+aged cells out on 2026-11-29. Asked on 2026-11-30 whether to use them here as records the rules have never seen,
+with Y1 identified from its own single-cell records like every other cell (no ageing is modelled), the lead agreed
+on the same day, before any of them was simulated and before a candidate was evaluated. What is run on them was
+fixed in the first version of this section, before the lead's answer:
 
 - `M1_NMC_Aged_R0_T25` (P4, P6, P2, Y1; no resistance between the cells): counted, with the input rule of section
   5.2 and the criteria of section 8, once with the rules of the first round and once with the selected rules.
@@ -623,6 +622,26 @@ If agreed, fixed now:
   terminals (the reading of section 10.3 carried over to 1 mOhm resistors), and with 1 mOhm between neighbours and
   none at the terminals next to it.
 
-### 12.7 Results of the second round
+### 12.7 Replacing the shipped cell model
+
+Section 12.5 left the shipped stage alone. Asked on 2026-11-30 whether to replace it if the evaluation comes out
+well, the lead said: if it does, go on. A changed cell model cannot make a verdict wrong (the verdicts are judged on
+what the firmware saw); it changes the voltages a scenario runs through, and with them the recorded closed-loop
+baselines, the generated scenarios and the validity map. What "well" means, fixed here before any result of this
+round:
+
+1. The platform's own rule decides. The selected rules become a new stage of the cell study next to S0 to S6, and
+   Rule 3 of the study (2026-11-02: the stage whose validated map has the largest coverage is shipped; a tie goes to
+   the lower stage number) is applied unchanged. The shipped stage is replaced only if Rule 3 selects the new stage.
+2. The module check agrees. On the primary record the voltage RMSE of the second round is below that of the first
+   round, and on the counted record that was never simulated the selected rules give a lower voltage RMSE than the
+   rules of the first round.
+
+If one of the two does not hold, the shipped stage stays as it is and the lead is asked again with the numbers.
+Replacing it goes through the gates of a plant change: the plant files are written by the cell study only, the
+generated scenarios are made again, the 24 closed-loop baselines are run again and their differences are shown to
+the lead before a new baseline is frozen.
+
+### 12.8 Results of the second round
 
 Empty until the rules are chosen (cell-level results first) and the runs are done.
