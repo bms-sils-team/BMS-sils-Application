@@ -9,12 +9,21 @@ function out = run_piombo_cells(cells, opts)
 %   records are read (bms_engine.data.piombo2024, Mendeley Data zh58byr53c, CC BY 4.0); no
 %   module-level record is opened and nothing is tuned to an error number.
 %
-%   cells          cell names (default the seven cells "P7" "P17" "P19" "P13" "P4" "P10" "P16")
-%   opts.OutDir    output folder (default <repo>/runs/module_1s4p/cells; runs/ is not in git)
+%   cells          cell names (default the seven cells "P7" "P17" "P19" "P13" "P4" "P10" "P16";
+%                  "Y1" is the aged cell of bms_engine.data.piombo2024)
+%   opts.OutDir    output folder (default <repo>/runs/module_1s4p/cells for the default rules,
+%                  <repo>/runs/module_1s4p/cells_<RcRule>_<OcvRule> for another combination;
+%                  runs/ is not in git)
 %   opts.DataRoot  folder that holds mendeley_zh58byr53c/ (default bms_engine.data.data_root())
 %   opts.Records   struct with one field per cell name holding ocv and hppc record structs:
 %                  such a cell is identified from these records and not read from disk (the
 %                  synthetic self-test); its file names no data set as its source
+%   opts.RcRule    "s5" (default) | "tau_pulse" | "sat_cap" | "one_pair", and
+%   opts.OcvRule   "pseudo" (default) | "rest": the candidate identification rules of
+%                  identify_piombo_cell (2026-11-30). With the defaults every cell file is,
+%                  byte for byte, the file of the rules as they were; another combination is
+%                  named in the notes and in identified_from of its cell files and in
+%                  summary.json (rc_rule, ocv_rule).
 %
 %   Check (a), replay: the whole pulse record is simulated with ecm_simulate from SOC 1 at its
 %   first sample; validate_ecm gives the RMSE and the largest |error| inside SOC 0.1..0.9 (the
@@ -59,20 +68,39 @@ function out = run_piombo_cells(cells, opts)
 
 arguments
     cells (1, :) string = ["P7", "P17", "P19", "P13", "P4", "P10", "P16"]
-    opts.OutDir (1, 1) string = fullfile(bms_engine.repo_root(), "runs", "module_1s4p", "cells")
+    opts.OutDir (1, 1) string = ""
     opts.DataRoot (1, 1) string = ""
     opts.Records struct = struct()
+    opts.RcRule (1, 1) string {mustBeMember(opts.RcRule, ["s5", "tau_pulse", "sat_cap", "one_pair"])} = "s5"
+    opts.OcvRule (1, 1) string {mustBeMember(opts.OcvRule, ["pseudo", "rest"])} = "pseudo"
 end
 
 t_start = tic;
+default_rules = opts.RcRule == "s5" && opts.OcvRule == "pseudo";
 out_dir = opts.OutDir;
+if strlength(out_dir) == 0
+    out_dir = fullfile(bms_engine.repo_root(), "runs", "module_1s4p", "cells");
+    if ~default_rules
+        out_dir = out_dir + "_" + opts.RcRule + "_" + opts.OcvRule;
+    end
+end
 if ~isfolder(out_dir)
     mkdir(out_dir);
 end
 article = "article: Data in Brief 53 (2024) 110227";
+% how the identification is named in the source text of a cell file (the default as it was)
+if default_rules
+    by_rules = "the stage S5 rules";
+    what = "C/20 pseudo-OCV discharge (capacity, OCV), 10 s discharge pulses (R0), 1C / 6 min pulses with 60 min rests (two RC pairs)";
+else
+    by_rules = "the stage S5 rules with the candidate RC rule """ + opts.RcRule + """ and OCV rule """ + opts.OcvRule + """";
+    what = "C/20 discharge (capacity, OCV curve), 10 s discharge pulses (R0), 1C / 6 min pulses with 60 min rests (RC pairs" + ...
+        rest_part(opts.OcvRule) + ")";
+end
 res = struct("cell", {}, "p", {}, "info", {}, "replay", {}, "holdout", {}, "under_load", {}, "file", {}, "file_sha256", {});
 rows = cell(1, numel(cells));
 grid = [];
+any_aged = false;                                    % true: the aged cell Y1 is among the cells (named in summary.json)
 for k = 1:numel(cells)
     t_cell = tic;
     from_disk = ~isfield(opts.Records, cells(k));
@@ -80,18 +108,23 @@ for k = 1:numel(cells)
         ocv = bms_engine.data.piombo2024("ocv", cells(k), DataRoot = opts.DataRoot);
         hppc = bms_engine.data.piombo2024("hppc", cells(k), DataRoot = opts.DataRoot);
         c = ocv.cell;
-        source = "Per-cell identification by the stage S5 rules (bms_engine.ident.identify_piombo_cell), cell " + c + ...
-            ": C/20 pseudo-OCV discharge (capacity, OCV), 10 s discharge pulses (R0), 1C / 6 min pulses with 60 min rests (two RC pairs). Data: " + ...
-            bms_engine.data.citation("zh58byr53c", "single-cell pseudo-OCV and HPPC / multi-sine records of the NMC cell " + c + ...
-            " (LG INR21700-M50T), 23 degC chamber; " + article);
+        cell_words = "NMC cell " + c + " (LG INR21700-M50T)";
+        if isfield(ocv, "aged") && ocv.aged
+            cell_words = "aged cell " + c + " (LG INR21700-M50T, folder Aged_cells)";
+            any_aged = true;
+        end
+        source = "Per-cell identification by " + by_rules + " (bms_engine.ident.identify_piombo_cell), cell " + c + ...
+            ": " + what + ". Data: " + ...
+            bms_engine.data.citation("zh58byr53c", "single-cell pseudo-OCV and HPPC / multi-sine records of the " + cell_words + ...
+            ", 23 degC chamber; " + article);
     else
         c = cells(k);
         ocv = opts.Records.(c).ocv;
         hppc = opts.Records.(c).hppc;
-        source = "Per-cell identification by the stage S5 rules (bms_engine.ident.identify_piombo_cell), cell " + c + ...
+        source = "Per-cell identification by " + by_rules + " (bms_engine.ident.identify_piombo_cell), cell " + c + ...
             ": records passed in by the caller, not read from a data set.";
     end
-    [p, info] = bms_engine.ident.identify_piombo_cell(c, OcvRecord = ocv, HppcRecord = hppc);
+    [p, info] = bms_engine.ident.identify_piombo_cell(c, OcvRecord = ocv, HppcRecord = hppc, RcRule = opts.RcRule, OcvRule = opts.OcvRule);
     grid = info.soc_breakpoints;
 
     % ---- check (a): replay of the whole pulse record from SOC 1 (contains fitting data)
@@ -146,23 +179,36 @@ for k = 1:numel(cells)
 
     % ---- plant file of the cell
     file = fullfile(out_dir, c + ".json");
-    write_cell_file(file, p, info, source, from_disk);
+    write_cell_file(file, p, info, source, from_disk, default_rules);
     sha = bms_engine.sha256_files(file);
 
     res(end + 1) = struct("cell", c, "p", p, "info", info, "replay", replay, "holdout", holdout, "under_load", under_load, ...
         "file", string(strrep(char(file), "\", "/")), "file_sha256", sha); %#ok<AGROW>
     rows{k} = summary_row(c, p, info, replay, holdout, under_load, sha, from_disk);
     u = info.rc.used;
-    fprintf("[run_piombo_cells] %-4s %.4f Ah, R0 %.2f..%.2f mOhm, tau1 %.1f..%.1f s, tau2 %.0f..%.0f s; (a) SOC 0.1..0.9 RMSE %.2f mV max %.2f mV (all samples %.2f / %.2f); (b) hold-out RMSE %.2f mV max %.2f mV at up to %.2f A; %.1f s\n", ...
-        c, p.capacity_ah, 1e3 * min(info.r0.r0_ohm), 1e3 * max(info.r0.r0_ohm), min(info.rc.tau_s(1, u)), max(info.rc.tau_s(1, u)), ...
-        min(info.rc.tau_s(2, u)), max(info.rc.tau_s(2, u)), replay.rmse_mv, replay.max_abs_mv, replay.rmse_all_mv, replay.max_abs_all_mv, ...
-        holdout.all.rmse_mv, holdout.all.max_abs_mv, holdout.all.max_abs_current_a, toc(t_cell));
+    tau_text = sprintf("tau1 %.1f..%.1f s", min(info.rc.tau_s(1, u)), max(info.rc.tau_s(1, u)));
+    if p.n_rc >= 2
+        tau_text = tau_text + sprintf(", tau2 %.0f..%.0f s", min(info.rc.tau_s(2, u)), max(info.rc.tau_s(2, u)));
+    end
+    fprintf("[run_piombo_cells] %-4s %.4f Ah, R0 %.2f..%.2f mOhm, %s; (a) SOC 0.1..0.9 RMSE %.2f mV max %.2f mV (all samples %.2f / %.2f); (b) hold-out RMSE %.2f mV max %.2f mV at up to %.2f A; (c) 1C pulses RMSE %.2f mV max %.2f mV; %.1f s\n", ...
+        c, p.capacity_ah, 1e3 * min(info.r0.r0_ohm), 1e3 * max(info.r0.r0_ohm), tau_text, ...
+        replay.rmse_mv, replay.max_abs_mv, replay.rmse_all_mv, replay.max_abs_all_mv, ...
+        holdout.all.rmse_mv, holdout.all.max_abs_mv, holdout.all.max_abs_current_a, under_load.in_window.rmse_mv, under_load.in_window.max_abs_mv, toc(t_cell));
 end
 
+% the cells and the folders that summary.json names (the text as it was unless the aged cell is among them)
+cells_words = "the NMC cells (LG INR21700-M50T)";
+folders = "1_Single_cell_characterisation/NMC_cells";
+if any_aged
+    cells_words = "the NMC cells and of the aged cell Y1 (LG INR21700-M50T)";
+    folders = "1_Single_cell_characterisation/NMC_cells and, for the aged cell Y1, 1_Single_cell_characterisation/Aged_cells";
+end
 summary = struct("generator", "bms_engine.ident.run_piombo_cells", "method", "bms_engine.ident.identify_piombo_cell", ...
-    "data", bms_engine.data.citation("zh58byr53c", "single-cell pseudo-OCV and HPPC / multi-sine records of the NMC cells (LG INR21700-M50T), 23 degC chamber; " + article), ...
+    "rc_rule", opts.RcRule, "ocv_rule", opts.OcvRule, ...
+    "rules", "RC rule: s5 = two exponentials over the rest up to 3600 s, tau2 > 3 tau1, full saturation correction; tau_pulse = the same with tau2 <= the duration of the pulse before the rest; sat_cap = s5 with the saturation factor of each pair capped at 1.582; one_pair = one exponential over the first 600 s (stage S3). OCV rule: pseudo = the C/20 curve plus mean(R0 + sum of the RC resistances) times the current; rest = the C/20 curve shifted by D(SOC) onto the rested voltages at the end of the rests (and at full charge). The defaults (s5, pseudo) are the rules of 2026-11-29.", ...
+    "data", bms_engine.data.citation("zh58byr53c", "single-cell pseudo-OCV and HPPC / multi-sine records of " + cells_words + ", 23 degC chamber; " + article), ...
     "data_doi", "10.17632/zh58byr53c.2", ...
-    "scope", "Single-cell records only (1_Single_cell_characterisation/NMC_cells), or records passed in by the caller. No module-level record was read. Nothing was tuned to an error number.", ...
+    "scope", "Single-cell records only (" + folders + "), or records passed in by the caller. No module-level record was read. Nothing was tuned to an error number.", ...
     "conventions", "current +charge / -discharge [A]; SOC 1 at the rested state after the CC-CV charge to 4.2 V, SOC 0 at the 2.5 V cut-off of the C/20 discharge; errors are model minus measurement [mV]", ...
     "check_a", "replay of the whole pulse record from SOC 1 with ecm_simulate; rmse_mv / max_abs_mv inside the model SOC window 0.1..0.9 (validate_ecm). CONTAINS FITTING DATA.", ...
     "check_b", "hold-out windows inside that replay: the multi-sine steps and the 10 s charge pulses; no voltage sample of them enters a fit.", ...
@@ -222,17 +268,41 @@ row.capacity_ah = p.capacity_ah;
 row.ocv = struct("r_dc_ohm", info.r_dc_ohm, "correction_mv", info.ocv.correction_mv, "record_v_first", info.ocv.v_first, ...
     "record_v_last", info.ocv.v_last, "record_i_mean_a", info.ocv.i_mean_a, "ocv_soc0_v", p.ocv_v(1), "ocv_soc1_v", p.ocv_v(end), ...
     "monotone", info.ocv.ocv_monotone);
+row.ocv.rule = info.ocv.rule;
+an = info.ocv.anchors;                               % the rested voltages of the OCV rule "rest" (empty for "pseudo")
+row.ocv.anchors = struct("soc", an.soc, "v_rest", an.v_rest, "curve_v", an.curve_v, "d_mv", 1e3 * an.d_v, "kind", {cellstr(an.kind)});
 row.r0_points = struct("basis", "10 s discharge pulses: (v_step - v_before) / i_pulse at the onset SOC, sorted by SOC", ...
     "soc", info.r0.soc, "r0_ohm", info.r0.r0_ohm, "cycle", info.r0.cycle, "i_pulse_a", info.r0.i_pulse_a, "dt_step_s", info.r0.dt_step_s);
-row.rc_points = struct("basis", "1C pulses: two exponentials over the rest (fit_pulses two_rc) at the relaxation SOC, sorted by SOC", ...
-    "soc_onset", info.rc.soc_onset, "soc_relax", info.rc.soc_relax, "used", u, "cycle", info.rc.cycle, ...
-    "r1_ohm", info.rc.r_ohm(1, :), "tau1_s", info.rc.tau_s(1, :), "r2_ohm", info.rc.r_ohm(2, :), "tau2_s", info.rc.tau_s(2, :), ...
-    "sat_factor1", info.rc.sat_factor(1, :), "sat_factor2", info.rc.sat_factor(2, :), "relax_rmse_mv", info.rc.rmse_relax_mv, ...
-    "window_s", info.rc.window_s, "duration_s", info.rc.duration_s, "i_pulse_a", info.rc.i_pulse_a);
-row.ranges = struct("r0_mohm", 1e3 * [min(info.r0.r0_ohm), max(info.r0.r0_ohm)], ...
-    "r1_mohm", 1e3 * [min(info.rc.r_ohm(1, u)), max(info.rc.r_ohm(1, u))], "r2_mohm", 1e3 * [min(info.rc.r_ohm(2, u)), max(info.rc.r_ohm(2, u))], ...
-    "tau1_s", [min(info.rc.tau_s(1, u)), max(info.rc.tau_s(1, u))], "tau2_s", [min(info.rc.tau_s(2, u)), max(info.rc.tau_s(2, u))], ...
-    "relax_rmse_mv", [min(info.rc.rmse_relax_mv(u)), max(info.rc.rmse_relax_mv(u))]);
+if info.rc.n_rc >= 2
+    basis = "1C pulses: two exponentials over the rest (fit_pulses two_rc) at the relaxation SOC, sorted by SOC";
+    if info.rc.rule ~= "s5"
+        basis = "1C pulses, RC rule """ + info.rc.rule + """: " + info.rc.text + "; at the relaxation SOC, sorted by SOC";
+    end
+    row.rc_points = struct("basis", basis, ...
+        "soc_onset", info.rc.soc_onset, "soc_relax", info.rc.soc_relax, "used", u, "cycle", info.rc.cycle, ...
+        "r1_ohm", info.rc.r_ohm(1, :), "tau1_s", info.rc.tau_s(1, :), "r2_ohm", info.rc.r_ohm(2, :), "tau2_s", info.rc.tau_s(2, :), ...
+        "sat_factor1", info.rc.sat_factor(1, :), "sat_factor2", info.rc.sat_factor(2, :), "relax_rmse_mv", info.rc.rmse_relax_mv, ...
+        "window_s", info.rc.window_s, "duration_s", info.rc.duration_s, "i_pulse_a", info.rc.i_pulse_a);
+    row.ranges = struct("r0_mohm", 1e3 * [min(info.r0.r0_ohm), max(info.r0.r0_ohm)], ...
+        "r1_mohm", 1e3 * [min(info.rc.r_ohm(1, u)), max(info.rc.r_ohm(1, u))], "r2_mohm", 1e3 * [min(info.rc.r_ohm(2, u)), max(info.rc.r_ohm(2, u))], ...
+        "tau1_s", [min(info.rc.tau_s(1, u)), max(info.rc.tau_s(1, u))], "tau2_s", [min(info.rc.tau_s(2, u)), max(info.rc.tau_s(2, u))], ...
+        "relax_rmse_mv", [min(info.rc.rmse_relax_mv(u)), max(info.rc.rmse_relax_mv(u))]);
+else
+    % one RC pair (RC rule "one_pair"): no second pair
+    row.rc_points = struct("basis", "1C pulses, RC rule """ + info.rc.rule + """: " + info.rc.text + "; at the relaxation SOC, sorted by SOC", ...
+        "soc_onset", info.rc.soc_onset, "soc_relax", info.rc.soc_relax, "used", u, "cycle", info.rc.cycle, ...
+        "r1_ohm", info.rc.r_ohm(1, :), "tau1_s", info.rc.tau_s(1, :), ...
+        "sat_factor1", info.rc.sat_factor(1, :), "relax_rmse_mv", info.rc.rmse_relax_mv, ...
+        "window_s", info.rc.window_s, "duration_s", info.rc.duration_s, "i_pulse_a", info.rc.i_pulse_a);
+    row.ranges = struct("r0_mohm", 1e3 * [min(info.r0.r0_ohm), max(info.r0.r0_ohm)], ...
+        "r1_mohm", 1e3 * [min(info.rc.r_ohm(1, u)), max(info.rc.r_ohm(1, u))], ...
+        "tau1_s", [min(info.rc.tau_s(1, u)), max(info.rc.tau_s(1, u))], ...
+        "relax_rmse_mv", [min(info.rc.rmse_relax_mv(u)), max(info.rc.rmse_relax_mv(u))]);
+end
+row.rc_points.v_rest_end = info.rc.v_rest_end;
+row.rc_rule = info.rc_rule;
+row.ocv_rule = info.ocv_rule;
+row.n_rc = p.n_rc;
 row.check_a_replay = replay;
 row.check_b_holdout = holdout;
 row.check_c_under_load = under_load;
@@ -249,12 +319,13 @@ row.inputs = num2cell(info.inputs);
 end
 
 
-function write_cell_file(file, p, info, source, from_disk)
+function write_cell_file(file, p, info, source, from_disk, default_rules)
 % Plant file of one cell in the format of identification_study's write_params (contract v2
 % without validity): N x M tables with the identified column replicated on a 0 / 25 / 45 degC
 % axis (Simscape Battery needs strictly increasing temperature breakpoints; the temperature
 % axis is NOT identified), RC tables as nested arrays, r1_ohm / tau1_s kept for the first pair.
-% No creation time and no machine-dependent path.
+% No creation time and no machine-dependent path. With the default rules the file is, byte
+% for byte, the one of 2026-11-29; another combination is named in notes and identified_from.
 temp_bp_k = [273.15 298.15 318.15];
 n_t = numel(temp_bp_k);
 if from_disk
@@ -262,7 +333,28 @@ if from_disk
 else
     t_note = "records at one temperature only";
 end
-notes = "OCV(SOC) + R0(SOC) + 2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1. SOC breakpoints refined below 0.2. " + ...
+head = "OCV(SOC) + R0(SOC) + 2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1. SOC breakpoints refined below 0.2. ";
+rules = "stage S5 rules on single-cell records: fit_ocv on the C/20 discharge with R0Correction = mean(R0 + R1 + R2) over the SOC grid; R0 from the step of the 10 s discharge pulses (fit_pulses, FitRC = false); two RC pairs from the rests after the 1C pulses (fit_pulses defaults); tables linear inside the identified SOC range and held flat outside";
+if ~default_rules
+    an = info.ocv.anchors;
+    if info.ocv_rule == "rest"
+        ocv_words = sprintf("the C/20 curve shifted by D(SOC) onto %d rested voltages (mean of the last 60 s of the rest after every 1C pulse that enters the RC fit, at its relaxation SOC, and of the rest at full charge at SOC 1 when the record starts with one), D linear in SOC between the anchors and held beyond them, D at the anchors %+.1f..%+.1f mV", ...
+            numel(an.soc), 1e3 * min(an.d_v), 1e3 * max(an.d_v));
+        if ~info.ocv.ocv_monotone
+            ocv_words = ocv_words + "; THE TABLE IS NOT MONOTONE (written as it came out)";
+        end
+    else
+        ocv_words = sprintf("the C/20 curve plus mean over the SOC grid of (R0 + sum of the RC resistances) = %.2f mOhm times the current", 1e3 * info.r_dc_ohm);
+    end
+    pairs = "2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1";
+    if p.n_rc == 1
+        pairs = "1 RC pair (R1, tau1)(SOC)";
+    end
+    head = "CANDIDATE identification rules, not the rules of 2026-11-29. RC rule """ + info.rc_rule + """: " + info.rc.text + ". OCV rule """ + info.ocv_rule + """: " + ocv_words + ". " + ...
+        "OCV(SOC) + R0(SOC) + " + pairs + ". SOC breakpoints refined below 0.2. ";
+    rules = "stage S5 rules on single-cell records with the candidate RC rule """ + info.rc_rule + """ (" + info.rc.text + ") and OCV rule """ + info.ocv_rule + """ (" + ocv_words + "); capacity = the charge of the C/20 discharge; R0 from the step of the 10 s discharge pulses (fit_pulses, FitRC = false); tables linear inside the identified SOC range and held flat outside";
+end
+notes = head + ...
     sprintf("R0 identified over SOC %.3f..%.3f (onset SOC of the 10 s discharge pulses), the RC pairs over SOC %.3f..%.3f (relaxation SOC of the 1C pulses); ", ...
         info.r0.soc_range, info.rc.soc_range) + ...
     "linear between the identified points and held flat outside them. Temperature axis NOT identified: " + t_note + ...
@@ -277,7 +369,7 @@ c.tau_rc_s = num2cell(p.tau_rc_s, 2);
 c.r1_ohm = p.r_rc_ohm(1, :);
 c.tau1_s = p.tau_rc_s(1, :);
 idf = struct("generator", "bms_engine.ident.run_piombo_cells", "method", "bms_engine.ident.identify_piombo_cell", "cell", info.cell, ...
-    "rules", "stage S5 rules on single-cell records: fit_ocv on the C/20 discharge with R0Correction = mean(R0 + R1 + R2) over the SOC grid; R0 from the step of the 10 s discharge pulses (fit_pulses, FitRC = false); two RC pairs from the rests after the 1C pulses (fit_pulses defaults); tables linear inside the identified SOC range and held flat outside", ...
+    "rules", rules, ...
     "soc_breakpoints", info.soc_breakpoints, "r_dc_ohm", info.r_dc_ohm);
 if from_disk
     idf.dataset_doi = "10.17632/zh58byr53c.2";
@@ -285,8 +377,22 @@ end
 idf.inputs = num2cell(info.inputs);
 idf.rules_applied = cellstr(info.choices);
 idf.note = "Deterministic: this file holds no creation time and no machine-dependent path; inputs are named by their path inside the data set folder and their SHA-256.";
+if ~default_rules
+    idf.rc_rule = info.rc_rule;
+    idf.ocv_rule = info.ocv_rule;
+    an = info.ocv.anchors;
+    idf.ocv_anchors = struct("soc", an.soc, "v_rest", an.v_rest, "d_mv", 1e3 * an.d_v);
+end
 c.identified_from = idf;
 write_json(file, c);
+end
+
+
+function s = rest_part(ocv_rule)
+s = "";
+if ocv_rule == "rest"
+    s = " and the rested voltages of the OCV table";
+end
 end
 
 

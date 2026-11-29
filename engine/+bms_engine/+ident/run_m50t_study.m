@@ -78,6 +78,15 @@ function out = run_m50t_study(opts)
 %
 %   opts.PulseFit (fit_pulses options), IncludeOxford = false and CopyToPlant = false are for
 %   sensitivity runs.
+%   opts.DataOnly = true (default false) returns the identification set and the hold-outs
+%   WITHOUT running the study: out = struct with data and holdouts (exactly what
+%   identification_study is called with), fitting / holdout_records / references (the
+%   provenance entries: role, file, SHA-256, sample and time range of every record), cell,
+%   soc_range, capacity_c10_ah and elapsed_s. The records are loaded and the leakage guard is
+%   run as in a full run; nothing is written (OutDir is not created and gets no copy of the
+%   rule-4 decision; only a MISSING rule-4 decision is computed and recorded at Rule4File, as a
+%   full run does). For evaluations that build parameters from the same fitting records and
+%   score them on the same hold-outs (bms_engine.ident.run_rule_candidates).
 %
 %   out: study, envelopes, maps, shipped, oxford_cell_type, capacity_c10_ah, capacity_rpt1_ah,
 %   capacity_expt4, info25, info5, charge, rc50, fit_pulses, provenance, plant_files, checks,
@@ -93,11 +102,12 @@ arguments
     opts.PulseFit struct = struct()
     opts.IncludeOxford (1, 1) logical = true
     opts.Rule4File (1, 1) string = fullfile(bms_engine.repo_root(), "runs", "ident_m50t_cellD", "oxford_cell_type.json")
+    opts.DataOnly (1, 1) logical = false
 end
 
 t_start = tic;
 out_dir = opts.OutDir;
-if ~isfolder(out_dir)
+if ~opts.DataOnly && ~isfolder(out_dir)
     mkdir(out_dir);
 end
 cell_id = upper(opts.Cell);
@@ -209,7 +219,7 @@ if opts.IncludeOxford
         ox.decision = jsondecode(fileread(ox_rec));
     end
     ox_file = fullfile(out_dir, "oxford_cell_type.json");
-    if ~same_path(ox_rec, ox_file)
+    if ~opts.DataOnly && ~same_path(ox_rec, ox_file)
         copyfile(ox_rec, ox_file);
     end
     dcells = ox.decision.cells;
@@ -286,6 +296,13 @@ ref_uses = [use_entry("reference:H3 capacity (RPT1 0.1C discharge, C/10 capacity
     use_entry("reference:H9 capacity (Expt 4 cell F RPT0 0.1C)", rpt4.F, [1, rpt4.F.n])];
 [overlaps, pairs_checked, pair_notes] = check_overlap(fit_uses, ho_uses);
 assert(isempty(overlaps), "run_m50t_study: hold-out data overlaps fitting data: %s", strjoin(overlaps, "; "));
+if opts.DataOnly
+    % the identification set and the hold-outs as identification_study gets them; nothing written
+    out = struct("data", data, "holdouts", holdouts, "fitting", fit_uses, "holdout_records", ho_uses, "references", ref_uses, ...
+        "cell", cell_id, "soc_range", sr, "capacity_c10_ah", cap_c10, "elapsed_s", toc(t_start));
+    fprintf("[run_m50t_study] DataOnly: identification set and %d hold-outs returned, the study was not run (%.1f s)\n", numel(holdouts), out.elapsed_s);
+    return
+end
 n_ox_expected = numel(ox.recs);
 roles = dataset_roles(cell_id, n_ox_expected);
 datasets = [struct("doi", "10.5281/zenodo.7235858", "use", "fitting (Expt 5 cell " + cell_id + " RPT0) and hold-outs H1-H4", ...

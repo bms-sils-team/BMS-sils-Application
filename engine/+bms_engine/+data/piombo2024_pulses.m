@@ -62,8 +62,9 @@ function [long, short, holdout, info] = piombo2024_pulses(rec, capacity_ah, opts
 %               start of the record, not returned), fit_mask, ah_net, soc_end, v_first,
 %               capacity_ah, the options, and step_check: the cross-check against the cycler's
 %               step index (available, ok, issues, expected_steps = 10 / 12 / 14 for the long,
-%               short and charge pulses, steps and cycles found per kind,
-%               n_variable_step_samples_at_rest). A failed cross-check raises the warning
+%               short and charge pulses, or rec.pulse_steps when the record names other
+%               indices, as the reader does for the aged cell Y1; steps and cycles found per
+%               kind, n_variable_step_samples_at_rest). A failed cross-check raises the warning
 %               bms_engine:data:stepIndexMismatch; the segmentation by current stands.
 
 arguments
@@ -247,7 +248,11 @@ if has_step
     if has_cycle
         cyc_in = cyc;
     end
-    info.step_check = step_check(step, cyc_in, kind, seg_first, seg_last, rest);
+    pulse_steps = [10 12 14];                       % the "P" cells; the reader names other indices (Y1: 4 6 8)
+    if isfield(rec, "pulse_steps") && numel(rec.pulse_steps) == 3
+        pulse_steps = double(rec.pulse_steps(:)');
+    end
+    info.step_check = step_check(step, cyc_in, kind, seg_first, seg_last, rest, pulse_steps);
     if ~info.step_check.ok
         warning("bms_engine:data:stepIndexMismatch", "piombo2024_pulses: the segmentation by current and the step index differ: %s", ...
             strjoin(info.step_check.issues, "; "));
@@ -269,12 +274,13 @@ c.n = numel(meta);
 end
 
 
-function chk = step_check(step, cyc, kind, seg_first, seg_last, rest)
+function chk = step_check(step, cyc, kind, seg_first, seg_last, rest, pulse_steps)
 %STEP_CHECK The cycler's step index against the segmentation by current: one step index per
-%   kind (10 the long pulses, 12 the short discharge pulses, 14 the charge pulses), the same
-%   samples either way, every variable-current segment inside one step whose index is none of
-%   those, and (with a cycle index) one segment of every kind per cycle.
-expected = struct("long_discharge", 10, "short_discharge", 12, "charge", 14);
+%   kind (pulse_steps: 10 the long pulses, 12 the short discharge pulses, 14 the charge pulses
+%   in the files of the "P" cells), the same samples either way, every variable-current
+%   segment inside one step whose index is none of those, and (with a cycle index) one segment
+%   of every kind per cycle.
+expected = struct("long_discharge", pulse_steps(1), "short_discharge", pulse_steps(2), "charge", pulse_steps(3));
 kinds = ["long_discharge", "short_discharge", "charge", "variable"];
 issues = strings(0, 1);
 steps = struct();

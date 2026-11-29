@@ -26,8 +26,20 @@ function rec = piombo2024(kind, cell_name, opts)
 %                     their rests are logged at 1 s, everything else at 0.1 s. Step index: 9
 %                     the first rest, 10..15 and 22 the six steps and the last rest of a cycle,
 %                     17..21 the multi-sine step (the index depends on the cycle).
-%              "list" the names of the cells whose two files exist (cell_name is ignored)
-%   cell_name  "P2" .. "P20" (case does not matter)
+%              "list" the names of the "P" cells whose two files exist (cell_name is ignored)
+%   cell_name  "P2" .. "P20" (case does not matter), or "Y1": Y1 is an AGED LG M50T cell of
+%              the same data set (folder 1_Single_cell_characterisation/Aged_cells, the same
+%              two record types; rec.aged is true). Its C/20 record moves 4.658 Ah against
+%              4.80..4.91 Ah of the 19 "P" cells, and its 10 s discharge pulses show
+%              28.7..37.1 mOhm at the first sample against 25.4..31.3 mOhm. Its multi-sine
+%              steps show the factor 1.25..1.26 of the data note below. Its pulse record
+%              holds the same current steps under other step indices: 3 the first rest
+%              (60 min, not 30 min), 4..9 and 16 the six steps and the last rest of a cycle,
+%              11..15 the multi-sine step, and a tenth cycle index with one more rest of
+%              60 min (step 18); its first time stamp is 1.0 s (rebased like every record).
+%              rec.pulse_steps names the step indices of the 1C, the 10 s discharge and the
+%              10 s charge pulses ([10 12 14], for Y1 [4 6 8]). The other cell of that folder
+%              (GS3) is not read.
 %   opts.DataRoot  folder that holds mendeley_zh58byr53c/ (default bms_engine.data.data_root())
 %   opts.Hash      SHA-256 of the file (default true)
 %
@@ -37,7 +49,8 @@ function rec = piombo2024(kind, cell_name, opts)
 %             on the data that the voltage follows the current that way)
 %     v       terminal voltage [V] (file variable OCV for "ocv", VoltageData for "hppc")
 %     temp_c  cell temperature [degC]
-%     cycle, step   ("hppc" only) the cycler's cycle index (1..9) and step index
+%     cycle, step   ("hppc" only) the cycler's cycle index (1..9) and step index, and
+%             pulse_steps (see cell_name); aged (true for Y1)
 %     n, n_dropped (rows with NaN time, current or voltage), n_backstep (rows whose time stamp
 %     does not exceed every earlier one, dropped with the warning
 %     bms_engine:data:nonMonotoneTime), t0_file (first time stamp of the file), kind, cell,
@@ -79,8 +92,13 @@ if strlength(root) == 0
     root = bms_engine.data.data_root();
 end
 set_dir = "mendeley_zh58byr53c";
+name = upper(strtrim(cell_name));
+aged = kind ~= "list" && name == "Y1";              % the one aged M50T cell this loader reads
 parts = ["Full factorial design of experiments dataset for parallel-connected lithium-ion cells imbalanced performance investigation", ...
     "Parallel-connected module experimental campaign", "1_Single_cell_characterisation", "NMC_cells"];
+if aged
+    parts(4) = "Aged_cells";
+end
 base = fullfile(root, set_dir, parts(1), parts(2), parts(3), parts(4));
 if ~isfolder(base)
     error("bms_engine:data:missingFolder", ...
@@ -100,9 +118,8 @@ if kind == "list"
     return
 end
 
-name = upper(strtrim(cell_name));
-assert(~isempty(regexp(name, "^P\d+$", "once")), "bms_engine:data:badCell", ...
-    "piombo2024: the cell name must look like ""P7"" (got ""%s"")", cell_name);
+assert(aged || ~isempty(regexp(name, "^P\d+$", "once")), "bms_engine:data:badCell", ...
+    "piombo2024: the cell name must look like ""P7"", or be ""Y1"" (the aged cell) (got ""%s"")", cell_name);
 if kind == "ocv"
     sub = "Pseudo_OCV";
     fname = "OCVDis_" + name + ".mat";
@@ -193,6 +210,13 @@ rec.temp_c = temp;
 if kind == "hppc"
     rec.cycle = cyc;
     rec.step = stp;
+    % step index of the 1C pulses, of the 10 s discharge pulses and of the 10 s charge pulses
+    % (piombo2024_pulses cross-checks its segmentation against them)
+    if aged
+        rec.pulse_steps = [4 6 8];
+    else
+        rec.pulse_steps = [10 12 14];
+    end
 end
 rec.n = numel(t);
 rec.n_dropped = n_dropped;
@@ -200,13 +224,21 @@ rec.n_backstep = n_backstep;
 rec.t0_file = t(1);
 rec.kind = kind;
 rec.cell = name;
+rec.aged = aged;
 rec.temp_range_c = [min(temp), max(temp)];
 rec.chamber_temperature_c = 23;
 rec.file = string(strrep(char(file), "\", "/"));
 rec.member = strjoin([parts, sub, fname], "/");
 rec.sha256 = sha;
+if aged
+    cell_type = "LG INR21700-M50T (NMC), aged";
+    role = "single-cell characterisation of the aged cell " + name + "; article: Data in Brief 53 (2024) 110227";
+else
+    cell_type = "LG INR21700-M50T (NMC)";
+    role = "single-cell characterisation of the NMC cells; article: Data in Brief 53 (2024) 110227";
+end
 rec.source = struct("doi", "10.17632/zh58byr53c.2", "record", "Mendeley Data zh58byr53c, version 2", "licence", "CC BY 4.0", ...
-    "article", "Data in Brief 53 (2024) 110227", "cell", name, "cell_type", "LG INR21700-M50T (NMC)", ...
-    "part", "1_Single_cell_characterisation/NMC_cells/" + sub, ...
-    "citation", bms_engine.data.citation("zh58byr53c", "single-cell characterisation of the NMC cells; article: Data in Brief 53 (2024) 110227"));
+    "article", "Data in Brief 53 (2024) 110227", "cell", name, "cell_type", cell_type, ...
+    "part", "1_Single_cell_characterisation/" + parts(4) + "/" + sub, ...
+    "citation", bms_engine.data.citation("zh58byr53c", role));
 end

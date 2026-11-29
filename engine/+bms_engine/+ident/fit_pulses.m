@@ -24,6 +24,16 @@ function fit = fit_pulses(pulses, opts)
 %   axis; default NaN = estimated from the SOC steps between consecutive pulses),
 %   opts.SaturationCorrection (default true) and opts.RelaxSocShift (default true) switch the
 %   two corrections below off for sensitivity runs only.
+%   Two options for candidate identification rules (2026-11-30; with their defaults every
+%   number is the one of the fit as it was, the bounded fit is a code path of its own):
+%   opts.Tau2MaxPulseRatio (default Inf: no bound) bounds the slow time constant of the
+%   TWO-pair fit by the pulse before the rest, tau2 <= Tau2MaxPulseRatio x Tp (a pulse of Tp
+%   seconds cannot identify a time constant longer than Tp); with tau2 > Tau2MinRatio x tau1
+%   this also keeps tau1 below Tau2MaxPulseRatio x Tp / Tau2MinRatio. A pulse without
+%   duration_s is not bounded. opts.SaturationFactorMax (default Inf: no cap) caps the
+%   saturation factor 1 / (1 - exp(-Tp / tau)) of every pair, in the one-pair and in the
+%   two-pair fit: no relaxation amplitude is scaled up by more than this factor
+%   (1 / (1 - exp(-1)) = 1.582 is the factor of a pulse that lasts one time constant).
 %
 %   Relaxation model (sign convention of ecm_simulate, v = ocv + R0 * i + sum_k v_k). During a
 %   pulse of duration Tp from a rested state each RC voltage grows to v_k(Tp) = R_k * i_pulse *
@@ -39,7 +49,11 @@ function fit = fit_pulses(pulses, opts)
 %   weights every sample by its time step, so the 0.1 s logging of the last minute before
 %   the next onset does not dominate the 1 s logging of the rest. Without duration_s the
 %   pulse is assumed saturated (factor 1) and a warning bms_engine:ident:noPulseDuration is
-%   issued.
+%   issued. With a bound tau2_max = Tau2MaxPulseRatio x Tp the time constants are instead
+%   tau1 = tau2_max / Tau2MinRatio x g(a) and tau2 = Tau2MinRatio x tau1 + (tau2_max -
+%   Tau2MinRatio x tau1) x g(b), g the logistic function, so that Tau2MinRatio x tau1 < tau2
+%   <= tau2_max for every (a, b); the start is the same grid restricted to the bound plus, for
+%   every tau1 of the grid, the pair with tau2 on the bound.
 %
 %   SOC assignment: R0 belongs to the SOC at the onset (pulses.soc). The relaxation happens
 %   after the pulse charge has moved, so the RC values belong to the relaxation SOC
@@ -56,7 +70,9 @@ function fit = fit_pulses(pulses, opts)
 %     sat_factor (2 x n), rmse_relax_mv (1 x n, time-weighted), window_s (1 x n), v_inf (1 x n).
 %   fit.soc_rc_lowest_used (lowest relaxation SOC of a used pulse: RC tables are held flat
 %   below it), fit.nominal_duration_s, fit.n_rc_excluded, fit.capacity_ah (used for the SOC
-%   shift), fit.capacity_source, fit.n_pulses.
+%   shift), fit.capacity_source, fit.n_pulses, fit.tau2_max_pulse_ratio and
+%   fit.saturation_factor_max (the two options as used; the saturation factors returned are
+%   the capped ones).
 
 arguments
     pulses struct
@@ -69,7 +85,13 @@ arguments
     opts.CapacityAh (1, 1) double = NaN
     opts.SaturationCorrection (1, 1) logical = true
     opts.RelaxSocShift (1, 1) logical = true
+    opts.Tau2MaxPulseRatio (1, 1) double = Inf
+    opts.SaturationFactorMax (1, 1) double = Inf
 end
+assert(opts.Tau2MaxPulseRatio > 0, "bms_engine:ident:pulseOptions", "fit_pulses: Tau2MaxPulseRatio must be positive (Inf: no bound)");
+assert(opts.SaturationFactorMax >= 1, "bms_engine:ident:pulseOptions", "fit_pulses: SaturationFactorMax must be at least 1 (Inf: no cap)");
+bound_on = isfinite(opts.Tau2MaxPulseRatio);        % false: the fit as it was
+cap_on = isfinite(opts.SaturationFactorMax);        % false: the saturation factors as they were
 
 n = numel(pulses);
 soc = zeros(1, n);
@@ -148,6 +170,9 @@ for k = 1:n
     r1_sat(k) = x(2) / p.i_pulse;                      % signed: a negative value flags a wrong-direction relaxation
     if opts.SaturationCorrection && ~isnan(dur(k))
         fac(k) = 1 / (1 - exp(-dur(k) / tau(k)));
+        if cap_on
+            fac(k) = min(fac(k), opts.SaturationFactorMax);
+        end
     end
     r1(k) = r1_sat(k) * fac(k);
     res(k) = sqrt(cost(x) / numel(v1)) * 1e3;
@@ -155,11 +180,18 @@ for k = 1:n
     % ---- two pairs over the whole rest (up to RelaxWindow2S)
     if opts.FitRC2
         m2 = tr <= opts.RelaxWindow2S;
-        f2 = fit_two_exp(tr(m2), vr(m2), sign(p.i_pulse), opts.Tau2MinRatio);
+        tau2_max = inf;                                 % Inf: the fit as it was
+        if bound_on && ~isnan(dur(k))
+            tau2_max = opts.Tau2MaxPulseRatio * dur(k);
+        end
+        f2 = fit_two_exp(tr(m2), vr(m2), sign(p.i_pulse), opts.Tau2MinRatio, tau2_max);
         tau2c(:, k) = f2.tau(:);
         amp2c(:, k) = f2.amp(:);
         if opts.SaturationCorrection && ~isnan(dur(k))
             fac2c(:, k) = 1 ./ (1 - exp(-dur(k) ./ f2.tau(:)));
+            if cap_on
+                fac2c(:, k) = min(fac2c(:, k), opts.SaturationFactorMax);
+            end
         end
         r2c(:, k) = f2.amp(:) / p.i_pulse .* fac2c(:, k);
         res2c(k) = f2.rmse_mv;
@@ -193,13 +225,16 @@ fit = struct("soc_bp", soc_s, "r0_ohm", r0(order), ...
     "duration_s", dur(o), "two_rc", two, "soc_rc_lowest_used", lowest, "nominal_duration_s", nominal, ...
     "min_duration_fraction", opts.MinDurationFraction, "n_rc_excluded", nnz(~use_rc), ...
     "capacity_ah", cap, "capacity_source", cap_src, "n_pulses", n, ...
-    "saturation_correction", opts.SaturationCorrection, "relax_soc_shift", opts.RelaxSocShift);
+    "saturation_correction", opts.SaturationCorrection, "relax_soc_shift", opts.RelaxSocShift, ...
+    "tau2_max_pulse_ratio", opts.Tau2MaxPulseRatio, "saturation_factor_max", opts.SaturationFactorMax);
 end
 
 
-function f = fit_two_exp(t, v, s, ratio_min)
+function f = fit_two_exp(t, v, s, ratio_min, tau2_max)
 %FIT_TWO_EXP v = v_inf + A1 exp(-t/tau1) + A2 exp(-t/tau2), tau2 > ratio_min * tau1,
 %   s * A_k >= 0 (s = sign of the pulse current, so that R_k >= 0), time-step weights.
+%   tau2_max = Inf: the fit as it was (tau2 not bounded above); a finite tau2_max: the
+%   bounded fit of fit_two_exp_bounded, ratio_min * tau1 < tau2 <= tau2_max.
 t = t(:);
 v = v(:);
 if s == 0
@@ -213,6 +248,10 @@ y = (v - v_ref) .* w;                           % offset removed; the constant t
 span = max(t(end), 1);
 taus1 = logspace(log10(0.5), log10(span / 4), 16);
 ratios = [4 6 10 20 40 100 300];
+if isfinite(tau2_max)
+    f = fit_two_exp_bounded(t, y, w, s, ratio_min, tau2_max, taus1, ratios, v_ref);
+    return
+end
 best = struct("sse", inf, "x", [0 0]);
 for a = taus1
     for r = ratios
@@ -242,6 +281,65 @@ tau2 = ratio_min * tau1 * (1 + exp(x(2)));
 e1 = exp(-t / tau1);
 e2 = exp(-t / tau2);
 % the constant term is free in sign: two non-negative columns (+1, -1)
+B = [w, -w, s * e1 .* w, s * e2 .* w];
+z = lsqnonneg(B, y);
+c = [z(1) - z(2); s * z(3); s * z(4)];
+r = y - B * z;
+sse = sum(r.^2);
+end
+
+
+function f = fit_two_exp_bounded(t, y, w, s, ratio_min, tau2_max, taus1, ratios, v_ref)
+%FIT_TWO_EXP_BOUNDED The two-exponential fit with ratio_min * tau1 < tau2 <= tau2_max.
+%   Same model, weights, amplitude solution (non-negative least squares) and optimiser
+%   settings as the unbounded fit; only the two time constants are parameterised so that the
+%   bound holds for every x (bounded_taus). Start: every pair of the unbounded grid (taus1 x
+%   ratios) that lies inside the bound, and for every tau1 of the grid the pair with tau2 on
+%   the bound; when the bound leaves no grid pair, the middle of the allowed region.
+best = struct("sse", inf, "x", [0 0]);              % x = [0 0]: tau1 = tau2_max / (2 ratio_min), tau2 halfway to the bound
+for a = taus1
+    if ratio_min * a >= tau2_max
+        continue                                    % tau1 must leave room for tau2 below the bound
+    end
+    for tau2 = [ratios * a, tau2_max]
+        if tau2 <= ratio_min * a || tau2 > tau2_max
+            continue
+        end
+        frac = min((tau2 - ratio_min * a) / (tau2_max - ratio_min * a), 0.999);   % 0.999: the start "on the bound"
+        x = [-log(tau2_max / (ratio_min * a) - 1), -log(1 / frac - 1)];
+        [t1, t2] = bounded_taus(x, ratio_min, tau2_max);
+        sse = sse_of_taus(t1, t2, t, y, w, s);
+        if sse < best.sse
+            best = struct("sse", sse, "x", x);
+        end
+    end
+end
+obj = @(x) sse_of_x_bounded(x, t, y, w, s, ratio_min, tau2_max);
+x = fminsearch(obj, best.x, optimset("Display", "off", "MaxFunEvals", 2000, "MaxIter", 2000, "TolX", 1e-7, "TolFun", 1e-14));
+[tau1, tau2] = bounded_taus(x, ratio_min, tau2_max);
+[sse, c] = sse_of_taus(tau1, tau2, t, y, w, s);
+f = struct("tau", [tau1, tau2], "amp", [c(2), c(3)], "v_inf", v_ref + c(1), ...
+    "rmse_mv", sqrt(sse) * 1e3);
+end
+
+
+function [tau1, tau2] = bounded_taus(x, ratio_min, tau2_max)
+% 0 < tau1 < tau2_max / ratio_min and ratio_min * tau1 < tau2 <= tau2_max for every real x
+tau1 = tau2_max / ratio_min / (1 + exp(-x(1)));
+tau2 = ratio_min * tau1 + (tau2_max - ratio_min * tau1) / (1 + exp(-x(2)));
+end
+
+
+function sse = sse_of_x_bounded(x, t, y, w, s, ratio_min, tau2_max)
+[tau1, tau2] = bounded_taus(x, ratio_min, tau2_max);
+sse = sse_of_taus(tau1, tau2, t, y, w, s);
+end
+
+
+function [sse, c] = sse_of_taus(tau1, tau2, t, y, w, s)
+% the residual of sse_of for given time constants (same columns, same solver)
+e1 = exp(-t / tau1);
+e2 = exp(-t / tau2);
 B = [w, -w, s * e1 .* w, s * e2 .* w];
 z = lsqnonneg(B, y);
 c = [z(1) - z(2); s * z(3); s * z(4)];

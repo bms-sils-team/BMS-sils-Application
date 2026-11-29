@@ -13,6 +13,11 @@
 %           stated and justified below. Needs no data.
 %   Part 2: one real cell (P7): the structure of its records and of its plant file. SKIPPED
 %           with a message when the data folder is absent.
+%   Added 2026-11-30 (candidate rules RcRule / OcvRule; nothing above was changed):
+%   Part 1b: the eight combinations on the made-up records: the defaults are the rules as they
+%           were, byte for byte; every other combination loads and names its rules.
+%   Part 2b: P7: the default cell file keeps its SHA-256; the rules tau_pulse / rest run.
+%   Part 2c: the aged cell Y1 (reader, step indices 4 / 6 / 8, nine pulses of each kind).
 % Every output goes to a temporary folder that is removed at the end; runs/ is not written.
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_piombo_cells.m')"
@@ -267,6 +272,80 @@ assert(numel(sj.cells) == 1 && string(sj.cells.cell) == "SYN" && numel(sj.cells.
     sj.cells.check_a_replay.contains_fitting_data && numel(sj.cells.check_b_holdout.windows) == 18, "summary.json content");
 fprintf("Part 1: synthetic self-test PASS\n");
 
+% ---- Part 1b: the candidate rules of 2026-11-30 (RcRule, OcvRule) on the same made-up records.
+% The defaults are the rules above, number for number and byte for byte; every other
+% combination gives a file that loads and names its rules. What the rules do to the numbers is
+% tested with made-up cells in test_ident_rule_candidates.
+p_same = bms_engine.ident.identify_piombo_cell("SYN", OcvRecord = ocv, HppcRecord = hppc, RcRule = "s5", OcvRule = "pseudo");
+assert(isequal(p_same, p), "the rules s5 / pseudo named explicitly must be the default identification");
+rec_in = struct("SYN", struct("ocv", ocv, "hppc", hppc));
+n_combo = 0;
+for rc_rule = ["s5", "tau_pulse", "sat_cap", "one_pair"]
+    for ocv_rule = ["pseudo", "rest"]
+        n_combo = n_combo + 1;
+        dir_r = fullfile(tmp, "rules_" + rc_rule + "_" + ocv_rule);
+        orr = bms_engine.ident.run_piombo_cells("SYN", OutDir = dir_r, Records = rec_in, RcRule = rc_rule, OcvRule = ocv_rule);
+        pr = orr.cells.p;
+        ir = orr.cells.info;
+        fr = fullfile(dir_r, "SYN.json");
+        tr_txt = fileread(fr);
+        jr = jsondecode(tr_txt);
+        sr = jsondecode(fileread(fullfile(dir_r, "summary.json")));
+        n_pairs = 2 - double(rc_rule == "one_pair");
+        cpr = bms_engine.m50t_cell_params(pr.stage, File = fr);
+        assert(pr.n_rc == n_pairs && isequal(size(pr.r_rc_ohm), [n_pairs 25]) && isequal(size(pr.tau_rc_s), [n_pairs 25]) && cpr.n_rc == n_pairs && ...
+            max(abs(cpr.ocv_v(:, 2)' - pr.ocv_v)) == 0 && pr.capacity_ah == p.capacity_ah && isequal(pr.r0_ohm, p.r0_ohm) && isequal(pr.soc_bp, p.soc_bp), ...
+            "%s / %s: %d RC pair(s), a file that loads, and the capacity, R0 and SOC grid of the default rules", rc_rule, ocv_rule, n_pairs);
+        assert(string(sr.rc_rule) == rc_rule && string(sr.ocv_rule) == ocv_rule && string(sr.cells.rc_rule) == rc_rule && string(sr.cells.ocv_rule) == ocv_rule && ...
+            ir.rc_rule == rc_rule && ir.ocv_rule == ocv_rule && ir.ocv.ocv_monotone, "%s / %s: summary.json and info must name the rules; the OCV table must increase", rc_rule, ocv_rule);
+        assert_no_wall_clock(tr_txt, fr);
+        assert_no_machine_path(tr_txt, fr, [string(repo), tmp]);
+        if rc_rule == "s5" && ocv_rule == "pseudo"
+            assert(orr.cells.file_sha256 == out.cells.file_sha256 && isequal(pr, p) && numel(ir.choices) == 6 && ~isfield(jr.identified_from, "rc_rule"), ...
+                "the default rules must write the cell file of the rules as they were, byte for byte");
+        else
+            assert(contains(jr.notes, "CANDIDATE") && contains(jr.notes, """" + rc_rule + """") && contains(jr.notes, """" + ocv_rule + """") && ...
+                string(jr.identified_from.rc_rule) == rc_rule && string(jr.identified_from.ocv_rule) == ocv_rule && numel(ir.choices) == 8 && ...
+                contains(jr.source, """" + rc_rule + """") && orr.cells.file_sha256 ~= out.cells.file_sha256, "%s / %s: the cell file must name its rules", rc_rule, ocv_rule);
+        end
+        u_r = ir.rc.used;
+        switch rc_rule
+            case "tau_pulse"
+                assert(all(ir.rc.tau_s(2, u_r) <= ir.rc.duration_s(u_r) * (1 + 1e-12)) && all(ir.rc.tau_s(2, u_r) > 3 * ir.rc.tau_s(1, u_r)), "tau_pulse: tau2 within the pulse and above 3 tau1");
+            case "sat_cap"
+                assert(all(ir.rc.sat_factor(:) <= 1 / (1 - exp(-1))) && isequal(ir.rc.tau_s, info.rc.tau_s) && all(ir.rc.r_ohm(2, u_r) < info.rc.r_ohm(2, u_r)), ...
+                    "sat_cap: the time constants of the default fit, every factor capped, the slow pair smaller");
+            case "one_pair"
+                assert(string(pr.stage) == "S3" && isequal(ir.rc.r_ohm, info.rc.one_pair.r1_ohm) && isequal(ir.rc.tau_s, info.rc.one_pair.tau1_s) && ~isfield(sr.cells.rc_points, "r2_ohm"), ...
+                    "one_pair: the one-pair fit that fit_pulses also returns for the default rules, stage S3");
+        end
+        if ocv_rule == "rest"
+            an = ir.ocv.anchors;
+            % ten anchors: the nine rests after the 1C pulses and the rest at full charge (SOC 1)
+            assert(numel(an.soc) == 10 && abs(an.soc(end) - 1) < 1e-12 && isnan(ir.r_dc_ohm) && max(abs(an.v_rest(1:9) - ir.rc.v_rest_end)) < 1e-15 && ...
+                max(abs(an.soc(1:9) - ir.rc.soc_relax)) < 1e-15 && abs(pr.ocv_v(end) - an.v_rest(end)) < 1e-12, ...
+                "rest: ten anchors, the table at SOC 1 is the rested voltage at full charge");
+            % the rested voltage at full charge is the mean of the last 60 s of the first rest (step 9)
+            k9 = find(hppc.step == 9);
+            assert(abs(an.v_rest(end) - bms_engine.ident.rest_voltage(hppc.t(k9), hppc.v(k9))) < 1e-15 && all(ir.fit_mask(k9(hppc.t(k9) >= hppc.t(k9(end)) - 60))) && ...
+                ~any(ir.fit_mask & holdout.mask), "rest: the anchor at SOC 1 and the samples it uses");
+            % D: every rested voltage lies above the low-rate curve under load (a discharge), by the
+            % steady-state drop of the made-up cell (44..64 mOhm at 0.2425 A = 11..16 mV), less at
+            % SOC 1 where the record starts before the pairs have built up (R0 alone: 6 mV)
+            assert(all(an.d_v > 0.004) && all(an.d_v < 0.020), "rest: D %.1f..%.1f mV outside 4..20 mV", 1e3 * min(an.d_v), 1e3 * max(an.d_v));
+            if rc_rule == "s5"
+                % no voltage sample of a hold-out window enters the rest anchors either
+                p_rs = bms_engine.ident.identify_piombo_cell("SYN", OcvRecord = ocv, HppcRecord = hppc_shift, OcvRule = "rest");
+                assert(isequal(p_rs, pr), "OCV rule rest: the parameters changed when only the voltage of the hold-out windows was changed");
+            end
+        else
+            assert(isempty(ir.ocv.anchors.soc) && abs(ir.r_dc_ohm - mean(pr.r0_ohm + sum(pr.r_rc_ohm, 1))) < 1e-15, "pseudo: the constant is the grid mean of R0 + the RC resistances of the rule in use");
+        end
+    end
+end
+assert(n_combo == 8, "eight combinations of the candidate rules");
+fprintf("Part 1b: the eight combinations of RcRule and OcvRule on the made-up records PASS (defaults byte-identical)\n");
+
 % ======================================================================================
 % Part 2: one real cell
 % ======================================================================================
@@ -336,6 +415,44 @@ else
     cp7 = bms_engine.m50t_cell_params("S5", File = f7);
     assert(cp7.n_rc == 2 && abs(cp7.capacity_ah - p7.capacity_ah) < 1e-12 && isequal(size(cp7.ocv_v), [25 3]), "P7 plant file must load through m50t_cell_params");
     fprintf("Part 2: real cell P7 PASS (capacity %.4f Ah, 9 + 9 pulses, 18 hold-out windows, OCV monotone, plant file loads)\n", p7.capacity_ah);
+
+    % ---- Part 2b (added 2026-11-30): the default rules still write the cell file of P7 as it
+    % was on 2026-11-29, byte for byte (this SHA-256 is the one of that file; it changes only
+    % with the data, with the rules or with the text of the file), and the candidate rules run
+    % on a real cell
+    assert(out2.cells.file_sha256 == "3c5b42e3897e413f4ab6f1ac2933eda418ee71fe9a7c2ce419a3654fa3b27aaf", ...
+        "P7: the cell file of the default rules changed (SHA-256 %s)", out2.cells.file_sha256);
+    out3 = bms_engine.ident.run_piombo_cells("P7", OutDir = fullfile(tmp, "real_rules"), RcRule = "tau_pulse", OcvRule = "rest");
+    i3 = out3.cells.info;
+    assert(isfile(fullfile(tmp, "real_rules", "P7.json")) && all(i3.rc.tau_s(2, :) <= i3.rc.duration_s * (1 + 1e-12)) && numel(i3.ocv.anchors.soc) == 10 && ...
+        i3.ocv.ocv_monotone && out3.cells.p.capacity_ah == p7.capacity_ah && isequal(out3.cells.p.r0_ohm, p7.r0_ohm) && ...
+        out3.cells.file_sha256 ~= out2.cells.file_sha256, "P7 with the rules tau_pulse / rest: tau2 within the pulse, ten anchors, a monotone OCV table, capacity and R0 unchanged");
+    % the rested voltage at full charge is above the first sample of the C/20 record (which is
+    % under load), and the table at SOC 1 is that rested voltage
+    assert(i3.ocv.anchors.d_v(end) > 0.005 && i3.ocv.anchors.d_v(end) < 0.030 && abs(out3.cells.p.ocv_v(end) - i3.ocv.anchors.v_rest(end)) < 1e-12 && ...
+        i3.ocv.anchors.v_rest(end) > 4.18 && i3.ocv.anchors.v_rest(end) < 4.20, "P7 with the OCV rule rest: the anchor at SOC 1");
+    fprintf("Part 2b: P7: default cell file unchanged (SHA-256); rules tau_pulse / rest: tau2 %.0f..%.0f s, D %+.1f..%+.1f mV at ten anchors\n", ...
+        min(i3.rc.tau_s(2, :)), max(i3.rc.tau_s(2, :)), 1e3 * min(i3.ocv.anchors.d_v), 1e3 * max(i3.ocv.anchors.d_v));
+
+    % ---- Part 2c (added 2026-11-30): the aged cell Y1 (folder Aged_cells): the same current
+    % steps under other step indices, which the reader names for the cross-check
+    ry = bms_engine.data.piombo2024("hppc", "y1");
+    oy = bms_engine.data.piombo2024("ocv", "Y1");
+    assert(ry.aged && oy.aged && ~rh.aged && ry.cell == "Y1" && isequal(ry.pulse_steps, [4 6 8]) && isequal(rh.pulse_steps, [10 12 14]) && ry.t(1) == 0 && ...
+        contains(ry.member, "1_Single_cell_characterisation/Aged_cells/") && contains(oy.member, "1_Single_cell_characterisation/Aged_cells/") && ...
+        contains(ry.source.cell_type, "aged") && ~contains(ry.member, "Module_level"), "Y1: reader contract of the aged cell");
+    outy = bms_engine.ident.run_piombo_cells("Y1", OutDir = fullfile(tmp, "real_y1"));
+    sy = outy.cells.info.segmentation;
+    assert(sy.n_long == 9 && sy.n_short == 9 && sy.n_charge == 9 && sy.n_variable == 9 && sy.step_check.available && sy.step_check.ok && ...
+        isequal(sy.step_check.steps.long_discharge, 4) && isequal(sy.step_check.steps.short_discharge, 6) && isequal(sy.step_check.steps.charge, 8), ...
+        "Y1: nine pulses of each kind, cross-checked against the step indices 4 / 6 / 8 (%s)", strjoin(sy.step_check.issues, "; "));
+    cy1 = jsondecode(fileread(fullfile(tmp, "real_y1", "Y1.json")));
+    assert(outy.cells.p.capacity_ah > 4.5 && outy.cells.p.capacity_ah < p7.capacity_ah && all(diff(outy.cells.p.ocv_v) > 0) && contains(cy1.source, "aged cell Y1") && ...
+        contains(cy1.source, cite_new + " ("), "Y1: an aged cell (less capacity than P7), a monotone OCV table, a source that says so");
+    % summary.json names the folder Aged_cells exactly when the aged cell is among the cells
+    assert(contains(outy.summary.scope, "Aged_cells") && contains(outy.summary.data, "aged cell Y1") && ~contains(out2.summary.scope, "Aged_cells") && ...
+        ~contains(out2.summary.data, "aged"), "summary.json must name the folder Aged_cells for Y1 and only then");
+    fprintf("Part 2c: aged cell Y1 PASS (capacity %.4f Ah, 9 + 9 pulses, step indices 4 / 6 / 8)\n", outy.cells.p.capacity_ah);
 end
 
 rmdir(tmp, "s");

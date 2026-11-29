@@ -642,6 +642,68 @@ Replacing it goes through the gates of a plant change: the plant files are writt
 generated scenarios are made again, the 24 closed-loop baselines are run again and their differences are shown to
 the lead before a new baseline is frozen.
 
-### 12.8 Results of the second round
+### 12.8 The rules that were chosen (cell-level data only; written before a module record was simulated again)
 
-Empty until the rules are chosen (cell-level results first) and the runs are done.
+The eight combinations were built and scored by `bms_engine.ident.run_rule_candidates` (the platform's own cell data,
+into `runs/rule_candidates/`) and by `bms_engine.ident.run_piombo_cells` with `RcRule` and `OcvRule` (the cells of
+this check, into `runs/module_1s4p/cells_<rc>_<ocv>/`). (`s5`, `pseudo`) reproduces the shipped S5: the same tables,
+H1 19.18 / 47.11 mV and H2 19.62 / 41.85 mV as in the cell study, and its map of one bin. With the defaults the seven
+cell files of the first round keep their bytes.
+
+RMSE / largest error in mV, SOC 0.1 to 0.9. "Within" counts the 14 counted hold-outs of the cell study at 25 degC
+that are within 20 mV and 50 mV. The last column is the mean RMSE over the seven cells of this check of the reports
+(a), (b) and (c) of section 10.1.
+
+| RC rule | OCV rule | H1 (primary) | H2 (0.5C discharge) | may be selected | within, of 14 | mean RMSE of the 14 | validated SOC bins (coverage) | (a) / (b) / (c) |
+|---|---|---|---|---|---|---|---|---|
+| `s5` | `pseudo` (first round) | 19.18 / 47.11 | 19.62 / 41.85 | yes | 4 | 23.89 | 0.3-0.4 (0.2007) | 12.41 / 23.66 / 16.79 |
+| `s5` | `rest` | 16.76 / 58.76 | 19.54 / 50.52 | no: H1 above 50 mV | 3 | 24.16 | none | 8.83 / 18.61 / 21.56 |
+| `tau_pulse` | `pseudo` | 10.66 / 19.46 | 13.48 / 26.61 | yes | 5 | 20.03 | 0.3-0.4 (0.2007) | 11.63 / 24.20 / 14.87 |
+| **`tau_pulse`** | **`rest`** | **9.13 / 23.19** | **10.00 / 19.70** | **yes: selected** | 5 | 21.72 | 0.3-0.4 and 0.4-0.5 (0.4013) | 8.77 / 19.32 / 21.10 |
+| `sat_cap` | `pseudo` | 13.34 / 26.50 | 12.91 / 23.41 | yes | 5 | 21.45 | 0.3-0.4 (0.2007) | 12.15 / 23.94 / 18.07 |
+| `sat_cap` | `rest` | 14.50 / 39.27 | 12.59 / 23.96 | yes | 5 | 24.25 | 0.3-0.4 (0.2007) | 9.03 / 18.58 / 25.39 |
+| `one_pair` | `pseudo` | 14.37 / 30.71 | 20.35 / 32.90 | yes | 4 | 25.06 | none | 13.20 / 23.84 / 27.12 |
+| `one_pair` | `rest` | 21.33 / 47.04 | 28.01 / 42.59 | no: H1 above 20 mV | 3 | 30.95 | none | 11.41 / 17.95 / 36.35 |
+
+**The selection rule of 12.4 takes (`tau_pulse`, `rest`)**: the lowest RMSE on H2, 10.00 mV; the next candidate is
+2.59 mV away, so no tie had to be broken.
+
+Where the selected rules are worse than the rules of the first round, said plainly:
+
+- The charge hold-outs H4 (RMSE 20.61 to 32.38 mV) and H10 (16.17 to 27.01 mV). The anchors of the OCV are rested
+  voltages after discharge pulses and the model has no hysteresis; H4 and H10 are worse with every one of the seven
+  changed combinations.
+- The Oxford profiles H14, H15 and H16 by RMSE (1.2 to 2.1 mV more), and the largest error of H11 to H17 (10 to 32 mV
+  more; H13 107.10 to 139.50 mV).
+- Report (c) of every cell of this check: the models sit 16 to 20 mV above the measurement under the 1C pulses (9 to
+  13 mV in the first round), mean RMSE 16.79 to 21.10 mV. That is 3 to 4 mOhm of drop the model does not show at
+  4.85 A. It is the OCV rule `rest` that does this, with every RC rule.
+
+Where they are better: H1, H2, H5, H6 and H7 (about half the error), the RMSE of H11, H12, H13 and H17, and the
+reports (a) and (b) of every cell.
+
+Beside the rule: (`tau_pulse`, `pseudo`) has the lowest mean RMSE over the 14 hold-outs and the best report (c). The
+selection rule looks at H2 and H1 and was fixed before any of these numbers, so (`tau_pulse`, `rest`) stands.
+
+What the selected rules give:
+
+- The slow RC pair. In 22 of the 24 pulses of the platform's cell data, and in 7 or 8 of the 9 pulses of every cell
+  of this check, the bound acts: tau2 is the length of the pulse (288 s, 360 s). At SOC 0.7 the cells of this check
+  have R2 = 20 mOhm with 360 s, in place of 47 to 59 mOhm with 1500 to 1800 s; over all SOC, R2 is 3.8 to 21.5 mOhm
+  (first round 3.1 to 58.8). The rest after a pulse is fitted less closely (residual up to 6.9 mV; first round up to
+  2.0 mV): what relaxes more slowly than the pulse lasted is no longer taken for an RC pair.
+- The OCV table of the cells of this check. The shift at the anchors is +12 to +23 mV between SOC 0.19 and 0.90,
+  +55 to +65 mV at the lowest anchor (SOC about 0.1) and +12 to +13 mV at SOC 1, where the first round had one
+  constant of +14 to +15 mV. Below the lowest anchor the shift is held: the breakpoints from SOC 0 to 0.075 are
+  anchored by no rested voltage.
+- Rule 3 of the cell study, with the selected rules as one more stage: a validated coverage of 0.4013 (the bins 0.3
+  to 0.4 and 0.4 to 0.5) against 0.2007 for S5, so Rule 3 would ship it. This is the first condition of 12.7; the
+  cell study itself confirms it when the stage is added.
+
+Cell models for the records of 12.6 were made from single-cell records by both rule sets: P20, P11, P6, P2 and the
+aged cell Y1 (capacity 4.658 Ah, R0 28.7 to 37.1 mOhm; its pulse record has the same current steps under other step
+numbers).
+
+### 12.9 The module records, second round
+
+Empty until the runs are done.
