@@ -22,6 +22,7 @@
       }
     },
     "body_diode": {"oneOf": [{"type": "null"}, {"$ref": "#/$defs/declared_diode"}]},
+    "fet_arrangement": {"const": "parallel", "description": "only in the file of a run that declares separate charge and discharge paths (pack.fet_arrangement \"parallel\" of its job): the file then names no body diode, and nothing judges a refused charge. Written by bms_core/recovery.py since 2026-11-24, in this schema since 2026-11-29"},
     "what_it_is": {"type": "string"},
     "error": {"type": "string", "description": "why nothing could be worked out; the list of advice is then empty"},
     "advice": {"type": "array", "items": {"$ref": "#/$defs/entry"}},

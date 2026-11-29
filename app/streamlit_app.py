@@ -470,7 +470,8 @@ def _init_state() -> None:
 #     pressed again would be wrong, and a browser upload is gone with its field: the pages say that the file has to be
 #     chosen again (_upload_note) and do not pretend to hold it;
 #   - the folds of a page (_fold, keys "fold_..."): a fold is closed again when its page is shown again;
-#   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ①, the DUT choice and the
+#   - widgets that are drawn from a model of the session (KEPT_BY_MODEL): the pack of page ① (with the fold of page ⑤
+#     that is drawn from it: the body diodes and the regeneration), the DUT choice and the
 #     form of page ②, the requirement set of page ③. The model brings their value back already, and a kept widget
 #     value would win over a model that another page or a file changed meanwhile.
 # A new session has nothing to hand back, so it starts with the defaults, and a run that is queued without a change
@@ -736,13 +737,14 @@ def _pack_section(pack: dict) -> dict:
     # the response rules of the pack (page ③): in the section only when there are some, for the same reason
     if _response_rules(pack):
         sec["responses"] = _response_rules(pack)
-    # the body diode limit of a pack whose FETs are back to back (page ①): in the section only when it is declared
+    # the body diode limit of a pack whose FETs are back to back (page ⑤): in the section only when it is declared
     if _body_diode(pack):
         sec["body_diode"] = _body_diode(pack)
-    # separate charge and discharge paths (page ①): the section says so, and the run then names no body diode
+    # separate charge and discharge paths (page ⑤): the section says so, and the run then names no body diode
     if _fet_arrangement(pack) == "parallel":
         sec["fet_arrangement"] = "parallel"
-    # a load that regenerates and does not stop by itself (page ①): in the section only when it is declared
+    # a load that regenerates and does not stop by itself (page ⑤): in the section only when it is declared, and
+    # never for a pack with separate paths (_regeneration)
     if _regeneration(pack):
         sec["regeneration"] = _regeneration(pack)
     return sec
@@ -811,7 +813,7 @@ def _start_state_input(p: dict) -> None:
 BODY_DIODE_DEFAULTS = {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
 
 
-#: the two arrangements of the charge FET and the discharge FET a person chooses between on page ① (the value of
+#: the two arrangements of the charge FET and the discharge FET a person chooses between on page ⑤ (the value of
 #: pack.fet_arrangement of a job, bms_core/oracle/body_diode.py), with the words of the choice. A pack starts with
 #: neither chosen: nothing is declared and nothing is checked until a person chooses
 FET_ARRANGEMENT_LABELS = {
@@ -820,7 +822,7 @@ FET_ARRANGEMENT_LABELS = {
 
 
 def _fet_arrangement(pack: dict) -> str | None:
-    """How the two FETs of the pack of page ① are arranged: "series", "parallel", or None while nobody has chosen. A
+    """How the two FETs of the pack are arranged (chosen on page ⑤): "series", "parallel", or None while nobody has chosen. A
     pack that was kept before the choice existed had a box "back to back": ticked is "series", not ticked is not
     chosen (it never said that the paths are parallel)."""
     chosen = pack.get("fet_arrangement")
@@ -830,7 +832,7 @@ def _fet_arrangement(pack: dict) -> str | None:
 
 
 def _body_diode(pack: dict) -> dict:
-    """The body diode limit as page ① holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
+    """The body diode limit as page ⑤ holds it, in the form of a pack section (bms_core/oracle/body_diode.py): {} for a
     pack whose arrangement is not chosen, and for one with separate charge and discharge paths, which has no body
     diode in the path of its current."""
     if _fet_arrangement(pack) != "series":
@@ -842,16 +844,16 @@ def _body_diode_check_text(pack: dict) -> str:
     """Whether the closed-loop runs of this pack get the body diode check, in a few words: for the box of page ⑤."""
     limit = _body_diode(pack)
     if _fet_arrangement(pack) == "parallel":
-        return "off (separate charge and discharge paths in parallel, page ①: no body diode carries the pack current)"
+        return "off (separate charge and discharge paths in parallel: no body diode carries the pack current)"
     if not limit:
-        return "not chosen on page ① (nothing is checked)"
+        return "not chosen (nothing is checked)"
     return (f"on, limit {limit['max_power_w']:g} W at {limit['forward_voltage_v']:g} V"
             + (f" for longer than {limit['for_s']:g} s" if limit["for_s"] > 0 else "")
-            + " (FETs in series, back to back, page ①)")
+            + " (FETs in series, back to back)")
 
 
 def _body_diode_input(p: dict) -> None:
-    """Page ①: how the charge FET and the discharge FET of the pack are arranged, a choice of two, and for FETs in
+    """Page ⑤ (page ① until 2026-11-29): how the charge FET and the discharge FET of the pack are arranged, a choice of two, and for FETs in
     series what a body diode takes, typed by the person from the data sheet of the FET. It goes to every closed-loop
     run of the app through the pack section: FETs in series declare the limit (_body_diode) and the judge adds
     CHK-BODY-DIODE; separate paths declare pack.fet_arrangement "parallel", and the run names no body diode."""
@@ -908,9 +910,13 @@ REGENERATION_DEFAULTS = {"bus_capacitance_uf": 1000.0, "max_fet_voltage_v": 40.0
 
 
 def _regeneration(pack: dict) -> dict:
-    """What page ① declares about a load that regenerates, in the form of a pack section
-    (bms_core/oracle/refused_charge.py; the capacitance in farads): {} for a pack that does not declare it."""
-    if not pack.get("regenerates"):
+    """What page ⑤ declares about a load that regenerates, in the form of a pack section
+    (bms_core/oracle/refused_charge.py; the capacitance in farads): {} for a pack that does not declare it, and for a
+    pack with separate charge and discharge paths. There every path has one FET and a load returns its current through
+    the discharge path, which does not block it: the open charge FET refuses nothing, so there is nothing to declare
+    (decided by the lead on 2026-11-29; bms_core.oracle.applicability.regeneration_of holds the same rule for a
+    scenario file)."""
+    if not pack.get("regenerates") or _fet_arrangement(pack) == "parallel":
         return {}
     cap_uf = float(pack.get("regeneration_bus_capacitance_uf", REGENERATION_DEFAULTS["bus_capacitance_uf"]))
     return {"bus_capacitance_f": cap_uf / 1e6,
@@ -919,28 +925,36 @@ def _regeneration(pack: dict) -> dict:
 
 def _refused_charge_notes(pack: dict, specs: list) -> tuple[str, list]:
     """Page ⑤, the box of what the queue will run: (the line of the refused charge check, notes). The line is there
-    when page ① declares a load that regenerates, and says its limit. A note is there for every selected scenario
-    whose load returns current (its request has a discharge part and a charge part, and it declares no charger) while
-    page ① declares nothing: the run is then not checked for what a charge current does that the open charge FET
-    refuses, and the note says so before the run starts (asked for by the lead on 2026-11-29). A queue with neither
-    reads as before."""
+    when the fold of this page declares a load that regenerates, and says its limit. A note is there for every
+    selected scenario whose load returns current (its request has a discharge part and a charge part, and it declares
+    no charger) while nothing is declared: the run is then not checked for what a charge current does that the open
+    charge FET refuses, and the note says so before the run starts (asked for by the lead on 2026-11-29). For a pack
+    with separate charge and discharge paths the note says instead what the pack model does not simulate there. A
+    queue with neither reads as before."""
     from bms_core.oracle.refused_charge import returns_current
     regen = _regeneration(pack)
     if regen:
         return (f"on, limit {regen['max_fet_voltage_v']:g} V across the open charge FET with "
-                f"{regen['bus_capacitance_f'] * 1e6:g} µF at the terminals (a load that regenerates, page ①)"), []
+                f"{regen['bus_capacitance_f'] * 1e6:g} µF at the terminals (a load that regenerates)"), []
+    separate = _fet_arrangement(pack) == "parallel"
     notes = []
     for spec in specs:
         stimulus = spec.stimulus or {}
         if stimulus.get("charger") is None and returns_current((stimulus.get("request") or {}).get("i_a")):
-            notes.append(f"`{spec.id}` returns current to the pack in a part of the run, and page ① does not say that the "
-                         "load regenerates: what that current does when the charge FET is off is not checked. To have it "
-                         "checked, declare the load on page ① (Body diodes and regeneration).")
+            if separate:
+                notes.append(f"`{spec.id}` returns current to the pack in a part of the run. With separate charge and "
+                             "discharge paths that current comes back through the discharge path and charges the pack "
+                             "whatever the charge FET does. The pack model blocks it while the charge FET is off, and "
+                             "nothing checks it.")
+            else:
+                notes.append(f"`{spec.id}` returns current to the pack in a part of the run, and nothing says that the "
+                             "load regenerates: what that current does when the charge FET is off is not checked. To have "
+                             "it checked, tick the box under Body diodes and regeneration below.")
     return "", notes
 
 
 def _diode_line(pack: dict) -> str:
-    """What page ① checks about the body diodes and a load that regenerates, in one line: for the title of their fold."""
+    """What page ⑤ checks about the body diodes and a load that regenerates, in one line: for the title of their fold."""
     arrangement, limit, regen = _fet_arrangement(pack), _body_diode(pack), _regeneration(pack)
     if arrangement is None and not regen:
         return "not checked"
@@ -950,17 +964,25 @@ def _diode_line(pack: dict) -> str:
 
 
 def _regeneration_input(p: dict) -> None:
-    """Page ①: whether the load of the pack can push current back without stopping by itself, and if so the capacitance
+    """Page ⑤ (page ① until 2026-11-29): whether the load of the pack can push current back without stopping by itself, and if so the capacitance
     at the pack terminals and the voltage the open charge FET takes, typed by the person. It goes to every closed-loop
-    run of the app through the pack section (_regeneration); the judge then adds CHK-REFUSED-CHARGE."""
+    run of the app through the pack section (_regeneration); the judge then adds CHK-REFUSED-CHARGE. With separate
+    charge and discharge paths the box cannot be ticked, and one line says why."""
     st.markdown("**Regeneration into an open charge FET**")
-    p["regenerates"] = st.checkbox("The load regenerates and does not stop by itself: check what a refused charge current does",
-                                   value=bool(p.get("regenerates", False)), key="pack_regenerates",
-                                   help="With the charge FET off, a current in the charge direction has no way into the "
-                                        "pack. A charger then holds its voltage. A motor drive that brakes goes on: its "
-                                        "current charges the capacitance at the pack terminals, and the voltage across "
-                                        "the open charge FET climbs. Leave the box empty for a run with a charger: then "
-                                        "nothing is checked.")
+    label = "The load regenerates and does not stop by itself: check what a refused charge current does"
+    separate = _fet_arrangement(p) == "parallel"
+    if separate:
+        # separate paths: the current a load returns does not pass the charge FET, so there is nothing to tick. The box
+        # is drawn empty and cannot be ticked (under a key of its own: the box of the other arrangements keeps no state)
+        st.checkbox(label, value=False, key="pack_regenerates_separate", disabled=True)
+        p["regenerates"] = False
+    else:
+        p["regenerates"] = st.checkbox(label, value=bool(p.get("regenerates", False)), key="pack_regenerates",
+                                       help="With the charge FET off, a current in the charge direction has no way into "
+                                            "the pack. A charger then holds its voltage. A motor drive that brakes goes "
+                                            "on: its current charges the capacitance at the pack terminals, and the "
+                                            "voltage across the open charge FET climbs. Leave the box empty for a run "
+                                            "with a charger: then nothing is checked.")
     on = p["regenerates"]
     c1, c2 = st.columns(2)
     p["regeneration_bus_capacitance_uf"] = c1.number_input(
@@ -984,6 +1006,10 @@ def _regeneration_input(p: dict) -> None:
                    "start with placeholders, not with data of a load or a FET. The pack model has no bus, so this is an "
                    "estimate of the case in which nothing else takes the current: no voltage limit of the source, no brake "
                    "resistor, no suppressor diode. Tier A runs have no requested pack current and are not checked.")
+    elif separate:
+        st.caption("Not checked with a charge path and a discharge path of their own: a load returns its current through "
+                   "the discharge path, so the open charge FET refuses nothing. The pack model has one path and does not "
+                   "simulate that.")
     else:
         st.caption("Not checked. Tick the box for a load that can push current back into the pack and does not stop by "
                    "itself (a motor drive that brakes), and type the two numbers.")
@@ -2153,7 +2179,7 @@ def page_pack() -> None:
     st.header("① Pack & cell")
     p = st.session_state.pack
     folds: list = []                    # (the function that gives the line of a fold, the line its title shows)
-    s_top, s_cells, s_heat, s_file, s_soc, s_fets, s_diode, s_model = (st.container() for _ in range(8))
+    s_top, s_cells, s_heat, s_file, s_soc, s_fets, s_model = (st.container() for _ in range(7))
 
     # every input has a key: without one, the widget's identity changes with its default (the pack value), and the next
     # change of the same input would be dropped. The pack dict stays the store (keyed widget state ends with the page).
@@ -2225,12 +2251,7 @@ def page_pack() -> None:
         folds.append((lambda: _start_line(p), shown))
         with _fold("FETs at the start", shown, "fold_pack_fets"):
             _start_state_input(p)
-    with s_diode:
-        shown = _diode_line(p)
-        folds.append((lambda: _diode_line(p), shown))
-        with _fold("Body diodes and regeneration", shown, "fold_pack_diode"):
-            _body_diode_input(p)
-            _regeneration_input(p)
+    # (the fold "Body diodes and regeneration" stood here until 2026-11-29: it is on page ⑤ now, where a run is started)
 
     sec = _pack_section(p)
     with model:
@@ -5329,8 +5350,8 @@ def _load_braking(direction: str, amount: float) -> tuple[bool, float]:
     c2.metric("Returned current", f"+{back:g} A", f"{percent} % of {amount:g} A", delta_color="off")
     st.caption("The slider ends at 100 %: a drive returns at most the current it drew. A scenario file written by hand that "
                "asks for more still runs, and its run record says so. The load stays a current source. To have a refused "
-               "regeneration judged (the voltage on the open charge FET), declare the bus capacitance and the FET voltage "
-               "on page ①, as today.")
+               "regeneration judged (the voltage on the open charge FET), tick the box of a load that regenerates on "
+               "page ⑤ (Body diodes and regeneration).")
     return True, back
 
 
@@ -6010,7 +6031,7 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
         # line, and only then, so that a pack the set covers reads as before
         rs = _reqset()
         unjudged = _uncovered_channels(rs, pack)
-        # the check of a refused charge: a line when page ① declares a load that regenerates, a note for a selected load
+        # the check of a refused charge: a line when the fold below declares a load that regenerates, a note for a selected load
         # that returns current when it does not, and nothing otherwise, so that every other queue reads as before
         refused_line, refused_notes = _refused_charge_notes(pack, tier_b)
         st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
@@ -6061,8 +6082,10 @@ def _engine_line() -> str:
 
 
 def page_run() -> None:
-    """Page ⑤. Above: what the queue will run, the button that starts it, and behind a fold the engine, the speed and
-    the board current. Below, as it was: the jobs, and the live run with its picture, its switches and its panel. The
+    """Page ⑤. Above: what the queue will run, the button that starts it, and behind folds what a run is checked for
+    besides its requirements (the body diodes and a load that regenerates: a fold of page ① until 2026-11-29, here
+    since, where the run is started) and the engine, the speed and the board current. Below, as it was: the jobs, and
+    the live run with its picture, its switches and its panel. The
     instant check without the pack (Tier A) stands behind a fold of its own, which is there when scenarios of it are
     selected (the sample the lead approved on 2026-11-29; before, the page had a column for each)."""
     st.header("⑤ Run")
@@ -6080,11 +6103,19 @@ def page_run() -> None:
     s_notes, s_box, s_start, s_said, s_tier_a = (st.container() for _ in range(5))
     with s_start:
         c_start, c_fold = st.columns([1, 7])
-        shown = _engine_line()
-        folds.append((_engine_line, shown))
         with c_fold:
+            # what a run is checked for besides its requirements. On this page since 2026-11-29 (asked for by the lead:
+            # it was a fold of page ①), so that it is set where the run is started
+            shown = _diode_line(st.session_state.pack)
+            folds.append((lambda: _diode_line(st.session_state.pack), shown))
+            checks_fold = _fold("Body diodes and regeneration", shown, "fold_run_diode")
+            shown = _engine_line()
+            folds.append((_engine_line, shown))
             engine_fold = _fold("Engine and speed", shown, "fold_run_engine")
-    with engine_fold:                   # first: the box and the button need the engine that is chosen here
+    with checks_fold:                   # before everything else: the pack section of the runs holds what is chosen here
+        _body_diode_input(st.session_state.pack)
+        _regeneration_input(st.session_state.pack)
+    with engine_fold:                   # then: the box and the button need the engine that is chosen here
         engine, toolchain, engine_problem = _engine_choice()
         if engine == "python":
             sessions, no_matlab = [], ""
@@ -7337,7 +7368,7 @@ def _show_recovery(run_dir: Path, rec: dict) -> None:
             st.markdown("\n".join(f"- {line}" for line in changes[:-1]))
             st.caption(changes[-1])
     refused = doc.get("refused_charge_use") or {}
-    lines = refused.get("text") or recovery.refused_use_lines(refused)
+    lines = refused.get("text") or recovery.refused_use_lines(refused, doc.get("fet_arrangement") == "parallel")
     if lines:                                               # since 2026-11-29, also for a run that declares no such load
         st.subheader("Charge the open charge FET refused")
         st.caption("Information, not a verdict: a load that returns current asked to charge while the charge FET was off.")

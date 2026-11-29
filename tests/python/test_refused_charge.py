@@ -11,6 +11,8 @@ What these tests hold:
   pack that starts with them off. A discharge request, a request below the residual level and the first tick do not
   count;
 * without a limit the same ticks give the numbers a run folder keeps as information (refused_charge_use);
+* a run that declares separate charge and discharge paths is not judged, whatever it declares (decided by the lead on
+  2026-11-29: there the current a load returns comes back through the discharge path);
 * the estimate is a capacitor at the terminals: a refused tick adds request x tick / C, a discharge request takes it
   off again, the charge FET turning on sets it to zero; FAIL REFUSED_CHARGE_OVER_VOLTAGE when it is above the declared
   voltage, with how long after the refusal began the limit is reached; PASS otherwise;
@@ -32,7 +34,7 @@ import pytest
 import yaml
 
 from bms_core.oracle import FAIL, INCONCLUSIVE, PASS
-from bms_core.oracle.applicability import regeneration_of, tier_b_conditions
+from bms_core.oracle.applicability import regeneration_declared, regeneration_of, tier_b_conditions
 from bms_core.oracle.body_diode import RESIDUAL_A
 from bms_core.oracle.checks import SignalLog
 from bms_core.oracle.refused_charge import refused_charge_check, refused_charge_use, regeneration_limit, request_at_ticks
@@ -344,6 +346,35 @@ def test_a_closed_loop_run_that_declares_a_source_that_regenerates_gets_the_chec
     _, checks, _ = judge_tier_b_full(spec, rs, tmp_path / "both")
     assert [c.check_id for c in checks[-2:]] == ["CHK-BODY-DIODE", "CHK-REFUSED-CHARGE"]
     assert [c.to_dict() for c in checks[:-2]] == [c.to_dict() for c in plain]
+
+
+def test_a_run_with_separate_charge_and_discharge_paths_is_not_judged(rs, tmp_path):
+    """Decided by the lead on 2026-11-29. With a path of its own for each direction every path has one FET, and the
+    current a load returns comes back through the discharge path, which does not block it (a FET conducts both ways
+    while it is on, and through its body diode in the reverse direction while it is off). The open charge FET refuses
+    nothing, so a run that declares such paths gets no CHK-REFUSED-CHARGE, whatever it declares. Until then it was
+    judged like a pack with one path."""
+    plain_spec = _recorded_run(tmp_path / "plain", rs, fet_arrangement="parallel")
+    _, plain, _ = judge_tier_b_full(plain_spec, rs, tmp_path / "plain")
+    spec = _recorded_run(tmp_path / "separate", rs, regeneration=LIMIT, fet_arrangement="parallel")
+    job = _json(tmp_path / "separate" / "job.json")
+    assert job["pack"]["regeneration"] == LIMIT and job["pack"]["fet_arrangement"] == "parallel"   # the job keeps both
+    assert _errors("job/1/job.schema.json", job) == []
+    _, checks, _ = judge_tier_b_full(spec, rs, tmp_path / "separate")
+    assert "CHK-REFUSED-CHARGE" not in [c.check_id for c in checks]
+    assert [c.to_dict() for c in checks] == [c.to_dict() for c in plain]       # the checks of the run that declares none
+    # the conditions hold the declaration, and the judge does not go by it
+    cond = tier_b_conditions(job["pack"], job["stimulus"])
+    assert regeneration_declared(cond) == LIMIT and regeneration_of(cond) is None and cond.to_dict()["regeneration"] == LIMIT
+    # one path, declared as such or not declared at all: judged as before
+    for name, arrangement in (("series", {"fet_arrangement": "series"}), ("unsaid", {})):
+        one = _recorded_run(tmp_path / name, rs, regeneration=LIMIT, **arrangement)
+        last = judge_tier_b_full(one, rs, tmp_path / name)[1][-1]
+        assert (last.check_id, last.verdict, last.reason_code) == ("CHK-REFUSED-CHARGE", FAIL, "REFUSED_CHARGE_OVER_VOLTAGE"), name
+        one_job = _json(tmp_path / name / "job.json")
+        one_cond = tier_b_conditions(one_job["pack"], one_job["stimulus"])
+        assert regeneration_of(one_cond) == regeneration_declared(one_cond) == LIMIT
+    assert regeneration_declared(None) is None
 
 
 def test_the_contracts_know_the_refused_charge_check():

@@ -5,7 +5,7 @@
 - **무엇**: 충전 FET과 방전 FET이 back-to-back으로 직렬인 팩에서, 한쪽 FET만 꺼진 채 반대 방향 전류가 흐르면 그 전류는
   꺼진 FET의 바디 다이오드를 지납니다. 과전압(COV) 트립 뒤 충전 FET이 꺼진 채 방전하는 경우가 대표적입니다. 이때 다이오드의
   전력(순방향 전압 × 전류)이 사용자가 정한 한계를 넘으면 FAIL로 판정하는 검사 `CHK-BODY-DIODE`를 더했습니다(2026-11-24).
-- **누가 값을 넣나**: 사용자입니다. FET 데이터시트의 소스-드레인 다이오드 순방향 전압과, 그 FET이 견디는 전력을 앱 ① 화면
+- **누가 값을 넣나**: 사용자입니다. FET 데이터시트의 소스-드레인 다이오드 순방향 전압과, 그 FET이 견디는 전력을 앱 ⑤ 화면(접힌 칸 "Body diodes and regeneration", 2026-11-29까지는 ① 화면)
   "Body diodes of the FETs"에 적습니다. 칸의 처음 값(1 V, 2.5 W, 0 s)은 자리 표시이고 어떤 FET의 데이터도 아닙니다.
 - **언제 검사하나**: "Back to back" 체크박스를 켠 팩의 폐루프 실행만 검사합니다. 끄면 아무것도 검사하지 않고, 실행과 기록은
   전과 같습니다. Tier A 실행은 검사하지 않습니다(팩 전류가 FET 상태에 따라 바뀌지 않으므로).
@@ -49,7 +49,7 @@ the mean current, the largest power, and the first tick of the stretch that brok
 
 ## How to declare it
 
-- App: page ① "Body diodes of the FETs" (since 2026-11-29 inside the fold "Body diodes and regeneration") asks how the charge FET and the discharge FET are arranged (2026-11-24; it
+- App: page ⑤, the fold "Body diodes and regeneration" (on page ① until 2026-11-29; moved to where a run is started, asked for by the lead), "Body diodes of the FETs" asks how the charge FET and the discharge FET are arranged (2026-11-24; it
   was a box "Back to back" before). "In series, back to back": type the forward voltage, the largest power (2.5 W to
   start with: a placeholder, not data of a FET) and, if a short peak is acceptable, the time; the runs then get this
   check. "In parallel": the pack has a charge path and a discharge path of their own, no body diode carries the pack

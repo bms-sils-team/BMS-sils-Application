@@ -5,7 +5,8 @@ Expectations:
 
 * a live run whose charge FET is off while the pack discharges, with the pack of page ① as it starts (no body diode
   declared): the picture has the lamp BODY DIODE with "heat not known", and the page says once where to declare the
-  diode. With the diode declared on page ① the lamp names the power against the limit and the page says nothing;
+  diode. With the diode declared (on page ⑤ since 2026-11-29, on page ① before) the lamp names the power against the
+  limit and the page says nothing;
 * a finished run on page ⑥: the same sentence for a run without a declaration, none for a run with one, and none for a
   run in which no diode carried a current.
 """
@@ -46,8 +47,9 @@ def test_a_live_run_says_where_to_declare_the_diode_and_stops_saying_it_once_it_
     next(b for b in at.button if b.label == "Stop").click().run()
     _wait(lambda: call.get("returned") is True)
     _wait(lambda: "Live: SCN-LOAD-CONSTANT-01" not in _texts(at.run().subheader), 30)
-    # the same run with the diode declared on page ①: 25 W against the 2.5 W of the page, and nothing to say
-    _page(at, "① Pack & cell")
+    # the same run with the diode declared in the fold of page ⑤ (on page ① until 2026-11-29): 25 W against the 2.5 W
+    # of the fold, and nothing to say
+    _page(at, "⑤ Run")
     at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     call = _queued(at, held, engine=MATLAB)
     with (call["out_dir"] / LIVE_CSV).open("a", encoding="utf-8") as fh:

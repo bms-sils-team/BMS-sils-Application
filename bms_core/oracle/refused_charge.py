@@ -18,6 +18,17 @@ The declaration says two things: that the source of the charge current of this r
 which numbers to judge that. It is a statement of the person who makes it, like the body diode limit and the response
 rules of the pack, and it is recorded with the conditions of the run. A run with a charger declares nothing.
 
+A pack with separate charge and discharge paths (pack.fet_arrangement "parallel") is not judged, whatever the run
+declares (since 2026-11-29, decided by the lead). With a path of its own for each direction every path has one FET,
+the load sits on the discharge path, and the current it returns comes back through that path. A FET conducts both
+ways while it is on, and through its body diode in the reverse direction while it is off, so the discharge path
+does not block that current: it charges the pack whatever the charge FET does, the open charge FET refuses nothing,
+and no voltage builds across it. That charge is not in the pack model either, which has one path and lets a charge
+current vanish while the charge FET is off; what a run folder keeps says so (bms_core/recovery.py). A pack whose
+discharge path does block a charge current (a diode or a second FET in it) behaves like a pack with one path for
+this check: declare it without the arrangement. Until 2026-11-29 a run with separate paths was judged like any
+other.
+
 Judging (refused_charge_check): one CHK-REFUSED-CHARGE for a closed-loop run that declares the two numbers.
 
 * The request of tick k met the enables the DUT gave in tick k - 1: the plant applies an enable from the tick after

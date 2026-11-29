@@ -118,7 +118,7 @@ GOOD, WARN, CRIT = "#0ca30c", "#fab219", "#d03b3b"            # lamps: green, am
 HAZARD, HAZARD_DARK = "#e8590c", "#a33c00"                    # a hazard the platform works out: orange, with a "!"
 DIODE_LAMP = "BODY DIODE"
 TAP_X = 391                                                   # the tap of the board current: between the meter and the charge FET
-DIODE_ADVICE = "Declare the diode on page ① (forward voltage, the power it takes) to see its heat and have it judged."
+DIODE_ADVICE = "Declare the diode on page ⑤ (forward voltage, the power it takes) to see its heat and have it judged."
 GOOD_TEXT = "#006300"                                         # the green of a word (the lamp green is too light for text)
 BLUE = "#0b4ea2"                                              # the lamp of a command from outside
 BUS_LOST_TAG = "ERR"                                          # the tag on the bus between the IC and the host while it is lost
@@ -327,7 +327,7 @@ def _source_at(view: dict, k: int) -> Optional[dict]:
 
 #: under the picture of a run whose pack has separate charge and discharge paths: why a current can pass a FET that
 #: is drawn off, and why no body diode is named
-PARALLEL_NOTE = ("This pack has separate charge and discharge paths in parallel (page ①). The picture draws its two FETs "
+PARALLEL_NOTE = ("This pack has separate charge and discharge paths in parallel (page ⑤). The picture draws its two FETs "
                  "in one line: a current flows while the FET of its own direction is on, and no body diode carries it, so "
                  "none is drawn or checked.")
 

@@ -344,10 +344,22 @@ def board_current_of(cond: Optional[RunConditions]):
     return {k: list(v) for k, v in declared.items()} if isinstance(declared, dict) else float(declared)
 
 
-def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
+def regeneration_declared(cond: Optional[RunConditions]) -> Optional[dict]:
     """What a run declares about a source of charge current that does not stop by itself
-    (bms_core/oracle/refused_charge.py); None for a run that declares nothing."""
+    (bms_core/oracle/refused_charge.py), whatever the arrangement of its FETs; None for a run that declares nothing.
+    For what a run folder tells (bms_core/recovery.py); regeneration_of is what the judge goes by."""
     return dict(cond.regeneration) if cond is not None and cond.regeneration else None
+
+
+def regeneration_of(cond: Optional[RunConditions]) -> Optional[dict]:
+    """The declaration CHK-REFUSED-CHARGE judges a run on (regeneration_declared); None for a run that declares
+    nothing, and for a run whose pack has separate charge and discharge paths (fets_in_parallel), whatever it
+    declares. Since 2026-11-29, decided by the lead: with a path of its own for each direction, every path has one
+    FET, and the current a load returns comes back through the discharge path. A FET conducts both ways while it is
+    on and through its body diode in the reverse direction while it is off, so that path does not block the current:
+    the open charge FET refuses nothing, and no voltage builds across it. Until then such a run was judged like a
+    pack with one path."""
+    return None if fets_in_parallel(cond) else regeneration_declared(cond)
 
 
 def _declare_charger(c: RunConditions, holder: dict, where: str) -> None:

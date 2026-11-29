@@ -55,7 +55,8 @@ from bms_core.harness_a.dll_runner import COMMAND_DEFAULT_OF, command_onset, giv
 from bms_core.oracle import INCONCLUSIVE, aggregate, evaluate_trip_requirement
 from bms_core.oracle.applicability import (RunConditions, applicability_record, assess, assess_requirement, board_current_of,
                                            body_diode_of, fets_in_parallel,
-                                           judged_until_tick, not_applicable_check, regeneration_of, responses_of,
+                                           judged_until_tick, not_applicable_check, regeneration_declared, regeneration_of,
+                                           responses_of,
                                            startup_condition, startup_of, tier_b_conditions)
 from bms_core.oracle.body_diode import body_diode_check, body_diode_limit, fet_arrangement
 from bms_core.oracle.board import board_current
@@ -457,7 +458,10 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     A run whose pack declares a source of charge current that does not stop by itself (``pack.regeneration`` in the
     job; bms_core/oracle/refused_charge.py) gets one CHK-REFUSED-CHARGE after that: whether the scenario asked to
     charge while the charge FET was off, and whether the voltage the refused current builds on the declared
-    capacitance stayed within what the declared FET takes.
+    capacitance stayed within what the declared FET takes. A run whose pack has separate charge and discharge
+    paths (``pack.fet_arrangement`` "parallel") gets none, whatever it declares: there the current a load returns
+    comes back through the discharge path, and the open charge FET refuses nothing (decided by the lead on
+    2026-11-29; bms_core.oracle.applicability.regeneration_of).
 
     A run whose pack declares a board current (``pack.board_current_a`` in the job; bms_core/oracle/board.py): the
     pack current of the plant log is then what leaves the cells, and the current through the FETs is its other
@@ -559,7 +563,8 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     diode = body_diode_of(cond)                   # None unless the run declares the limit of a back-to-back FET pair
     if diode is not None and len(slog.t):         # after every other check, so the checks of a run that declares none
         checks.append(body_diode_check(slog, fet_path(plant), diode, ",".join(spec.verifies)))      # keep their order
-    regen = regeneration_of(cond)                 # None unless the run declares a source that does not stop by itself
+    # None unless the run declares a source that does not stop by itself, and for a pack with separate paths
+    regen = regeneration_of(cond)
     if regen is not None and len(slog.t):
         # a pack that starts with its FETs on is connected from the first tick; one that starts with them off, from the
         # first turn-on of one of its FETs (2026-11-29: a charge FET the DUT never turns on is judged too)
@@ -1137,11 +1142,13 @@ def run_tier_b(spec: ScenarioSpec, rs: RequirementSet, dut_desc: dict, dut_param
         # logs (recovery_advice.json, bms_core/recovery.py). Information for a person who chooses a recovery level: the
         # record below does not name it, and its results stay the DUT's.
         # Since 2026-11-29 the file also tells the charge a load asked for while the charge FET was off, with or
-        # without a declared load that regenerates (without one nothing judges it, and the file says so).
+        # without a declared load that regenerates (without one nothing judges it, and the file says so; for a pack
+        # with separate charge and discharge paths nothing judges it either way, and the file says why).
         from bms_core.recovery import run_advice
         run_advice(spec.verifies, rs, out_dir, diode=body_diode_of(cond), scenario_id=spec.id, parallel=fets_in_parallel(cond),
                    schedule=cond.current_schedule, starts_off=startup_of(cond) is not None,
-                   charger=(job.get("stimulus") or {}).get("charger") is not None, regeneration=regeneration_of(cond))
+                   charger=(job.get("stimulus") or {}).get("charger") is not None,
+                   regeneration=regeneration_declared(cond))
     record = {
         "run_id": out_dir.name,
         "created_utc": datetime.now(timezone.utc).isoformat(),

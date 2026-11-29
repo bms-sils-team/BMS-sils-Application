@@ -552,7 +552,7 @@ not report (the legend names all four):
   14.0 s". With a diode declared on page ① (`pack.body_diode`: forward voltage, largest power) the lamp also names
   the power against the limit ("9.8 W · limit 2.5 W"), and lamp, frame and tag are in the hazard colour while the
   power is above the limit; within the limit, and without a declaration, they are in the colour of a pack state,
-  and without a declaration the lamp says "heat not known" and the page says once: "Declare the diode on page ①
+  and without a declaration the lamp says "heat not known" and the page says once: "Declare the diode on page ⑤
   (forward voltage, the power it takes) to see its heat and have it judged." Which ticks count is the rule of
   CHK-BODY-DIODE (`docs/body_diode_check.md`): the current of a tick flowed with the enables of the tick before, so
   the tick at which a FET goes off is not yet one, and the tick at which it comes on again still is. The picture

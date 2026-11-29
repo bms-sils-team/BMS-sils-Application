@@ -27,6 +27,18 @@ job/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 쓰�
 실행하고, MATLAB 엔진에는 그런 job을 시작하지 않습니다. 이 키가 없는 job은 전과 같습니다.
 같은 날 `pack`의 선택 키 `fet_arrangement`(충전 FET과 방전 FET의 배치: `series` 또는 `parallel`)를 더했습니다. `parallel`이면 바디 다이오드가 팩 전류를 나르지 않으므로 그 실행은 바디 다이오드를 그리지도 말하지도 검사하지도 않습니다. 이 키가 없는 job은 전과 같습니다.
 
+## 1, reading of 2026-11-29 (no key changes)
+
+한국어: 키는 바뀌지 않았습니다. 판정기가 읽는 방법 하나가 바뀌었습니다. `pack.fet_arrangement`가 `parallel`인 job은
+`pack.regeneration`을 선언해도 CHK-REFUSED-CHARGE를 받지 않습니다(리드 결정, 2026-11-29). 경로마다 FET이 하나인 팩에서는
+부하가 돌려주는 전류가 방전 경로로 팩에 들어가고, 꺼진 충전 FET이 그 전류를 막지 않기 때문입니다.
+
+- No key of the job changes, and the writer takes `fet_arrangement: parallel` together with `regeneration` as before.
+  The judge no longer gives such a run CHK-REFUSED-CHARGE (`bms_core/oracle/applicability.py:regeneration_of`; decided
+  by the lead on 2026-11-29): with a path of its own for each direction every path has one FET, the current a load
+  returns comes back through the discharge path, and the open charge FET refuses nothing.
+  `contracts/check_registry.yaml` records the change of the check.
+
 ## 1, eighth addition of 2026-11-24 (additive)
 
 - `pack` takes the optional key `fet_arrangement`: `"series"` or `"parallel"`, how the charge FET and the discharge FET

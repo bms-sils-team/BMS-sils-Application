@@ -1,6 +1,7 @@
-"""Page ①: how the charge FET and the discharge FET are arranged, a choice of two that starts with neither chosen, and
-what pages ⑤ says of it (asked for by the lead on 2026-11-24), headless with Streamlit AppTest. MATLAB is replaced by
-the recorder of tests/python/test_app_body_diode.py.
+"""How the charge FET and the discharge FET are arranged, a choice of two that starts with neither chosen, and what
+the box of page ⑤ says of it (asked for by the lead on 2026-11-24), headless with Streamlit AppTest. The choice
+stood on page ① until 2026-11-29 and is on page ⑤ since (test_app_body_diode.py:_checks). MATLAB is replaced by the
+recorder of tests/python/test_app_body_diode.py.
 
 Expectations:
 
@@ -18,14 +19,20 @@ Expectations:
 
 from __future__ import annotations
 
-from test_app_body_diode import APP, FIELDS, PARALLEL, SERIES, AppTest, _page, _queued_pack, _start, _texts, recorder, ui_dir  # noqa: F401
+from test_app_body_diode import (APP, FIELDS, PARALLEL, SERIES, AppTest, _checks, _page, _queued_pack, _start, _texts,  # noqa: F401
+                                 recorder, ui_dir)
 
 KEY = "pack_fet_arrangement"
 HEAD = "**What the queue will run**"
-NOT_CHOSEN = "- Body diode check: not chosen on page ① (nothing is checked)"
-CHECK_ON = "- Body diode check: on, limit 2.5 W at 1 V (FETs in series, back to back, page ①)"
-CHECK_OFF = ("- Body diode check: off (separate charge and discharge paths in parallel, page ①: no body diode carries the pack "
-             "current)")
+# (the three lines named "page ①" until 2026-11-29: the choice is on the page of the box now)
+NOT_CHOSEN = "- Body diode check: not chosen (nothing is checked)"
+CHECK_ON = "- Body diode check: on, limit 2.5 W at 1 V (FETs in series, back to back)"
+CHECK_OFF = "- Body diode check: off (separate charge and discharge paths in parallel: no body diode carries the pack current)"
+
+
+def _pack_caption(at) -> str:
+    """What page ⑤ says of the pack its runs use (the caption inside the fold of the engine)."""
+    return next(str(c.value) for c in at.caption if str(c.value).startswith("Closed-loop runs use the pack"))
 
 
 def _box(at) -> str:
@@ -35,7 +42,7 @@ def _box(at) -> str:
 
 
 def test_a_new_pack_has_neither_chosen_and_nothing_is_declared(ui_dir, recorder):  # noqa: F811
-    at = _start()
+    at = _checks(_start())
     choice = at.radio(key=KEY)
     assert choice.value is None and list(choice.options) == [SERIES, PARALLEL]
     assert "Until one is chosen nothing is checked." in _texts(at.caption) and "Not chosen: nothing is checked." in _texts(at.caption)
@@ -43,11 +50,13 @@ def test_a_new_pack_has_neither_chosen_and_nothing_is_declared(ui_dir, recorder)
     assert [at.number_input(key=k).value for k in FIELDS] == [1.0, 2.5, 0.0]
     pack = _queued_pack(at, recorder)
     assert "body_diode" not in pack and "fet_arrangement" not in pack
-    assert NOT_CHOSEN in _box(at) and "body diode" not in _texts(at.caption)
+    # (until 2026-11-29: no caption of page ⑤ named a body diode. The fold of the choice is on this page now, with its
+    # own captions, so the line is held where it was meant: what the page says of the pack of its runs)
+    assert NOT_CHOSEN in _box(at) and "body diode" not in _pack_caption(at)
 
 
 def test_in_series_declares_the_limit_and_in_parallel_declares_the_paths(ui_dir, recorder):  # noqa: F811
-    at = _start()
+    at = _checks(_start())
     at.radio(key=KEY).set_value(SERIES).run()
     assert not at.exception, at.exception
     assert [at.number_input(key=k).disabled for k in FIELDS] == [False, False, False]
@@ -56,13 +65,13 @@ def test_in_series_declares_the_limit_and_in_parallel_declares_the_paths(ui_dir,
     assert series["body_diode"] == {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0} and "fet_arrangement" not in series
     assert CHECK_ON in _box(at) and NOT_CHOSEN not in _box(at)
 
-    _page(at, "① Pack & cell")
+    _checks(at)
     at.number_input(key="pack_body_diode_max_power_w").set_value(4.0).run()
     at.number_input(key="pack_body_diode_for_s").set_value(2.0).run()
     assert _queued_pack(at, recorder)["body_diode"]["max_power_w"] == 4.0
-    assert "- Body diode check: on, limit 4 W at 1 V for longer than 2 s (FETs in series, back to back, page ①)" in _box(at)
+    assert "- Body diode check: on, limit 4 W at 1 V for longer than 2 s (FETs in series, back to back)" in _box(at)
 
-    _page(at, "① Pack & cell")
+    _checks(at)
     at.radio(key=KEY).set_value(PARALLEL).run()
     assert not at.exception, at.exception
     assert [at.number_input(key=k).disabled for k in FIELDS] == [True, True, True]
@@ -72,7 +81,7 @@ def test_in_series_declares_the_limit_and_in_parallel_declares_the_paths(ui_dir,
     assert parallel == {**{k: v for k, v in series.items() if k != "body_diode"}, "fet_arrangement": "parallel"}
     assert CHECK_OFF in _box(at) and "charge and discharge paths in parallel (no body diode)" in _texts(at.caption)
 
-    _page(at, "① Pack & cell")
+    _checks(at)
     at.radio(key=KEY).set_value(SERIES).run()                           # and back: the numbers a person typed are still there
     again = _queued_pack(at, recorder)
     assert again["body_diode"] == {"forward_voltage_v": 1.0, "max_power_w": 4.0, "for_s": 2.0} and "fet_arrangement" not in again
@@ -88,7 +97,7 @@ def test_a_pack_kept_with_the_box_of_before_is_read_once(ui_dir, recorder):  # n
         at.session_state["selected_specs"] = list(first.session_state["selected_specs"])
         at.run()
         assert not at.exception, at.exception
-        _page(at, "① Pack & cell")
+        _checks(at)
         assert at.radio(key=KEY).value == value, ticked
         assert "back_to_back" not in at.session_state["pack"] and at.session_state["pack"]["fet_arrangement"] == ("series" if ticked else None)
         pack = _queued_pack(at, recorder)
@@ -100,12 +109,10 @@ def test_the_choice_does_not_depend_on_the_shape_of_the_pack(ui_dir, recorder): 
     at.number_input(key="pack_ns").set_value(2).run()
     at.number_input(key="pack_np").set_value(2).run()
     assert not at.exception, at.exception
+    _checks(at)                                                       # the requirement set of the session is for another shape: no run is queued here
     at.radio(key=KEY).set_value(PARALLEL).run()
     assert at.session_state["pack"]["fet_arrangement"] == "parallel" and [at.number_input(key=k).disabled for k in FIELDS] == [True] * 3
-    _page(at, "⑤ Run")                                                # the requirement set of the session is for another shape: no run is queued here
     assert "- Pack: 2S2P" in _box(at) and CHECK_OFF in _box(at)
     assert "2S2P, cell stage" in _texts(at.caption) and "charge and discharge paths in parallel (no body diode)" in _texts(at.caption)
-    _page(at, "① Pack & cell")
     at.radio(key=KEY).set_value(SERIES).run()
-    _page(at, "⑤ Run")
     assert "- Pack: 2S2P" in _box(at) and CHECK_ON in _box(at) and "body diode limit 2.5 W at 1 V" in _texts(at.caption)

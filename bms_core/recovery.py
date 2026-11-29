@@ -164,28 +164,39 @@ def diode_use_lines(use: Optional[dict]) -> list:
                      + " (CHK-BODY-DIODE of this run judges the limit).")
         else:
             line += (" The run declares no body diode, so its heat is not known and nothing judges it: declare the diode "
-                     "on the pack page of the app (pack.body_diode of a scenario file) to see its heat and have it judged.")
+                     "on the run page of the app (pack.body_diode of a scenario file) to see its heat and have it judged.")
         out.append(line)
     return out
 
 
-def refused_use_lines(use: Optional[dict]) -> list:
+def refused_use_lines(use: Optional[dict], separate: bool = False) -> list:
     """One line for a run in which a load that returns current asked to charge while the charge FET was off (``use``:
     refused_charge_use of the oracle with ``declared``, the regeneration the run declares or None): for how long in all
     and without a break, and how much; with a declaration that CHK-REFUSED-CHARGE judges it, without one what to do
-    to have it judged."""
+    to have it judged.
+
+    ``separate``: the run declares separate charge and discharge paths (pack.fet_arrangement "parallel"). Such a run is
+    not judged for a refused charge, whatever it declares (bms_core/oracle/refused_charge.py, decided by the lead on
+    2026-11-29), and the line says what the numbers then are: charge the pack model did not let in, which a pack with
+    such paths would have taken through its discharge path."""
     if not use:
         return []
     line = (f"charge FET off while the load asked to charge: {use['refused_s']:g} s in all, {use['longest_stretch_s']:g} s "
             f"without a break, up to {use['peak_refused_a']:.2f} A ({use['refused_charge_as']:g} A s that found no way into "
-            f"the pack; first at {use['first_time_s']:g} s). The pack model lets that current vanish; a load that does "
-            "not stop by itself would raise the voltage at the terminals with it.")
+            f"the pack; first at {use['first_time_s']:g} s).")
+    if separate:
+        return [line + " The run declares separate charge and discharge paths: there the current a load returns comes "
+                "back through the discharge path and charges the pack, whatever the charge FET does. The pack model has one "
+                "path and let that current vanish instead: the run shows less charge than such a pack would take, and "
+                "nothing judges it."]
+    line += (" The pack model lets that current vanish; a load that does not stop by itself would raise the voltage at "
+             "the terminals with it.")
     declared = use.get("declared")
     if declared:
         line += (f" The run declares such a load ({declared['bus_capacitance_f'] * 1e6:g} uF at the terminals, "
                  f"{declared['max_fet_voltage_v']:g} V across the open charge FET): CHK-REFUSED-CHARGE of this run judges it.")
     else:
-        line += (" The run declares no load that regenerates, so nothing judges it: declare the load on the pack page of "
+        line += (" The run declares no load that regenerates, so nothing judges it: declare the load on the run page of "
                  "the app (pack.regeneration of a scenario file: the capacitance at the terminals and the voltage the open "
                  "charge FET takes) to have it judged.")
     return [line]
@@ -213,7 +224,7 @@ def advice_lines(doc: Optional[dict]) -> list:
         out.append(f"  {CHANGES_TITLE}")
         out += [f"    {line}" for line in changes]
     refused = doc.get("refused_charge_use")
-    for line in (refused or {}).get("text") or refused_use_lines(refused):
+    for line in (refused or {}).get("text") or refused_use_lines(refused, doc.get("fet_arrangement") == "parallel"):
         out.append(f"  {line}")
     return out
 
@@ -233,8 +244,10 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
     The refused charge (``refused_charge_use``) is told for a run without a charger (``charger``: the job declares
     stimulus.charger, a source that stops by itself) whose request returns current (``schedule``: the requested current
     of the run as its conditions hold it; a discharge part and a charge part) or that declares a load that regenerates
-    (``regeneration``: bms_core.oracle.applicability.regeneration_of, or None). ``starts_off``: the pack starts with its
-    FETs off. The ticks are the ones CHK-REFUSED-CHARGE counts."""
+    (``regeneration``: bms_core.oracle.applicability.regeneration_declared, or None). ``starts_off``: the pack starts
+    with its FETs off. The ticks are the ones CHK-REFUSED-CHARGE counts. For a run with separate charge and discharge
+    paths (``parallel``) nothing judges them, whatever the run declares, and the line says so and why
+    (refused_use_lines)."""
     run_dir = Path(run_dir)
     log = SignalLog.from_csv(run_dir / "signals.csv", rs.ts_s)
     plant = load_plant_csv(run_dir / "plant.csv") if (run_dir / "plant.csv").is_file() else None
@@ -274,7 +287,7 @@ def advice_document(verifies, rs: RequirementSet, run_dir, *, diode: Optional[di
             doc["body_diode_use"]["changes"] = changes
     if refused:                                         # a run in which no such charge was refused has no such key
         told = {**refused, "declared": None if regeneration is None else dict(regeneration)}
-        doc["refused_charge_use"] = {**told, "text": refused_use_lines(told)}
+        doc["refused_charge_use"] = {**told, "text": refused_use_lines(told, separate=parallel)}
     return doc
 
 

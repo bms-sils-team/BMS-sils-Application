@@ -47,3 +47,26 @@
 - A run in which only this is to be told now has a file where it had none. Producer and consumers as before (the
   lines of `run-b`, page ⑥ of the app); a file written before this addition is read as before. No key of
   `run_record.json`, no check id.
+
+## 1, second change of 2026-11-29 (a text, and one key the schema lacked)
+
+한국어: 키는 그대로입니다. 충전 경로와 방전 경로가 따로인 실행(`fet_arrangement`가 `parallel`)의 `refused_charge_use.text`가
+"아무것도 판정하지 않으며, 그런 팩이라면 방전 경로로 받았을 충전을 팩 모델이 들여보내지 않았다"고 말합니다(리드 결정,
+2026-11-29: 그런 실행은 CHK-REFUSED-CHARGE를 받지 않음). 안내 문장의 "pack page of the app"은 "run page of the app"이
+되었습니다(앱에서 선언하는 자리가 ⑤ 화면으로 옮겨짐).
+
+- `refused_charge_use.text` of a run with separate charge and discharge paths (`fet_arrangement` `"parallel"` in the
+  file) says that nothing judges the refused charge, whatever the run declares, and what the numbers then are: charge
+  the pack model did not let in, which such a pack would have taken through its discharge path
+  (`bms_core/recovery.py:refused_use_lines`). Such a run gets no CHK-REFUSED-CHARGE since the same day
+  (`contracts/check_registry.yaml`). `declared` still holds what the run declares.
+- The lines that say where to declare a body diode or a load that regenerates name "the run page of the app": the
+  inputs moved from page ① to page ⑤. A file written before reads as before.
+- `fet_arrangement` (`"parallel"`), top level: the producer has written this key since 2026-11-24 for a run that
+  declares separate charge and discharge paths (commit 9b17c13), and the schema did not have it, so the file of such
+  a run did not validate. Found by a new test that validates one (`tests/python/test_recovery_run.py`). The schema
+  and the document now name the key as it is written; no file and no producer changes.
+
+한국어 (위 항목): 충전 경로와 방전 경로가 따로인 실행의 파일에는 2026-11-24부터 최상위 키 `fet_arrangement`(`"parallel"`)가
+쓰였는데 스키마에 이 키가 없어서 그런 파일은 스키마 검사를 통과하지 못했습니다. 쓰이는 그대로 스키마와 문서에 더했습니다.
+파일과 생성 코드는 바뀌지 않았습니다.

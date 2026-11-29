@@ -42,7 +42,8 @@
 ## Keys
 
 Top level: `schema`, `run_id`, `scenario_id`, `reqset` (`id`, `version`, `sha256`, `trial`), `body_diode` (the
-declaration of the run, or null), `what_it_is` (one sentence that says it is no verdict), `advice` (a list, one entry
+declaration of the run, or null), `fet_arrangement` (`"parallel"`, only for a run that declares separate charge and
+discharge paths: the file then names no body diode), `what_it_is` (one sentence that says it is no verdict), `advice` (a list, one entry
 for every verified trip requirement of a voltage channel that tripped), `body_diode_use` (only when a current passed a
 body diode), `error` (only when nothing could be worked out; `advice` is then empty).
 
@@ -97,3 +98,8 @@ way into the pack), `before_first_connection_s`, `request_from`, `declared` (the
 The reading is the one of CHK-REFUSED-CHARGE (`bms_core/oracle/refused_charge.py`). With a declaration the verdict
 is that check of the run record; without one nothing judges the refused charge, and the line says where to declare
 the load. The pack model has no bus: nothing of the voltage such a current would build is simulated.
+
+For a run with separate charge and discharge paths (`fet_arrangement` `"parallel"` in this file) nothing judges it,
+whatever the run declares (decided by the lead on 2026-11-29: such a run gets no CHK-REFUSED-CHARGE). Its line says
+what the numbers then are: charge the pack model did not let in, which such a pack would have taken through its
+discharge path.

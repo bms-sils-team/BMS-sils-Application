@@ -147,8 +147,9 @@ def _first_run(writer) -> tuple:
     at.session_state["selected_specs"] = [_scenario()]
     at.run()
     assert not at.exception, at.exception
-    # the pack of page ① is the pack of a queued run: its FETs are back to back, with the placeholder diode of that page
-    _page(at, "① Pack & cell")
+    # the pack of a queued run: its FETs are back to back, with the placeholder diode of the fold of page ⑤ (the fold
+    # was on page ① until 2026-11-29)
+    _page(at, "⑤ Run")
     at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     assert not at.exception, at.exception
     _page(at, "⑤ Run")
