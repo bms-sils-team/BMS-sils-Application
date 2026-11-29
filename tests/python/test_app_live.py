@@ -35,9 +35,8 @@ from bms_core.adapters.live import LIVE_CSV  # noqa: E402
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "streamlit_app.py"
 RECORDED = ROOT / "tests" / "fixtures" / "closed_loop_baseline" / "runb" / "RUN-20261110-0001"
-LOAD_TAB = "Load settings (your own closed-loop run)"
 ADD = "Add this run to the selection"
-QUEUE = "Queue closed-loop selection"
+QUEUE = "Start"
 
 
 def _texts(elements) -> str:
@@ -126,7 +125,7 @@ def _wait(condition, seconds: float = 60.0) -> None:
 # ----------------------------------------------------------------------------------------------- page 4: the load tab
 def test_the_load_tab_adds_a_closed_loop_scenario_of_its_settings(ui_dir, recorder):
     at = _start()
-    assert LOAD_TAB in [t.label for t in at.tabs]
+    assert not at.tabs                  # since 2026-11-29 the form of a load is the page (it was its third tab)
     assert at.selectbox(key="load_shape").value == "constant" and at.number_input(key="load_level").value == 25.0
     assert at.checkbox(key="load_until_stop").value is True and at.number_input(key="load_cap_min").value == 60.0
     assert at.text_input(key="load_id").value == "SCN-LOAD-CONSTANT-01"
@@ -141,7 +140,7 @@ def test_the_load_tab_adds_a_closed_loop_scenario_of_its_settings(ui_dir, record
     assert "Verifies 4 requirement(s): REQ-CUV-TRIP-01, REQ-OCD-TRIP-01, REQ-OT-TRIP-01, REQ-UT-TRIP-01; expectation no_trip" in captions
     assert "REQ-COV-TRIP-01 (requested current -25 A outside [0, 13.58])." in captions
     assert "SCN-LOAD-CONSTANT-01 is selected: page ⑤ runs it until Stop." in _texts(at.success)
-    assert "closed loop 1" in _texts(at.subheader)
+    assert "Runs to make (1)" in _texts(at.subheader)       # the list of the page; "Selected: ... closed loop 1" before
 
 
 def test_a_square_charge_load_with_an_expected_channel(ui_dir, recorder):

@@ -49,7 +49,7 @@ the mean current, the largest power, and the first tick of the stretch that brok
 
 ## How to declare it
 
-- App: page ① "Body diodes of the FETs" asks how the charge FET and the discharge FET are arranged (2026-11-24; it
+- App: page ① "Body diodes of the FETs" (since 2026-11-29 inside the fold "Body diodes and regeneration") asks how the charge FET and the discharge FET are arranged (2026-11-24; it
   was a box "Back to back" before). "In series, back to back": type the forward voltage, the largest power (2.5 W to
   start with: a placeholder, not data of a FET) and, if a short peak is acceptable, the time; the runs then get this
   check. "In parallel": the pack has a charge path and a discharge path of their own, no body diode carries the pack

@@ -70,7 +70,7 @@ def _trial(at, calls: list, run: Path, level: float, count: int) -> Path:
 def _queue_and_wait(at, calls: list, count: int) -> Path:
     """Queues the selected closed-loop scenario on page ⑤ and waits until its job shows as DONE; its run folder."""
     _page(at, "⑤ Run")
-    next(b for b in at.button if b.label == "Queue closed-loop selection").click().run()
+    next(b for b in at.button if b.label == "Start").click().run()
     _wait(calls, count)
     run = calls[count - 1]["out_dir"]
     deadline, done = time.time() + 60, False

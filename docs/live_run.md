@@ -75,8 +75,9 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
 
 ## Load settings (page ④)
 
-The fourth tab of page ④ makes a closed-loop (Tier B) scenario from the current that a load or a charger asks of the
-pack. Its first choice is "What asks the pack for current?" (2026-11-24, after a sample the lead approved):
+Page ④ makes a closed-loop (Tier B) scenario from the current that a load or a charger asks of the pack (since
+2026-11-29 this form is the page; before, it was its last tab, which the text below still calls "the load tab". The
+inputs that shape the curve most stand in one row with the curve under it, the rest behind the fold "More"). Its first choice is "What asks the pack for current?" (2026-11-24, after a sample the lead approved):
 
 - **Load**, a current source: the pack gives the current the load draws, whatever its voltage. This is the tab as it
   was, and the choice it starts with.
@@ -141,8 +142,8 @@ of the list and named on the page with the reason: verifying it would make the r
 ### Commands from outside the pack
 
 Firmware of a pack that listens to its system waits for something from outside before it lets current flow or
-changes its state: a charger that is connected, a request of the system controller, the button. The expander
-"Commands from outside the pack" of the load tab (2026-11-17) takes up to eight changes, each a time, a command and
+changes its state: a charger that is connected, a request of the system controller, the button. The part
+"Commands from outside the pack" of the load tab (2026-11-17; since 2026-11-29 inside the fold "More") takes up to eight changes, each a time, a command and
 the value it has from then on:
 
 | command | default | meaning of 1 |
@@ -499,7 +500,11 @@ lead showed (2026-11-24, after samples the lead approved):
   the pack and its terminals, and the resistors of the precharge and the predischarge path. The plant has none of
   them. The picture writes them where they sit, and with a wire resistance it works out the voltage at the terminals
   as the pack voltage plus current times resistance. The run does not change, so a number typed while a run goes on
-  shows at once.
+  shows at once. Since 2026-11-29 the wire resistance of a live run in pieces of the Python engine stands in the
+  open at the right of the picture, as "Connection resistance [mΩ]" (the lead asked for a connection resistance that
+  can be changed while a run goes on, with its voltage drop and nothing more): the same value with the same meaning,
+  not a part of the run. The two resistors stay in the fold over the picture, and page ⑥ and a run of the MATLAB
+  engine keep all three there.
 - **The capacitance at the terminals** is drawn when the run declares one with a load that regenerates
   (`pack.regeneration` of its job), with its value and, with a typed PDSG resistor, their time constant.
 - **Status**: the board on the right, below.

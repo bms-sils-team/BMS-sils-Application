@@ -51,7 +51,7 @@ that found no way into the pack, and, for a FAIL, how long after the refusal beg
 
 ## How to declare it
 
-- App: page ① "Regeneration into an open charge FET": tick the box, then type the capacitance in µF and the voltage.
+- App: page ① "Regeneration into an open charge FET" (since 2026-11-29 inside the fold "Body diodes and regeneration"): tick the box, then type the capacitance in µF and the voltage.
   Page ⑤ names the declaration of the pack it uses.
 - A scenario file: `pack.regeneration` with the two keys (the capacitance in farads). `scenario_to_job` checks them and
   refuses a declaration it cannot use (CHK-SCENARIO SCENARIO_INVALID before the engine starts).

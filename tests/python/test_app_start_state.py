@@ -84,7 +84,7 @@ def _start() -> AppTest:
 
 def _queued_pack(at, calls) -> dict:
     _page(at, "⑤ Run")
-    queue = next(b for b in at.button if b.label == "Queue closed-loop selection")
+    queue = next(b for b in at.button if b.label == "Start")
     before = len(calls)
     queue.click().run()
     deadline = time.time() + 60
@@ -96,7 +96,7 @@ def _queued_pack(at, calls) -> dict:
 
 def test_the_first_pack_starts_connected_and_its_runs_are_the_ones_they_were(ui_dir, recorder):
     at = _start()
-    assert "State of the FETs at the start" in _texts(at.subheader)
+    assert "**FETs at the start** :gray[on from the first tick]" in [e.label for e in at.expander]   # a fold since 2026-11-29
     assert at.radio(key="pack_initial_fets").value == "on"
     deadline = at.number_input(key="pack_startup_s")
     assert deadline.disabled and deadline.value == 5.0

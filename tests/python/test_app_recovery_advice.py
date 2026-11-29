@@ -152,7 +152,7 @@ def _first_run(writer) -> tuple:
     at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     assert not at.exception, at.exception
     _page(at, "⑤ Run")
-    next(b for b in at.button if b.label == "Queue closed-loop selection").click().run()
+    next(b for b in at.button if b.label == "Start").click().run()
     _wait(writer, 1)
     run = writer[0]["out_dir"]
     deadline, done = time.time() + 60, False         # the job is done when the runner has taken the record

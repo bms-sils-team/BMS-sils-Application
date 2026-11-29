@@ -50,7 +50,9 @@ WITH_FAULT, WITHOUT = "SCN-COV-CL-303", "SCN-COV-CL-301"
 ITS_FAULT = Fault("frozen", "max_group_voltage_v", 20, 300)
 PAGES = ("① Pack & cell", "② Firmware (DUT)", "③ Requirements & thresholds", "④ Scenarios", "⑤ Run", "⑥ Results", "⑦ Report")
 P4, P5 = PAGES[3], PAGES[4]
-TABS = ["Examples (Tier A + closed loop)", "Generated families (Tier A)", "Load settings (your own closed-loop run)"]
+# since 2026-11-29 page ④ has no tabs: the form of a load is the page, and the example files and the generated families
+# stand behind this fold at its end
+FIXED_FOLD = "**Fixed scenarios and the instant requirement check**"
 FORM_NOTE = "the form that page ④ had"           # the start of what pages ④ and ⑤ say about faults of the removed form
 needs_msvc = pytest.mark.skipif(db.find_vcvars()[0] is None, reason="MSVC x64 not found (vswhere / BMS_VCVARS64)")
 
@@ -102,7 +104,7 @@ def queued(tmp_path, monkeypatch):
 
     def queue(at) -> dict:
         _page(at, P5)
-        button = next(b for b in at.button if b.label == "Queue closed-loop selection")
+        button = next(b for b in at.button if b.label == "Start")
         assert not button.disabled
         button.click().run()
         assert not at.exception, at.exception
@@ -128,7 +130,8 @@ def test_the_file_loads_with_its_fault():
 
 def test_page_4_has_no_fault_form_and_the_queued_run_has_the_fault_of_the_file(tmp_path, monkeypatch, queued):
     at = _page(_session(tmp_path, monkeypatch), P4)
-    assert [t.label for t in at.tabs] == TABS
+    assert not at.tabs
+    assert [e.label for e in at.expander if e.label.startswith(FIXED_FOLD)] == [FIXED_FOLD + " :gray[2 example(s) selected]"]
     keys = [str(w.key) for kind in (at.selectbox, at.number_input, at.button) for w in kind if w.key]
     assert not [k for k in keys if k.startswith(("fault_", "remove_fault_"))]
     assert not {"Apply fault", "Remove all faults"} & {b.label for b in at.button}

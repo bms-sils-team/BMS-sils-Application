@@ -108,7 +108,7 @@ def test_without_a_file_such_a_pack_stays_blocked(ui_dir):
     at = _page(_start(3), "⑤ Run")
     errors = _texts(at.error)
     assert "Runs are blocked" in errors and "no OCD trip requirement applies at Np 3, 25 °C" in errors
-    assert next(b for b in at.button if b.label == "Queue closed-loop selection").disabled
+    assert next(b for b in at.button if b.label == "Start").disabled
 
 
 def test_a_pack_the_set_covers_reads_as_before(ui_dir):

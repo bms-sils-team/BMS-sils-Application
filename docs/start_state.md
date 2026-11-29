@@ -55,7 +55,7 @@ now declares it.
 
 Where:
 
-- **App**: page ①, "State of the FETs at the start". It goes to every run of the app: closed-loop runs through the pack
+- **App**: page ①, the fold "FETs at the start" (a section "State of the FETs at the start" until 2026-11-29). It goes to every run of the app: closed-loop runs through the pack
   section, Tier A suites through the run conditions.
 - **Command line, Tier A**: `run` and `suite` take `--initial-fets on|off`, `--startup-s SECONDS` and
   `--lead-in-s SECONDS`.

@@ -162,7 +162,7 @@ What the open charge FET does to a source that regenerates is the business of CH
 
 ## On the pages
 
-- **Page ④**, tab "Load settings": the choice "Charger (CC-CV)" makes a charge scenario with this charger from a
+- **Page ④** (its form; the tab "Load settings" until 2026-11-29): the choice "Charger (CC-CV)" makes a charge scenario with this charger from a
   charge current, the voltage per series group, the start of the charge and an optional cut-off, and tells the
   firmware of the charger when its checkbox is on (`docs/live_run.md`, "A charger"). The choice "Load" makes what the
   tab made before; a square load can brake, with a returned current of at most its load current.

@@ -82,7 +82,7 @@ def _start() -> AppTest:
 
 def _queued_pack(at, calls) -> dict:
     _page(at, "⑤ Run")
-    queue = next(b for b in at.button if b.label == "Queue closed-loop selection")
+    queue = next(b for b in at.button if b.label == "Start")
     before = len(calls)
     queue.click().run()
     deadline = time.time() + 60
@@ -94,7 +94,7 @@ def _queued_pack(at, calls) -> dict:
 
 def test_the_first_pack_declares_no_load_that_regenerates_and_its_runs_are_the_ones_they_were(ui_dir, recorder):
     at = _start()
-    assert "Regeneration into an open charge FET" in _texts(at.subheader)
+    assert "Regeneration into an open charge FET" in _texts(at.markdown)               # inside a fold since 2026-11-29
     assert at.checkbox(key="pack_regenerates").value is False
     assert [at.number_input(key=k).disabled for k in FIELDS] == [True, True]
     assert [at.number_input(key=k).value for k in FIELDS] == [1000.0, 40.0]            # placeholders, no data of a load or a FET

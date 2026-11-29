@@ -178,7 +178,7 @@ def test_run_is_blocked_with_a_clear_message_when_no_over_current_requirement_ap
     assert "REQ-OCD-TRIP-01 (Np 4..4 at 25..55 °C)" in errors          # what the requirement set does cover
     caps = _texts(at.caption)
     assert "DUT config: none for this pack" in caps and "edited in UI" not in caps
-    queue = next(b for b in at.button if b.label == "Queue closed-loop selection")
+    queue = next(b for b in at.button if b.label == "Start")
     assert queue.disabled
 
 
@@ -454,7 +454,7 @@ def test_run_page_blocks_the_closed_loop_when_matlab_is_missing(ui_dir, monkeypa
     _page(at, "⑤ Run")
     assert f"engine: none: MATLAB R2026a not found at {missing} (set BMS_MATLAB_EXE)" in _texts(at.caption)
     assert f"Closed-loop runs cannot start: MATLAB R2026a not found at {missing}" in _texts(at.error)
-    assert next(b for b in at.button if b.label == "Queue closed-loop selection").disabled
+    assert next(b for b in at.button if b.label == "Start").disabled
 
 
 def test_jobs_table_shows_the_engine_error(ui_dir, monkeypatch, tmp_path):
@@ -477,7 +477,7 @@ def test_jobs_table_shows_the_engine_error(ui_dir, monkeypatch, tmp_path):
     monkeypatch.setenv("BMS_MATLAB_EXE", sys.executable)     # the run page queues only when a MATLAB executable exists
     at = _with_scenarios("SCN-COV-CL-301")
     _page(at, "⑤ Run")
-    next(b for b in at.button if b.label == "Queue closed-loop selection").click().run()
+    next(b for b in at.button if b.label == "Start").click().run()
     deadline, row = time.time() + 60, None
     while row is None and time.time() < deadline:
         time.sleep(0.2)
