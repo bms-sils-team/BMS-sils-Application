@@ -62,6 +62,9 @@ place.
   데이터에서 만든 셀 파일 + 셀별 편차)은 45.3 / 133.6 mV에서 17.2 / 50.6 mV가 됐습니다(최대 오차가 기준을 0.6 mV 넘음).
   남은 약점: SOC 0.1~0.3에서 12~45 mV 낮음, 1 mΩ 기록(0.75C)은 22.5 / 71.8 mV로 기준 밖, 충전 방향은 나빠짐(12.8절),
   입력 전류를 보정하지 않으면(k = 1) 기준 밖.
+- **출하 셀 모델 교체 (12.7, 12.10절)**: 새 규칙을 식별 연구의 새 단계 S7로 넣었고, 기존 출하 선택 규칙(검증 구간이 가장
+  넓은 단계를 출하)이 S7을 골랐습니다(검증 구간 SOC 0.3~0.5 두 칸, 이전 S5는 0.3~0.4 한 칸). 기존 셀 모델 파일은
+  바이트까지 그대로라 S5로 기록된 실행과 기준 기록은 그대로 재현됩니다. 충전 기록에서는 S7이 S5보다 나쁩니다.
 
 ## 1. Why, and what a result can show
 
@@ -792,8 +795,40 @@ Mean voltage error by SOC bin, model minus measurement, in mV:
 
 **The two conditions of 12.7.** The second one holds: on the primary record the voltage RMSE fell from 36.8 mV to
 17.0 mV, and on the counted record that was never simulated the selected rules give 13.2 mV where the rules of the
-first round give 36.6 mV. The first one is decided by the cell study when the stage is added (12.10).
+first round give 36.6 mV. The first one holds as well: the cell study ships the new stage (12.10).
 
-### 12.10 The cell study with the selected rules as a stage
+### 12.10 The cell study with the selected rules as a stage: the shipped stage is S7
 
-Empty until the stage has been added and the study has been run.
+The selected rules are stage S7 of the cell study (`identification_study`; one definition of the rules,
+`bms_engine.ident.rule_params`, which the candidates of 12.8 use as well). S7 has the capacity, the SOC grid and the
+R0 table of S5, two RC pairs and no hysteresis; its tables are those of the selected candidate of 12.8, value for
+value.
+
+Rule 3 of the study, applied unchanged, ships S7:
+
+| stage | validated SOC bins | coverage | counted hold-outs within 20 / 50 mV, of 14 | H1 [mV] | H2 [mV] |
+|---|---|---|---|---|---|
+| S5 (shipped until now) | 0.3-0.4 | 0.2007 | 4 | 19.18 / 47.11 | 19.62 / 41.85 |
+| S7 | 0.3-0.4 and 0.4-0.5 | 0.4013 | 5 | 9.13 / 23.19 | 10.00 / 19.70 |
+
+Both conditions of 12.7 hold, so the shipped stage is S7: `engine/plant/m50t_s7.json` is new and
+`engine/plant/shipped_stage.json` names it. The seven other plant files keep their bytes, so every recorded run and
+every baseline that names S5 is reproduced as before.
+
+Said plainly:
+
+- The decision depends on rule 4 of the cell study (which Oxford cell is counted as an M50T), as it did before. As
+  decided (cell 0036 counted) S7 ships. With no Oxford cell counted, S6 (the hysteresis stage on top of S5) would
+  ship, with a coverage of 0.5405 against 0.3603 for S7. With all three counted S7 ships with one bin, where before
+  no stage had a validated bin.
+- S7 is worse than S5 on the charge hold-outs H4 and H10 (12.8), and those two block six of its other bins. A
+  hysteresis stage on top of S7 was not built in this round.
+- The files of S1 to S6 still carry `identified_from.shipped_stage` "S5": it is the Rule-3 decision among S1 to S6,
+  kept so that their bytes do not change. What the platform reads is `shipped_stage.json`.
+- The Simscape pack reproduces S7 within 0.0004 mV (`engine/tests/test_plant_rc_consistency.m`, which reads the
+  shipped stage).
+
+The platform's pack as it is now shipped, on the primary record: with the shipped `m50t_s7.json` in place of the
+candidate file the two runs of 12.9 give the same numbers to the last digit: 17.2 mV / 50.6 mV with the deviations
+of the four cells (the largest error 0.6 mV above the limit) and 15.5 mV / 42.9 mV with four equal cells, where the
+shipped S5 gave 45.3 mV / 133.6 mV and 43.5 mV / 127.1 mV.
