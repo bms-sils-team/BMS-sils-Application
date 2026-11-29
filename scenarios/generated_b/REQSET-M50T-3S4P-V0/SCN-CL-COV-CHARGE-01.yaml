@@ -9,26 +9,26 @@ generator:
   family: CL
   variant: COV-CHARGE
   seed: 0
-  generator_version: 0.3.2
+  generator_version: 0.3.3
   plant:
-    stage: S5
-    source: m50t_s5.json
+    stage: S7
+    source: m50t_s7.json
     capacity_ah: 4.86
 title: 'closed loop: top group above the COV threshold while charging at 0.3C, charge
   FET cut'
-notes: 'Stage S5 (m50t_s5.json, 4.860 Ah per cell, Np = 4). The top group starts at
-  SOC 0.976: OCV + R0*I = 4.2105 V at t = 0 (>= 4.2 V + 10 mV) at 0.3C; the other
-  groups at SOC 0.83 (4.094 V); after the cutoff the top group relaxes to OCV 4.1709
+notes: 'Stage S7 (m50t_s7.json, 4.860 Ah per cell, Np = 4). The top group starts at
+  SOC 0.991: OCV + R0*I = 4.2109 V at t = 0 (>= 4.2 V + 10 mV) at 0.3C; the other
+  groups at SOC 0.84 (4.093 V); after the cutoff the top group relaxes to OCV 4.1711
   V, above the 4.1 V recovery level (latched by design). Verifies the trip requirement
   only (DUT behaviour); the outcome bound is verified by SCN-CL-COV-SAFE-01. Predicted
-  plant envelope status: outside the S5 validity map (group from SOC 0.830: SOC 0.8300
-  is in no validated bin; group from SOC 0.976: SOC 0.9760 is in no validated bin);
+  plant envelope status: outside the S7 validity map (group from SOC 0.840: SOC 0.8400
+  is in no validated bin; group from SOC 0.991: SOC 0.9910 is in no validated bin);
   recorded as run information only, the trip verdicts do not depend on it.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S5
+  cell_stage: S7
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
@@ -37,18 +37,18 @@ pack:
     rc_pct: 0
     tau_pct: 0
   initial_soc:
-  - - 0.976
-    - 0.976
-    - 0.976
-    - 0.976
-  - - 0.83
-    - 0.83
-    - 0.83
-    - 0.83
-  - - 0.83
-    - 0.83
-    - 0.83
-    - 0.83
+  - - 0.991
+    - 0.991
+    - 0.991
+    - 0.991
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
 stimulus:
   mode: plant
   stop_time_s: 12.0

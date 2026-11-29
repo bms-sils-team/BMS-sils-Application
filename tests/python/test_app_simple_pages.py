@@ -80,14 +80,14 @@ def test_page_1_shows_the_pack_open_and_the_rest_behind_folds_that_say_what_is_s
         "**Layout file of the pack repository** :gray[none]",
         "**State of charge of each group** :gray[G1 99 % · G2 93 % · G3 90 %]",
         "**FETs at the start** :gray[on from the first tick]",
-        "**Cell model** :gray[LG M50T, stage S5]",
+        "**Cell model** :gray[LG M50T, stage S7]",          # the shipped stage (S5 until 2026-11-30)
     ]                       # ("Body diodes and regeneration" was the sixth until 2026-11-29: it is on page ⑤)
     assert [e.value for e in at.subheader] == ["Differences between the cells", "Cell layout and heat model"]
-    assert "3S4P · LG M50T cell model, stage S5 · 4.86 Ah per cell" in _texts(at.caption)
+    assert "3S4P · LG M50T cell model, stage S7 · 4.86 Ah per cell" in _texts(at.caption)
     # only the look changed: every input of before is on the page, with its key and the value a new pack had
     assert PACK_KEYS <= _keys(at) and not (HEAT_KEYS & _keys(at)) and not (CHECK_KEYS & _keys(at))
     pack = at.session_state["pack"]
-    assert (pack["ns"], pack["np"], pack["temperature_c"], pack["cell_stage"]) == (3, 4, 25.0, "S5")
+    assert (pack["ns"], pack["np"], pack["temperature_c"], pack["cell_stage"]) == (3, 4, 25.0, "S7")
     assert pack["initial_soc"] == [0.99, 0.93, 0.9] and pack["thermal"]["thermal_model"] == "none"
 
 
@@ -139,7 +139,7 @@ def test_a_problem_inside_the_fold_of_the_heat_model_shows_outside_it(ui_dir):
 def test_the_stage_of_the_cell_model_stands_behind_its_fold_and_the_page_follows_it(ui_dir):
     at = _start()
     stage = at.selectbox(key="pack_stage")
-    assert stage.value == "S5" and "S3" in stage.options
+    assert stage.value == "S7" and "S3" in stage.options          # a session starts with the shipped stage
     stage.set_value("S3").run()
     assert not at.exception, at.exception
     assert "**Cell model** :gray[LG M50T, stage S3]" in _folds(at)

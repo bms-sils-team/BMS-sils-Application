@@ -109,10 +109,11 @@ pack-owned data format that appears only with a thermal model (C33).
 - job/1 accepts every `job.json` of `tests/fixtures/rejudge`, `tests/fixtures/closed_loop_baseline` and
   `evidence/2026-11-06`, the MATLAB smoke job, and the job today's `scenario_to_job` builds from every committed Tier B
   scenario; all of them use only the documented keys.
-- scenario/1 accepts every committed scenario file (`scenarios/**/*.yaml` and the 9 baseline extras); their
+- scenario/1 accepts every committed scenario file (`scenarios/**/*.yaml`, the 9 baseline extras and, since
+  2026-11-30, the 11 closed-loop scenarios generated on stage S5 that `tests/fixtures/generated_b_s5` keeps); their
   `generator`, `pack` and `stimulus` use only documented keys; the reader keeps every evidence key through
   `to_dict` and `from_dict`; the schema's input names, fault kinds and `expect` values equal the code's.
-- plant-file/1 accepts the six stage files and the two companion files of `engine/plant/`; the table sizes agree with
+- plant-file/1 accepts the seven stage files and the two companion files of `engine/plant/`; the table sizes agree with
   the breakpoints; the Python reader loads every stage; no `m50t_s0.json` is shipped.
 - The column rules hold for every `signals.csv` and `plant.csv` of those run folders (and the oracle's replay
   fixtures); result.json validates and agrees with its logs.

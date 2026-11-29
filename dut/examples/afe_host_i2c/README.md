@@ -47,14 +47,17 @@ of charge, whose algorithm is taken from open source.
   - 폐루프(Tier B, 허용오차 2 mV·0.05 A·0.5 °C)
     - 더운 공기 과온: 모든 검사 PASS
     - 과전압·과방전 전류: 펌웨어 검사 모두 PASS(전체 INCONCLUSIVE는 S3 플랜트 유효성 때문이며, 기준 펌웨어도 같음)
-    - SOC 시나리오: PASS
-  - **SOC 폐루프에서 찾은 것**
+    - SOC 시나리오: PASS(2026-11-20 MATLAB, 셀 단계 S5 / 2026-11-30 Python 엔진, 셀 단계 S7)
+  - **SOC 폐루프에서 찾은 것**(2026-11-30 값: 펌웨어의 OCV 표와 시나리오의 팩을 출하 셀 단계 S7로 옮긴 뒤 Python
+    엔진으로 다시 실행했습니다. S7에서의 MATLAB 실행은 아직 하지 않았습니다.)
     - 전류 센서가 0.15 A 어긋나면 적산 오차가 +0.45 %까지 쌓입니다.
-    - 600초 쉰 뒤 OCV로 다시 맞추자 오차가 오히려 −2.78 %가 됐습니다. S5 셀 모델의 느린 이완 시정수가 약 499초라,
-      600초에도 전압이 약 20 mV 덜 돌아왔기 때문입니다.
+    - 600초 쉰 뒤 OCV로 다시 맞추자 오차가 오히려 −1.10 %가 됐습니다. S7 셀 모델의 느린 이완 시정수가 약 288초라,
+      600초에도 전압이 약 7 mV 덜 돌아왔기 때문입니다.
     - foxBMS 기본값(600초)이 이 셀에는 짧다는 뜻입니다. 예제는 이 효과가 보이도록 기본값을 그대로 두었습니다.
+    - 표와 팩이 S5였던 2026-11-20의 MATLAB 실행에서는 −2.78 %였습니다(느린 시정수 약 499초, 약 20 mV). 같은 표와
+      팩으로 Python 엔진도 같은 값을 냅니다.
 - SOC 확인(틱 단위):
-  - 3.700 V에서 시작값 47.38 %
+  - 3.700 V에서 시작값 48.85 %
   - −10 A로 1000초 방전하면 14.305 % 감소(이론값 14.318 %). 차이는 float32 누적 반올림으로, numpy로 같은 계산을 하면
     자릿수까지 같습니다. foxBMS 2의 float 계산을 그대로 옮긴 결과입니다.
   - 쉰 지 600.1초째에 OCV로 다시 맞춥니다.
@@ -117,7 +120,8 @@ charge of the lowest, the highest and the average cell is set from the open-circ
 adds current x time / capacity to all three and limits them to 0..100 %. At the first measurement the state of charge
 is set from the table, the alternative foxBMS 2 names next to its FRAM start value (LibreSolar bms-firmware sets its
 state of charge from the open-circuit voltage at start-up in the same way). The table is the one of the shipped cell
-model (`engine/plant/m50t_s5.json`); the capacity is 4 x 4850 mAh (1C = 4,850 mA in the M50T specification Rev.0), so
+model (`engine/plant/m50t_s7.json`, stage S7, since 2026-11-30; `tests/python/test_dut_afe_host_i2c.py` holds it to
+the shipped stage); the capacity is 4 x 4850 mAh (1C = 4,850 mA in the M50T specification Rev.0), so
 firmware and virtual pack (4.860 Ah per cell) differ a little, as on a real pack. The file lists every change.
 
 What the platform gets (telemetry, `sim/sim_telemetry.c`): slot 4 is the state of charge of the lowest cell (the
@@ -128,7 +132,7 @@ virtual pack. It is run information: no check reads it.
 Two things the tick-level test shows (`tests/python/test_dut_afe_host_i2c.py`; constant voltages, so the
 voltage does not follow the charge):
 
-- 10 s at 3.700 V give 47.381 % (the table between 3680 mV = 45 % and 3722 mV = 50 %); 1000 s at -10 A lower it by
+- 10 s at 3.700 V give 48.846 % (the table between 3670 mV = 45 % and 3709 mV = 50 %); 1000 s at -10 A lower it by
   14.305 %, against 14.318 % of the exact count. The difference is the rounding of single-precision floats when a small
   step is added to a large value 10,000 times: the same sum done in numpy float32 gives the same 14.30511 %. foxBMS 2
   computes in `float_t` as well. LibreSolar collects the counted charge separately and applies it in steps of 0.1 % for
@@ -158,35 +162,46 @@ described in `docs/dut_interface.md`, "Measurement resolution"). This example de
 
 ## Closed loop
 
-Runs of 2026-11-20 with MATLAB R2026a (`run-b ... --dut-desc dut/dut_afe_host_i2c_example.json --adapter batch`):
+Runs of 2026-11-20 with MATLAB R2026a (`run-b ... --dut-desc dut/dut_afe_host_i2c_example.json --adapter batch`).
+The scenario of this folder was run again on 2026-11-30 with the Python engine (`--adapter python`), after the table
+of the firmware and the pack of the scenario had moved from cell stage S5 to S7, the stage the platform ships since
+that day. It has not been run with MATLAB on S7.
 
 | scenario | result |
 |---|---|
-| `scenarios/SCN-EXAMPLE-CL-SOC-REST-01.yaml` (this folder) | PASS: no protection trips, the trace equals the reference model |
+| `scenarios/SCN-EXAMPLE-CL-SOC-REST-01.yaml` (this folder) | PASS: no protection trips, the trace equals the reference model (2026-11-20: MATLAB, version 1.0.0 on stage S5; 2026-11-30: Python engine, version 1.1.0 on stage S7) |
 | `scenarios/examples/SCN-COV-CL-301.yaml`, `SCN-OCD-CL-302.yaml` | every check of the DUT PASS, the trace included; the run is INCONCLUSIVE only because the outcome bound of stage S3 is unvalidated (`PLANT_UNVALIDATED`), as with the native example |
 | `docs/demo/heat_sensor/SCN-CL-OT-AIR-TWO-SENSOR-01.yaml` (hot air, two temperature sensors) | PASS on every check |
 | the same, with the first conversion (every threshold rounded to the nearest unit) | FAIL on `CHK-TRACE-REFMODEL` only: 53 ticks of OT. The recovery threshold 50 degC (3231.5 in 0.1 K) had become 3232, so the host counted its recovery from 50.10 degC on and recovered 5.3 s before the reference model. Trip and recovery latency were within their tolerance (0.5 degC), the trace is judged without one. This is why the host converts half-way thresholds as described above |
 
-The state of charge in the run of the example scenario (the firmware's value is telemetry slot 4, the lowest cell; the
-pack's is the logged pack current integrated from the initial 80 %, as the result page computes it):
+The state of charge in the run of the example scenario of 2026-11-30 (stage S7, Python engine; the firmware's value
+is telemetry slot 4, the lowest cell; the pack's is the logged pack current integrated from the initial 80 %, as the
+result page computes it):
 
 | time | firmware | virtual pack | difference | what happens |
 |---|---|---|---|---|
-| 10 s | 80.000 % | 80.000 % | 0.000 | started from the open-circuit voltage of the pack at rest |
+| 10 s | 80.000 % | 79.999 % | 0.00 | started from the open-circuit voltage of the pack at rest; the discharge begins in this tick |
 | 1809 s | 41.747 % | 41.441 % | +0.31 | end of 1800 s at 15 A: the current read 0.15 A too low in magnitude |
 | 2409 s | 41.865 % | 41.420 % | +0.45 | 600 s of rest: the counting went on adding the 0.15 A |
-| 2411 s | 38.636 % | 41.420 % | -2.78 | at rest: recalibrated from the open-circuit voltage |
-| 2700 s | 39.848 % | 41.420 % | -1.57 | recalibrated in every poll while the cells relax |
-| 3009 s | 33.645 % | 35.011 % | -1.37 | end of the second discharge |
+| 2411 s | 40.323 % | 41.420 % | -1.10 | at rest: recalibrated from the open-circuit voltage |
+| 2700 s | 40.968 % | 41.420 % | -0.45 | recalibrated in every poll while the cells relax |
+| 3009 s | 34.774 % | 35.011 % | -0.24 | end of the second discharge |
 
-The recalibration made the estimate worse than the counting it replaced. The cell model of stage S5 relaxes with two
-time constants, about 71 s and 499 s near 40 % (`engine/plant/m50t_s5.json`); after 1800 s at 3.75 A per cell the slow
-branch still holds about 20 mV after 600 s of rest (measured: the lowest cell at 3.636 V, the open-circuit voltage of the
-true state of charge about 3.655 V), and in this flat part of the curve 20 mV are almost 3 %. The 600 s of foxBMS 2 are
-1.2 time constants of this cell. A rest of several time constants, or a correction for the relaxation, would be needed;
-the example keeps the default of foxBMS 2 so that the effect stays visible. The same cell model is used by the firmware's
-table and by the virtual pack, so the start value is exact by construction; a pack whose open-circuit voltage differs from
-the table (ageing, another cell lot, hysteresis) would show that as well.
+The recalibration made the estimate worse than the counting it replaced (-1.10 % against +0.45 %). The cell model of
+stage S7 relaxes with two time constants, about 36 s and 288 s near 40 % (`engine/plant/m50t_s7.json`); after 1800 s
+at 3.75 A per cell the slow branch still holds about 7 mV after 600 s of rest (measured: the lowest cell at 3.641 V,
+the open-circuit voltage of the true state of charge about 3.648 V), and in this flat part of the curve 7 mV are a
+little more than 1 %. The 600 s of foxBMS 2 are 2.1 time constants of the slow branch. A longer rest, or a correction
+for the relaxation, would be needed; the example keeps the default of foxBMS 2 so that the effect stays visible. The
+same cell model is used by the firmware's table and by the virtual pack, so the start value is exact by construction; a
+pack whose open-circuit voltage differs from the table (ageing, another cell lot, hysteresis) would show that as well.
+
+Until 2026-11-30 the table of the firmware and the pack of the scenario were those of stage S5, whose slow time
+constant near 40 % is 499 s. The run of 2026-11-20 (MATLAB R2026a) gave 38.636 % after the recalibration (-2.78 %),
+39.848 % at 2700 s (-1.57 %) and 33.645 % at the end (-1.37 %), with about 20 mV left in the slow branch after the
+600 s. The Python engine gives the same six rows for that table and that pack, except the pack's 79.999 % in the
+first one, where the MATLAB run had 80.000 % (checked on 2026-11-30 in a copy of the repository as it was before
+the change).
 
 ## How to run
 
@@ -194,6 +209,9 @@ the table (ageing, another cell lot, hysteresis) would show that as well.
 py -3.12 -m bms_core suite scenarios\generated\REQSET-M50T-3S4P-V0 --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-params dut\dut_params_v2.json --dll <bms_dut_v2.dll built from the descriptor> --out <folder>\suite.json
 py -3.12 -m bms_core run-b dut\examples\afe_host_i2c\scenarios\SCN-EXAMPLE-CL-SOC-REST-01.yaml --reqset requirements\REQSET-M50T-3S4P-V0.yaml --dut-desc dut\dut_afe_host_i2c_example.json --adapter batch
 ```
+
+`--adapter python` in place of `--adapter batch` runs the closed loop with the Python engine, without MATLAB; the
+state-of-charge table above is from such a run.
 
 ## Limits
 

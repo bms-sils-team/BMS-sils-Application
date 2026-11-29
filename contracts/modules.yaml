@@ -84,6 +84,10 @@ files:   # default owner of every Python file
   tools/regression/compiler_parity.py: DUT     # added 2026-11-23: what the MSVC build and the clang build refuse
   tools/regression/compare_closed_loop.py: RUN     # created in S1 (closed-loop comparison, a RUN tool)
   tools/regression/compare_engines.py: RUN         # added 2026-11-22: the Python engine against recorded MATLAB runs
+  tools/module_check/group_model.py: RUN           # added 2026-11-29: N different cells in parallel with the equations of the Python plant
+  tools/module_check/metrics.py: RUN               # added 2026-11-29: metrics of a simulated parallel group against a measured record
+  tools/module_check/run_check.py: RUN             # added 2026-11-29: the check of a virtual group against one step of a measured module record
+  tools/module_check/platform_deviation.py: RUN    # added 2026-11-29: the deviations of the platform's pack for the cells of a module
   tools/standalone/bms_sils_entry.py: CLI          # added 2026-11-22: the entry script of the standalone bundle
   tools/standalone/collect_licenses.py: CLI        # added 2026-11-22: the licence files of the standalone bundle
   tools/standalone/smoke_standalone.py: CLI        # added 2026-11-22: the smoke check of the standalone bundle
@@ -261,6 +265,7 @@ modules:
                   "bms_core/long_run.py (long runs of the host runner, not judged)",
                   "bms_core/recovery.py (recovery advice and body diode use of a run folder, a trial of a recovery level)",
                   "bms_core/pyengine/** (the Python closed-loop engine, chosen by name only)", "tools/regression/compare_engines.py",
+                  "tools/module_check/*.py (the plant of the Python engine as a parallel group against a measured module record)",
                   "tools/standalone/** (reference export of the Python engine)"],
           target: ["bms_core/runners/** (tier_a, tier_b, queue, prepare); aliases tier_b.run_tier_b and evidence.run_suite kept", "tools/regression/compare_closed_loop.py", "tools/plugins/*.py"],
           allowed: [CON, VOCAB, REQ, CELL, ORC, INIT, FLT, DCFG, DUT, PHOST, SCN, GEN, LOOP, JDG, EVD, SAF]}

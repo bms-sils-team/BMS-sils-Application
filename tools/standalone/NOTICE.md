@@ -52,7 +52,7 @@ foxBMS(R).
 
 ## Data
 
-The cell model files `engine\plant\m50t_s1.json` to `m50t_s6.json` and `m50t_spread.json` are results derived from
+The cell model files `engine\plant\m50t_s1.json` to `m50t_s7.json` and `m50t_spread.json` are results derived from
 public measurement data of LG INR21700-M50T cells. No measurement file is inside the bundle: only the parameters
 that were identified from them. The records are under the Creative Commons Attribution 4.0 licence (CC BY 4.0,
 https://creativecommons.org/licenses/by/4.0/). A report or a presentation that uses results derived from them cites

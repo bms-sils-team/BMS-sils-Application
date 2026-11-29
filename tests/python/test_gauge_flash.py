@@ -377,16 +377,16 @@ def test_the_permanent_failure_of_the_file_trips_at_3000_mv_after_2_s(gauges):
 
 
 def test_the_flags_and_the_charge_fet_follow_the_file(gauges):
-    """3157 mV at rest is 7.5 % in the table, below the 10 % of the file: [TD] is set from the first tick, and it is
+    """3199 mV at rest is 7.5 % in the table, below the 10 % of the file: [TD] is set from the first tick, and it is
     cleared at 12 %. The pack of the file has half the capacity of the header's, so 19.44 A for 18 s is 1 % of it.
     200 mA of charge current is no charge termination with a taper current of 150 mA, 100 mA is, and with
     [CHGFET] = 0 the CHG FET stays on at [TC]."""
     gauge = gauges("file")
-    gauge.step(3.3, 3.157, 0.0)
+    gauge.step(3.3, 3.199, 0.0)
     assert gauge.word(RSOC) == 8 and gauge.status(GAUGING_STATUS) == TD | DSG
     seen = []
     for _ in range(5):
-        gauge.step(3.3, 3.157, ONE_PERCENT_A, period_ms=ONE_PERCENT_MS // 2)
+        gauge.step(3.3, 3.199, ONE_PERCENT_A, period_ms=ONE_PERCENT_MS // 2)
         seen.append((gauge.word(RSOC), gauge.status(GAUGING_STATUS)))
     assert seen == [(9, TD), (10, TD), (11, TD), (12, 0), (13, 0)]
     assert gauge.word(REMAINING_CAPACITY) == 1215                   # 12.5 % of 9720 mAh

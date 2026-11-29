@@ -234,7 +234,7 @@ def test_a_profile_file_is_read_and_a_broken_one_is_refused(tmp_path):
 
 def test_the_shipped_example_profile_is_valid_and_says_what_it_is():
     p = load_profile(EXAMPLE_PROFILE)
-    assert (p.id, p.ns, p.np, p.cell_stage, p.initial_soc) == ("LONG-EXAMPLE-IDLE-PACK-01", 3, 4, "S5", [0.05] * 3)
+    assert (p.id, p.ns, p.np, p.cell_stage, p.initial_soc) == ("LONG-EXAMPLE-IDLE-PACK-01", 3, 4, "S7", [0.05] * 3)
     assert p.board_current_a == 0.04 and p.current == [(0.0, 0.0)] and p.duration_s == 3 * 86400
     assert p.stop == {"signal": "fw_supply_hold", "equals": 0.0, "after_s": 3600.0}
     assert plan(p, TS) == {"ticks": 2592001, "log_every": 600, "window": 50, "periodic_rows": 4321, "event_rows": 495679}

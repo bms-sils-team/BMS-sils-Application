@@ -6,13 +6,18 @@ ScenarioSpec.to_dict(), so a change of the scenario format (for example one more
 would move the keys of many scenarios at once, and the snapshot tests would not notice: they compare a fresh generation
 with the files through the same to_dict().
 
-tests/fixtures/scenario_hashes/MANIFEST.tsv pins, for each of the 481 scenario files under scenarios/ and the 9 extra
-scenarios of the closed-loop baseline (tests/fixtures/closed_loop_baseline/scenarios), the scenario id, the evidence
-key and the SHA-256 of the file's bytes with CRLF line ends read as LF. Raw working-tree bytes are never pinned:
+tests/fixtures/scenario_hashes/MANIFEST.tsv pins, for each of the 479 scenario files under scenarios/, the 9 extra
+scenarios of the closed-loop baseline (tests/fixtures/closed_loop_baseline/scenarios) and the 11 closed-loop scenarios
+of tests/fixtures/generated_b_s5, the scenario id, the evidence key and the SHA-256 of the file's bytes with CRLF line
+ends read as LF. tests/fixtures/generated_b_s5 holds byte copies of scenarios/generated_b/REQSET-M50T-3S4P-V0 as it was
+until 2026-11-30: the set generated on stage S5 by generator 0.3.2, which suite 1 of the closed-loop baseline ran and
+which the S5 recordings of other tests belong to. scenarios/generated_b itself was regenerated that day on the shipped
+stage S7 by generator 0.3.3 (9 files: the generator designs no CUV scenario on S7), so the two folders hold different
+scenarios under the same ids, and their evidence keys differ. Raw working-tree bytes are never pinned:
 ScenarioSpec.save writes through Path.write_text, so on Windows a regenerated file is CRLF in the working tree (477 of
-the 485 tracked files under scenarios/ in the lead's tree) and LF in the repository and in a fresh checkout. That the
-repository holds the LF bytes is checked as well: .gitattributes normalises the scenario files, and files stored without
-conversion (the baseline extras, ``* -text``) hold no CR at all.
+the 485 tracked files under scenarios/ in the lead's tree, counted before 2026-11-30) and LF in the repository and in a
+fresh checkout. That the repository holds the LF bytes is checked as well: .gitattributes normalises the scenario files,
+and files stored without conversion (the baseline extras, ``* -text``) hold no CR at all.
 
 Regenerate the manifest only with a lead-approved change of the scenario files (a generator version bump with its
 regenerated snapshots, a new or removed scenario, a new closed-loop baseline), from the repository root:
@@ -36,18 +41,21 @@ if __name__ == "__main__" and str(ROOT) not in sys.path:
 from bms_core.scenarios import ScenarioSpec  # noqa: E402
 
 MANIFEST = ROOT / "tests" / "fixtures" / "scenario_hashes" / "MANIFEST.tsv"
-SOURCES = ("scenarios", "tests/fixtures/closed_loop_baseline/scenarios")
+SOURCES = ("scenarios", "tests/fixtures/closed_loop_baseline/scenarios", "tests/fixtures/generated_b_s5")
 SUFFIXES = (".yaml", ".yml", ".json")             # what the CLI loads from a scenario folder (cli._load_specs)
 COLUMNS = ("path", "scenario_id", "scenario_sha256", "lf_bytes_sha256")
-# files per folder: 481 committed scenarios (4 examples, 174 + 174 + 118 generated Tier A, 11 generated Tier B) and the
-# 9 extra scenarios of the closed-loop baseline; a new or removed file is a lead decision, so it changes this table too
+# files per folder: 479 committed scenarios (4 examples, 174 + 174 + 118 generated Tier A, 9 generated Tier B on the
+# shipped stage S7; 481 with the 11 generated on S5 until 2026-11-30), the 9 extra scenarios of the closed-loop baseline
+# and the 11 of the set generated on S5 (byte copies, see the docstring); a new or removed file is a lead decision, so
+# it changes this table too
 COUNTS = {
     "scenarios/examples": 4,
     "scenarios/generated/REQSET-M50T-3S4P-SAFETY-V0": 174,
     "scenarios/generated/REQSET-M50T-3S4P-V0": 174,
     "scenarios/generated/REQSET-POC-ILLUSTRATIVE": 118,
-    "scenarios/generated_b/REQSET-M50T-3S4P-V0": 11,
+    "scenarios/generated_b/REQSET-M50T-3S4P-V0": 9,
     "tests/fixtures/closed_loop_baseline/scenarios": 9,
+    "tests/fixtures/generated_b_s5/REQSET-M50T-3S4P-V0": 11,
 }
 HEADER = (
     "# Evidence keys and LF-normalised bytes of the committed scenario files (tests/python/test_scenario_hashes.py).\n"

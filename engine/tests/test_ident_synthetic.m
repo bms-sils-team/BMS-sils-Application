@@ -3,7 +3,7 @@
 %           the shipped-stage rule (select_shipped_stage, rule 3) on synthetic metric tables.
 %   Part B: one-RC synthetic truth. Generates the same kinds of records the Imperial M50T data
 %           provides (C/10 discharge and charge, 25-pulse GITT with relaxation, a
-%           drive-cycle-like hold-out), runs the S0..S6 study and checks that the error falls
+%           drive-cycle-like hold-out), runs the S0..S7 study and checks that the error falls
 %           with every stage and that S3 recovers the truth.
 %   Part C: two-RC synthetic truth (generated with ecm_simulate, n_rc = 2): S5 must recover
 %           R1, R2, tau1, tau2 within 10 % over SOC 0.1..0.9 and pass on both hold-outs.
@@ -11,6 +11,13 @@
 %           0): S6 (fit_hysteresis on the C/10 discharge, h0 = +1, and the C/10 charge,
 %           h0 = -1) must recover the rate within 25 % and Mmax within 3 mV over SOC
 %           0.1..0.9, and beat S5 on a charge hold-out that starts after a discharge.
+%   S7 (added 2026-11-30: the structure of S5 by the RC rule tau_pulse and the OCV rule rest)
+%   is in every one of these studies, with expectations that follow from its two rules:
+%   Part B (one pair faster than the pulse, no hysteresis): S7 passes and its OCV table is
+%   closer to the true OCV than the pseudo-OCV of S5. Part C (slow pair beyond the pulse):
+%   S7 puts tau2 at the pulse duration and under-reads the slow pair; it still meets the
+%   criteria there; whether it beats S5 is reported, not asserted. Part D: S7 has no
+%   hysteresis, so S6 beats it on the charge hold-out. Without S5 there is no S7.
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_synthetic.m')"
 
@@ -141,7 +148,7 @@ assert(height(bn) == 10 * 2 * numel(study.stages) && all(ismember(["stage", "hol
 sj = jsondecode(fileread(fullfile(out_dir, "study.json")));
 assert(numel(sj.holdouts) == 2 && numel(sj.stages(4).holdouts) == 2, "study.json must carry holdouts and stages[].holdouts arrays");
 rmse = [study.stages.rmse_mv];
-assert(isequal(names, ["S0", "S1", "S2", "S3", "S4", "S5", "S6"]), "expected stages S0..S6, got %s", strjoin(names, ","));
+assert(isequal(names, ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7"]), "expected stages S0..S7, got %s", strjoin(names, ","));
 mx6 = max(study.hysteresis.max_v);
 fprintf("Part B: S6 on a truth without hysteresis: Mmax <= %.2f mV, rate %.3g, RMSE on H1 %.2f mV\n", 1e3 * mx6, study.hysteresis.rate, rmse(7));
 assert(study.stages(7).pass, "S6 on a truth without hysteresis must still pass (RMSE %.2f mV)", rmse(7));
@@ -171,6 +178,36 @@ fprintf("S3 R1(SOC) recovered within %.2f %%, tau1(SOC) within %.2f %% (SOC 0.1.
     100 * r1_err, 100 * tau_err, study.pulse_fit.sat_factor_min, study.pulse_fit.sat_factor_max, study.pulse_fit.capacity_ah, study.pulse_fit.capacity_source);
 assert(r1_err < 0.05, "R1 recovery error %.2f %% > 5 %%", 100 * r1_err);
 assert(tau_err < 0.10, "tau1 recovery error %.2f %% > 10 %%", 100 * tau_err);
+% ---- S7 (added 2026-11-30): the structure and the records of S5 by the RC rule tau_pulse and
+% the OCV rule rest. This truth has ONE pair with tau1 60..100 s, shorter than the pulse of
+% 288 s, and no hysteresis, so nothing in it is out of reach of the two rules: the bounded
+% second pair is not needed (its resistance may come out 0 and is then written as 1e-7 Ohm),
+% and a voltage rested for 3600 s IS the OCV. S7 must therefore pass, and its OCV table must
+% be closer to the true OCV than the pseudo-OCV of S5 (one constant for a steady-state
+% resistance R0 + R1 that changes with SOC, 38..54 mOhm here: up to about 4 mV at C/10).
+% The limit of 1.5 mV for S7: the anchors are rested voltages (noise of a 60 s mean: 0.04 mV),
+% between them the table carries the noise of the C/10 samples (0.3 mV, five sigma).
+q7 = study.s7;
+st7 = study.stages(8);
+p5b = jsondecode(fileread(fullfile(out_dir, "m50t_s5.json")));
+p7 = jsondecode(fileread(fullfile(out_dir, "m50t_s7.json")));
+sc_b = truth.soc_bp(in_core);
+ocv_err7 = 1e3 * (interp1(p7.soc_bp, p7.ocv_v(:, 1), sc_b) - truth.ocv_v(in_core));
+ocv_err5 = 1e3 * (interp1(p5b.soc_bp, p5b.ocv_v(:, 1), sc_b) - truth.ocv_v(in_core));
+fprintf("Part B: S7 on the one-pair truth: RMSE %.2f / %.2f mV, max %.2f / %.2f mV (S5 %.2f / %.2f mV, S3 %.2f / %.2f mV; wltp_like / cc_0p5c); tau2 %.0f..%.0f s against pulses of %.0f..%.0f s (%d of %d at the pulse), R2 %.2f..%.2f mOhm, %d table values written as 1e-7 Ohm; D %+.2f..%+.2f mV at %d anchors; OCV table against the truth over SOC 0.1..0.9: S7 %+.2f..%+.2f mV, S5 %+.2f..%+.2f mV\n", ...
+    st7.holdouts(1).rmse_mv, st7.holdouts(2).rmse_mv, st7.holdouts(1).max_abs_mv, st7.holdouts(2).max_abs_mv, study.stages(6).holdouts(1).rmse_mv, study.stages(6).holdouts(2).rmse_mv, ...
+    study.stages(4).holdouts(1).rmse_mv, study.stages(4).holdouts(2).rmse_mv, q7.tau2_range_s, min(q7.duration_s(q7.used)), max(q7.duration_s(q7.used)), ...
+    q7.n_tau2_at_pulse, q7.n_used, 1e3 * q7.r2_range_ohm, q7.tables.n_r_floored, 1e3 * q7.d_range_v, q7.n_anchors, min(ocv_err7), max(ocv_err7), min(ocv_err5), max(ocv_err5));
+assert(string(p7.stage) == "S7" && p7.n_rc == 2 && isequal(size(p7.r_rc_ohm), [2, numel(p7.soc_bp)]) && ~isfield(p7, "hysteresis") && ...
+    p7.capacity_ah == p5b.capacity_ah && isequal(p7.soc_bp, p5b.soc_bp) && isequal(p7.r0_ohm, p5b.r0_ohm) && all(diff(p7.ocv_v(:, 1)) > 0) && ...
+    all(p7.r_rc_ohm(:) > 0) && all(p7.tau_rc_s(:) > 0), "S7 plant file: n_rc 2, no hysteresis, the capacity / SOC grid / R0 of S5, positive RC tables, OCV increasing");
+assert(q7.rc_rule == "tau_pulse" && q7.ocv_rule == "rest" && all(q7.tau_s(2, q7.used) <= q7.duration_s(q7.used) * (1 + 1e-12)) && ...
+    all(q7.tau_s(2, q7.used) > 3 * q7.tau_s(1, q7.used) * (1 - 1e-9)) && q7.n_anchors == q7.n_used + 1 && abs(q7.anchors.soc(end) - 1) < 1e-12, ...
+    "S7: tau2 within the pulse and above 3 tau1 on every used pulse; one anchor per used rest and one at SOC 1");
+assert(st7.pass && all([st7.holdouts.pass]) && max([st7.holdouts.rmse_mv]) < 5, "S7 on a one-pair truth without hysteresis must pass both hold-outs (RMSE %.2f / %.2f mV)", ...
+    st7.holdouts(1).rmse_mv, st7.holdouts(2).rmse_mv);
+assert(max(abs(ocv_err7)) < 1.5 && max(abs(ocv_err7)) < max(abs(ocv_err5)), ...
+    "S7 OCV table: %.2f mV from the true OCV over SOC 0.1..0.9 (limit 1.5 mV, and closer than the %.2f mV of S5)", max(abs(ocv_err7)), max(abs(ocv_err5)));
 % short-pulse exclusion: a truncated last pulse gets no RC values but keeps its R0, and the
 % RC tables are held flat below the lowest relaxation SOC of a used pulse
 data_t = data;
@@ -188,6 +225,7 @@ below = pt3.soc_bp(:)' < low;
 assert(low > 0.03 && nnz(below) >= 2 && numel(unique(pt3.r1_ohm(below))) == 1 && numel(unique(pt3.tau1_s(below))) == 1, ...
     "RC values below the lowest used relaxation SOC %.4f must be held flat", low);
 assert(~any(string({study_t.stages.stage}) == "S5"), "FitRC2 = false must skip S5");
+assert(~any(string({study_t.stages.stage}) == "S7") && ~isfield(study_t.s7, "stage"), "without S5 (no two-pair fit) there is no S7 either");
 fprintf("flat hold below SOC %.4f: R1 %.2f mOhm on %d breakpoints\n", low, 1e3 * pt3.r1_ohm(1), nnz(below));
 % region metrics and the capacity / empty-window contract of validate_ecm
 assert(isfile(fullfile(out_dir, "study_regions.csv")), "study_regions.csv missing");
@@ -250,6 +288,29 @@ else
         s5.holdouts(2).rmse_mv, s3.holdouts(2).rmse_mv);
     fprintf("Part C: S5 RMSE %.2f / %.2f mV, S3 %.2f / %.2f mV (wltp_like / cc_0p5c)\n", s5.holdouts(1).rmse_mv, s5.holdouts(2).rmse_mv, ...
         s3.holdouts(1).rmse_mv, s3.holdouts(2).rmse_mv);
+    % ---- S7 on the two-RC truth whose slow pair (700..1000 s) is slower than the pulse (288 s).
+    % Honest expectations: by its RC rule S7 cannot return a time constant longer than the
+    % pulse, so it puts tau2 at the pulse duration on every pulse and UNDER-READS the slow
+    % pair (R2 below the truth). This truth is exactly the model of S5, which recovers it;
+    % nothing here says that S7 beats S5, and on the sustained 0.5C hold-out it does not.
+    % What is asserted: the under-reading itself, and that S7 still meets the criteria on
+    % these two hold-outs (the whole slow pair is worth R2 |i| = 14 mOhm x 2.4 A = 34 mV at
+    % most at 0.5C, and S7 keeps most of it; its largest errors are printed).
+    s7c = study2.stages(string({study2.stages.stage}) == "S7");
+    q7c = study2.s7;
+    p7c = jsondecode(fileread(fullfile(out2, "m50t_s7.json")));
+    r2_ratio = interp1(p7c.soc_bp, p7c.r_rc_ohm(2, :), sc) ./ truth2.r_rc_ohm(2, in_core);
+    fprintf("Part C: S7 RMSE %.2f / %.2f mV, max %.2f / %.2f mV (wltp_like / cc_0p5c); tau2 %.0f..%.0f s against pulses of %.0f..%.0f s (%d of %d at the pulse; truth 700..1000 s), R2 %.2f..%.2f of the truth, relaxation fit RMSE %.2f..%.2f mV; D %+.2f..%+.2f mV at %d anchors\n", ...
+        s7c.holdouts(1).rmse_mv, s7c.holdouts(2).rmse_mv, s7c.holdouts(1).max_abs_mv, s7c.holdouts(2).max_abs_mv, q7c.tau2_range_s, min(q7c.duration_s(q7c.used)), max(q7c.duration_s(q7c.used)), ...
+        q7c.n_tau2_at_pulse, q7c.n_used, min(r2_ratio), max(r2_ratio), q7c.relax_rmse_range_mv, 1e3 * q7c.d_range_v, q7c.n_anchors);
+    assert(p7c.n_rc == 2 && ~isfield(p7c, "hysteresis") && q7c.n_tau2_at_pulse == q7c.n_used && ...
+        all(p7c.tau_rc_s(2, :) <= max(q7c.duration_s(q7c.used)) * (1 + 1e-12)) && all(p7c.tau_rc_s(2, :) < min(truth2.tau_rc_s(2, :))), ...
+        "S7 on a slow pair beyond the pulse: tau2 must sit at the pulse duration on every used pulse, below the true 700..1000 s");
+    assert(max(r2_ratio) < 1, "S7 on a slow pair beyond the pulse under-reads its resistance (R2 %.2f..%.2f of the truth over SOC 0.1..0.9)", min(r2_ratio), max(r2_ratio));
+    assert(s7c.pass && all([s7c.holdouts.pass]), "S7 must still meet the criteria on both hold-outs of the two-RC truth (RMSE %.2f / %.2f mV)", ...
+        s7c.holdouts(1).rmse_mv, s7c.holdouts(2).rmse_mv);
+    fprintf("Part C: S7 against S5 on the sustained 0.5C hold-out: %.2f mV against %.2f mV (reported, not asserted either way)\n", ...
+        s7c.holdouts(2).rmse_mv, s5.holdouts(2).rmse_mv);
 end
 % ======================================================================================
 % Part D: two-RC truth + one-state hysteresis
@@ -276,6 +337,18 @@ assert(abs(rate_err) < 0.25, "S6 rate %.2f vs truth %.0f", hy3.rate, truth3.hyst
 assert(mx_err < 3e-3, "S6 Mmax error %.2f mV > 3 mV", 1e3 * mx_err);
 assert(s6h.pass && all([s6h.holdouts.pass]), "S6 must pass every hold-out of the hysteresis truth");
 assert(s6h.holdouts(3).rmse_mv < s5h.holdouts(3).rmse_mv, "S6 must beat S5 on the charge hold-out");
+% ---- S7 on the hysteresis truth: it has no hysteresis model and does not build on S6. Its
+% anchors are voltages rested after DISCHARGE pulses, so its OCV table lies on the discharge
+% side of the loop (Mmax 12..22 mV here); on a charge that follows a discharge it is off by
+% about twice that, which only a hysteresis model (S6) can follow.
+s7h = study3.stages(string({study3.stages.stage}) == "S7");
+p7d = jsondecode(fileread(fullfile(out3, "m50t_s7.json")));
+fprintf("Part D: S7 (no hysteresis) RMSE %.2f / %.2f / %.2f mV, S5 %.2f / %.2f / %.2f mV, S6 %.2f / %.2f / %.2f mV (wltp_like / cc_0p5c / charge)\n", ...
+    s7h.holdouts(1).rmse_mv, s7h.holdouts(2).rmse_mv, s7h.holdouts(3).rmse_mv, s5h.holdouts(1).rmse_mv, s5h.holdouts(2).rmse_mv, s5h.holdouts(3).rmse_mv, ...
+    s6h.holdouts(1).rmse_mv, s6h.holdouts(2).rmse_mv, s6h.holdouts(3).rmse_mv);
+assert(isequal(string({study3.stages.stage}), "S" + (0:7)) && ~isfield(p7d, "hysteresis") && p7d.n_rc == 2, "the hysteresis study must hold S0..S7, and S7 has no hysteresis model");
+assert(s6h.holdouts(3).rmse_mv < s7h.holdouts(3).rmse_mv, "S6 must beat S7 (no hysteresis) on the charge hold-out that starts after a discharge (%.2f against %.2f mV)", ...
+    s6h.holdouts(3).rmse_mv, s7h.holdouts(3).rmse_mv);
 fprintf("identification self-test PASS -> %s\n", out_dir);
 
 

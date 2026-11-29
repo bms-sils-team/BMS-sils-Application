@@ -5,20 +5,24 @@
 LG INR21700-M50T 셀 모델의 식별 결과 파일(`engine/plant/*.json`)과 MATLAB 판독기가 만드는 셀 구조체를 적은 계약
 C03입니다. 파일에는 형식 키가 없고, 배치는 식별 모델 v2(`docs/identification_m50t.md`)의 것입니다. S1(2026-11-11)은 이
 배치에 `bms-sils/plant-file/1`이라는 이름을 붙였을 뿐, 코드와 파일은 한 바이트도 바뀌지 않습니다. 단계 파일
-`m50t_s1.json`~`m50t_s6.json`은 SOC 표(OCV, R0), RC 쌍(0~2개), S6의 히스테리시스, 엄격한 구간별 유효범위 지도
+`m50t_s1.json`~`m50t_s7.json`은 SOC 표(OCV, R0), RC 쌍(0~2개), S6의 히스테리시스, 엄격한 구간별 유효범위 지도
 (`validity`), 출처(`identified_from`)를 담습니다. 함께 있는 `m50t_spread.json`(셀 간 편차)과 `shipped_stage.json`(시연에
 쓰는 단계의 결정)도 이 계약에 넣었습니다. 파일은 식별 연구만 다시 만들고(`test_ident_m50t_real.m`이 바이트 단위로 확인),
 손으로 고치지 않으며, `m50t_s0.json`은 두지 않습니다. 커널은 읽은 셀 구조체에서 `cell_validity` 등 셀 사실을
-result.json에 쓰고, 판정의 유효범위 게이트는 그것만 읽습니다. 테스트가 8개 파일 모두가 스키마를 지키는지 확인합니다.
+result.json에 쓰고, 판정의 유효범위 게이트는 그것만 읽습니다. 테스트가 9개 파일 모두가 스키마를 지키는지 확인합니다.
+
+2026-11-30에 단계 파일 `m50t_s7.json`이 더해졌고(배치는 그대로, 히스테리시스 없음) `shipped_stage.json`은 S7을
+가리킵니다. S1~S6 파일의 `identified_from.shipped_stage`는 여전히 "S5"입니다. S1~S6 안에서의 규칙 3 결정이고, 이
+파일들의 바이트를 바꾸지 않으려고 그대로 두었습니다. 실행이 쓰는 단계는 `shipped_stage.json`의 값뿐입니다.
 
 ## Status and identity
 
 | item | value |
 |---|---|
 | contract | C03 `bms-sils/plant-file/1` (plant files and cell struct); the files carry no format key: their layout is that of identification model v2 (`docs/identification_m50t.md`) |
-| status | in force: this text describes the files and readers at `b6c25e8`; the readers check part of it (below) |
+| status | in force: this text describes the files and readers at `b6c25e8`; the readers check part of it (below). The stage file of S7 was added on 2026-11-30 (`ab2cc59`), in the same layout |
 | schema | [`plant_file.schema.json`](plant_file.schema.json) (`$id` `bms-sils/plant-file/1`): the root describes a stage file; `$defs/spread` and `$defs/shipped_stage` the two companion files |
-| files | `engine/plant/m50t_s1.json` .. `m50t_s6.json` (stage files), `m50t_spread.json`, `shipped_stage.json` |
+| files | `engine/plant/m50t_s1.json` .. `m50t_s7.json` (stage files; `m50t_s7.json` since 2026-11-30), `m50t_spread.json`, `shipped_stage.json` |
 | producer | CELL, on the lead's laptop only: `bms_engine.ident.run_m50t_study` (stage files and, through `select_shipped_stage`, `shipped_stage.json`), `bms_engine.ident.run_m50t_spread` (`m50t_spread.json`) |
 | readers | MATLAB `bms_engine.m50t_cell_params(stage)` (the cell struct the kernel hands to the pack); Python `bms_core/generator_b.py` (`load_stage_plant`, `StagePlant`, `available_stages`, `shipped_stage`, `default_stage`, `load_spread`); `bms_core/report/render.py` (`plant_validity_context`); the app (stage list) |
 | consumers | PACK (through the kernel), GEN, INIT, RPT, UI; JDG only through the cell facts the kernel writes into result.json (`cell_validity`, `cell_capacity_ah`, `cell_stage`, C16) |
@@ -30,7 +34,7 @@ N = the number of SOC breakpoints (25 in every committed file), M = the number o
 
 | key | type | meaning |
 |---|---|---|
-| `stage` | `S1` .. `S6` | the identification stage |
+| `stage` | `S1` .. `S7` | the identification stage |
 | `source` | string | what the tables were identified from |
 | `capacity_ah` | number | the model capacity |
 | `soc_bp` | N numbers in [0, 1] | SOC breakpoints |
@@ -59,6 +63,12 @@ never used by the gate) and `derived_by`.
 and `sha256`), `first_stage_passing`, `shipped_stage` and `note`. The files hold no wall-clock time and no machine path
 (design rule R12), so code and data alone fix their bytes.
 
+`identified_from.shipped_stage` is provenance: the rule-3 decision of the study as the file records it. In the files
+of S1 to S6 it is `S5`, the decision among S1..S6 as it stood until S7 was added on 2026-11-30; the value was kept so
+that these six files kept their bytes. In the file of S7 it is `S7`, the decision among all stages, and the `note` of
+that file says so. No reader takes the stage of a run from this key: the stage a run uses when its job names none is
+the one of `shipped_stage.json` (below).
+
 ## Companion files
 
 - `m50t_spread.json`: the measured cell-to-cell spread of 25 cells: `n_cells`, `capacity_pct_std`, `r0_pct_std`,
@@ -68,7 +78,7 @@ and `sha256`), `first_stage_passing`, `shipped_stage` and `note`. The files hold
   SCN-CL-COV-NSNP-SPREAD-01 from them.
 - `shipped_stage.json`: the stage the closed loop uses when a job names none (rule 3): `stage`, `validity_empty`,
   `coverage_by_stage`, `n_validated_bins_by_stage`, `h1_pass_stages`, `basis`, `rule`, `derived_by` and
-  `rule4_sensitivity`. Today `S5`.
+  `rule4_sensitivity`. Today `S7` (since 2026-11-30; `S5` before).
 
 ## The cell struct (MATLAB)
 
@@ -92,13 +102,13 @@ struct it loaded; no pack plugin writes or widens them (design M03, M11, C16).
 ## Rules
 
 - Plant files are written only by the identification study on the lead's laptop and checked byte for byte by
-  `engine/tests/test_ident_m50t_real.m` (all 8 files); never by hand.
+  `engine/tests/test_ident_m50t_real.m` (all 9 files); never by hand.
 - Thermal data never goes into these files (it is pack-owned data, C33).
 - After a change of the files: regenerate `scenarios/generated_b`, then G-CL (design M03).
 
 ## Tests
 
-`tests/python/test_contracts.py`: the schema is a valid JSON Schema; the six stage files validate against it and the
+`tests/python/test_contracts.py`: the schema is a valid JSON Schema; the seven stage files validate against it and the
 two companion files against its `$defs`; the table sizes agree with `soc_bp`, `temp_bp_k` and `n_rc`; the Python
 reader loads every stage; `shipped_stage.json` names a stage file. `engine/tests/test_ident_m50t_real.m` pins the bytes
 (MATLAB, G-ML of CELL).

@@ -54,7 +54,7 @@ and the logs only (an import-ban test and DUT-vs-requirement mismatch tests enfo
 | evidence | `bms_core/evidence/` | suite runs, per-requirement traceability (`trace.py`), mutation kill matrix |
 | report | `bms_core/report/` | self-contained HTML with plots, coverage, limitations, standards evidence map |
 | UI | `app/streamlit_app.py` | 7 pages (team firmware attach and build on page ②), background MATLAB worker with cancel |
-| plant identification | `engine/+bms_engine/+ident/` | ECM simulate (0-2 RC pairs, one-state hysteresis), OCV/R0/RC/hysteresis fits, hold-out validation per SOC bin, incremental study S0..S6, strict validity maps, shipped-stage decision |
+| plant identification | `engine/+bms_engine/+ident/` | ECM simulate (0-2 RC pairs, one-state hysteresis), OCV/R0/RC/hysteresis fits, hold-out validation per SOC bin, incremental study S0..S7, strict validity maps, shipped-stage decision |
 
 **Simscape plant settings that matter for the evidence (R2026a).** The cell block is the
 Battery Equivalent Circuit with `RCPairs = "rc2"` and `HysteresisModel = "oneStateModel"`;
@@ -70,7 +70,7 @@ initialisation fails at the first rest, so `run_job` rejects that combination
 `instantaneous_v = 0`. The equivalence of the harness with `bms_engine.ident.ecm_simulate` is
 checked by `engine/tests/test_ecm_simscape_equivalence.m` (5 cases, worst max 0.0015 mV,
 `runs/ecm_simscape_equivalence/equivalence.json`) and, on the shipped stage, by
-`engine/tests/test_plant_rc_consistency.m` (max 0.0004 mV, `runs/plant_rc_consistency/consistency.json`).
+`engine/tests/test_plant_rc_consistency.m` (max 0.0004 mV on S5 and, since 2026-11-30, on the shipped S7, `runs/plant_rc_consistency/consistency.json`).
 `ecm_simulate` extrapolates the SOC tables linearly while Simscape holds the nearest value, so
 the two agree only while the stage's SOC breakpoints span 0..1 (true for every plant file).
 Both tests use identical cells in each group, where every cell carries I_pack / Np by
@@ -330,7 +330,7 @@ error from the hold-outs (tens of mV against a 50 mV gap between the 4.20 V trip
   measured SOC / C-rate / temperature, issues, stage, basis) is run information: run record
   `results.plant_envelope`, the plant envelope column of the report's run table and a line
   in the report's limitations.
-- The closed-loop generator (`bms_core/generator_b.py`, version 0.3.2, default stage = the
+- The closed-loop generator (`bms_core/generator_b.py`, version 0.3.3, default stage = the
   shipped stage, fallback S3) follows this split: trip scenarios verify only trip
   requirements; SCN-CL-COV-SAFE-01 / SCN-CL-CUV-SAFE-01 verify the outcome bounds. With a v2
   map the generator tries the nominal rate (0.3C charge / 0.5C discharge), then each bin's
@@ -350,7 +350,7 @@ error from the hold-outs (tens of mV against a 50 mV gap between the 4.20 V trip
   OCV - Mmax(SOC) - R0*|I| when discharging, the rested voltage after a cutoff OCV +- Mmax, and the
   job starts every cell on that branch (`pack.initial_hysteresis_state` +1 or -1; the plant file's
   default is +1), which the request keeps. Stages without hysteresis get no such field and the
-  same designs as before; `generate-b --cell-stage` works on every stage S0..S6 (an error during
+  same designs as before; `generate-b --cell-stage` works on every stage S0..S7 (an error during
   the generation stops it with a message and exit code 2, writing nothing). The COV and CUV
   designs (trip and outcome) raise their rate at most to the current trip of their direction,
   OCC when charging and OCD when discharging, less twice its Tier B tolerance
@@ -363,7 +363,11 @@ error from the hold-outs (tens of mV against a 50 mV gap between the 4.20 V trip
   that failure (OCD trip on tick 19, CUV condition never held for 50 ticks, TRACE_MISMATCH);
   the 9 scenarios S6 now gets gave 7 PASS, 2 INCONCLUSIVE (both predicted by their notes) and 0 FAIL in the closed
   loop, each starting at its design voltage (e.g. COV 4.2106 V designed, 4.21062 V in
-  `plant.csv`), in a scratch folder (not `runs/`).
+  `plant.csv`), in a scratch folder (not `runs/`). On S7, the shipped stage since 2026-11-30, the CUV channel
+  is left out as well: its OCV table goes through the rested voltages and stands at 2.69 V at SOC 0, so the static
+  t = 0 condition is not met below the OCD trip (2.492 V at SOC 0 and 1.3C, 10 mV of margin asked), and S7 gets 9
+  scenarios. The design rule decides this, not the cell: in a run the RC voltages and the falling SOC carry a
+  discharged pack below 2.5 V (3S4P on S7: from SOC 5 % at 1C after 105 s).
 - Positive control of the gate (since generator 0.3.1): SCN-CL-OCD-VALIDITY-INSIDE-01 verifies the
   same OCD trip requirement as SCN-CL-OCD-STEP-01 (same expect and stop time, so the trip,
   cutoff, recovery and re-trip checks are judged as there) plus the CUV outcome bound, with the
@@ -374,7 +378,7 @@ error from the hold-outs (tens of mV against a 50 mV gap between the 4.20 V trip
   gate's inside path, next to the validity demo's outside path. When no OCD trip fits, the
   generator tries OCC with the COV bound (SCN-CL-OCC-VALIDITY-INSIDE-01); with an empty map (S3)
   or when no trip current fits it generates no control, and the generator log (printed by
-  `generate-b`) and the validity demo's notes say why. In the S5 bin [0.3, 0.4) the CUV bound
+  `generate-b`) and the validity demo's notes say why. In the validated bin of the positive control (S5: [0.3, 0.4); S7: [0.4, 0.5)) the CUV bound
   (2.0 V) is far from the cell voltage, so a PASS there shows the gate path, not margin at the
   voltage limit; the report marks the control as such in its run table, run section and
   traceability, and its limitations name the outcome claims judged inside the map.
@@ -397,7 +401,7 @@ run record names the DUT files with their hashes, the descriptor hash, the pre-f
 harness the job used (`result.json` `harness`: model, DUT key, built or cached, file hash). Snapshots of generated scenarios are
 committed per requirement set and checked against a fresh generation by the tests.
 
-**Deterministic plant identity.** The committed plant files (`engine/plant/m50t_s1..s6.json`,
+**Deterministic plant identity.** The committed plant files (`engine/plant/m50t_s1..s7.json`,
 `shipped_stage.json`, `m50t_spread.json`) hold no wall-clock time and no machine-dependent path,
 so code and data alone fix their bytes. `identified_from` says what produced them: the generator
 (`bms_engine.ident.run_m50t_study` / `run_m50t_spread`), the repo-relative study folder, the
@@ -408,7 +412,7 @@ files, the content of the rule-4 decision (record, criterion version, counted an
 in the gitignored `runs/`, so the plant bytes do not depend on when or where the decision was
 recorded. Creation times stay in the gitignored study outputs (`study.json`, `provenance.json`,
 `spread.json`). `engine/tests/test_ident_m50t_real.m` regenerates study, spread
-and plant files into a temporary folder and asserts that all 8 plant files equal the committed ones
+and plant files into a temporary folder and asserts that all 9 plant files equal the committed ones
 byte for byte and that `engine/plant` and the recorded rule-4 decision are unchanged after the
 test. A closed-loop run names its plant by SHA-256 (`result.json` `cell_file_sha256`, copied into
 the run record), so the parameters behind a verdict are identified exactly. A run recorded before

@@ -6,7 +6,7 @@ supply, and the current does not pass the FETs. Pass criteria, set before the fi
 
 * without the declaration nothing changes (every other test of the engine; here: a declared 0 A gives the logs of
   the job without the key, byte for byte);
-* on the shipped gauge example, which reports its supply hold, with the shipped pack model: under-voltage opens the
+* on the shipped gauge example, which reports its supply hold, with a pack of cell stage S5: under-voltage opens the
   discharge FET, the board goes on drawing, the lowest group voltage falls on with the discharge FET off, and the
   board current ends in the tick after the firmware lets go of its supply; from there the voltage rises again;
 * the firmware is given the pack current; plant.csv has what leaves the cells (``i_pack_a``) and the current of the
@@ -61,10 +61,12 @@ def rs():
 
 
 def _empty_pack(board=BOARD_A, stop_time_s: float = 150.0, **pack):
-    """A load of 6 A on a pack that is almost empty (0.2 % state of charge): under-voltage trips after about 10 s."""
+    """A load of 6 A on a pack that is almost empty (0.2 % state of charge): under-voltage trips after about 10 s.
+    The pack names its cell stage, S5: the times of these tests are those of its tables. On S7, the stage shipped
+    since 2026-11-30, the open-circuit voltage at 0 % is 2.69 V and the same load needs 110 s to the trip."""
     spec = load_scenario("SCN-BOARD-CURRENT-CUV-01", verifies=["REQ-CUV-TRIP-01"], expect="trip", shape="constant",
                          request={"t": [0.0], "i_a": [-6.0]}, stop_time_s=stop_time_s, title="a load that empties the pack")
-    spec.pack = {"ns": 3, "np": 4, "initial_soc": 0.002, "temperature_c": 25.0, **pack}
+    spec.pack = {"ns": 3, "np": 4, "cell_stage": "S5", "initial_soc": 0.002, "temperature_c": 25.0, **pack}
     if board is not None:
         spec.pack["board_current_a"] = board
     return spec

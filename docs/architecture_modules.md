@@ -252,7 +252,7 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
   G-RJ, G-A.
 
 #### M03 CELL: cell model and identification, LG INR21700-M50T fixed (lead, platform, L1 for the Python reader)
-- Responsibility: identify the M50T cell model from public data (stages S1..S6, strict validity maps, shipped stage,
+- Responsibility: identify the M50T cell model from public data (stages S1..S7, strict validity maps, shipped stage,
   25-cell spread) and publish the plant files; the two readers of those files: MATLAB `bms_engine.m50t_cell_params`
   (the cell struct the kernel hands to the pack) and the Python `StagePlant` reader; the reference ECM
   (`bms_engine.ident.ecm_simulate`) that the conformance kit's electrical level compares against. CELL owns the
@@ -263,7 +263,7 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
   replicated over them ("temperature is not identified", `m50t_cell_params.m` l.20-21), and every stage declares the
   validity `temperature_c` [25, 25]. Temperature-dependent cell behaviour would be a new CELL identification (data at
   other temperatures), never pack data.
-- Today: `engine/+bms_engine/+ident/**`, `+data/**`, `m50t_cell_params.m`, `engine/plant/*.json` (8 files),
+- Today: `engine/+bms_engine/+ident/**`, `+data/**`, `m50t_cell_params.m`, `engine/plant/*.json` (9 files since 2026-11-30, 8 before),
   `tools/get_data.py`, `fetch_data.py`, `verify_data.py`, `convert_mpr.py`. The Python reader sits in
   `bms_core/generator_b.py` (`StagePlant`, `load_stage_plant`, `available_stages`, `shipped_stage`, `default_stage`,
   `load_spread`, `PLANT_DIR`); `report/render.py:plant_validity_context` and the app also read `engine/plant` directly.
@@ -275,7 +275,7 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
 - Why it stays in the platform repository (identification inventory): the teammate does not need to change it; the
   plant JSON bytes embed `bms_engine.ident` names and repo-relative paths; a split would need six vendored MATLAB files
   and a second byte-identity regime; the LG datasheet PDF stays in the platform.
-- Tests and gates: `test_ident_m50t_real.m` (8 files byte-identical), `test_ident_synthetic.m`, `test_data_*.m`,
+- Tests and gates: `test_ident_m50t_real.m` (9 files byte-identical; 8 before 2026-11-30), `test_ident_synthetic.m`, `test_data_*.m`,
   `test_get_data.py`, `test_verify_data.py`, `test_convert_mpr.py`, the live-file tests of `test_generator_b.py`;
   after a plant change: regenerate `scenarios/generated_b`, then G-CL.
 
@@ -370,7 +370,8 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
   Np, as the UI does today); or Ns rows of Np numbers (k = series group = `v_group_k`, j = parallel position).
   Refused before MATLAB with an English message: a transposed matrix, a flat list of Ns x Np numbers, any other
   length, SOC outside [0, 1] or not finite, a hysteresis state outside [-1, 1]. Canonical input passes unchanged, so
-  the job.json bytes of committed scenarios stay the same (all 14 committed Tier B scenarios use a scalar or 3 x 4
+  the job.json bytes of committed scenarios stay the same (all 14 committed Tier B scenarios (14 then; 12 and the 11
+  S5 copies since 2026-11-30) use a scalar or 3 x 4
   rows). The UI keeps its own input rule (`app/streamlit_app.py:_group_socs`, committed in `f83560d`: a shorter
   per-group list repeats from its first value, the values after the first Ns of a longer list are not used, and pages
   1 and 5 show a warning) and always hands the job builder full rows.
@@ -425,7 +426,7 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
 #### M09 GEN: scenario generation (lead, platform, L4)
 - Responsibility: families that write scenarios from requirement rows: Tier A THR, TIM, REC, CYCLE, INT, SENS, COMB,
   FS; closed-loop CL designs on the cell model; later MISSION-* and REG-*; one selection rule per tier.
-- Today: `bms_core/generator.py:generate`; `bms_core/generator_b.py:generate_closed_loop` (GEN_VERSION 0.3.2), which
+- Today: `bms_core/generator.py:generate`; `bms_core/generator_b.py:generate_closed_loop` (GEN_VERSION 0.3.3 since 2026-11-30), which
   designs deviations, initial SOCs and currents together from a static copy of the cell model (`StagePlant`, a CELL
   name in the same file; `_soc_matrix` and `soc_reaching` are INIT names there). The Tier A selection rule (applicable
   Tier A trips at (T, Np) plus the usable fail-safe rows) is written three times: `bms_core/cli.py:cmd_generate`,
@@ -437,7 +438,7 @@ Contract ids (C01..C33) are defined in section 3, gates (G-...) in section 8, de
   `map_bins`, `map_is_empty`, `map_violation`, `validity_kind`). This edge is kept on purpose: designs and the
   validity gate share one implementation; the oracle never imports generators.
 - Tests and gates: `test_generated_snapshot` (174 M50T, 118 POC), `test_safety_tier_a` (174 SAFETY-V0),
-  `test_generated_b_snapshot` (11), `test_generator_b`. A generator change bumps GEN_VERSION and regenerates its
+  `test_generated_b_snapshot` (9 on S7 since 2026-11-30, 11 on S5 before), `test_generator_b`. A generator change bumps GEN_VERSION and regenerates its
   snapshot in the same commit.
 
 #### M10 FLT: fault injection (lead, platform, L2 Python + MATLAB injector)
@@ -1384,15 +1385,15 @@ Gate trees, so that like is compared with like:
 
 | gate | what runs | acceptance criteria |
 |---|---|---|
-| G-CL closed-loop baseline | the 24 runs recorded on 2026-11-10 at `f43646a` (batch adapter): suite 1 = the 11 `scenarios/generated_b/REQSET-M50T-3S4P-V0` scenarios + examples 301, 302, 303 (recorded 8 PASS / 6 INCONCLUSIVE); suite 2 = 9 extra scenarios (301 at 10 and 40 degC, 301 on 4S2P, OT temperature-offset fault, CUV vmin-offset fault, temperature NaN dropout, OT ramp with a frozen temperature, synthetic mode, current noise; recorded 4 PASS / 5 INCONCLUSIVE); one `run-b` of 301 (determinism). From S1 the scenarios, CSVs and JSONs are in `tests/fixtures/closed_loop_baseline/` (CSVs and job.json as byte copies, which hold only repository-relative paths; result.json and run_record.json path-sanitised, R12); the tool is `tools/regression/compare_closed_loop.py --rejudge`, run with `--adapter batch` in a sibling worktree | signals.csv and plant.csv byte-identical in all 24 folders; job.json byte-identical; results identical (verdict, every field of every check, `plant_envelope`, `designed_outcome_met`, `applicability`); the candidate code re-judges every recorded folder to its recorded checks; exit 0. Engine facts (harness name, model hash, times) are only listed |
+| G-CL closed-loop baseline | the 24 runs recorded on 2026-11-10 at `f43646a` (batch adapter): suite 1 = the 11 scenarios generated on S5 (`scenarios/generated_b/REQSET-M50T-3S4P-V0` until 2026-11-30, since then kept as byte copies in `tests/fixtures/generated_b_s5/REQSET-M50T-3S4P-V0`, which suite 1 runs) + examples 301, 302, 303 (recorded 8 PASS / 6 INCONCLUSIVE); suite 2 = 9 extra scenarios (301 at 10 and 40 degC, 301 on 4S2P, OT temperature-offset fault, CUV vmin-offset fault, temperature NaN dropout, OT ramp with a frozen temperature, synthetic mode, current noise; recorded 4 PASS / 5 INCONCLUSIVE); one `run-b` of 301 (determinism). From S1 the scenarios, CSVs and JSONs are in `tests/fixtures/closed_loop_baseline/` (CSVs and job.json as byte copies, which hold only repository-relative paths; result.json and run_record.json path-sanitised, R12); the tool is `tools/regression/compare_closed_loop.py --rejudge`, run with `--adapter batch` in a sibling worktree | signals.csv and plant.csv byte-identical in all 24 folders; job.json byte-identical; results identical (verdict, every field of every check, `plant_envelope`, `designed_outcome_met`, `applicability`); the candidate code re-judges every recorded folder to its recorded checks; exit 0. Engine facts (harness name, model hash, times) are only listed |
 | G-CL-SHARED | 301 and the suite-2 current-noise scenario through `--adapter engine` in a shared MATLAB session started for the test (no other shared session running); then a job with an override root followed by one without it | CSV bytes equal the baseline; afterwards the session's path holds exactly one pack root, and `which()` resolves the vendored root for the job without the override |
 | G-CL-TOL | as G-CL, on a non-canonical PC or for a pack release with `electrical_change` | identical verdicts, check ids, reason codes, trip and recovery ticks and DUT-output columns of signals.csv; plant.csv within the limits the lead signs off (ARCH-14; proposals: 0.1 mV and 1 mA on another PC; 1 microvolt and 1 microampere for a thermal-off teammate plugin on the canonical laptop) |
 | G-A Tier A | the suites recorded in `runs/_safety_impl/baseline/SUMMARY.json` (git-ignored, recorded at `90ef9a5`) plus SAFETY-V0; from S1 the counts are pinned by `test_tier_a_reference.py`; `tools/regression/compare_suites.py` against the suites recorded before the step | V0 with the v2 DLL 167 PASS / 7 INCONCLUSIVE; V0 with the v1-as-v2 DLL 129 PASS / 38 FAIL / 7 INCONCLUSIVE; POC 113 PASS / 5 INCONCLUSIVE; SAFETY-V0 166 PASS / 8 INCONCLUSIVE (`tests/python/test_safety_tier_a.py` l.156); compare exit 0; kill matrix 14/14; snapshot tests pass |
 | G-RJ re-judge anchors | `test_applicability.py::test_3s4p_closed_loop_suite_rejudges_exactly_as_recorded` (14 recorded 3S4P runs, every field of every check and the traceability), the K1/K2 fixture tests, `test_failure_semantics` with the recorded `RUN-20261103-0008` | pass, with no wording change |
 | G-PY | full pytest with `BMS_REQUIRE_DLLS=1`, console code page 949 (until `test_app_network` decodes UTF-8), in the tree state named above | no new failure or skip against the count recorded for the same tree state at the S0 gate (main tree at `b6c25e8`: 1264 passed, 2 skipped). The 2026-11-10 count (567 passed, 4 skipped) was measured without the safety core, whose `tests/python/conftest.py` reads `BMS_REQUIRE_DLLS`, so it is not a reference |
 | G-ML MATLAB | `engine/tests`: `smoke_tier_b`, `test_plant_rc_consistency`, `test_ecm_simscape_equivalence`, `test_parallel_group_equivalence`, `test_harness_cache_integrity`, `test_harness_cache_lock`, in a sibling worktree or with `BMS_SILS_DATA` set | PASS with the recorded numbers: COV trip tick 49; max 0.0004 mV (limit 3 mV); worst 0.0015 mV (limit 1 mV); max 0.0003 mV (limit 1 mV). The gate fails if `test_plant_rc_consistency` printed "WLTP profile not found" (l.61): without `..\data` it silently skips its WLTP segment |
-| G-HASH | `test_safety_guardrails` (V0 `0b3d835f...`, POC `29b981b4...`, the SAFETY set bound by the concept, the 611-file manifest of `evidence/2026-11-06`, the fixture manifests), `test_scenario_hashes` (the evidence key and the LF-normalised bytes of the 481 scenario files plus the 9 baseline extras), the snapshot tests | pass in the lead's tree and in a fresh checkout alike |
-| G-JOB | job.json from the old builder and from the new one, for the 14 committed Tier B scenarios and the 9 baseline extras | byte-identical |
+| G-HASH | `test_safety_guardrails` (V0 `0b3d835f...`, POC `29b981b4...`, the SAFETY set bound by the concept, the 611-file manifest of `evidence/2026-11-06`, the fixture manifests), `test_scenario_hashes` (the evidence key and the LF-normalised bytes of the 479 scenario files under `scenarios/`, the 9 baseline extras and the 11 S5 copies of `tests/fixtures/generated_b_s5`: 499 rows; 481 + 9 before 2026-11-30), the snapshot tests | pass in the lead's tree and in a fresh checkout alike |
+| G-JOB | job.json from the old builder and from the new one, for the 12 committed Tier B scenarios (14 before 2026-11-30), the 9 baseline extras and the 11 S5 copies of `tests/fixtures/generated_b_s5` | byte-identical |
 | G-STRUCT | an order-insensitive dump of a freshly built harness: block paths, types, dialog parameters, lines, model settings, model-workspace defaults | identical to the reference dump (from S3b: identical outside the pack) |
 | G-PACK | the conformance kit on a candidate plugin: static, port, electrical, loop, determinism (+ thermal) | every check of the required levels passes; report C31 attached |
 | G-BOUNDARY | `test_oracle_poc_replay`, `test_module_boundaries`, `test_pack_boundary`, and from S3 `test_loop_invariants.m` | pass |
@@ -1751,7 +1752,8 @@ way (the rest of the text is unchanged):
   history; its sign-in was not checked.
 - Contracts: C03 and C04 got their folders in S1, as table 3.2 says (`contracts/plant_file/1/`,
   `contracts/scenario/1/`), although the S1 row of 7.1 does not list them; `tests/python/test_contracts.py` validates
-  the 490 scenario files (M01) and the 8 plant files. `bms_core/contracts/` comes with the first code that reads a
+  the 490 scenario files (M01; 499 since 2026-11-30: 9 generated on S7 in place of 11, plus the 11 frozen S5 copies)
+  and the 8 plant files (9 since 2026-11-30). `bms_core/contracts/` comes with the first code that reads a
   contract (S3d): S1 adds no product code, so until then the readers and validators of CON live in
   `tests/python/test_contracts.py`. `contracts/modules.yaml` differs from Appendix A in four places
   (`contracts/modules/1/CHANGELOG.md`).
@@ -2209,7 +2211,7 @@ hold). No finding was rejected.
 | F18 | Files without an owner: `battery_lib`, the legacy PoC loop, the old architecture page (low) | Accepted. Tracked: `battery_lib/` (5 files), `legacy/` (33), four root `.m` files, `scenarios/*.m` (4); README l.203 documents `run_bms_scenario`; REQSET-POC-ILLUSTRATIVE l.14 cites `build_generic_1s4p.m`; `docs/architecture.md` had no owner | LEGACY frozen holder (Appendix A, section 2.2 note, 4.1 table, 9.2 guarded paths, 9.4 row); `other_paths` owners for docs, references, reports, fixtures, tests and project files; a pointer at the top of `docs/architecture.md` in S1 |
 | F19 | The "frozen" reference plugin is not enforced (low) | Accepted. The lock check covered only vendored releases | The reference plugin gets its own `plugins.lock.json` entry checked by the pytest lock check; a change is a lead decision with G-CL and G-ML (M04, C29, 4.3, 9.2, ARCH-10) |
 | F20 | Fixtures would commit machine paths (low) | Partly accepted. The baseline's result.json and run_record.json hold absolute paths of the lead's laptop (the `bms_sils_plantmod` worktree, temporary and session folders); its CSVs and job.json hold none. Rewriting the existing fixtures (21 files with such paths) and `evidence/2026-11-06` (106 files) is not accepted: they are byte-pinned by manifests and re-judge tests | R12 extended with a deterministic sanitiser for new fixtures, original and stored hashes in the manifest; S1 row; ARCH-03; G-CL row; risk 24 |
-| F21 | The thermal scope is unclear (low) | Accepted. The plant files have three temperature breakpoints with the identified values replicated ("temperature is not identified", `m50t_cell_params.m` l.20-21) and validity `temperature_c` [25, 25] in all six stages | "Thermal scope" paragraph in section 5 (one-way coupling, no electrical change without new CELL identification, DUT input only through ARCH-15, `thermal_validity` only from imported releases, out-of-scope list); M03; ARCH-17; C33; risk 25 |
+| F21 | The thermal scope is unclear (low) | Accepted. The plant files have three temperature breakpoints with the identified values replicated ("temperature is not identified", `m50t_cell_params.m` l.20-21) and validity `temperature_c` [25, 25] in all six stages (seven since 2026-11-30) | "Thermal scope" paragraph in section 5 (one-way coupling, no electrical change without new CELL identification, DUT input only through ARCH-15, `thermal_validity` only from imported releases, out-of-scope list); M03; ARCH-17; C33; risk 25 |
 | F22 | Licence checks are missing (low) | Accepted. Licences existed only as a field of C33 and a rule of 9.3; the platform records CC BY 4.0 for its datasets (`docs/data_manifest.yaml`, README l.305-306), but the import gate checked nothing | `parameter_files` provenance with licence (C27), licences in the lock (C29), licence check in the kit's static level (C31) and in the import tool (6.5), `THIRD_PARTY.md` for the editor (S2, 9.3-6), ARCH-09, ARCH-17 |
 
 **Open after this review.** S0's gates at `b6c25e8` (G-CL in a fresh sibling worktree, G-A, G-RJ, the G-PY count of a

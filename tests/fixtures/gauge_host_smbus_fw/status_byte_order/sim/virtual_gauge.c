@@ -135,15 +135,15 @@ static const int RECOVERY_HAS_THE_SIGN[VGAUGE_PROTECTIONS] = {1, 1, 0, 0, 0, 0};
 
 /*
  * Data flash: open-circuit voltage of one cell at 25 degC against its state of charge. The values are
- * those of the shipped cell model of the platform (engine/plant/m50t_s5.json), rounded to 1 mV.
+ * those of the shipped cell model of the platform (engine/plant/m50t_s7.json), rounded to 1 mV.
  */
 #define OCV_POINTS      25U
 static const uint16_t OCV_SOC_PERMILLE[OCV_POINTS] = {
     0U, 25U, 50U, 75U, 100U, 125U, 150U, 175U, 200U, 250U, 300U, 350U, 400U,
     450U, 500U, 550U, 600U, 650U, 700U, 750U, 800U, 850U, 900U, 950U, 1000U};
 static const uint16_t OCV_MV[OCV_POINTS] = {
-    2542U, 2917U, 3064U, 3157U, 3246U, 3326U, 3388U, 3439U, 3470U, 3511U, 3569U, 3612U, 3645U,
-    3680U, 3722U, 3771U, 3821U, 3871U, 3921U, 3970U, 4026U, 4076U, 4102U, 4127U, 4212U};
+    2690U, 3039U, 3128U, 3199U, 3272U, 3343U, 3397U, 3439U, 3464U, 3499U, 3557U, 3606U, 3639U,
+    3670U, 3709U, 3757U, 3810U, 3871U, 3919U, 3963U, 4016U, 4064U, 4088U, 4110U, 4184U};
 
 #define SOC_FULL_PPM    1000000L
 

@@ -277,8 +277,8 @@ static void test_state_of_charge_starts_from_the_voltage_and_then_counts_charge(
     const HostStatus *host = Host_GetStatus();
 
     new_run();
-    (void)tick(3.722f, 3.722f, 0.0f, 25.0f);
-    require_true(host->gauge.relative_soc_pct == 50U, "3.722 V at rest is 50 % in the table");
+    (void)tick(3.709f, 3.709f, 0.0f, 25.0f);
+    require_true(host->gauge.relative_soc_pct == 50U, "3.709 V at rest is 50 % in the table");
     /* 0.5 C charge: 9.72 A of 19.44 Ah. 1 % of the capacity takes 72 s = 720 ticks. */
     (void)ticks(359U, 3.8f, 3.8f, 9.72f, 25.0f);
     require_true(host->gauge.relative_soc_pct == 50U, "0.4986 % of charge later it still reads 50 %");
@@ -291,7 +291,7 @@ static void test_state_of_charge_starts_from_the_voltage_and_then_counts_charge(
 
     new_run();
     (void)tick(3.9f, 3.7f, 0.0f, 25.0f);
-    require_true(host->gauge.relative_soc_pct == 47U, "the lowest cell sets it: 3.700 V is 47.4 %");
+    require_true(host->gauge.relative_soc_pct == 49U, "the lowest cell sets it: 3.700 V is 48.8 %");
     new_run();
     (void)tick(2.4f, 2.4f, 0.0f, 25.0f);
     require_true(host->gauge.relative_soc_pct == 0U, "below the table it is 0 %");

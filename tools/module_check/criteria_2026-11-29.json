@@ -1,0 +1,39 @@
+{
+  "title": "The virtual module against a measured module: criteria of docs/module_blind_check.md, section 8",
+  "fixed_on": "2026-11-29, before any measured module record was simulated",
+  "how_to_read": "V: both voltage limits. I: both limits, under both ways of making the measured branch currents add up to the input; when the two ways give different outcomes the criterion is not assessable. B: reported per cell; the limit holds when every cell is closer to the measurement than the equal split.",
+  "limits": {
+    "judged.voltage.core.rmse_mv": {
+      "max": 20.0,
+      "note": "V: module voltage, RMSE in the core window (mean simulated SOC 0.1 to 0.9), mV"
+    },
+    "judged.voltage.core.max_abs_mv": {
+      "max": 50.0,
+      "note": "V: module voltage, largest error in the core window, mV"
+    },
+    "judged.currents.core.multiplicative.simulated.worst_cell.rmse_fraction": {
+      "max": 0.05,
+      "note": "I: every branch current, RMSE in the core window as a fraction of the mean branch current"
+    },
+    "judged.currents.core.multiplicative.simulated.worst_cell.max_abs_fraction": {
+      "max": 0.125,
+      "note": "I: every branch current, largest error in the core window as a fraction of the mean branch current"
+    },
+    "judged.currents.core.additive.simulated.worst_cell.rmse_fraction": {
+      "max": 0.05,
+      "note": "I, the other way of making the branch currents add up"
+    },
+    "judged.currents.core.additive.simulated.worst_cell.max_abs_fraction": {
+      "max": 0.125,
+      "note": "I, the other way of making the branch currents add up"
+    },
+    "judged.currents.core.multiplicative.simulated_over_equal_split.worst_cell.rmse_a_ratio": {
+      "max": 1.0,
+      "note": "B: RMSE of the model over RMSE of the equal split, the worst cell; at most 1 when every cell is closer than the equal split"
+    },
+    "judged.currents.core.additive.simulated_over_equal_split.worst_cell.rmse_a_ratio": {
+      "max": 1.0,
+      "note": "B, the other way of making the branch currents add up"
+    }
+  }
+}

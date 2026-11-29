@@ -9,27 +9,27 @@ generator:
   family: CL
   variant: COV-SAFE
   seed: 0
-  generator_version: 0.3.2
+  generator_version: 0.3.3
   plant:
-    stage: S5
-    source: m50t_s5.json
+    stage: S7
+    source: m50t_s7.json
     capacity_ah: 4.86
 title: 'closed loop: charging with the top group above the COV threshold; the max
   group voltage must stay within the outcome bound (system-level claim, plant-dependent)'
-notes: 'Stage S5 (m50t_s5.json, 4.860 Ah per cell, Np = 4). Outcome claim on the continuous
+notes: 'Stage S7 (m50t_s7.json, 4.860 Ah per cell, Np = 4). Outcome claim on the continuous
   plant log at 0.3C charge (the nominal rate; no rate up to 0.3C with initial SOCs
-  meeting the design keeps every group in validated bins of the S5 validity map, so
+  meeting the design keeps every group in validated bins of the S7 validity map, so
   the outcome claim will be INCONCLUSIVE (PLANT_OUT_OF_VALIDITY)): the top group starts
-  at SOC 0.976 (OCV + R0*I = 4.2105 V at t = 0), the others at 0.83; the COV trip
+  at SOC 0.991 (OCV + R0*I = 4.2109 V at t = 0), the others at 0.84; the COV trip
   and the actuator must keep the group voltage within the bound. Predicted plant envelope
-  status: outside the S5 validity map (group from SOC 0.830: SOC 0.8300 is in no validated
-  bin; group from SOC 0.976: SOC 0.9760 is in no validated bin), so the plant validity
+  status: outside the S7 validity map (group from SOC 0.840: SOC 0.8400 is in no validated
+  bin; group from SOC 0.991: SOC 0.9910 is in no validated bin), so the plant validity
   gate makes the outcome bound INCONCLUSIVE (PLANT_OUT_OF_VALIDITY).'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S5
+  cell_stage: S7
   temperature_c: 25.0
   deviation:
     capacity_pct: 0
@@ -38,18 +38,18 @@ pack:
     rc_pct: 0
     tau_pct: 0
   initial_soc:
-  - - 0.976
-    - 0.976
-    - 0.976
-    - 0.976
-  - - 0.83
-    - 0.83
-    - 0.83
-    - 0.83
-  - - 0.83
-    - 0.83
-    - 0.83
-    - 0.83
+  - - 0.991
+    - 0.991
+    - 0.991
+    - 0.991
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
+  - - 0.84
+    - 0.84
+    - 0.84
+    - 0.84
 stimulus:
   mode: plant
   stop_time_s: 12.0

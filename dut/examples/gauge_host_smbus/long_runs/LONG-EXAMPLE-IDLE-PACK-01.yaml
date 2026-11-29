@@ -1,14 +1,14 @@
 # Example long run of the gauge IC + host MCU example with SMBus: a pack nobody uses, drained by the 40 mA
 # its own board draws, until the lowest cell reaches the shutdown voltage of the gauge (2700 mV) and the host
 # lets the supply of its board go. From then on the board draws nothing and the state of charge stays.
-# The firmware runs in every tick (0.1 s): about 19 hours of simulated time from 5 % state of charge, then one
+# The firmware runs in every tick (0.1 s): about 24 hours of simulated time from 5 % state of charge, then one
 # hour more. The log is sparse: one row per minute, and every tick in the 5 s around an event.
 # Nothing is judged, and the pack is a quasi-static calculation, not the Simscape pack (see docs/long_run.md).
-# For the 9.9 days from 50 %: initial_soc 0.50 and duration_s 1036800 (12 days); about two and a half minutes of
+# For the 10.1 days from 50 %: initial_soc 0.50 and duration_s 1036800 (12 days); about three minutes of
 # computing.
 id: LONG-EXAMPLE-IDLE-PACK-01
 title: Idle pack drained by its own board until the host lets its supply go
-pack: {ns: 3, np: 4, cell_stage: S5, initial_soc: 0.05, temperature_c: 25.0}
+pack: {ns: 3, np: 4, cell_stage: S7, initial_soc: 0.05, temperature_c: 25.0}
 duration_s: 259200            # three days at most; the stop rule ends the run earlier
 board_current_a: 0.04         # drawn from the pack while the firmware holds its supply
 log: {period_s: 60.0, event_window_s: 5.0}

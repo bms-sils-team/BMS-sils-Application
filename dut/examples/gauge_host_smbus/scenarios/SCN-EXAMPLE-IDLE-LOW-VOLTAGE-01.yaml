@@ -10,7 +10,7 @@ title: Idle pack at low voltage, the host lets the supply of its board go
 tier: A
 verifies: [REQ-CUV-TRIP-01]
 expect: no_trip
-version: 1.0.0
+version: 1.0.1
 segments:
   - {ticks: 1300, values: {max_group_voltage_v: 2.80, min_group_voltage_v: 2.75, pack_current_a: -0.04}}
   - {ticks: 100,  values: {max_group_voltage_v: 2.80, min_group_voltage_v: 2.69, pack_current_a: -0.04}}
@@ -19,4 +19,4 @@ notes: >
   130 s at 2.75 V, longer than the 120 s after power-on in which the host does not cut its supply, then
   2.69 V. A Tier A stimulus is scripted, so the voltage steps; on a real pack it falls by about 0.5 mV per
   minute at this point. How long a pack takes to get here is a calculation, not part of this run: from 50 %
-  state of charge about 9.9 days at 40 mA (README of the example).
+  state of charge about 10.1 days at 40 mA (README of the example).

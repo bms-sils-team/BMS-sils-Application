@@ -31,7 +31,7 @@ were dropped. Survey artefact: `reports/zenodo_survey_2026-10-31.json`.
 
 | record | institution, year | cell (record text) | content | size | license | our use |
 |---|---|---|---|---|---|---|
-| [7235858](https://zenodo.org/records/7235858) | Imperial (Kirkaldy et al.), 2022 | **M50T** ("LG M50T, LG GBM50T2170") | 25 °C RPTs of the cycle-ageing study: C/10 (pseudo-OCV), GITT pulses with relaxation, hybrid pulses; processed | 0.85 GB, 1 zip | CC BY 4.0 | **identification (S1–S6)**, hold-outs H1-H4, 17 of the 25 spread cells |
+| [7235858](https://zenodo.org/records/7235858) | Imperial (Kirkaldy et al.), 2022 | **M50T** ("LG M50T, LG GBM50T2170") | 25 °C RPTs of the cycle-ageing study: C/10 (pseudo-OCV), GITT pulses with relaxation, hybrid pulses; processed | 0.85 GB, 1 zip | CC BY 4.0 | **identification (S1–S7)**, hold-outs H1-H4, 17 of the 25 spread cells |
 | [10637534](https://zenodo.org/records/10637534) | Imperial (Kirkaldy et al.), 2024 | **M50T** ("LG M50T, LG GBM50T2170") | full ageing study, 40 cells, 10/25/40 °C; Expt 4 = WLTP drive-cycle ageing (raw Biologic .mpr) | 49.4 GB total; **Expt 4 zip ≈ 11.4 GB** | CC BY 4.0 | **identification hold-outs H5-H12** (Expt 4 set 1: first drive cycles and charges of cells D, E at 25 °C, B at 10 °C, F at 40 °C), their RPT0 C/10 capacity references, and the RPT0 records of the 8 Expt 4 cells in the 25-cell spread; Expt 5 not needed (7235858 covers the 25 °C RPTs) |
 | [6421061](https://zenodo.org/records/6421061) | Imperial (Marzook et al.), 2022 | **M50T** ("Base Cooled LG M50T") | cell cooling coefficient measurements (thermal characterisation, base cooling) | 0.11 GB (M50.zip + 30Q.zip + ReadMe) | CC BY 4.0 | optional: thermal parameters if a thermal model is attempted later |
 | [23627601](https://zenodo.org/records/23627601) | Oxford Brookes (Mori et al.), 2026 | **M50T** ("laboratory data on LG M50T cells") | PINN digital-twin release incl. laboratory M50T data, model and inference code (record title "Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte") | 0.92 GB | CC BY 4.0 (data), MIT (code) | **hold-outs H13-H27** since model v2 (2026-11-02): `data/laboratory/lg_m50/measured/`, 3 cells x 5 dynamic profiles at 25 °C; the archive's manifest says "LG M50", so rule 4 decides per cell from the data: only cell 0036 (H13-H17) is counted as M50T, cells 0047 / 0048 (H18-H27) are reported as `cell_type_uncertain` (`runs/ident_m50t_cellD/oxford_cell_type.json`, `docs/identification_m50t.md` section 3.4) |
@@ -75,8 +75,9 @@ the manifest holds the SHA-256 of every present file). The optional thermal, dig
 Mendeley archives were downloaded on 2026-11-02 between 01:36 and 01:51 local time (download
 log `data\_downloads_watch.log`: MD5 equal to Zenodo for `M50.zip` and `Battery_Digital_Twin.zip`;
 the Mendeley archive is checked by its zip CRC only, Mendeley publishes no checksum). Since model v2
-(2026-11-02) the digital-twin archive is used (hold-outs H13-H27); the thermal and Mendeley
-archives are not used yet:
+(2026-11-02) the digital-twin archive is used (hold-outs H13-H27), and since 2026-11-29 the
+Mendeley archive (the module check, `docs/module_blind_check.md`); the thermal archive is not used
+yet:
 
 | folder | present | verified | still to download |
 |---|---|---|---|
@@ -94,7 +95,10 @@ outputs in `runs/ident_m50t_cellD/` and `runs/ident_m50t_spread/`); the Oxford B
 laboratory profiles are hold-outs H13-H27 (`bms_engine.data.oxford2026`, test
 `engine/tests/test_data_oxford.m`); the Chen 2020 and CTU 2025 CSVs feed the cross-check loaders
 and `engine/tests/test_data_crosscheck.m`, and the Chen 2020 C/10 capacities and rested voltages
-are the LG M50 reference of the rule-4 cell-type decision. Every loaded record
+are the LG M50 reference of the rule-4 cell-type decision; the single-cell records of the Mendeley
+set and its module records at 25 degC feed the module check (`bms_engine.data.piombo2024`,
+`bms_engine.data.piombo2024_module`, `docs/module_blind_check.md`) and are never used for the
+shipped plant files. Every loaded record
 carries the SHA-256 of its file and the citation (`rec.sha256`, `rec.source`).
 
 ### Expt 4 (Zenodo 10637534): extracted members, converter, loaders

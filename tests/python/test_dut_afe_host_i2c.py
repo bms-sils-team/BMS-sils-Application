@@ -169,8 +169,8 @@ def test_state_of_charge_counts_and_recalibrates_like_foxbms(built, m50t):
         st.step(3.722, 3.700, 0.0, 25.0)
     t = st.telemetry_values()
     lowest_start = t[4]
-    assert lowest_start == pytest.approx(45.0 + 5.0 * 20.0 / 42.0, abs=1e-4)      # 3700 mV between 3680 and 3722
-    assert t[7] == pytest.approx(45.0 + 5.0 * (3711 - 3680) / 42.0, abs=1e-4)      # average cell (3722+3700+3711)/3
+    assert lowest_start == pytest.approx(45.0 + 5.0 * 30.0 / 39.0, abs=1e-4)      # 3700 mV between 3670 and 3709
+    assert t[7] == pytest.approx(50.0 + 5.0 * (3711 - 3709) / 48.0, abs=1e-4)      # average cell (3722+3700+3711)/3, between 3709 and 3757
     assert (int(t[5]) >> 8) & 3 == 2                   # still relaxing: the timer starts full at power-on
     for _ in range(10000):                             # 1000 s at -10 A
         st.step(3.722, 3.700, -10.0, 25.0)
@@ -191,6 +191,26 @@ def test_state_of_charge_counts_and_recalibrates_like_foxbms(built, m50t):
     t = st.telemetry_values()
     assert (int(t[5]) >> 8) & 3 == 3
     assert t[4] == pytest.approx(lowest_start, abs=1e-4)   # set again from the open-circuit voltage
+
+
+def test_the_table_of_the_state_of_charge_is_the_shipped_cell():
+    """The open-circuit-voltage table of firmware/soc_counting.c is that of the cell model the platform ships
+    (engine/plant) at 25 degC, rounded to 1 mV, like the table of the virtual gauge of the gauge example
+    (test_the_data_flash_of_the_virtual_gauge_is_the_shipped_cell in tests/python/test_dut_gauge_host_smbus.py). When
+    the shipped cell changes, this table must follow. The capacity the firmware counts with is not pinned here: it is
+    4 x 4850 mAh of the cell's specification and not the capacity of the model (README, "The state of charge")."""
+    stage = json.loads((ROOT / "engine" / "plant" / "shipped_stage.json").read_text(encoding="utf-8"))["stage"]
+    cell = json.loads((ROOT / "engine" / "plant" / f"m50t_{stage.lower()}.json").read_text(encoding="utf-8"))
+    code = _code("firmware/soc_counting.c")
+
+    def table(name: str) -> list[str]:
+        m = re.search(rf"{name}\[SOC_TABLE_POINTS\]\s*=\s*\{{([^}}]*)\}}", code)
+        assert m, name
+        return [x.strip() for x in m.group(1).split(",")]
+
+    at_25_degc = cell["temp_bp_k"].index(298.15)
+    assert [float(x.rstrip("f")) for x in table("TABLE_SOC_PERC")] == pytest.approx([100.0 * s for s in cell["soc_bp"]], abs=1e-9)
+    assert [int(x) for x in table("TABLE_MV")] == [round(1000 * row[at_25_degc]) for row in cell["ocv_v"]]
 
 
 # ---------------------------------------------------------------- a failed measurement

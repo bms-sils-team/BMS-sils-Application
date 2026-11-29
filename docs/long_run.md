@@ -17,10 +17,10 @@ command `python -m bms_core long-run`.
 - **팩은 Simscape 가상 팩이 아닙니다**. 준정적 계산입니다: 직렬 그룹마다 팩 전류를 적산해 SOC를 구하고, 그룹 전압은
   단계(stage) 표의 개방 전압에 셀 전류 × 옴 저항을 더한 값입니다. RC 동특성, 히스테리시스, 열 모델, 그룹 안의 셀
   편차는 없습니다. 폐루프(Tier B) 실행을 대신하지 않습니다.
-- **셀 표는 전 구간을 그대로 씁니다**. 단계 S5의 엄격 검증 구간은 SOC 0.30~0.40(25 °C)뿐이고, 예제는 그 밖(5 %에서
-  1 %)에서 돕니다. 판정이 없으므로 유효성 게이트는 적용하지 않으며, 기록에 검증 구간과 실행이 지나간 SOC 범위를
+- **셀 표는 전 구간을 그대로 씁니다**. 출하 단계 S7의 엄격 검증 구간은 SOC 0.30~0.50(25 °C)뿐이고, 예제는 그 밖(5 %에서
+  0.07 %)에서 돕니다. 판정이 없으므로 유효성 게이트는 적용하지 않으며, 기록에 검증 구간과 실행이 지나간 SOC 범위를
   적습니다.
-- **표의 끝**: 그룹의 SOC가 0 %(또는 100 %)에 닿으면 그 뒤 전압은 표의 끝값(S5는 2.54 V)에 고정됩니다. 그래서 작은
+- **표의 끝**: 그룹의 SOC가 0 %(또는 100 %)에 닿으면 그 뒤 전압은 표의 끝값(S7은 2.69 V, S5는 2.54 V)에 고정됩니다. 그래서 작은
   부하로는 그보다 낮은 전압을 기다리는 보호가 걸리지 않습니다. 이 시점은 이벤트 `pack_empty` / `pack_full`과 요약
   문장으로 남습니다.
 - **판정하지 않습니다**. 요구사항을 평가하지 않고 PASS / FAIL도 없습니다. 결과는 기록(`long_run.json`), 이벤트 목록,
@@ -28,9 +28,10 @@ command `python -m bms_core long-run`.
 - **펌웨어가 돌아오지 않는 경우**: 실행은 별도 프로세스에서 돕니다. 펌웨어가 호출에서 돌아오지 않거나(무한 루프),
   프로세스를 끝내거나(`exit`, `abort`), 예외를 내면(접근 위반) 실행은 DUT 문제로 끝나고, **어느 틱에서 어떤 입력을
   받았을 때였는지**가 기록에 남습니다. 그때까지의 이벤트와 로그는 그대로 남습니다. 종료 코드는 3입니다.
-- **예제**(게이지 IC + 호스트 MCU, SMBus): SOC 5 %에서 시작하면 19시간 10분 36.7초 뒤에 호스트가 전원 유지 핀을
-  내립니다(726,368틱, 계산 약 12초). SOC 50 %에서 시작하면 9일 21시간 52분 41.1초 뒤입니다(8,599,612틱, 계산 약 2분 반).
-  그 뒤로는 보드 전류가 0이 되어 SOC가 그대로 유지됩니다.
+- **예제**(게이지 IC + 호스트 MCU, SMBus): SOC 5 %에서 시작하면 23시간 58분 16.9초 뒤에 호스트가 전원 유지 핀을
+  내립니다(898,970틱, 계산 약 16초). SOC 50 %에서 시작하면 10일 2시간 40분 21.4초 뒤입니다(8,772,215틱, 계산 약 3분).
+  그 뒤로는 보드 전류가 0이 되어 SOC가 그대로 유지됩니다. 2026-11-30 값이며, 그날 예제의 팩을 출하 단계 S7로
+  옮겼습니다(S5였을 때: 19시간 10분 36.7초, 9일 21시간 52분 41.1초).
 - **한계**: 앱 화면에는 아직 없고 명령줄로만 실행합니다. 보드 전류는 프로필에 적은 고정값입니다. 온도는 고정이고
   펌웨어 입력으로만 들어갑니다. 실행 한 번에 DUT 하나, 팩 하나입니다.
 
@@ -39,7 +40,7 @@ command `python -m bms_core long-run`.
 | | host run (Tier A) | closed-loop run (Tier B) | long run |
 |---|---|---|---|
 | firmware | every tick | every tick | every tick |
-| pack | none: the scenario gives the measurements | Simscape pack (cells with RC pairs, hysteresis from S6) | quasi-static calculation |
+| pack | none: the scenario gives the measurements | Simscape pack (cells with RC pairs; hysteresis in stage S6) | quasi-static calculation |
 | loop closed | no | yes | yes: the FET permissions gate the current of the next tick |
 | length | seconds to minutes | seconds to minutes | hours to days |
 | log | every tick | every tick | one row per logging period, and every tick around an event |
@@ -68,13 +69,13 @@ Two things a reader of a long run has to know about this pack:
 
 - **The ends of the table.** A group that reaches a state of charge of 0 (or 1) is held there while the
   current pushes it further, and its voltage is held at the end of the table. An empty group under a small load therefore does not fall below the
-  open-circuit voltage of the table's end (2.54 V for S5), and a protection that waits for a lower voltage does
+  open-circuit voltage of the table's end (2.69 V for S7, 2.54 V for S5), and a protection that waits for a lower voltage does
   not trip. The run does not hide this: the event list gets `pack_empty` (or `pack_full`) at that tick, and the
   summary says that the voltage is held from there on.
 - **Validity.** The strict validity map of a stage ([`docs/plant_model_accuracy.md`](plant_model_accuracy.md))
   is the gate of a judged closed-loop run: outside it such a run is INCONCLUSIVE. A long run judges nothing
-  and applies no gate; it uses the tables over their whole range. For the shipped stage S5 the map validates
-  the states of charge 0.30 to 0.40 at 25 degC only, and the example below runs between 0.05 and 0.01. The
+  and applies no gate; it uses the tables over their whole range. For the shipped stage S7 the map validates
+  the states of charge 0.30 to 0.50 at 25 degC only, and the example below runs between 0.05 and 0.0007. The
   record names the map (`pack_model.stage_validity`), says that no gate was applied (`pack_model.validity_gate`)
   and gives the range of the state of charge the run covered (`pack_model.soc_range`).
 
@@ -101,7 +102,7 @@ A profile is a YAML file. `id`, `pack` and `duration_s` are required.
 |---|---|---|
 | `id`, `title` | name of the run, one line of text | title: empty |
 | `pack.ns`, `pack.np` | series groups and cells per group | required |
-| `pack.cell_stage` | stage of the cell tables: `S1` to `S6`, or `S0` for the datasheet baseline (a straight line from 2.5 V to 4.2 V); another name is refused | the shipped stage |
+| `pack.cell_stage` | stage of the cell tables: `S1` to `S7`, or `S0` for the datasheet baseline (a straight line from 2.5 V to 4.2 V); another name is refused | the shipped stage |
 | `pack.initial_soc` | one number for all groups, or one number per group (0 .. 1) | required |
 | `pack.temperature_c` | pack temperature, -40 .. 85 | 25.0 |
 | `duration_s` | simulated time; the run has the ticks 0 : tick period : `duration_s` | required |
@@ -191,13 +192,17 @@ an idle pack"): a 3S4P pack that nobody uses, drained by the 40 mA of its own bo
 
 | start | the supply-hold pin goes low after | lowest group then | ticks run | computing |
 |---|---|---|---|---|
-| 5 % (the profile) | 19:10:36.7 | 2.699 V at 1.05 % | 726 368 | 12 s |
-| 50 % (`initial_soc: 0.50`, `duration_s: 1036800`) | 9 d 21:52:41.1 | 2.699 V at 1.05 % | 8 599 612 | 144 s |
+| 5 % (the profile) | 23:58:16.9 | 2.699 V at 0.07 % | 898 970 | 16 s |
+| 50 % (`initial_soc: 0.50`, `duration_s: 1036800`) | 10 d 02:40:21.4 | 2.699 V at 0.07 % | 8 772 215 | 176 s |
 
 The run goes on for one hour after the cut (`stop.after_s`): the board draws nothing any more and the state
 of charge stays where it was. The time from 50 % agrees with the calculation of the example's README
-((0.50 - 0.0105) x 19.44 Ah / 0.040 A = 238 h). Measured on the lead's laptop on 2026-11-14 (about 17
+((0.50 - 0.0007) x 19.44 Ah / 0.040 A = 243 h). Measured on 2026-11-30 on the development laptop (18 to 20
 microseconds per tick); the simulated times are the same on every computer, the computing times are not.
+
+The table is that of 2026-11-30: the pack of the profile and the table of the example's gauge moved that day
+to the cell stage the platform ships, S7. With S5, shipped until then, the two runs took 19:10:36.7 (2.699 V
+at 1.05 %, 726 368 ticks, 12 s) and 9 d 21:52:41.1 (8 599 612 ticks, 144 s), measured on 2026-11-14.
 
 ## Limits
 

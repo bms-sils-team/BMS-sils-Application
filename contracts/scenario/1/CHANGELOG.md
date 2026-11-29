@@ -18,6 +18,19 @@ scenario/1 계약의 변경 기록입니다. 2026-11-11(S1)에 오늘 코드가 
 시나리오는 전과 같고 증거 키도 그대로입니다. 같은 날 Tier B `stimulus`의 선택 키 `bus_lost`(호스트 MCU와 IC 사이 버스가
 끊긴 시간 구간)를 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
 같은 날 Tier B `pack`의 선택 키 `fet_arrangement`(충전 FET과 방전 FET의 배치)를 더했습니다. 이 키가 없는 시나리오는 전과 같고 증거 키도 그대로입니다.
+2026-11-30에는 키가 바뀌지 않았습니다. 커밋된 폐루프 세트 `scenarios/generated_b`를 출하 셀 단계 S7에서 다시 생성했고(9개, 생성기 0.3.3), S5에서 생성한 11개는 `tests/fixtures/generated_b_s5`에 바이트 사본으로 남겼습니다.
+
+## 1, files of 2026-11-30 (no key changes)
+
+- No key of the scenario changes. The committed closed-loop set `scenarios/generated_b/REQSET-M50T-3S4P-V0` was
+  generated again on the cell stage the platform ships since that day, S7, by generator 0.3.3: 9 scenarios, each with
+  the evidence key of its new content (`generator.plant` names S7, `generator_version` is `0.3.3`). The generator
+  designs no CUV scenario on S7, so `SCN-CL-CUV-DISCHARGE-01` and `SCN-CL-CUV-SAFE-01` are not in the set.
+- The 11 scenarios generated on S5 by generator 0.3.2 are kept, byte for byte, in
+  `tests/fixtures/generated_b_s5/REQSET-M50T-3S4P-V0`, with the evidence keys they had: the closed-loop baseline of
+  2026-11-10 and the other recordings on S5 were made with them. `tests/fixtures/scenario_hashes/MANIFEST.tsv` pins
+  both folders.
+- `README.md`: the file counts and the `generator_version` of the two folders.
 
 ## 1, sixth addition of 2026-11-24 (additive)
 

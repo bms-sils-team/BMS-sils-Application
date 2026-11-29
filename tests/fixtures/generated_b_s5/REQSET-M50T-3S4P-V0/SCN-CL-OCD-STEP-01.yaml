@@ -1,0 +1,43 @@
+id: SCN-CL-OCD-STEP-01
+tier: B
+verifies:
+- REQ-OCD-TRIP-01
+expect: trip
+segments: []
+faults: []
+generator:
+  family: CL
+  variant: OCD-STEP
+  seed: 0
+  generator_version: 0.3.2
+  plant:
+    stage: S5
+    source: m50t_s5.json
+    capacity_ah: 4.86
+title: 'closed loop: discharge current 15 % beyond the OCD threshold, trip, cutoff,
+  recovery and resume cycles'
+notes: 'Stage S5 (m50t_s5.json, 4.860 Ah per cell, Np = 4). Same cycle as the OCC
+  case in the discharge direction. Predicted plant envelope status: outside the S5
+  validity map (group from SOC 0.600: SOC 0.6000 is in no validated bin); recorded
+  as run information only, the trip verdicts do not depend on it.'
+version: 1.0.0
+pack:
+  ns: 3
+  np: 4
+  cell_stage: S5
+  temperature_c: 25.0
+  deviation:
+    capacity_pct: 0
+    r0_pct: 0
+    ocv_pct: 0
+    rc_pct: 0
+    tau_pct: 0
+  initial_soc: 0.6
+stimulus:
+  mode: plant
+  stop_time_s: 10.0
+  request:
+    t:
+    - 0.0
+    i_a:
+    - -30.118

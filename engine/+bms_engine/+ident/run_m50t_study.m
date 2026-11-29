@@ -1,5 +1,5 @@
 function out = run_m50t_study(opts)
-%RUN_M50T_STUDY Real-data identification S0..S6 of the LG M50T on one Imperial cell (RPT0).
+%RUN_M50T_STUDY Real-data identification S0..S7 of the LG M50T on one Imperial cell (RPT0).
 %   out = bms_engine.ident.run_m50t_study()
 %   out = bms_engine.ident.run_m50t_study(Cell = "D", OutDir = "runs/ident_m50t_cellD")
 %
@@ -22,6 +22,11 @@ function out = run_m50t_study(opts)
 %   drifts DOWN, i.e. relaxes after a charge), -1 for the charges H5 and H10 (after a
 %   discharge). checks.hysteresis_sensitivity refits S6 with the GITT25 pulse train (fitting
 %   data) as a third record, for the robustness of the rate only (not shipped).
+%   S7 (added 2026-11-30: the structure of S5 by the RC rule "tau_pulse" and the OCV rule
+%   "rest", see identification_study) uses the records of S5 and no other: c10_dis and gitt,
+%   of gitt also the rested voltage at the end of every rest and the last rest sample before
+%   the first pulse (the first sample of the fitting range of that file; the rest before it
+%   is hold-out H4). It has no hysteresis, so the h0 of a hold-out does not act on it.
 %   Hold-outs (never used for fitting; H1 is the primary one, fixed in advance). Flags:
 %   primary, aged (excluded from the BoL envelope), other_temperature (excluded from the
 %   25 degC envelope), direction (from the current sign). Capacity references marked
@@ -65,10 +70,28 @@ function out = run_m50t_study(opts)
 %   Oxford Brookes cells ("as_decided" = the recorded decision, "no_oxford_counted",
 %   "all_oxford_counted"); everything else unchanged. It is reported next to the decision and
 %   never changes it (the counted flags and the shipped stage come from the recorded decision).
-%   With CopyToPlant, every identified stage S1..S6 is written to <PlantDir>/m50t_<stage>.json
+%   With CopyToPlant, every identified stage S1..S7 is written to <PlantDir>/m50t_<stage>.json
 %   (plant file contract v2) with the DERIVED validity map (never hand-typed) and
 %   validity.legacy_union_box, <PlantDir>/shipped_stage.json (a byte copy of the one in OutDir)
-%   is written, and every plant file is checked to load. Plant files are deterministic: they
+%   is written, and every plant file is checked to load.
+%   What the files of S1..S6 keep from before S7 existed, so that adding S7 did not change one
+%   byte of them (run records name a plant file by its SHA-256): identified_from.shipped_stage
+%   of m50t_s1..s6.json is the rule-3 decision AMONG S1..S6 (computed here by
+%   select_shipped_stage on those six maps); the decision among all stages is the one of
+%   shipped_stage.json and of identified_from.shipped_stage of m50t_s7.json, whose
+%   identified_from.note says so. In the same way identified_from.first_stage_passing of
+%   m50t_s1..s6.json is the first stage that meets the criteria on H1 among S0..S6, and that
+%   of m50t_s7.json is study.first_stage_passing (the first among all stages). The two differ
+%   only when no stage of S0..S6 meets the criteria on H1 and S7 does; then the files of
+%   S1..S6 name "" and the file of S7 names "S7" (its note speaks of shipped_stage only).
+%   When S7 is not built (identification_study skips it with a reason when a check of
+%   rule_params stops on the data), the stages S1..S6 are all the plant stages: rule 3 is
+%   decided among them and their files are written as before S7 existed; a file m50t_s7.json
+%   of an earlier run in PlantDir is not removed. The role texts of the data ("fitting data
+%   of S1-S6" in source, "fit:gitt (S2 R0, S3 RC, S5 two RC)" in identified_from.inputs) are
+%   left as they were for the same reason; S7 uses the same records, as its own source text
+%   says.
+%   Plant files are deterministic: they
 %   hold no wall-clock time and no machine-dependent path (identified_from names the generator,
 %   its options, the default study folder runs/ident_m50t_cellD, the SHA-256 of every input
 %   data file and the content of the rule-4 decision: criterion version, counted and
@@ -78,6 +101,15 @@ function out = run_m50t_study(opts)
 %
 %   opts.PulseFit (fit_pulses options), IncludeOxford = false and CopyToPlant = false are for
 %   sensitivity runs.
+%   opts.DataOnly = true (default false) returns the identification set and the hold-outs
+%   WITHOUT running the study: out = struct with data and holdouts (exactly what
+%   identification_study is called with), fitting / holdout_records / references (the
+%   provenance entries: role, file, SHA-256, sample and time range of every record), cell,
+%   soc_range, capacity_c10_ah and elapsed_s. The records are loaded and the leakage guard is
+%   run as in a full run; nothing is written (OutDir is not created and gets no copy of the
+%   rule-4 decision; only a MISSING rule-4 decision is computed and recorded at Rule4File, as a
+%   full run does). For evaluations that build parameters from the same fitting records and
+%   score them on the same hold-outs (bms_engine.ident.run_rule_candidates).
 %
 %   out: study, envelopes, maps, shipped, oxford_cell_type, capacity_c10_ah, capacity_rpt1_ah,
 %   capacity_expt4, info25, info5, charge, rc50, fit_pulses, provenance, plant_files, checks,
@@ -93,11 +125,12 @@ arguments
     opts.PulseFit struct = struct()
     opts.IncludeOxford (1, 1) logical = true
     opts.Rule4File (1, 1) string = fullfile(bms_engine.repo_root(), "runs", "ident_m50t_cellD", "oxford_cell_type.json")
+    opts.DataOnly (1, 1) logical = false
 end
 
 t_start = tic;
 out_dir = opts.OutDir;
-if ~isfolder(out_dir)
+if ~opts.DataOnly && ~isfolder(out_dir)
     mkdir(out_dir);
 end
 cell_id = upper(opts.Cell);
@@ -209,7 +242,7 @@ if opts.IncludeOxford
         ox.decision = jsondecode(fileread(ox_rec));
     end
     ox_file = fullfile(out_dir, "oxford_cell_type.json");
-    if ~same_path(ox_rec, ox_file)
+    if ~opts.DataOnly && ~same_path(ox_rec, ox_file)
         copyfile(ox_rec, ox_file);
     end
     dcells = ox.decision.cells;
@@ -256,6 +289,10 @@ h(4).h0_basis = sprintf("+1: the GITT25 file starts resting at %.4f V and the vo
 holdouts = h;
 
 % ---- provenance and leakage guard (before fitting, so a leak stops the run)
+% The role texts below are part of the bytes of every plant file (identified_from.inputs), so
+% they stay as they were when the stages ended at S6. S7 uses c10_dis (the curve of its OCV
+% table) and gitt (two RC pairs; the rested voltage at the end of every rest and the last
+% rest sample before the first onset, which is the first sample of the range named here).
 fit_uses = [ ...
     use_entry("fit:c10_dis (S1, S3/S4/S5 OCV, S6 OCV + hysteresis)", c10, [1, c10.n]), ...
     use_entry("fit:gitt (S2 R0, S3 RC, S5 two RC): rest before the first onset .. record end", g25, [info25.before_idx(1), g25.n]), ...
@@ -286,6 +323,13 @@ ref_uses = [use_entry("reference:H3 capacity (RPT1 0.1C discharge, C/10 capacity
     use_entry("reference:H9 capacity (Expt 4 cell F RPT0 0.1C)", rpt4.F, [1, rpt4.F.n])];
 [overlaps, pairs_checked, pair_notes] = check_overlap(fit_uses, ho_uses);
 assert(isempty(overlaps), "run_m50t_study: hold-out data overlaps fitting data: %s", strjoin(overlaps, "; "));
+if opts.DataOnly
+    % the identification set and the hold-outs as identification_study gets them; nothing written
+    out = struct("data", data, "holdouts", holdouts, "fitting", fit_uses, "holdout_records", ho_uses, "references", ref_uses, ...
+        "cell", cell_id, "soc_range", sr, "capacity_c10_ah", cap_c10, "elapsed_s", toc(t_start));
+    fprintf("[run_m50t_study] DataOnly: identification set and %d hold-outs returned, the study was not run (%.1f s)\n", numel(holdouts), out.elapsed_s);
+    return
+end
 n_ox_expected = numel(ox.recs);
 roles = dataset_roles(cell_id, n_ox_expected);
 datasets = [struct("doi", "10.5281/zenodo.7235858", "use", "fitting (Expt 5 cell " + cell_id + " RPT0) and hold-outs H1-H4", ...
@@ -331,6 +375,22 @@ h1_pass = stage_names([study.stages.pass]);
 plant_stages = stage_names(stage_names ~= "S0");          % S0 is built by m50t_cell_params (no envelope)
 shipped = bms_engine.ident.select_shipped_stage(maps(ismember(stage_names, plant_stages)), h1_pass(ismember(h1_pass, plant_stages)));
 fprintf("[run_m50t_study] shipped stage (rule 3): %s (%s)\n", shipped.stage, shipped.basis);
+% the rule-3 decision among S1..S6 only: what identified_from.shipped_stage of those six plant
+% files names, so that a later stage does not change their bytes (see the help text). It is
+% the decision itself as long as no later stage exists. Likewise the first stage that meets
+% the criteria on H1 among S0..S6: identified_from.first_stage_passing of those files.
+base_stages = plant_stages(ismember(plant_stages, "S" + (1:6)));
+shipped_base = shipped;
+first_pass_base = study.first_stage_passing;
+if ~isempty(base_stages) && numel(base_stages) < numel(plant_stages)
+    shipped_base = bms_engine.ident.select_shipped_stage(maps(ismember(stage_names, base_stages)), h1_pass(ismember(h1_pass, base_stages)));
+    fprintf("[run_m50t_study] rule 3 among %s..%s only (recorded in the plant files of these stages): %s\n", base_stages(1), base_stages(end), shipped_base.stage);
+    pass_base = h1_pass(ismember(h1_pass, ["S0", base_stages]));      % in the order of the stages
+    first_pass_base = "";
+    if ~isempty(pass_base)
+        first_pass_base = pass_base(1);
+    end
+end
 % rule-4 sensitivity: reported next to the recorded decision, never used for it
 sens = rule4_sensitivity(study, ox, stage_names, plant_stages, h1_pass, maps, shipped);
 for q = 1:numel(sens.cases)
@@ -465,7 +525,47 @@ if isfield(study, "hysteresis") && isfield(study.hysteresis, "rate")
         "rate", hsens.rate, "transition_soc_95", hsens.transition_soc_95, "max_knots_mv", 1e3 * hsens.max_knots_v, ...
         "records_fit", hsens.records, "note", "robustness of the rate only; the shipped S6 uses the C/10 discharge and the 0.3C charge");
 end
+% ---- S7: what it was built from (study.s7) and its tables at 50 % SOC
+has_s7 = any(stage_names == "S7") && isfield(study, "s7") && isfield(study.s7, "stage") && isfile(fullfile(out_dir, "m50t_s7.json"));
+if has_s7
+    q7 = study.s7;
+    u7 = logical(q7.used);
+    p7 = jsondecode(fileread(fullfile(out_dir, "m50t_s7.json")));
+    rc50.s7_r1_mohm = 1e3 * interp1(p7.soc_bp, p7.r_rc_ohm(1, :), 0.5);
+    rc50.s7_r2_mohm = 1e3 * interp1(p7.soc_bp, p7.r_rc_ohm(2, :), 0.5);
+    rc50.s7_tau1_s = interp1(p7.soc_bp, p7.tau_rc_s(1, :), 0.5);
+    rc50.s7_tau2_s = interp1(p7.soc_bp, p7.tau_rc_s(2, :), 0.5);
+    checks.s7_rc_rule = q7.rc_rule;
+    checks.s7_ocv_rule = q7.ocv_rule;
+    checks.s7_n_pulses_used = q7.n_used;
+    checks.s7_pulse_duration_range_s = [min(q7.duration_s(u7)), max(q7.duration_s(u7))];
+    checks.s7_n_tau2_at_pulse = q7.n_tau2_at_pulse;
+    checks.s7_tau2_within_pulse = all(q7.tau_s(2, u7) <= q7.duration_s(u7) * (1 + 1e-12));
+    checks.s7_r1_range_mohm = 1e3 * q7.r1_range_ohm;
+    checks.s7_r2_range_mohm = 1e3 * q7.r2_range_ohm;
+    checks.s7_tau1_range_s = q7.tau1_range_s;
+    checks.s7_tau2_range_s = q7.tau2_range_s;
+    checks.s7_sat_factor2_range = q7.sat_factor2_range;
+    checks.s7_relax_rmse_mv_range = q7.relax_rmse_range_mv;
+    checks.s7_n_anchors = q7.n_anchors;
+    checks.s7_anchor_at_soc1 = any(startsWith(string(q7.anchors.kind), "last rest sample before the first pulse"));
+    checks.s7_anchor_soc_range = [min(q7.anchors.soc), max(q7.anchors.soc)];
+    checks.s7_d_range_mv = 1e3 * q7.d_range_v;
+    checks.s7_d_at_highest_anchor_mv = 1e3 * q7.anchors.d_v(end);
+    checks.s7_d_at_lowest_anchor_mv = 1e3 * q7.anchors.d_v(1);
+    checks.s7_ocv_monotone = logical(q7.ocv_monotone);
+    checks.s7_ocv_soc0_v = p7.ocv_v(1, 1);
+    checks.s7_ocv_soc1_v = p7.ocv_v(end, 1);
+    checks.s7_tables = q7.tables;
+    if has_s5
+        % the OCV table of S7 against the one of S5 (the same curve, another correction)
+        d75 = 1e3 * (p7.ocv_v(:, 1) - p5.ocv_v(:, 1));
+        checks.s7_ocv_minus_s5_mv_range = [min(d75), max(d75)];
+        checks.s7_ocv_minus_s5_at_soc1_mv = d75(end);
+    end
+end
 checks.shipped_stage = shipped.stage;
+checks.shipped_stage_among_s1_s6 = shipped_base.stage;
 checks.coverage_by_stage = shipped.coverage_by_stage;
 write_json(fullfile(out_dir, "checks.json"), checks);
 
@@ -488,7 +588,18 @@ if opts.CopyToPlant
         e = envs.(st);
         c.validity = validity_struct(vm, e);
         idf.study_file = "m50t_" + lower(st) + ".json";
-        c.identified_from = idf;      % deterministic: no creation time, no OutDir / machine path
+        idf_st = idf;
+        if ismember(st, base_stages)
+            % the files of S1..S6 name the rule-3 decision among S1..S6 and the first stage
+            % passing H1 among S0..S6, as before S7 existed
+            idf_st.shipped_stage = shipped_base.stage;
+            idf_st.first_stage_passing = first_pass_base;
+        elseif ~isempty(base_stages)
+            idf_st.note = idf.note + " shipped_stage in this file is the rule-3 decision among all stages (" + plant_stages(1) + ".." + plant_stages(end) + ...
+                "), the one of shipped_stage.json; the files of " + base_stages(1) + ".." + base_stages(end) + ...
+                " name the rule-3 decision among those stages only (" + shipped_base.stage + "), as before " + st + " was added, so that adding it did not change their bytes.";
+        end
+        c.identified_from = idf_st;   % deterministic: no creation time, no OutDir / machine path
         write_json(dst, c);
         plant_files(end + 1, 1) = string(strrep(char(dst), "\", "/")); %#ok<AGROW>
     end
@@ -673,7 +784,9 @@ end
 
 
 function r = dataset_roles(cell_id, n_ox)
-% role of every data set in this study: the text in brackets after the licence of its citation
+% role of every data set in this study: the text in brackets after the licence of its citation.
+% "S1-S6" in the first role is part of the bytes of the plant files of those stages (source),
+% so it stays; S7 is fitted on the same records, as its own source text says.
 r = struct();
 r.r7235858 = sprintf("fitting data of S1-S6 and hold-outs H1-H4: Expt 5 cell %s, RPT0, and RPT1 for H3; paper doi 10.1021/acsaem.2c02047", cell_id);
 r.r10637534 = "hold-outs H5-H12 (Expt 4 set 1), their RPT0 C/10 capacity references and the M50T references of the rule-4 decision; paper doi 10.1016/j.jpowsour.2024.234185";
@@ -950,6 +1063,22 @@ if isfield(checks, "hysteresis_rate")
         checks.hysteresis_rate, checks.hysteresis_transition_soc_95, checks.hysteresis_max_at_050_mv, mat2str(checks.hysteresis_max_knots_mv, 3), ...
         mat2str(checks.hysteresis_max_knots_soc, 3), string(checks.hysteresis_ocv_increasing), checks.hysteresis_sensitivity.rate);
 end
+if isfield(checks, "s7_tau2_range_s")
+    soc1_txt = "";
+    if checks.s7_anchor_at_soc1
+        soc1_txt = ", and the last rest sample before the first pulse at SOC 1";
+    end
+    L(end + 1) = sprintf("- S7 (added 2026-11-30; the records of S5 and no other, by the pair of rules that a rule fixed in advance selected from eight candidates on cell-level data, bms_engine.ident.run_rule_candidates). RC rule tau_pulse: two exponentials over the whole rest, tau2 > 3 tau1 and tau2 <= the duration of the pulse before the rest (%.1f..%.1f s): R1 %.1f..%.1f mOhm, tau1 %.1f..%.1f s, R2 %.1f..%.1f mOhm, tau2 %.0f..%.0f s (%d of %d used pulses at 99 %% of the pulse duration or above; pair-2 saturation factor %.2f..%.2f), relaxation fit RMSE %.2f..%.2f mV.", ...
+        checks.s7_pulse_duration_range_s, checks.s7_r1_range_mohm, checks.s7_tau1_range_s, checks.s7_r2_range_mohm, checks.s7_tau2_range_s, ...
+        checks.s7_n_tau2_at_pulse, checks.s7_n_pulses_used, checks.s7_sat_factor2_range, checks.s7_relax_rmse_mv_range) + ...
+        sprintf(" OCV rule rest: the C/10 curve shifted by D(SOC) onto %d rested voltages (the mean of the last 60 s of the rest after every used pulse, at its relaxation SOC%s; anchors over SOC %.4f..%.4f), D linear in SOC between them and held beyond: D %+.1f..%+.1f mV (%+.1f mV at the lowest anchor, %+.1f mV at the highest), OCV(0) %.4f V, OCV(1) %.4f V, table increasing: %s.", ...
+        checks.s7_n_anchors, soc1_txt, checks.s7_anchor_soc_range, checks.s7_d_range_mv, checks.s7_d_at_lowest_anchor_mv, checks.s7_d_at_highest_anchor_mv, ...
+        checks.s7_ocv_soc0_v, checks.s7_ocv_soc1_v, string(checks.s7_ocv_monotone)) + ...
+        " Capacity, SOC grid and R0 of S5; no hysteresis (S7 does not build on S6).";
+    if isfield(checks, "s7_ocv_minus_s5_mv_range")
+        L(end) = L(end) + sprintf(" Its OCV table minus the one of S5: %+.1f..%+.1f mV (%+.1f mV at SOC 1).", checks.s7_ocv_minus_s5_mv_range, checks.s7_ocv_minus_s5_at_soc1_mv);
+    end
+end
 L(end + 1) = sprintf("- S4: 0.3C CC-CV charge segment of the 5-pulse GITT file: %.4f Ah (%.2f %% of the C/10 capacity, so %s by the 98 %% rule) from %.3f V (rested after the discharge to the cut-off) to the CV cut-off %.4f A, segment end rested at %.4f V; S4 capacity %.4f Ah.", ...
     seg.ah_charged, 100 * checks.charge_fraction, full_txt, seg.v(1), seg.i_cv_cutoff, seg.v_end, checks.capacity_s4_ah);
 L(end + 1) = "";
@@ -988,7 +1117,7 @@ L(end + 1) = "| stage | hold-out | region | samples | duration [s] | RMSE [mV] |
 L(end + 1) = "|---|---|---|---|---|---|---|---|---|";
 for k = 1:numel(study.stages)
     s = study.stages(k);
-    if ~ismember(s.stage, ["S3", "S4", "S5", "S6"])
+    if ~ismember(s.stage, ["S3", "S4", "S5", "S6", "S7"])
         continue
     end
     for j = 1:numel(s.holdouts)
@@ -1009,6 +1138,12 @@ end
 L(end + 1) = "";
 L(end + 1) = "Shipped stage (rule 3, shipped_stage.json): **" + shipped.stage + "**. " + shipped.basis + ".";
 L(end + 1) = "";
+if isfield(checks, "s7_rc_rule") && isfield(checks, "shipped_stage_among_s1_s6")
+    L(end + 1) = "Plant files of S1..S6: their identified_from.shipped_stage names the rule-3 decision among S1..S6 only (" + string(checks.shipped_stage_among_s1_s6) + ...
+        "), as before S7 was added on 2026-11-30, so that adding S7 did not change one byte of m50t_s1..s6.json (run records name a plant file by its SHA-256). " + ...
+        "The decision among all stages is the one above; shipped_stage.json and identified_from.shipped_stage of m50t_s7.json name it.";
+    L(end + 1) = "";
+end
 L(end + 1) = "### Rule-4 sensitivity (rule4_sensitivity in validity_maps.json and shipped_stage.json)";
 L(end + 1) = "";
 L(end + 1) = sens.basis;
@@ -1056,6 +1191,9 @@ L(end + 1) = sprintf("R0 = %.2f mOhm, R1 = %.2f mOhm, tau1 = %.1f s. Per pulse: 
 if isfield(rc50, "s5_r2_mohm")
     L(end + 1) = sprintf("S5 table at 50 %% SOC: R1 = %.2f mOhm, tau1 = %.1f s, R2 = %.2f mOhm, tau2 = %.0f s.", rc50.s5_r1_mohm, rc50.s5_tau1_s, rc50.s5_r2_mohm, rc50.s5_tau2_s);
 end
+if isfield(rc50, "s7_r2_mohm")
+    L(end + 1) = sprintf("S7 table at 50 %% SOC: R1 = %.2f mOhm, tau1 = %.1f s, R2 = %.2f mOhm, tau2 = %.0f s.", rc50.s7_r1_mohm, rc50.s7_tau1_s, rc50.s7_r2_mohm, rc50.s7_tau2_s);
+end
 L(end + 1) = "";
 L(end + 1) = "## Leakage guard";
 L(end + 1) = "";
@@ -1076,7 +1214,7 @@ if checks.tau1_at_bound
     L(end + 1) = "- WARNING: at least one tau1 sits at a bound of the fit (<= 1 ms or >= 600 s).";
 end
 L(end + 1) = "";
-L(end + 1) = "Files: study.json, study.csv, study_holdouts.csv, study_regions.csv, study_bins.csv, study_overlay.png (H1), study_overlay_<j>.png (H<j>), validity_maps.json, shipped_stage.json, envelope_s<k>.json (legacy union boxes), oxford_cell_type.json, checks.json, m50t_s0..s6.json, provenance.json.";
+L(end + 1) = "Files: study.json, study.csv, study_holdouts.csv, study_regions.csv, study_bins.csv, study_overlay.png (H1), study_overlay_<j>.png (H<j>), validity_maps.json, shipped_stage.json, envelope_s<k>.json (legacy union boxes), oxford_cell_type.json, checks.json, m50t_s<k>.json (one per stage: " + strjoin(lower(string({study.stages.stage})), ", ") + "), provenance.json.";
 fid = fopen(file, "w", "n", "UTF-8");
 fprintf(fid, "%s\n", L);
 fclose(fid);

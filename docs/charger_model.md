@@ -85,7 +85,7 @@ the over-voltage protection of the firmware is for.
 
 The current is held over the tick, as every pack current of the engine is. Within the tick the pack goes on
 charging, so its terminal voltage ends the tick slightly above the setting (the open-circuit voltage rises by the
-charge of one tick and the RC voltages move on), and the next tick takes that back. On the shipped stage with 3S4P
+charge of one tick and the RC voltages move on), and the next tick takes that back. On stage S5 with 3S4P
 at 50 % state of charge and 8 A this was 0.06 mV between two ticks (`tests/python/test_pyengine_charger.py` holds
 it below 0.5 mV); at the tick itself the terminal voltage equals the setting.
 

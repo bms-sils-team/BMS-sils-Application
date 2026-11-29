@@ -61,8 +61,11 @@ clean working tree of main 49e6131:
 - `shapes_4p/<shape>/<scenario id>/` for the shapes `1s4p`, `2s4p` and `4s4p`: the 11 closed-loop scenarios that
   `generate-b --reqset requirements/REQSET-M50T-3S4P-V0.yaml --ns <N> --np 4` makes for the shape: 33 runs. On every
   shape MATLAB recorded 8 PASS and 3 INCONCLUSIVE (SCN-CL-COV-SAFE-01, SCN-CL-CUV-SAFE-01 and
-  SCN-CL-OCC-VALIDITY-DEMO-01, which are made to end so). The pack of 3 in series is not here: its 11 scenarios are
-  `scenarios/generated_b/REQSET-M50T-3S4P-V0`, recorded in `tests/fixtures/closed_loop_baseline/suite1`. The
+  SCN-CL-OCC-VALIDITY-DEMO-01, which are made to end so). The pack of 3 in series is not here: its 11 scenarios are the set generated on S5
+  (`tests/fixtures/generated_b_s5/REQSET-M50T-3S4P-V0`; `scenarios/generated_b` until 2026-11-30), recorded in
+  `tests/fixtures/closed_loop_baseline/suite1`. Every reference here names its stage (S5 in all); none is on S7, the
+  stage shipped since 2026-11-30, so the Python engine has no MATLAB recording on the tables of S7 yet (same
+  structure as S5: two RC pairs, no hysteresis; other numbers). The
   over-current requirements of the set are written for 4 cells in parallel, which is why these shapes keep that
   number. `plant.csv` is complete.
 - `shapes_4p_heat/<shape>/<scenario id>/` for the same three shapes: one run each with the heat model "lumped" (layout

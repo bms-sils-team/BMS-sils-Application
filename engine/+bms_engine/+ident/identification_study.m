@@ -1,5 +1,5 @@
 function study = identification_study(data, holdouts, out_dir, opts)
-%IDENTIFICATION_STUDY Incremental identification S0..S6: how much data makes the model usable.
+%IDENTIFICATION_STUDY Incremental identification S0..S7: how much data makes the model usable.
 %   study = bms_engine.ident.identification_study(data, holdouts, out_dir)
 %
 %   data (identification set; fields may be missing -> the stage is skipped):
@@ -23,7 +23,16 @@ function study = identification_study(data, holdouts, out_dir, opts)
 %   + the one-state OCV hysteresis of Simscape Battery (HysteresisModel oneStateModel, the
 %   instantaneous term 0 so that a parallel group can run it): centre OCV(SOC), Mmax(SOC)
 %   and the scalar rate fitted by fit_hysteresis on the C/10 discharge and the c10_chg charge
-%   only (IR/RC corrected with the S5 dynamics), never on a hold-out.
+%   only (IR/RC corrected with the S5 dynamics), never on a hold-out; S7 (added 2026-11-30) =
+%   the structure and the records of S5 (capacity, SOC grid, R0, two RC pairs, no hysteresis)
+%   by two changed rules, the pair that a rule fixed in advance selected from eight candidates
+%   on cell-level data (bms_engine.ident.run_rule_candidates): RC rule "tau_pulse" (the
+%   two-exponential fit of S5 with tau2 bounded by the duration of the pulse before the rest)
+%   and OCV rule "rest" (the C/10 curve shifted by D(SOC) onto the rested voltages at the end
+%   of the GITT rests and before the first pulse, bms_engine.ident.fit_ocv_rest). S7 is built
+%   by bms_engine.ident.rule_params, the same call that builds the candidate ("tau_pulse",
+%   "rest"), so there is one definition of the two rules. It does not build on S6: there is
+%   no hysteresis on top of S7.
 %   Low-SOC handling (method change of 2026-11-02, every stage): SOC breakpoints refined
 %   below 0.2 (opts.SocBreakpoints, default 0:0.025:0.2 then 0.05 steps); pulses shorter than
 %   90 % of the nominal duration do not enter the RC fits (their R0 is kept); RC values
@@ -52,10 +61,20 @@ function study = identification_study(data, holdouts, out_dir, opts)
 %   every hold-out; study.holdout is the primary one. first_stage_passing refers to the
 %   primary hold-out. study.pulse_fit summarises the GITT relaxation fits (capacity of the SOC
 %   axis, saturation factor range, SOC shift, excluded short pulses, two-pair ranges);
-%   study.hysteresis is the S6 fit (fit_hysteresis output, rate scan as two vectors).
+%   study.hysteresis is the S6 fit (fit_hysteresis output, rate scan as two vectors);
+%   study.s7 is what S7 was built from (the two rules in words, per pulse the relaxation SOC,
+%   R, tau, saturation factor, fit residual, pulse duration and rested voltage, their ranges,
+%   n_tau2_at_pulse = the used pulses whose tau2 is at 99 % of the pulse duration or above,
+%   the anchors of the OCV table with D at each, and the table rules that acted); an empty
+%   struct when S7 was not attempted (no S5 or no low-rate discharge). When a check of the
+%   identification functions stops S7 on the data (an error bms_engine:ident:*, e.g. fewer
+%   than two usable pulses, a table that is not finite and positive, a rest without the SOC
+%   of the rest), the study goes on without S7: study.s7 then holds only skipped_reason (the
+%   message and its identifier), which is also printed. Any other error stops the study.
 %   opts.PulseFit (struct of fit_pulses name-value options, e.g. SaturationCorrection = false)
-%   is for sensitivity runs only. opts.Source: citation text written into every parameter
-%   file's source field (authors, record titles, DOIs, licences of the datasets used).
+%   is for sensitivity runs only; S2 and S7 set FitRC = true in their copy of it (both need
+%   the RC fits). opts.Source: citation text written into every parameter file's source field
+%   (authors, record titles, DOIs, licences of the datasets used).
 %
 %   Files written into out_dir: study.json, study.csv (primary metrics, one row per stage),
 %   study_holdouts.csv (long format: stage, holdout, metrics), study_regions.csv (long format:
@@ -247,6 +266,66 @@ if exist("p5", "var") && isfield(data, "c10_dis") && ~isempty(data.c10_dis) && i
     params{end + 1} = p6;
 end
 
+% ---- S7: the structure and the records of S5 by the RC rule "tau_pulse" and the OCV rule
+% "rest" (the pair selected on 2026-11-30 from eight candidates, run_rule_candidates). Built
+% by rule_params, the call that also builds that candidate: one definition of the two rules.
+% Capacity, SOC grid and R0 are those of S5 (asserted); no hysteresis. S7 needs S5 (the
+% two-pair fit) and the low-rate discharge; it does not build on S6.
+s7 = struct();
+q7 = [];
+if exist("p5", "var") && isfield(data, "c10_dis") && ~isempty(data.c10_dis)
+    % the RC rule needs the RC fits whatever a sensitivity run switches off: FitRC = true as in
+    % S2 (handed on as false, fit_rc_rule would stop the whole study); with the default
+    % PulseFit this is the call as it was, field for field
+    pf7 = opts.PulseFit;
+    pf7.FitRC = true;
+    try
+        [q7, i7] = bms_engine.ident.rule_params(data, "tau_pulse", "rest", SocBreakpoints = soc_grid, PulseFit = pf7);
+    catch err
+        % a check of the identification functions on these records (their errors are
+        % bms_engine:ident:*) skips S7 with its reason; any other error is a fault of the code
+        if ~startsWith(string(err.identifier), "bms_engine:ident:")
+            rethrow(err);
+        end
+        q7 = [];
+        s7 = struct("skipped_reason", sprintf("S7 not built: %s (%s)", err.message, err.identifier));
+        fprintf("[bms_engine] identification study %s: %s\n", opts.Label, s7.skipped_reason);
+    end
+end
+if ~isempty(q7)
+    assert(q7.capacity_ah == p5.capacity_ah && isequal(q7.soc_bp, p5.soc_bp) && isequal(q7.r0_ohm, p5.r0_ohm), ...
+        "bms_engine:ident:stageS7", "identification_study: S7 must have the capacity, the SOC grid and the R0 table of S5");
+    p7 = p5;
+    p7.stage = "S7";
+    p7.ocv_v = q7.ocv_v;
+    p7.r_rc_ohm = q7.r_rc_ohm;
+    p7.tau_rc_s = q7.tau_rc_s;
+    p7.r1_ohm = q7.r1_ohm;
+    p7.tau1_s = q7.tau1_s;
+    rc7 = i7.rc;
+    u7 = rc7.used;
+    an7 = i7.ocv.anchors;
+    s7 = struct("stage", "S7", "rc_rule", "tau_pulse", "ocv_rule", "rest", "rc_text", rc7.text, "ocv_text", i7.ocv.text, ...
+        "soc_relax", rc7.soc_relax, "used", u7, "r_ohm", rc7.r_ohm, "tau_s", rc7.tau_s, "sat_factor", rc7.sat_factor, ...
+        "rmse_relax_mv", rc7.rmse_relax_mv, "duration_s", rc7.duration_s, "v_rest_end", rc7.v_rest_end, ...
+        "n_used", nnz(u7), "n_tau2_at_pulse", nnz(rc7.tau_s(2, u7) >= 0.99 * rc7.duration_s(u7)), ...
+        "r1_range_ohm", [min(rc7.r_ohm(1, u7)), max(rc7.r_ohm(1, u7))], "r2_range_ohm", [min(rc7.r_ohm(2, u7)), max(rc7.r_ohm(2, u7))], ...
+        "tau1_range_s", [min(rc7.tau_s(1, u7)), max(rc7.tau_s(1, u7))], "tau2_range_s", [min(rc7.tau_s(2, u7)), max(rc7.tau_s(2, u7))], ...
+        "sat_factor2_range", [min(rc7.sat_factor(2, u7)), max(rc7.sat_factor(2, u7))], ...
+        "relax_rmse_range_mv", [min(rc7.rmse_relax_mv(u7)), max(rc7.rmse_relax_mv(u7))], ...
+        "anchors", struct("soc", an7.soc, "v_rest", an7.v_rest, "curve_v", an7.curve_v, "d_v", an7.d_v, "kind", {cellstr(an7.kind)}), ...
+        "n_anchors", numel(an7.soc), "d_range_v", [min(an7.d_v), max(an7.d_v)], "ocv_monotone", i7.ocv.monotone, "tables", i7.tables);
+    anchor_txt = "the rested voltages at the end of the GITT rests";
+    if any(startsWith(an7.kind, "last rest sample before the first pulse"))
+        anchor_txt = anchor_txt + " and before the first pulse";
+    end
+    stages{end + 1} = struct("stage", "S7", ...
+        "data_used", sprintf("the records of S5 by two changed rules: RC rule tau_pulse (GITT relaxation, whole rest (<= %g s), two exponentials, tau2 <= the duration of the pulse before the rest); OCV rule rest (%s)", ...
+            rc7.fit.two_rc.relax_window_s, anchor_txt), ...
+        "model", "OCV(SOC) + R0(SOC) + 2 RC pairs (R1, tau1, R2, tau2)(SOC), tau2 > 3 tau1 and tau2 <= the pulse duration; OCV = the C/10 curve shifted by D(SOC) onto the rested voltages (D linear in SOC between them, held beyond the lowest and the highest); capacity, SOC grid and R0 of S5");
+    params{end + 1} = p7;
+end
+
 % ---- validate every stage on every hold-out (holdouts(1) is the primary one)
 n_s = numel(params);
 metrics = cell(n_s, n_h);
@@ -339,7 +418,7 @@ for j = 1:n_h
 end
 
 study = struct("label", opts.Label, "criteria", opts.Criteria, "holdout", hsum(1), "holdouts", hsum, ...
-    "stages", rows, "first_stage_passing", first_pass, "pulse_fit", pulse_fit, "hysteresis", hyst, ...
+    "stages", rows, "first_stage_passing", first_pass, "pulse_fit", pulse_fit, "hysteresis", hyst, "s7", s7, ...
     "regions_definition", "bottom: model SOC < 0.10, core: 0.10 <= SOC <= 0.90, top: SOC > 0.90 (same thresholds per region)", ...
     "bins_definition", "model SOC bins of width 0.1: [0, 0.1), ..., [0.9, 1.0] (SOC 1 in the last bin); duration_s = sum of the forward time steps of the samples in the bin", ...
     "soc_breakpoints", soc_grid, ...
@@ -440,8 +519,9 @@ end
 
 
 function cols = stage_colours(n)
-% fixed categorical colours S0..S6 (then repeated); the same order in every overlay and panel
-base = [0.55 0.55 0.55; 0.90 0.62 0.00; 0.80 0.47 0.74; 0.00 0.45 0.70; 0.84 0.37 0.00; 0.00 0.62 0.45; 0.34 0.71 0.91];
+% fixed categorical colours S0..S7 (then repeated); the same order in every overlay and panel
+% (the first seven as they were for S0..S6; the eighth, a dark olive, for S7)
+base = [0.55 0.55 0.55; 0.90 0.62 0.00; 0.80 0.47 0.74; 0.00 0.45 0.70; 0.84 0.37 0.00; 0.00 0.62 0.45; 0.34 0.71 0.91; 0.45 0.45 0.05];
 cols = base(mod((1:n) - 1, size(base, 1)) + 1, :);
 end
 

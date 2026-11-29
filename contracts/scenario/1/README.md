@@ -9,7 +9,8 @@
 키는 (요구사항 세트 id, 시나리오 id, 시나리오 SHA-256)이고, SHA-256은 파일 바이트가 아니라 읽은 레코드(`to_dict`)의
 JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여부와 상관없습니다. 오늘 판독기는 모르는 최상위 키를 아무
 메시지 없이 버립니다(DEBT-14). 스키마는 최상위와 `segments`·`faults` 항목을 닫아 두고, 테스트가 커밋된 시나리오
-490개(`scenarios/` 481개와 기준선 추가 시나리오 9개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
+499개(`scenarios/` 479개, 기준선 추가 시나리오 9개, `tests/fixtures/generated_b_s5`의 S5 사본 11개; 2026-11-30 전에는
+490개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
 2026-11-14 추가: Tier A 구간에 선택 키 `commands`(팩 바깥에서 들어오는 명령)를 적을 수 있습니다. 명령 진입점이
 있는 DUT에만 전달되며, 이 키가 없는 시나리오의 증거 키는 그대로입니다.
 2026-11-17 추가: Tier B `pack`에 선택 키 `initial_fets`(시작할 때 FET의 상태)와 `startup_s`(FET을 꺼 둔 채 시작하는
@@ -24,7 +25,7 @@ JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여
 | contract | C04 `bms-sils/scenario/1` (the scenario record and its evidence key), with the scenario part of C08 (stimulus) |
 | status | in force: this text describes the code at `b6c25e8`; the code enforces part of it (section "What the code enforces today") |
 | schema | [`scenario.schema.json`](scenario.schema.json) (`$id` `bms-sils/scenario/1`, JSON Schema 2020-12, applied to the parsed YAML) |
-| files | `scenarios/**/*.yaml`: 481 at `b6c25e8` (`generated/REQSET-M50T-3S4P-V0` 174, `generated/REQSET-M50T-3S4P-SAFETY-V0` 174, `generated/REQSET-POC-ILLUSTRATIVE` 118, `generated_b/REQSET-M50T-3S4P-V0` 11, `examples` 4); the 9 extra scenarios of the closed-loop baseline, `tests/fixtures/closed_loop_baseline/scenarios/` |
+| files | `scenarios/**/*.yaml`: 481 at `b6c25e8` (`generated/REQSET-M50T-3S4P-V0` 174, `generated/REQSET-M50T-3S4P-SAFETY-V0` 174, `generated/REQSET-POC-ILLUSTRATIVE` 118, `generated_b/REQSET-M50T-3S4P-V0` 11, `examples` 4); the 9 extra scenarios of the closed-loop baseline, `tests/fixtures/closed_loop_baseline/scenarios/`. Since 2026-11-30 `generated_b/REQSET-M50T-3S4P-V0` holds the 9 scenarios generated on the shipped cell stage S7 (479 files under `scenarios/`), and the 11 generated on S5 are kept as byte copies in `tests/fixtures/generated_b_s5/` |
 | reader | `ScenarioSpec.load` (YAML through `yaml.safe_load`, or JSON) and `ScenarioSpec.from_dict` |
 | writers | `ScenarioSpec.save`: the generators through the commands `generate` (Tier A, `scenarios/generated/<reqset id>/`) and `generate-b` (Tier B, `scenarios/generated_b/<reqset id>/`); the hand-written examples (`scenarios/examples/`); the app builds scenarios in memory and writes no scenario file |
 | consumers | RUN (suites and runs); the DUT Tier A runner through `scenarios.realise_tier_a` (segments, faults); LOOP through `tier_b.scenario_to_job` (pack, stimulus, faults into job/1); JDG (`verifies`, `expect`); EVD (the evidence key in run records and suite results); SAF (`safety_rollup.read_evidence`, SR-14); the report (run matching); the compare tools |
@@ -40,7 +41,7 @@ JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여
 | `expect` | one of the values below | yes | - | the designed outcome class |
 | `title` | string | no | `""` | a short title |
 | `notes` | string | no | `""` | design notes (the generators explain the design here) |
-| `version` | string | no | `"1.0.0"` | the scenario's own version (`1.0.0` in 487 files, `1.0.1` in 2, `1.1.2` in 1) |
+| `version` | string | no | `"1.0.0"` | the scenario's own version (`1.0.0` in 496 of the 499 committed scenario files, `1.0.1` in 2, `1.1.2` in 1; 487 of 490 before 2026-11-30) |
 | `segments` | list of segments | no | `[]` | Tier A stimulus (below); Tier B files hold an empty list |
 | `faults` | list of faults | no | `[]` | sensor faults in the scenario form (below) |
 | `generator` | object | no | `{}` | provenance (below); part of the evidence key |
@@ -117,8 +118,9 @@ The generators write all eight keys.
 ## `generator`
 
 Provenance of a generated scenario, part of the evidence key: `family` (Tier A: COMB, CYCLE, FS, INT, REC, SENS, THR,
-TIM; Tier B: CL), `variant`, `seed` (integer), `generator_version` (`0.1.0` in the Tier A sets, `0.3.2` in
-`generated_b`; absent in the 4 examples and the 9 baseline extras) and, in `generated_b`, `plant` (`stage`, `source`,
+TIM; Tier B: CL), `variant`, `seed` (integer), `generator_version` (`0.1.0` in the Tier A sets; `0.3.3` in
+`generated_b` since 2026-11-30 and `0.3.2` in the copies of `tests/fixtures/generated_b_s5`, the set as it was until
+then; absent in the 4 examples and the 9 baseline extras) and, in `generated_b`, `plant` (`stage`, `source`,
 `capacity_ah` of the plant file the design used). The reader keeps the object as it is, so a further key would enter
 the evidence key as well.
 
