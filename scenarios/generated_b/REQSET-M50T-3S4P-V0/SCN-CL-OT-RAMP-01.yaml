@@ -9,24 +9,24 @@ generator:
   family: CL
   variant: OT-RAMP
   seed: 0
-  generator_version: 0.3.2
+  generator_version: 0.3.3
   plant:
-    stage: S5
-    source: m50t_s5.json
+    stage: S7
+    source: m50t_s7.json
     capacity_ah: 4.86
 title: 'closed loop: temperature sensor ramps through the OT threshold while charging
   at 0.3C; both FETs cut'
-notes: 'Stage S5 (m50t_s5.json, 4.860 Ah per cell, Np = 4). The temperature profile
+notes: 'Stage S7 (m50t_s7.json, 4.860 Ah per cell, Np = 4). The temperature profile
   is what the DUT sees (the plant stays at the pack temperature); OT must trip N ticks
   after the step above the threshold and inhibit both directions; it stays latched.
-  Predicted plant envelope status: outside the S5 validity map (group from SOC 0.500:
+  Predicted plant envelope status: outside the S7 validity map (group from SOC 0.500:
   SOC 0.5000 is in no validated bin); recorded as run information only, the trip verdicts
   do not depend on it.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S5
+  cell_stage: S7
   temperature_c: 25.0
   deviation:
     capacity_pct: 0

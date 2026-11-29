@@ -9,22 +9,20 @@ generator:
   family: CL
   variant: UT-RAMP
   seed: 0
-  generator_version: 0.3.2
+  generator_version: 0.3.3
   plant:
-    stage: S5
-    source: m50t_s5.json
+    stage: S7
+    source: m50t_s7.json
     capacity_ah: 4.86
 title: 'closed loop: temperature sensor ramps below the UT threshold while discharging
   at 0.5C; both FETs cut'
-notes: 'Stage S5 (m50t_s5.json, 4.860 Ah per cell, Np = 4). Mirror of the OT case
-  in the cold direction. Predicted plant envelope status: outside the S5 validity
-  map (group from SOC 0.500: SOC 0.5000 is in no validated bin); recorded as run information
-  only, the trip verdicts do not depend on it.'
+notes: 'Stage S7 (m50t_s7.json, 4.860 Ah per cell, Np = 4). Mirror of the OT case
+  in the cold direction. Predicted plant envelope status: inside the S7 validity map.'
 version: 1.0.0
 pack:
   ns: 3
   np: 4
-  cell_stage: S5
+  cell_stage: S7
   temperature_c: 25.0
   deviation:
     capacity_pct: 0

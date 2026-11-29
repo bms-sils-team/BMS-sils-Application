@@ -45,6 +45,17 @@ voltage condition held for its N ticks, and the reference trace, which models on
 verified requirement, would report a correct DUT as FAIL. A channel whose condition no SOC
 reaches at t = 0 below that limit (CUV on S6 at 25 degC: OCV - Mmax - R0*|I| needs 2C, the
 OCD trip is at 1.35C) is left out, and the generator log says why.
+
+On S7, the shipped stage since 2026-11-30, the CUV channel is left out as well, so the
+generated set has 9 scenarios there (11 on S5): the OCV table of S7 goes through the rested
+voltages and stands at 2.69 V at SOC 0 (S5: 2.54 V), and no SOC that leaves room for the
+charge drawn in the run has OCV - R0*|I| 10 mV below the 2.5 V threshold at t = 0, not even
+at the 2C the design stops at (the OCD trip allows 1.34C). This is the design rule, not the
+cell: a design holds its condition at t = 0 from OCV and R0 alone, while in a run the RC
+voltages and the falling SOC carry a discharged cell below the threshold later. On S7 the
+CUV trip requirement therefore has no generated closed-loop scenario, and the CUV outcome
+bound is verified by the positive control only (far from the bound); the Tier A scenarios
+and the closed-loop baseline recorded on S5 still exercise the CUV trip.
 """
 
 from __future__ import annotations
@@ -63,9 +74,13 @@ from bms_core.scenarios import ScenarioSpec
 
 ROOT = Path(__file__).resolve().parents[1]
 PLANT_DIR = ROOT / "engine" / "plant"
-GEN_VERSION = "0.3.2"            # 0.3.2: hysteresis-aware designs (S6); voltage-trip designs kept below the current trip of
+GEN_VERSION = "0.3.3"            # 0.3.2: hysteresis-aware designs (S6); voltage-trip designs kept below the current trip of
 #                                  their direction (a channel that cannot be designed so is left out, with a log line);
 #                                  output on the stages without hysteresis (S0..S5) unchanged
+#                                  0.3.3 (2026-11-30): no design changed. The number marks the regeneration of
+#                                  scenarios/generated_b on the shipped stage S7 (the repository's rule: a generated
+#                                  set changes only after a version bump); a set written by 0.3.2 and one written by
+#                                  0.3.3 on the same plant files differ in generator_version only
 FALLBACK_STAGE = "S3"
 
 MARGIN_V = 0.010                 # condition reached at t = 0 by at least this margin

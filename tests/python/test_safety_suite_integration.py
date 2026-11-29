@@ -59,6 +59,9 @@ PARAMS_SAFETY = ROOT / "dut" / "dut_params_safety_v2.json"
 GEN_V0 = ROOT / "scenarios" / "generated" / "REQSET-M50T-3S4P-V0"
 GEN_SAFETY = ROOT / "scenarios" / "generated" / "REQSET-M50T-3S4P-SAFETY-V0"
 GEN_B = ROOT / "scenarios" / "generated_b" / "REQSET-M50T-3S4P-V0"
+# the closed-loop scenarios as they were generated on stage S5 (byte copies, kept when scenarios/generated_b was
+# regenerated on the shipped stage S7 on 2026-11-30): the scenarios the recorded runs of CL ran
+GEN_B_S5 = ROOT / "tests" / "fixtures" / "generated_b_s5" / "REQSET-M50T-3S4P-V0"
 CL = ROOT / "tests" / "fixtures" / "rejudge" / "closed_loop_3s4p"
 DESC_V2 = ROOT / "dut" / "dut_v2_example.json"
 BASELINE_V0 = ROOT / "runs" / "_safety_impl" / "baseline" / "suite_v0_v2" / "suite_result.json"
@@ -611,7 +614,7 @@ def _params() -> dict:
 def test_a_tier_b_run_with_settings_lists_the_setting_rows_and_the_hazard_limits(tmp_path, v0, recorded_engine, run_id,
                                                                                  scenario, inside):
     recorded_engine(run_id)
-    spec = ScenarioSpec.load(GEN_B / f"{scenario}.yaml")
+    spec = ScenarioSpec.load(GEN_B_S5 / f"{scenario}.yaml")     # the scenario the recorded run ran (S5), not today's
     plain = tier_b.run_tier_b(spec, v0, _desc(), _params(), out_dir=tmp_path / "plain", coverage=False, host_check=False)
     assert set(plain) == OLD_RECORD_KEYS and set(plain["results"]) == OLD_RECORD_RESULTS_KEYS
     concept = {"id": "SC-M50T-3S4P-V0", "version": "0.3.0", "sha256": "98" * 32}

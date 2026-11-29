@@ -371,7 +371,7 @@ def test_positive_control_inside_the_committed_s5_map():
     v = {s.generator["variant"]: s for s in generate_closed_loop(reqs, ns=3, np_cells=4, cell_stage="S5", log=log)}
     ocd = _first_trip(reqs, "OCD")
     ctrl, step = v["OCD-VALIDITY-INSIDE"], v["OCD-STEP"]
-    assert GEN_VERSION == "0.3.2" and ctrl.generator["generator_version"] == GEN_VERSION and len(v) == 11
+    assert GEN_VERSION == "0.3.3" and ctrl.generator["generator_version"] == GEN_VERSION and len(v) == 11
     assert ctrl.id == "SCN-CL-OCD-VALIDITY-INSIDE-01" and ctrl.tier == "B" and ctrl.pack["cell_stage"] == "S5"
     assert ctrl.verifies == [ocd["id"]] + _bound_ids(reqs, "min_group_voltage_v") == ["REQ-OCD-TRIP-01", "REQ-CUV-SAFE-01"]
     assert ctrl.expect == step.expect == "trip" and ctrl.stimulus["stop_time_s"] == step.stimulus["stop_time_s"]
@@ -592,12 +592,14 @@ def test_positive_control_on_a_hysteresis_stage_starts_on_the_discharge_branch(t
     assert "OCV - Mmax - R0*|I| =" in ctrl.notes and "positive control of the plant validity gate: SCN-CL-OCD-VALIDITY-INSIDE-01" in log[0]
 
 
-@pytest.mark.parametrize("stage", ["S0", "S1", "S2", "S3", "S4", "S5", "S6"])
+@pytest.mark.parametrize("stage", ["S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7"])
 def test_generate_b_works_on_every_live_stage(tmp_path, stage, capsys):
     """Every stage the app offers (S0 and every engine/plant/m50t_s<k>.json) generates through the CLI (exit 0); only a
     stage with a hysteresis model writes pack.initial_hysteresis_state; no COV / CUV scenario draws a current beyond the
     current trip of its direction, and a channel left out for that reason is named in the printed generator log (on the
-    S6 file of 2026-11-03 the CUV channel: its condition needs 2C, the OCD trip is at 1.34C)."""
+    S6 file of 2026-11-03 the CUV channel: its condition needs 2C, the OCD trip is at 1.34C; on the S7 file of
+    2026-11-30 the CUV channel too: its table rests at 2.69 V at SOC 0, and no SOC that leaves room for the charge of
+    the run is 10 mV below 2.5 V at t = 0, not even at the 2C the design stops at)."""
     from bms_core.cli import main
     from bms_core.scenarios import ScenarioSpec
     assert stage in available_stages()

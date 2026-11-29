@@ -24,7 +24,7 @@ JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여
 | contract | C04 `bms-sils/scenario/1` (the scenario record and its evidence key), with the scenario part of C08 (stimulus) |
 | status | in force: this text describes the code at `b6c25e8`; the code enforces part of it (section "What the code enforces today") |
 | schema | [`scenario.schema.json`](scenario.schema.json) (`$id` `bms-sils/scenario/1`, JSON Schema 2020-12, applied to the parsed YAML) |
-| files | `scenarios/**/*.yaml`: 481 at `b6c25e8` (`generated/REQSET-M50T-3S4P-V0` 174, `generated/REQSET-M50T-3S4P-SAFETY-V0` 174, `generated/REQSET-POC-ILLUSTRATIVE` 118, `generated_b/REQSET-M50T-3S4P-V0` 11, `examples` 4); the 9 extra scenarios of the closed-loop baseline, `tests/fixtures/closed_loop_baseline/scenarios/` |
+| files | `scenarios/**/*.yaml`: 481 at `b6c25e8` (`generated/REQSET-M50T-3S4P-V0` 174, `generated/REQSET-M50T-3S4P-SAFETY-V0` 174, `generated/REQSET-POC-ILLUSTRATIVE` 118, `generated_b/REQSET-M50T-3S4P-V0` 11, `examples` 4); the 9 extra scenarios of the closed-loop baseline, `tests/fixtures/closed_loop_baseline/scenarios/`. Since 2026-11-30 `generated_b/REQSET-M50T-3S4P-V0` holds the 9 scenarios generated on the shipped cell stage S7 (479 files under `scenarios/`), and the 11 generated on S5 are kept as byte copies in `tests/fixtures/generated_b_s5/` |
 | reader | `ScenarioSpec.load` (YAML through `yaml.safe_load`, or JSON) and `ScenarioSpec.from_dict` |
 | writers | `ScenarioSpec.save`: the generators through the commands `generate` (Tier A, `scenarios/generated/<reqset id>/`) and `generate-b` (Tier B, `scenarios/generated_b/<reqset id>/`); the hand-written examples (`scenarios/examples/`); the app builds scenarios in memory and writes no scenario file |
 | consumers | RUN (suites and runs); the DUT Tier A runner through `scenarios.realise_tier_a` (segments, faults); LOOP through `tier_b.scenario_to_job` (pack, stimulus, faults into job/1); JDG (`verifies`, `expect`); EVD (the evidence key in run records and suite results); SAF (`safety_rollup.read_evidence`, SR-14); the report (run matching); the compare tools |
@@ -117,8 +117,9 @@ The generators write all eight keys.
 ## `generator`
 
 Provenance of a generated scenario, part of the evidence key: `family` (Tier A: COMB, CYCLE, FS, INT, REC, SENS, THR,
-TIM; Tier B: CL), `variant`, `seed` (integer), `generator_version` (`0.1.0` in the Tier A sets, `0.3.2` in
-`generated_b`; absent in the 4 examples and the 9 baseline extras) and, in `generated_b`, `plant` (`stage`, `source`,
+TIM; Tier B: CL), `variant`, `seed` (integer), `generator_version` (`0.1.0` in the Tier A sets; `0.3.3` in
+`generated_b` since 2026-11-30 and `0.3.2` in the copies of `tests/fixtures/generated_b_s5`, the set as it was until
+then; absent in the 4 examples and the 9 baseline extras) and, in `generated_b`, `plant` (`stage`, `source`,
 `capacity_ah` of the plant file the design used). The reader keeps the object as it is, so a further key would enter
 the evidence key as well.
 

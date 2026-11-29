@@ -15,7 +15,7 @@ PLANT = ROOT / "engine" / "plant"
 REFS = ROOT / "tests" / "fixtures" / "pyengine_refs"
 
 
-@pytest.mark.parametrize("stage", ["S1", "S2", "S3", "S4", "S5", "S6"])
+@pytest.mark.parametrize("stage", ["S1", "S2", "S3", "S4", "S5", "S6", "S7"])
 def test_a_stage_file_is_read_as_the_matlab_plant_gets_it(stage):
     cell = load_cell(stage)
     d = json.loads((PLANT / f"m50t_{stage.lower()}.json").read_text(encoding="utf-8"))

@@ -37,7 +37,9 @@ POC = ROOT / "requirements" / "REQSET-POC-ILLUSTRATIVE.yaml"
 PARAMS_V2 = ROOT / "dut" / "dut_params_v2.json"
 TIER_A = ROOT / "scenarios" / "generated" / "REQSET-M50T-3S4P-V0"
 SCN_A = [TIER_A / "SCN-COV-THR-AT-01.yaml", TIER_A / "SCN-OCD-THR-AT-01.yaml"]
-SCN_B = ROOT / "scenarios" / "generated_b" / "REQSET-M50T-3S4P-V0" / "SCN-CL-OCD-STEP-01.yaml"
+# SCN-B as the recorded run ran it: generated on stage S5 (a byte copy, kept when scenarios/generated_b was regenerated on
+# the shipped stage S7 on 2026-11-30, so that the scenario and its recording stay of one stage)
+SCN_B = ROOT / "tests" / "fixtures" / "generated_b_s5" / "REQSET-M50T-3S4P-V0" / "SCN-CL-OCD-STEP-01.yaml"
 RUN_B = ROOT / "tests" / "fixtures" / "rejudge" / "closed_loop_3s4p" / "RUN-20261103-0008"     # the recorded run of SCN-B
 TEAM_FW = ROOT / "tests" / "fixtures" / "team_fw"
 DESC_V2 = ROOT / "dut" / "dut_v2_example.json"

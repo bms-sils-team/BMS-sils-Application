@@ -46,6 +46,10 @@ ROOT = Path(__file__).resolve().parents[2]
 CONTRACTS = ROOT / "contracts"
 REJUDGE = ROOT / "tests" / "fixtures" / "rejudge"
 BASELINE = ROOT / "tests" / "fixtures" / "closed_loop_baseline"
+# the 11 closed-loop scenarios generated on stage S5 (generator 0.3.2) that suite 1 of the baseline ran: byte copies of
+# scenarios/generated_b/REQSET-M50T-3S4P-V0 as it was until 2026-11-30, when that folder was regenerated on the shipped
+# stage S7. The baseline's jobs and the S5 recordings of other tests belong to these files, not to the regenerated ones.
+GENERATED_B_S5 = ROOT / "tests" / "fixtures" / "generated_b_s5"
 EVIDENCE = ROOT / "evidence" / "2026-11-06"
 SPIKE = ROOT / "tests" / "fixtures" / "spike_s6"
 SMOKE_JOB = ROOT / "engine" / "tests" / "jobs" / "smoke_cov_3s4p.json"
@@ -54,9 +58,11 @@ BUILD_HARNESS_M = ROOT / "engine" / "+bms_engine" / "build_harness.m"
 V0 = ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml"
 CODE_DIRS = ("bms_core", "app", "tools")
 # the frozen record sets: 17 re-judge runs, the 24 closed-loop baseline runs of 2026-11-10 (design section 8, G-CL),
-# 67 jobs in the evidence snapshot; 14 committed Tier B scenarios plus the 9 baseline extras
+# 67 jobs in the evidence snapshot; 12 committed Tier B scenarios under scenarios/ (3 examples and, since the
+# regeneration on the shipped stage S7 of 2026-11-30, 9 generated ones: 14 with the 11 generated on S5 before it), the 9
+# baseline extras and the 11 scenarios of GENERATED_B_S5
 N_REJUDGE_JOBS, N_BASELINE_JOBS, N_EVIDENCE_JOBS = 17, 24, 67
-N_COMMITTED_TIER_B, N_BASELINE_TIER_B = 14, 9
+N_COMMITTED_TIER_B, N_BASELINE_TIER_B, N_GENERATED_B_S5 = 12, 9, 11
 CHECK_ID_RE = re.compile(r"CHK-[A-Z0-9_]+(?:-[A-Z0-9_]+)*")
 VERDICTS = ("PASS", "FAIL", "INCONCLUSIVE")
 
@@ -109,8 +115,10 @@ def _csv(p: Path) -> tuple[list[str], list[list[str]]]:
 
 @lru_cache(maxsize=None)
 def _tier_b_scenarios() -> tuple[Path, ...]:
-    """Committed Tier B scenario files (scenarios/) and the baseline's extra scenarios, by their tier line."""
+    """Committed Tier B scenario files (scenarios/), the baseline's extra scenarios and the set generated on S5 that the
+    baseline's suite 1 ran (GENERATED_B_S5), by their tier line."""
     files = sorted((ROOT / "scenarios").rglob("*.yaml")) + (sorted(BASELINE.rglob("*.yaml")) if BASELINE.is_dir() else [])
+    files += sorted(GENERATED_B_S5.rglob("*.yaml")) if GENERATED_B_S5.is_dir() else []
     return tuple(f for f in files if re.search(r"(?m)^tier:\s*['\"]?B['\"]?\s*$", _text(f)))
 
 
@@ -309,6 +317,7 @@ def test_the_record_sets_are_complete():
     tier_b = _tier_b_scenarios()
     assert sum(1 for f in tier_b if _rel(f).startswith("scenarios/")) == N_COMMITTED_TIER_B
     assert sum(1 for f in tier_b if f.is_relative_to(BASELINE)) == N_BASELINE_TIER_B
+    assert sum(1 for f in tier_b if f.is_relative_to(GENERATED_B_S5)) == N_GENERATED_B_S5
 
 
 def test_job_schema_accepts_every_recorded_job():
@@ -355,13 +364,20 @@ def test_every_job_has_equal_length_profiles():
 
 def test_todays_writer_rebuilds_every_baseline_job_byte_for_byte():
     """job/1 is what scenario_to_job writes: fed with the recorded DUT section, today's writer gives the recorded
-    job.json of each of the 24 baseline runs (run_tier_b writes json.dumps(job, indent=2); Windows adds CR)."""
+    job.json of each of the 24 baseline runs (run_tier_b writes json.dumps(job, indent=2); Windows adds CR). The
+    scenarios are the ones the baseline ran: the examples, its extra scenarios and the set generated on S5
+    (GENERATED_B_S5). The files of scenarios/generated_b have the same ids, but they are regenerated on the shipped
+    stage (S7 since 2026-11-30) and are not what the baseline recorded, so they are left out here."""
     from bms_core.scenarios import ScenarioSpec
     from bms_core.tier_b import scenario_to_job
 
+    regenerated = ROOT / "scenarios" / "generated_b"
     specs = {}
     for f in _tier_b_scenarios():
+        if f.is_relative_to(regenerated):
+            continue
         spec = ScenarioSpec.load(f)
+        assert spec.id not in specs, f"{_rel(f)}: the id {spec.id} is in two of the baseline's scenario sources"
         specs[spec.id] = spec
     files = _job_files(BASELINE)
     assert files
@@ -945,8 +961,9 @@ def test_vectors_cover_every_form_and_both_keys():
 
 
 def test_recorded_and_committed_initial_states_are_canonical():
-    """All 14 committed Tier B scenarios, the baseline extras and every re-judge and baseline job use a scalar or Ns rows
-    of Np; in the evidence snapshot the one exception is the capability-check run K1-T-4S2P-SOCLIST (gap G15)."""
+    """All committed Tier B scenarios (the 12 of scenarios/ and the 11 of GENERATED_B_S5), the baseline extras and every
+    re-judge and baseline job use a scalar or Ns rows of Np; in the evidence snapshot the one exception is the
+    capability-check run K1-T-4S2P-SOCLIST (gap G15)."""
     def non_canonical(pack: dict) -> list[str]:
         out = []
         for key in ("initial_soc", "initial_hysteresis_state"):
@@ -1003,8 +1020,10 @@ SCENARIO_SCHEMA = "scenario/1/scenario.schema.json"
 
 @lru_cache(maxsize=None)
 def _scenario_files() -> tuple[Path, ...]:
-    """Every committed scenario file: scenarios/**/*.yaml and the baseline's extra scenarios."""
-    return tuple(sorted((ROOT / "scenarios").rglob("*.yaml")) + sorted((BASELINE / "scenarios").glob("*.yaml")))
+    """Every committed scenario file: scenarios/**/*.yaml, the baseline's extra scenarios and the set generated on S5
+    that the baseline's suite 1 ran (GENERATED_B_S5)."""
+    return tuple(sorted((ROOT / "scenarios").rglob("*.yaml")) + sorted((BASELINE / "scenarios").glob("*.yaml"))
+                 + sorted(GENERATED_B_S5.rglob("*.yaml")))
 
 
 def _sub_errors(root_rel: str, ref: str, instance) -> list[str]:
@@ -1079,7 +1098,7 @@ STAGE_FILES = tuple(sorted(PLANT_DIR.glob("m50t_s[0-9]*.json")))
 
 def test_the_plant_folder_holds_the_documented_files():
     names = {p.name for p in PLANT_DIR.glob("*.json")}
-    assert names == {f"m50t_s{k}.json" for k in range(1, 7)} | {"m50t_spread.json", "shipped_stage.json"}
+    assert names == {f"m50t_s{k}.json" for k in range(1, 8)} | {"m50t_spread.json", "shipped_stage.json"}
     assert "m50t_s0.json" not in names            # S0 is built into m50t_cell_params and never shipped
 
 
