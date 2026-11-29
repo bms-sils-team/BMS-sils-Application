@@ -108,10 +108,10 @@ to see its heat and have it judged.
 
 ## Refused charge (`bms_core/oracle/refused_charge.py`, `refused_charge_use`; since 2026-11-29)
 
-A load that returns current (a drive that brakes: its request has a discharge part and a charge part) can meet a
-charge FET that is off. The pack model lets that current vanish, and CHK-REFUSED-CHARGE judges what it would do at
+A load that returns current (a drive that brakes: its request has a discharge part and a charge part) can find the
+charge FET off. The pack model lets that current vanish, and CHK-REFUSED-CHARGE judges what it would do at
 the terminals only for a run that declares the load (`pack.regeneration`, [`refused_charge_check.md`](refused_charge_check.md)).
-So that a run without the declaration does not pass in silence, its folder says what was refused: for how long in all
+So that a run without the declaration does not go by in silence, its folder says what was refused: for how long in all
 and without a break, the largest refused request, and the charge that found no way into the pack. The ticks are the
 ones the check counts. A run with a charger gets no such block, and neither does a run whose request only charges.
 

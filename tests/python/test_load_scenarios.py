@@ -234,3 +234,42 @@ def test_a_scenario_ended_on_request_is_the_same_scenario_with_its_stop_time_the
     first = stopped_at(spec, 0.5)
     assert first.stimulus["request"] == {"t": [0.0], "i_a": [-20.0]}
     assert first.stimulus["temperature"] == {"t": [0.0], "c": [25.0]}
+
+
+# ----------------------------------------------------------------------------- the whole run for a picture (2026-11-29)
+def test_the_overview_of_a_short_request_is_the_held_curve_itself():
+    from bms_core.scenarios import request_overview
+
+    assert request_overview({"t": [0.0], "i_a": [-25.0]}, 3600.0) == {"t": [0.0, 3600.0], "i_a": [-25.0, -25.0]}
+    step = request_overview({"t": [0.0, 2.0], "i_a": [0.0, -25.0]}, 60.0)
+    assert step == {"t": [0.0, 2.0, 2.0, 60.0], "i_a": [0.0, 0.0, -25.0, -25.0]}
+    # a breakpoint at or after the end of the run is no part of it
+    assert request_overview({"t": [0.0, 2.0, 80.0], "i_a": [0.0, -25.0, 5.0]}, 60.0) == step
+
+
+def test_the_overview_of_a_long_request_keeps_the_band_it_fills():
+    """A sine of four hours has tens of thousands of breakpoints. The picture of the whole run is cut into 400 parts,
+    each with its lowest and its highest value, so the band stays the band and nothing is drawn beyond it."""
+    from bms_core.scenarios import load_request, request_overview
+
+    stop = 4 * 3600.0
+    sine = load_request("sine", level_a=10.0, base_a=-5.0, frequency_hz=0.05, stop_time_s=stop, ts_s=0.1)
+    assert len(sine["t"]) > 20000 and (min(sine["i_a"]), max(sine["i_a"])) == (-15.0, 5.0)
+    over = request_overview(sine, stop)
+    assert len(over["t"]) == len(over["i_a"]) <= 3 * 400 + 1 and over["t"][0] == 0.0 and over["t"][-1] == stop
+    assert all(b >= a for a, b in zip(over["t"], over["t"][1:]))
+    assert (min(over["i_a"]), max(over["i_a"])) == (-15.0, 5.0)
+    # a part is 36 s, almost two periods of 20 s: every part holds a crest and a trough
+    assert over["i_a"].count(5.0) >= 400 and over["i_a"].count(-15.0) >= 400
+    square = load_request("square", level_a=-10.0, base_a=0.0, frequency_hz=1.0, duty=0.3, stop_time_s=3600.0, ts_s=0.1)
+    assert len(square["t"]) > 400 and set(request_overview(square, 3600.0)["i_a"]) == {-10.0, 0.0}
+
+
+@pytest.mark.parametrize("held, stop", [({"t": [], "i_a": []}, 60.0), ({"t": [0.0, 1.0], "i_a": [1.0]}, 60.0),
+                                        ({"t": [0.0], "i_a": [1.0]}, 0.0), ({"t": [1.0, 0.0], "i_a": [1.0, 2.0]}, 60.0),
+                                        ({"i_a": [1.0]}, 60.0)])
+def test_an_overview_needs_a_held_curve_and_a_length(held, stop):
+    from bms_core.scenarios import request_overview
+
+    with pytest.raises(ValueError):
+        request_overview(held, stop)

@@ -45,8 +45,14 @@ def test_page_3_lists_the_tier1_sets_and_not_the_safety_profile(ui_dir):
     assert not at.exception, at.exception
     sel = next(s for s in at.selectbox if s.label == LABEL)
     files = sorted((ROOT / "requirements").glob("REQSET-*.yaml"))
-    assert list(sel.options) == [f.name for f in files if not _derived(f)]
-    assert "REQSET-M50T-3S4P-SAFETY-V0.yaml" not in sel.options
+    # since 2026-11-29 a choice says what its set is for, then its file name (the value of a choice is the file name)
+    assert [o.rsplit(" · ", 1)[-1] for o in sel.options] == [f.name for f in files if not _derived(f)]
+    assert not [o for o in sel.options if "REQSET-M50T-3S4P-SAFETY-V0" in o]
+    assert ("LG M50T limits, from the product specification of the cell: the set to judge with · REQSET-M50T-3S4P-V0.yaml"
+            in sel.options)
+    assert ("Example values of the first PoC, not limits of a cell: structural checks only · REQSET-POC-ILLUSTRATIVE.yaml"
+            in sel.options)
+    assert "keeps \"3S4P\" in its name from the pack it was first written for" in sel.help
     assert sel.value == "REQSET-M50T-3S4P-V0.yaml"                     # the default oracle source is unchanged
     assert any("REQSET-M50T-3S4P-SAFETY-V0" in str(c.value) and "not listed" in str(c.value) for c in at.caption)
 

@@ -4571,6 +4571,48 @@ def _selectable_reqsets() -> list[Path]:
     return [f for f in files if not _is_derived_profile(str(f), f.stat().st_mtime_ns)]
 
 
+#: What the requirement sets of the repository are for, in the words of the choice of page ③ (asked for by the lead on
+#: 2026-11-29). The file names alone do not say it, and "3S4P" in the name of the M50T set is the pack it was first
+#: written for, not a limit of the set. The names of the files and the ids of the sets stay what they are: run
+#: records, recorded runs and documents name them, with the hash of the file.
+REQSET_PURPOSE = {
+    "REQSET-M50T-3S4P-V0.yaml": "LG M50T limits, from the product specification of the cell: the set to judge with",
+    "REQSET-POC-ILLUSTRATIVE.yaml": "Example values of the first PoC, not limits of a cell: structural checks only",
+}
+REQSET_HELP = ("What a set is for stands in front of its file name. The M50T set keeps \"3S4P\" in its name from the pack "
+               "it was first written for: its voltage and temperature limits hold for 1 to 16 groups in series and 1 to 8 "
+               "cells in parallel, its over-current limits are written for 4 cells in parallel.")
+
+
+@st.cache_data(show_spinner=False)
+def _reqset_cell(path: str, mtime_ns: int) -> str:
+    """The cell a requirement set names (reqset.cell.name), "" when its file does not say; mtime_ns keys the cache."""
+    import yaml
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = yaml.safe_load(f) or {}
+        return str(((data.get("reqset") or {}).get("cell") or {}).get("name") or "")
+    except Exception:  # noqa: BLE001  (an unreadable set stays listed under its file name; _reqset reports its problem)
+        return ""
+
+
+def _reqset_label(path: Path, held: dict | None) -> str:
+    """One choice of the requirement sets of page ③: what the set is for, then its file name. A set of the repository
+    has its purpose (REQSET_PURPOSE); the copy of a session says what it is a copy of; any other file says the cell it
+    names."""
+    name = Path(path).name
+    if held and Path(path) == Path(held["path"]):
+        what = f"The copy of this session: {held['base_id']} with the recovery levels chosen on page ⑥"
+    elif name in REQSET_PURPOSE:
+        what = REQSET_PURPOSE[name]
+    else:
+        try:
+            what = _reqset_cell(str(path), Path(path).stat().st_mtime_ns)
+        except OSError:
+            what = ""
+    return f"{what} · {name}" if what else name
+
+
 def page_requirements() -> None:
     st.header("③ Requirements & DUT thresholds")
     st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
@@ -4581,8 +4623,9 @@ def page_requirements() -> None:
         files = files + [Path(held["path"])]        # the session's own copy (page ⑥) is a choice while it is in use
     names = [f.name for f in files]
     cur = Path(st.session_state.reqset_path).name
+    labels = {f.name: _reqset_label(f, held) for f in files}
     sel = st.selectbox("Requirement set (the oracle source)", names, index=names.index(cur) if cur in names else 0,
-                       key="reqset_select")
+                       key="reqset_select", format_func=lambda name: labels.get(name, name), help=REQSET_HELP)
     st.caption("Tier-2 safety calibration profiles derived from a tier-1 set (for example REQSET-M50T-3S4P-SAFETY-V0) "
                "are not listed: they run as the tier-2 pass of the safety flow, not as a stand-alone oracle source.")
     if files[names.index(sel)] != Path(st.session_state.reqset_path):
@@ -5216,6 +5259,30 @@ def _load_command_changes() -> list:
     return changes
 
 
+#: the name of the time axis of the strip under a curve of page ④: the whole run, in minutes from ten minutes on
+WHOLE_RUN_MIN, WHOLE_RUN_S = "whole run: t [min]", "whole run: t [s]"
+
+
+def _whole_run_chart(request: dict, stop_time: float, shown_s: float, name: str) -> bool:
+    """Page ④, under the curve of the first seconds: the requested current over the whole run, when the run is longer
+    than what that curve shows. Asked for by the lead on 2026-11-29: the length of a run was nowhere in the picture,
+    so the time axis of the first seconds (30 s, or three periods) read as if the run could not be longer, and a
+    longest time above 60 minutes changed nothing one could see. The curve is thinned for a long run
+    (bms_core.scenarios.request_overview): the band a periodic current fills stays the band it is. True when the
+    strip was drawn."""
+    if not stop_time > shown_s:
+        return False
+    from bms_core.scenarios import request_overview
+    try:
+        whole = request_overview(request, stop_time)
+    except ValueError:
+        return False                                    # no picture rather than an error: the first curve is there
+    minutes = stop_time >= 600.0
+    axis = WHOLE_RUN_MIN if minutes else WHOLE_RUN_S
+    st.line_chart(pd.DataFrame({axis: [t / 60.0 if minutes else t for t in whole["t"]], name: whole["i_a"]}), x=axis, height=130)
+    return True
+
+
 def _load_applicable(reqs: list, request: dict, stop_time: float) -> tuple[list, list[str]]:
     """Of the requirements, those whose applicability covers a run of this request with the pack of page ① (the rule the
     judge uses, bms_core/oracle/applicability.py), and for every other one a sentence that says why it does not apply. A
@@ -5398,8 +5465,11 @@ def _charger_form(rs, ts: float, folds: list) -> None:
     ys.append(ys[-1])
     with plot:
         st.line_chart(pd.DataFrame({"t [s]": xs, "current setting of the charger [A]": ys}), x="t [s]", height=200)
+        whole = _whole_run_chart(request, stop_time, shown_s, "current setting of the charger [A]")
         st.caption(f"Checks {len(verifies)} requirement(s) · {_expect_words(expect_choice)} · {current:g} A, then "
-                   f"{volts * ns:.2f} V at the terminals")
+                   f"{volts * ns:.2f} V at the terminals"
+                   + (f" · above the first {shown_s:g} s, below the whole run: "
+                      + (f"at most {_length_text(stop_time)}" if until_stop else _length_text(stop_time)) if whole else ""))
     with more:
         st.caption(f"The first {shown_s:g} s of {stop_time:g} s. The charger gives {current:g} A (constant current) until the pack "
                    f"reaches {volts * ns:.2f} V at its terminals; from there it holds that voltage and the current falls by "
@@ -5578,8 +5648,12 @@ def _load_tab(rs, folds: list) -> None:
     ys.append(ys[-1])
     with plot:
         st.line_chart(pd.DataFrame({"t [s]": xs, "requested current [A] (+ charge)": ys}), x="t [s]", height=200)
-        st.caption(f"Checks {len(verifies)} requirement(s) · {_expect_words(expect_choice)} · the first {shown_s:g} s of "
-                   + (f"at most {_length_text(stop_time)}" if until_stop else _length_text(stop_time)))
+        length = f"at most {_length_text(stop_time)}" if until_stop else _length_text(stop_time)
+        if _whole_run_chart(request, stop_time, shown_s, "requested current [A] (+ charge)"):
+            where = f"above the first {shown_s:g} s, below the whole run: {length}"
+        else:                                           # a run the first curve shows whole
+            where = f"the first {shown_s:g} s of {length}"
+        st.caption(f"Checks {len(verifies)} requirement(s) · {_expect_words(expect_choice)} · {where}")
     with more:
         st.caption(f"The first {shown_s:g} s of {stop_time:g} s; {len(tt)} breakpoint(s), every one a whole number of ticks of "
                    f"{ts:g} s. Verifies {len(verifies)} requirement(s): {', '.join(verifies)}; expectation {expect}.")
