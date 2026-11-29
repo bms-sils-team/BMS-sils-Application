@@ -23,7 +23,8 @@ misses its target is reported as it is.
     전류 요구사항 3개는 시나리오가 없고, FET 논리 2개와 액추에이터 지연 1개는 검사는 되지만 트립
     요구사항 이름으로 기록되며, 과전압 결과 요구사항 1개는 가상 팩의 검증 구간 밖이라 늘 INCONCLUSIVE입니다.
 - 한계: 변이 시험은 v1 예제 펌웨어 기준입니다(시연 펌웨어 v2 기준은 아직 없음). 가상 팩이 엄격 기준으로
-  검증된 구간은 25 °C, SOC 0.3~0.4뿐입니다. 1S4P 모듈 실측 비교는 하지 않았습니다.
+  검증된 구간은 25 °C, SOC 0.3~0.4뿐입니다. 1S4P 모듈 실측 비교는 2026-11-30에 한 번 했고(기준을 먼저 고정),
+  모듈 전압은 기준 밖, 셀별 전류는 기준 안이었습니다(5절, `module_blind_check.md`).
 - 2026-11-12에 다시 돌려 기록과 같은 값을 확인한 항목은 표의 마지막 열에 적었습니다.
 
 ## 1. Targets
@@ -38,7 +39,9 @@ Where a row has a target, the target was fixed before the result was known:
 | no FAIL on correct firmware; FAIL only on the predicted scenarios; no PASS and no FAIL for firmware that cannot be judged; same input, same log | properties the platform must have by design ("Key rules" of [`README.md`](../README.md)); the predictions for the defective copies are in `tests/fixtures/team_fw/README.md` |
 | every requirement that can be judged has a verdict of its own | the plan of 2026-11-11 |
 
-Speed and the measured 1S4P module have no target.
+Speed has no target. The measured 1S4P module had none on 2026-11-12; the check of 2026-11-30 fixed its criteria
+before its result ([`module_blind_check.md`](module_blind_check.md)): the voltage limits of the pack row, and for
+every branch current an RMSE of at most 5 % and a largest error of at most 12.5 % of the mean branch current.
 
 ## 2. The table
 
@@ -54,7 +57,7 @@ Speed and the measured 1S4P module have no target.
 | | firmware that cannot be judged | never PASS, never FAIL | build error and interface error: **174 of 174 INCONCLUSIVE**, exit code 3 | yes, same |
 | virtual pack accuracy | voltage error against measurement | RMSE at most 20 mV, maximum at most 50 mV | primary hold-out: **19.18 mV / 47.11 mV**; validated under the strict rule only at 25 °C and SOC 0.3 to 0.4 (section 5) | no (2026-11-03) |
 | | Simscape pack against the identified equations | at most 1 mV | worst case **0.0015 mV** | no (2026-11-06) |
-| | measured 1S4P module | none | **not done** | |
+| | measured 1S4P module (added 2026-11-30) | voltage: RMSE at most 20 mV, maximum at most 50 mV; every branch current: RMSE at most 5 %, maximum at most 12.5 % | one module, one discharge, SOC 0.1 to 0.9: voltage **36.8 mV / 103.2 mV: target missed** (the platform's pack with the shipped cell model: 45.3 mV / 133.6 mV); branch currents **2.45 % / 7.50 %** (section 5) | run once, 2026-11-30 |
 
 ## 3. Verdict trust
 
@@ -208,8 +211,16 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
   worst maximum 0.0015 mV (limit 1 mV). The shipped stage against the simulator of the identification:
   0.0004 mV (limit 3 mV). A group of unequal parallel cells against an independent solver: 0.0003 mV (limit
   1 mV). Measured on 2026-11-06.
-- **Not done.** The comparison with a measured 1S4P module (public data set, not downloaded) and a thermal
-  model. The cell temperature is an input.
+- **Measured 1S4P module (2026-11-30).** One public module of four M50T cells in parallel (25 °C, one discharge at
+  about 0.66C) against the virtual module, with criteria fixed before the result
+  ([`module_blind_check.md`](module_blind_check.md)). In SOC 0.1 to 0.9 the module voltage is off by 36.8 mV RMSE
+  and 103.2 mV at most (limits 20 and 50): target missed. Every branch current is within 2.45 % RMSE and 7.50 %
+  at most (limits 5 and 12.5), and the model is not closer to the measurement than an equal split, because the
+  measured currents are equal within the accuracy of their sensors. Looked at after the result: one cell model
+  driven by the current its cell carried is off in the same way, so the error is that of the cell model over a long
+  discharge (SOC 0.5 to 0.8 and below 0.3), not of the parallel connection.
+- **Not done.** A series connection or a whole pack against a measurement, and a thermal model. The cell
+  temperature is an input.
 
 ## 6. Limits
 

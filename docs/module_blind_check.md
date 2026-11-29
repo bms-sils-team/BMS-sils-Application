@@ -15,7 +15,8 @@ tool reads them are in `tools/module_check/criteria_2026-11-29.json`, committed 
 
 This file has two parts. Sections 1 to 9 are the check as it was fixed, and they do not change once the first result
 of a module exists. Section 10 holds the results: 10.1 (the cell models on their own single-cell records) was
-written before any module record was simulated, the rest is empty until the check has been run. A change of method after the first
+written before any module record was simulated, 10.2 holds the results of the check as it was fixed, and 10.3
+what was looked at after those results (no part of the check). A change of method after the first
 result is written into section 10 as BEFORE and AFTER, is applied to every record, and leaves the first result in
 place.
 
@@ -43,6 +44,16 @@ place.
 - **결과가 뜻하는 범위**: 모듈 하나, 셀 네 개, 방전 한 번에 대한 것입니다. 기준 안이면 "병렬 모듈 수준까지 실측과
   비교했다"고 말할 수 있고, 팩 전체(직렬 연결부, 셀 사이 온도 차)나 다른 온도·노화에 대해서는 말할 수 없습니다.
 - 기준을 넘든 못 넘든 결과는 그대로 10절에 적습니다.
+- **결과 (2026-11-30, 10.2절)**: 주 비교에서 **모듈 전압은 기준 밖**입니다(SOC 0.1~0.9에서 RMSE 36.8 mV, 최대
+  103.2 mV; 가상 모듈이 평균 27 mV 낮음). **셀별 전류는 기준 안**입니다(셀마다 RMSE 2.45 % 이하, 최대 7.5 % 이하).
+  균등 분배보다 가깝다고는 할 수 없습니다(네 셀 중 한 셀만 더 가까움; 실측 전류가 서로 0.5~1.8 %밖에 다르지 않아
+  센서 정확도 수준). 플랫폼의 팩 그대로(출하 S5 + 셀별 편차)는 전압 45.3 mV / 133.6 mV로 역시 기준 밖입니다. 3 mΩ
+  기록은 가정한 배치로는 모든 항목이 기준 밖입니다.
+- **결과를 본 뒤의 분석 (10.3절, 검사의 일부 아님)**: 셀 모델 하나를 그 셀에 실제로 흐른 전류로 돌려도 같은 자리에서
+  같은 크기로 어긋납니다(셀별 RMSE 25.7~43.8 mV). 오차는 병렬로 묶는 계산이 아니라 셀 모델에서 옵니다: 90분 연속
+  방전의 SOC 0.5~0.8(6분 펄스 뒤 휴지로 식별한 느린 RC 쌍이 너무 큼)과 0.3 아래(OCV 표가 낮음). 3 mΩ 기록은 양쪽
+  버스바에 3 mΩ씩, 단자 쪽 구간에도 있다고 보면 전압 오차가 주 기록과 구간별로 11 mV 안에서 같아집니다(논문에 저항
+  위치가 없어 추정).
 
 ## 1. Why, and what a result can show
 
@@ -350,6 +361,179 @@ What these numbers say:
 
 Nothing of sections 4 to 8 was changed after these numbers were seen.
 
-### 10.2 The module records
+### 10.2 The module records (run on 2026-11-30)
 
-Empty until the check has been run.
+Run at the commit that holds the tool and the criteria file, with the sub-step of the platform (0.002 s). All eight
+runs were fixed before the first one was started, and they were started together. The outcomes are those of section
+8. One run per record is counted; the others are reported next to it, as planned.
+
+| run | V: RMSE / largest / mean error [mV] (limits 20 / 50) | V | I: worst cell, RMSE / largest [% of the mean branch current] (limits 5 / 12.5) | I | B: RMSE of the model over RMSE of the equal split, positions 1 to 4 | B |
+|---|---|---|---|---|---|---|
+| **primary, counted**: four cell models, no resistance between the cells, k = 0.9879 | **36.8 / 103.2** / -27.2 | **outside** | **2.45 / 7.50** | **within** | 1.29 / 2.92 / 2.12 / 0.76 | **outside** |
+| primary with k = 1 (currents as measured) | 45.7 / 135.6 / -35.7 | outside | 2.49 / 7.79 | within | 1.34 / 3.13 / 2.17 / 0.82 | outside |
+| the platform's pack: shipped S5 with the capacity and R0 deviations of the four cells (section 7) | 45.3 / 133.6 / -34.2 | outside | 1.35 / 4.58 | within | 0.94 / 2.02 / 1.17 / 0.52 | outside |
+| the platform's pack: shipped S5, four equal cells | 43.5 / 127.1 / -32.4 | outside | 1.76 / 7.22 | within | 1 / 1 / 1 / 1 (the model is the equal split) | does not apply |
+| **secondary, counted**: 3 mOhm between neighbours, k = 0.9828 | **113.9 / 141.9** / +112.2 | **outside** | **9.26 / 21.57** | **outside** | 0.63 / 1.00 / 0.63 / 0.75 | **outside** |
+| secondary with k = 1 | 100.4 / 131.8 / +97.8 | outside | 9.05 / 21.69 | outside | 0.64 / 1.14 / 0.64 / 0.78 | outside |
+| secondary with 6 mOhm between neighbours | 71.1 / 100.6 / +68.2 | outside | 7.12 / 13.95 | outside | 0.49 / 1.11 / 0.56 / 0.54 | outside |
+| secondary with no resistance between the cells (what a pack without links says) | 156.3 / 187.0 / +154.8 | outside | 15.48 / 36.63 | outside | 1.06 / 1.14 / 0.97 / 1.18 | outside |
+
+The mean branch current is 3.18 A in the primary record and 3.96 A in the secondary one. Both ways of making the
+branch currents add up give the same numbers in every run, as section 5.2 expected, so no outcome is "not
+assessable". With four equal cells the model is the equal split itself, so B does not apply to that run; it
+also shows that the equal split alone is within criterion I on this record (1.76 % and 7.22 %), which is why B
+is part of the check.
+
+**What the check says.** For the primary record, the one with the conditions of the platform's pack:
+
+- **Module voltage: outside.** RMSE 36.8 mV against 20 mV, largest error 103.2 mV against 50 mV, in the core window.
+  The virtual module is too low by 27 mV on average.
+- **Branch currents: within.** Every cell within 2.45 % (RMSE) and 7.50 % (largest error) of the mean branch current,
+  against limits of 5 % and 12.5 %.
+- **Against the equal split: outside.** The model is closer to the measurement than the equal split in one cell of
+  four. The measured branch currents differ from the equal split by 0.5 to 1.8 % (RMSE), which is the size of the
+  accuracy of the sensors (section 9), so this record cannot show a sharing that differs from "equal"; it shows that
+  the model's own differences between the cells, 1.1 to 2.5 %, are not the measured ones.
+
+So the check as it was fixed does not show that the virtual module reproduces the voltage of the measured module
+within the limits of the cell study. The platform's pack as shipped is outside as well (45.3 mV / 133.6 mV).
+
+The primary record by SOC bin (mean simulated SOC; errors are model minus measurement, in mV):
+
+| SOC bin | 0.9-1.0 | 0.8-0.9 | 0.7-0.8 | 0.6-0.7 | 0.5-0.6 | 0.4-0.5 | 0.3-0.4 | 0.2-0.3 | 0.1-0.2 | 0-0.1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| four cell models: mean error | +1 | -4 | -26 | -55 | -36 | -5 | -1 | -28 | -63 | -133 |
+| four cell models: RMSE | 6.2 | 6.3 | 27.6 | 55.5 | 37.8 | 6.6 | 1.6 | 29.6 | 67.7 | 142.0 |
+| four cell models: largest error | 14.9 | 16.0 | 41.5 | 63.7 | 58.0 | 16.0 | 5.1 | 38.9 | 103.2 | 247.3 |
+| the platform's pack with deviations: mean error | +9 | +4 | -15 | -63 | -59 | -24 | -17 | -23 | -77 | -299 |
+| the platform's pack with deviations: RMSE | 9.1 | 5.2 | 20.5 | 64.0 | 59.9 | 25.0 | 17.4 | 23.2 | 82.5 | 335.1 |
+
+Above SOC 0.8 and between 0.3 and 0.5 the four cell models are within 16 mV at every sample. The error sits between
+SOC 0.5 and 0.8 (up to 64 mV too low) and below 0.3 (growing to 103 mV at SOC 0.1).
+
+The branch currents of the primary record in the core window (errors against the measured current times k):
+
+| position (cell) | 1 (P7) | 2 (P17) | 3 (P19) | 4 (P13) |
+|---|---|---|---|---|
+| model: RMSE [A] (of the mean branch current) | 0.034 (1.06 %) | 0.045 (1.42 %) | 0.078 (2.45 %) | 0.045 (1.40 %) |
+| model: largest error [A] | 0.102 (3.22 %) | 0.186 (5.84 %) | 0.238 (7.50 %) | 0.233 (7.32 %) |
+| equal split: RMSE [A] | 0.026 (0.82 %) | 0.015 (0.49 %) | 0.037 (1.16 %) | 0.058 (1.83 %) |
+| equal split: largest error [A] | 0.088 (2.78 %) | 0.065 (2.04 %) | 0.092 (2.91 %) | 0.230 (7.22 %) |
+
+Reported without a criterion, as planned:
+
+- The start: 4.1702 V after a rest of 1799 s; SOC 0.986, 0.986, 0.988, 0.986 (the four cell models), 0.976 (S5).
+- The input: the branch currents move 19.432 Ah in the discharge, the charge after it 19.196 Ah, so k = 0.98786; the
+  mean input is 12.72 A, where the tester logs 14.55 A (21.97 Ah).
+- The first sample of the discharge: 4.0786 V measured, 4.0850 V simulated. The step of the voltage when the current
+  sets in is reproduced within 7 mV, so the module without resistance between the cells shows no resistance that the
+  model lacks.
+- The end of the discharge: the mean simulated SOC is -0.003 when the measured module reaches 2.5 V, and the
+  simulated voltage is 2.305 V there (195 mV low; 247 mV low at most, shortly before). After 45 minutes of rest the
+  module is at 2.936 V and the virtual one at 2.511 V: the OCV tables end at 2.51 V at SOC 0, and a module
+  discharged to 2.5 V comes to rest 0.4 V above that.
+- With k = 1 every voltage number is worse (45.7 mV / 135.6 mV): the charge balance moved the input toward the
+  measurement, it did not bring the check inside.
+
+The secondary record (3 mOhm between the cells) is outside in every quantity under the counted assumption. The
+simulated voltage is about 110 mV too high over the whole discharge, from its first sample on (3.877 V measured,
+4.016 V simulated), and the current of the first position is off by 9 % (RMSE). With 6 mOhm between neighbours both
+the voltage and the currents are closer, and neither is within. With no resistance between the cells the model
+is as far from the measured currents as the equal split (ratios 0.97 to 1.18): the unequal sharing of this
+record comes from the resistance between its cells. Section 10.3 looks at why the voltage is off.
+
+### 10.3 After the result: where the error comes from (not part of the check)
+
+Everything in this section was done after the results of 10.2 were known. It changes no outcome and is no result of
+the check; it is here so that a reader can see what the result is made of. No model was changed.
+
+**The cell models, not the equations of the pack.** In a module without resistance between the cells every cell sits
+at the terminal voltage. Each cell model was therefore run alone, driven by the current its own cell carried
+(measured, times k), from the same start:
+
+| | P7 alone | P17 alone | P19 alone | P13 alone | the four as a group (10.2) |
+|---|---|---|---|---|---|
+| RMSE / largest error in the core window [mV] | 43.8 / 126.7 | 43.7 / 119.9 | 25.7 / 67.8 | 35.2 / 95.3 | 36.8 / 103.2 |
+| mean error [mV] | -34.3 | -35.1 | -14.3 | -25.5 | -27.2 |
+| mean error in SOC 0.6-0.7 [mV] | -62 | -64 | -40 | -56 | -55 |
+| mean error in SOC 0.1-0.2 [mV] | -77 | -73 | -42 | -57 | -63 |
+
+A single cell model that is given the current its cell really carried is off in the same places and by the same
+amounts as the group. The current split of the group adds nothing to the voltage error: the error is that of the
+cell models under a long constant discharge.
+
+**Which part of a cell model.** The group again with one part of every cell model switched off (same input):
+
+| | as identified | without the second, slow RC pair | without both RC pairs |
+|---|---|---|---|
+| RMSE / largest error in the core window [mV] | 36.8 / 103.2 | 30.3 / 66.0 | 68.7 / 93.3 |
+| mean error [mV] | -27.2 | +20.8 | +66.6 |
+| mean error per bin, SOC 0.9-1.0 down to 0.1-0.2 [mV] | +1, -4, -26, -55, -36, -5, -1, -28, -63 | +24, +32, +30, +24, +19, +29, +41, +19, -28 | +46, +62, +68, +67, +65, +81, +88, +65, +37 |
+
+The cells do have a slow voltage drop that the first RC pair and R0 do not hold (without the second pair the model
+is 20 to 40 mV too high). The second RC pair holds too much of it between SOC 0.5 and 0.8: at SOC 0.7 its
+resistance comes out at 47 to 56 mOhm with a time constant of 1490 to 1760 s. These values come from the rest of
+60 minutes after a pulse of 6 minutes, scaled up by a factor of 4.7 to 5.4 because the pulse is short against the
+time constant (the saturation correction of `fit_pulses`); a discharge of 90 minutes lets the pair build up fully,
+and the cells do not drop that much. Below
+SOC 0.3 the OCV tables are too low as well (section 10.1). The shipped S5 has the same structure and the same kind of
+values there (54 mOhm and 1237 s at SOC 0.65).
+
+**Temperature.** The surface temperature of the cells rose from 24.9-25.4 degC to 26.7-28.7 degC during the
+discharge. A rise of 2 to 4 K does not explain errors of this size.
+
+**The secondary record and a resistance at the terminals.** A resistance between the module terminals and the first
+cell changes no cell current; it moves the terminal voltage by its value times the input current, so it can be added
+to a finished run. For the run with 6 mOhm between neighbours, the terminal resistance that gives the mean error of
+the primary record is 6.03 mOhm, and with 6 mOhm:
+
+| SOC bin | 0.9-1.0 | 0.8-0.9 | 0.7-0.8 | 0.6-0.7 | 0.5-0.6 | 0.4-0.5 | 0.3-0.4 | 0.2-0.3 | 0.1-0.2 |
+|---|---|---|---|---|---|---|---|---|---|
+| secondary record, 6 mOhm between neighbours and 6 mOhm at the terminals: mean error [mV] | +5 | -7 | -33 | -54 | -35 | -9 | -4 | -20 | -52 |
+| primary record: mean error [mV] | +1 | -4 | -26 | -55 | -36 | -5 | -1 | -28 | -63 |
+
+With that topology the voltage of the secondary record has RMSE 33.6 mV and a largest error of 81.3 mV in the core
+window, and its error by SOC bin is that of the primary record within 11 mV. The article does not say where the
+resistors sit; these numbers fit a module with 3 mOhm on both bars in every segment, the one at the terminals
+included. If that is what was built, the second module (three other cells, a current a quarter higher) shows the same
+cell-model error as the first, and the ladder adds no error of its own to the voltage. This is a reading of the
+result, found after it; the counted assumption (3 mOhm per pair, none at the terminals) stands as the outcome of the
+check. The branch currents do not depend on the terminal resistance: with 6 mOhm between neighbours they are within
+3.8 to 7.1 % (RMSE) per cell, where the equal split is off by 3.4 to 14.7 %.
+
+**What this means for the platform.**
+
+- The equations that join cells in parallel are not where the error is. This is the first comparison of them with a
+  measurement, and nothing in it speaks against them.
+- The cell model built by the S5 rules does not hold 20 mV / 50 mV over a long constant discharge: it is too low
+  between SOC 0.5 and 0.8 and below 0.3. On this record it holds them where it was validated before (SOC 0.3 to 0.4:
+  RMSE 1.6 mV with the cell models of the module, 17.4 mV with the shipped S5) and in SOC 0.8 to 1.0.
+- The validity map of the shipped model (one validated SOC bin) already keeps the platform from making outcome claims
+  outside that bin. This check gives no reason to widen it.
+- Improving the slow dynamics and the low-SOC OCV of the cell model is a change of the identification, not of this
+  check, and is the lead's decision.
+
+## 11. How to repeat it
+
+The data set has to be under the data root (`docs/data_sources.md`; `tools/get_data.py --set all`). MATLAB R2026a for
+steps 1 and 2, Python 3.12 for the rest, from the root of the working tree.
+
+1. The cell models and their own results (section 10.1), into `runs/module_1s4p/cells/` (not in git):
+   `matlab -batch "addpath('engine'); bms_engine.ident.run_piombo_cells();"`
+2. The two module records as CSV files, into a folder outside the repository (a CSV is a full copy of a published
+   record): `bms_engine.data.piombo2024_module("M1_NMC_Unaged_R0_T25", CsvFile = "<folder>/M1_NMC_Unaged_R0_T25.csv")`,
+   and the same for `M1_NMC_Unaged_R3_T25`.
+3. The deviations of the platform's pack for the cells of the primary record (section 7):
+   `py -3.12 -P tools/module_check/platform_deviation.py --summary runs/module_1s4p/cells/summary.json --stage engine/plant/m50t_s5.json --cells P7 P17 P19 P13 --out runs/module_1s4p/platform/deviation_R0_T25.json`
+4. The runs of section 10.2, each with `--criteria tools/module_check/criteria_2026-11-29.json --input branch-sum`
+   and, except for the two runs with k = 1, `--balance-steps 7 8`:
+   - primary: `py -3.12 -P tools/module_check/run_check.py --record <folder>/M1_NMC_Unaged_R0_T25.csv --cells runs/module_1s4p/cells/P7.json runs/module_1s4p/cells/P17.json runs/module_1s4p/cells/P19.json runs/module_1s4p/cells/P13.json --out <out folder>` with the options above;
+   - the platform's pack: `--platform-stage engine/plant/m50t_s5.json` in place of `--cells ...`, with
+     `--deviation runs/module_1s4p/platform/deviation_R0_T25.json` or without a deviation file;
+   - secondary: the record `M1_NMC_Unaged_R3_T25.csv`, the cells P17, P4, P10, P16 in that order, and
+     `--link-mohm 3`, `6` or `0`.
+
+Each run writes `report.json` (inputs with their hashes, criteria, metrics, outcomes; the same inputs give the same
+bytes) and `simulated.csv`. The tests of the tools need no data: `tests/python/test_module_check.py`,
+`tests/python/test_module_check_deviation.py`, `engine/tests/test_ident_piombo_cells.m` (its second part and
+`engine/tests/test_data_piombo_module.m` read the data set and are skipped without it).

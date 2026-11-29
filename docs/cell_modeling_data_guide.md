@@ -6,7 +6,7 @@
 - 기본 홀드아웃 H1(SOC 0.1-0.9)의 전압 RMSE는 데이터시트만 쓴 S0 347.03 mV → C/10 방전 OCV를 더한 S1 37.05 mV → GITT 펄스 전압강하(S2) 33.99 mV → 펄스 후 이완 곡선으로 RC 1쌍(S3) 14.37 mV로 줄었고, S3에서 처음으로 판정 기준(RMSE ≤ 20 mV, 최대 오차 ≤ 50 mV)을 통과했습니다. 1시간 이완 전체로 RC 2쌍을 맞춘 출하 모델 S5는 19.18 mV입니다.
 - 그러나 10 % SOC 구간별 엄격 검증에서는 S5가 SOC 0.3-0.4 한 구간(-1.50~+0.51 C, 25 °C)만 검증되었습니다. 0-10 % 구간은 모든 단계에서 실패했고, 10 °C 주행 기록(H8)은 모든 단계에서 기준을 넘었습니다(최선 27.99 mV).
 - 부족했던 데이터: 25 °C 이외 온도의 OCV·펄스, 저 SOC의 휴지 OCV와 잘리지 않은 펄스, SOC 중간에서 충·방전 방향이 바뀌는 부분 사이클(히스테리시스 속도), 외부 데이터 셀의 독립 용량 측정, 셀별(분기) 전류가 측정된 모듈 데이터입니다.
-- 가상 직/병렬 모듈은 같은 셀 모델과의 수치 일치(최대 오차 0.0015 mV 이하)만 검증되었고, 실제 측정 모듈과는 아직 비교하지 않았습니다. 다음 단계는 Mendeley 1S4P 블라인드 비교(셀 데이터로만 맞추고 모듈 데이터로만 비교, 판정 기준은 결과 전에 고정)입니다.
+- 가상 직/병렬 모듈은 같은 셀 모델과의 수치 일치(최대 오차 0.0015 mV 이하)가 검증되었습니다. 실제 측정 모듈과는 2026-11-30에 Mendeley 1S4P 블라인드 비교(셀 데이터로만 맞추고 모듈 데이터로만 비교, 판정 기준은 결과 전에 고정)를 한 번 했고, 모듈 전압은 기준 밖(RMSE 36.8 mV / 최대 103.2 mV), 셀별 전류는 기준 안이었습니다(`module_blind_check.md`). 오차는 긴 연속 방전에서 셀 모델이 내는 것이었습니다.
 - 2장은 새 셀 시험 체크리스트, 3장은 방법상의 교훈, 4장은 "최소 데이터셋" 두 가지(단일 온도 보호 SW SIL용 / SOC·온도·C-rate 전 범위 검증 팩 모델용)입니다. A에는 이 프로젝트 수치로 본 기대 정확도를 적었고, B는 측정 결과가 없어 정확도를 약속할 수 없습니다.
 
 ## About this guide
@@ -26,10 +26,11 @@ v2 study of 2026-11-02, regenerated on 2026-11-03 without numeric change.
 
 **Not validated yet** (details in section 1):
 
-- the virtual series/parallel module against any measured module. Only its numerical fidelity to
-  the cell model is verified (section 1.4). The planned next step is the Mendeley 1S4P blind
-  check: cell-level data only for fitting, module data only for comparison, criteria fixed before
-  any result;
+- the virtual series/parallel module against a measured module. Its numerical fidelity to the cell
+  model is verified (section 1.4). The Mendeley 1S4P blind check (cell-level data only for fitting,
+  module data only for comparison, criteria fixed before any result) was run on 2026-11-30: the
+  module voltage is outside the criteria over a full discharge, the branch currents are within
+  them (`module_blind_check.md`);
 - any temperature other than 25 degC;
 - any SOC outside the single validated 10 % bin of the shipped stage (SOC 0.3..0.4), in
   particular the SOC ends where the voltage protections act;
@@ -212,8 +213,10 @@ What this does and does not show:
   cell model predicts, in these three configurations. For a given cell current each simulated
   cell is as good, or as bad, as the cell model; how the current splits between different
   parallel cells is a model prediction that no measurement has checked.
-- **Not shown:** that the virtual module matches a measured module. No measured series or
-  parallel module has been compared yet. Real modules add effects the virtual pack does not have:
+- **Not shown:** that the virtual module matches a measured module. One measured parallel module
+  was compared on 2026-11-30 (`module_blind_check.md`): voltage outside the criteria (36.8 mV RMSE,
+  103.2 mV at most, SOC 0.1 to 0.9), branch currents within them; no series module has been
+  compared. Real modules add effects the virtual pack does not have:
   interconnect resistances (`engine/+bms_engine/build_pack_library.m` builds the parallel
   assembly from cells only and sets none), cell-to-cell differences beyond the measured spread,
   and temperature differences between cells.
@@ -224,8 +227,11 @@ What this does and does not show:
   (`docs/architecture.md`). The heterogeneous test above shows how far the modelled split can move
   away from an equal split when cells differ; only measured branch currents can check it on
   hardware, and comparing with them will also need a per-cell current log on the virtual side.
-- **Planned next step:** the Mendeley zh58byr53c 1S4P blind check. Cell-level data only for
-  fitting, module data only for comparison, criteria fixed before any result.
+- **Done on 2026-11-30:** the Mendeley zh58byr53c 1S4P blind check (cell-level data only for
+  fitting, module data only for comparison, criteria fixed before any result). Its voltage error
+  is that of the cell model over a long constant discharge; the lesson for a cell test plan is in
+  `module_blind_check.md`, section 10.3: a slow RC pair identified from rests after short pulses
+  does not carry over to a discharge of 90 minutes.
 
 ## 2. Test-protocol checklist for a new cell
 
@@ -480,8 +486,8 @@ Choose them before any model result and never fit on them.
 > promised. The target is the same per-bin criteria (RMSE <= 20 mV, max \|error\| <= 50 mV) in every
 > claimed SOC bin, temperature and C-rate range. The M50T shows what the cell model reached at
 > 25 degC in mid SOC (box A) and that the virtual pack adds no measurable numerical error to its
-> cell model (<= 0.0015 mV, Table 3). How close a virtual module comes to a measured one is
-> unknown until the Mendeley 1S4P blind check is done.
+> cell model (<= 0.0015 mV, Table 3). On the one measured module compared so far (the Mendeley
+> 1S4P blind check of 2026-11-30) the virtual module is 36.8 mV RMSE away over a full discharge.
 
 ## 5. Sources and data citations
 
@@ -511,7 +517,7 @@ The results above are derived from the following data sets, all under the licenc
 - Mori F.S.M., Costa A.G., Morrey D., Collier G. (2026). Motorsport battery digital twin: physics-informed neural networks solving the Single Particle Model with Electrolyte [data set]. Zenodo. https://doi.org/10.5281/zenodo.23627601. Licence CC BY 4.0.
 - Chen C.-H., Brosa Planella F., O'Regan K., Gastol D., Widanage W.D., Kendrick E. (2020). Experimental data for "Development of Experimental Techniques for Parameterization of Multi-scale Lithium-ion Battery Models" [data set]. Zenodo. https://doi.org/10.5281/zenodo.4032561. Licence CC BY 4.0. (LG M50 reference of the rule-4 decision only.)
 
-Named but not used yet: Mendeley Data zh58byr53c (https://doi.org/10.17632/zh58byr53c.2, Piombo
-et al., Data in Brief 2024; the planned 1S4P blind check) and Zenodo 6421061 (cell cooling
-coefficients, Marzook et al. 2022; a later thermal model). Papers and full references:
+Used by the 1S4P blind check of 2026-11-30 only: Mendeley Data zh58byr53c
+(https://doi.org/10.17632/zh58byr53c.2, Piombo et al., Data in Brief 2024). Named but not used yet:
+Zenodo 6421061 (cell cooling coefficients, Marzook et al. 2022; a later thermal model). Papers and full references:
 `docs/references.md`.

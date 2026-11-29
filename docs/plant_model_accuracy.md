@@ -8,7 +8,7 @@
 - 개선 이력: 1차 방법 보정(R1 펄스 시간 포화 보정, RC를 이완 SOC에 배치)으로 S3 H1 17.87 → 16.17 mV, 모델 v2 저SOC 처리로 14.37 mV(SOC 0의 R1 191.7 → 63.5 mΩ), 히스테리시스 S6로 충전 기록 H4 41.29 → 8.52 mV, H10 50.36 → 8.60 mV. 반면 S6는 H1 최대 오차(52.03 mV)와 H5(31.52 mV)에서 나빠졌습니다.
 - 느슨한 합집합 박스 대신 SOC 구간별 엄격 규칙을 적용하자 이전 출하 모델 S3의 검증 영역은 SOC 0.10-1.00 박스에서 0개 구간이 되었고, 출하 모델 S5는 SOC 0.3-0.4 한 구간만 검증되었습니다(25 °C, 셀당 -1.50~+0.51 C, 이 구간 최악 RMSE 18.39 mV / 최대 36.65 mV; 출하하지 않은 S6도 SOC 0.2-0.3 한 구간).
 - 가상 3S4P 팩이 같은 셀 모델을 0.0015 mV 이내로 재현한다는 수치적 일치만 검증되었습니다(셀이 모두 다른 병렬 그룹도 같은 가정의 독립 계산과 0.0003 mV, 전류를 균등 분배한다고 가정하면 67.92 mV 차이). 병렬 셀 사이의 전류 분배는 모델 예측일 뿐 측정과 비교된 적이 없습니다.
-- **가상 직/병렬 모듈을 실측 모듈과 비교한 적은 아직 없습니다.** 다음 단계는 Mendeley 1S4P 블라인드 비교입니다(셀 데이터로만 맞추고 모듈 데이터로만 비교, 판정 기준은 결과 전에 고정).
+- **가상 병렬 모듈을 실측 모듈과 한 번 비교했습니다(2026-11-30, 기준을 먼저 고정한 블라인드 비교, `module_blind_check.md`).** M50T 셀 4개를 병렬로 묶은 공개 모듈(25 °C, 약 0.66C 방전 한 번)에서 **모듈 전압은 기준 밖**입니다(SOC 0.1-0.9 RMSE 36.8 mV / 최대 103.2 mV, 기준 20 / 50 mV; 출하 S5로 만든 플랫폼 팩은 45.3 / 133.6 mV). **셀별 전류는 기준 안**입니다(셀마다 RMSE 2.45 % 이하, 최대 7.5 % 이하). 결과를 본 뒤 따져 보니 오차는 병렬 계산이 아니라 셀 모델에서 옵니다(셀 하나를 실제 흐른 전류로 돌려도 같은 오차): 긴 연속 방전의 SOC 0.5-0.8(느린 RC 쌍)과 0.3 아래(OCV 표). 실측 모듈로 검증되었다고는 말할 수 없습니다.
 - 한계: 25 °C만, 노화 미반영, 식별에 쓴 셀 1개, 히스테리시스 속도는 완전 반전 기록에서만 식별, Oxford 셀 종류 판정에 따라 출하 결과가 달라짐.
 
 ## About this report
@@ -84,8 +84,9 @@ Five public data sets are involved (licences and full citations in section 6):
   25 degC give hold-outs H13-H27.
 - Warwick, Zenodo 4032561 (Chen et al. 2020): LG M50 (not M50T) reference, used only by the
   Oxford cell-type decision (section 3.8); never fitted.
-- Mendeley Data zh58byr53c (Piombo et al. 2024): measured parallel-connected modules; downloaded
-  but **not used yet** (section 4.4).
+- Mendeley Data zh58byr53c (Piombo et al. 2024): measured parallel-connected modules with the
+  single-cell records of their cells; used by the module check of 2026-11-30 (section 4.4), never
+  for the shipped plant files.
 
 Fitting records, all Expt 5 cell D at RPT0 and 25 degC (`docs/identification_m50t.md` section 1,
 `runs/ident_m50t_cellD/README.md`):
@@ -677,7 +678,9 @@ are in the table above. Source: `runs/ident_m50t_spread/spread_hist.png`.*
 ## 4. The virtual pack (series/parallel) logs
 
 **In short: the virtual pack is verified to compute the identified cell model correctly, in
-series and in parallel. It has not yet been compared with a measured module.**
+series and in parallel. Compared once with a measured parallel module (2026-11-30, section 4.4), its
+voltage is outside the criteria over a full discharge, because of the cell model; its branch currents
+are within them.**
 
 ### 4.1 What the virtual pack is and what it logs
 
@@ -774,57 +777,58 @@ S6, every cell different, pack current -1C (-19.44 A), +0.5C (9.72 A) and -2C (-
 rests; the three series groups sit at different voltages because their cells start at different
 SOC.*
 
-### 4.4 Not verified yet: the virtual module against a measured module
+### 4.4 The virtual module against a measured module (2026-11-30)
 
-No measured module or pack has been compared with the virtual one. The numbers in 4.2 show that
-the pack computes the cell model correctly; they say nothing about effects a real module adds:
-resistance between cells (the model has none), the real current sharing between parallel cells
-(the modelled split has only been checked against an independent solver of the same model, never
-against measured branch currents), temperature differences, or measurement offsets. Until a measured
-module is compared, **no statement about the accuracy of the virtual module or pack against a real
-module can be made.**
+A measured module has been compared with the virtual one, once, by the protocol this section planned before:
+criteria written down and committed before any module record was simulated, cell models fitted on cell-level data
+only, the module record used only to compare, every result reported. The whole check, with what was read of the data
+before the criteria were fixed and the two changes of the plan made before the first simulation, is in
+[`module_blind_check.md`](module_blind_check.md).
 
-The planned next step is a blind check on the Mendeley module data set (Piombo et al. 2024, doi
-10.17632/zh58byr53c.2, CC BY 4.0). `docs/data_sources.md` describes it as a 4-cell parallel
-ladder with per-cell currents at 10/25/40 degC and 0/1/3 mOhm interconnects, the only M50T module
-measurement set found. The archive, downloaded on 2026-11-02 and checked by its zip CRC only, holds
-(folder layout of the extracted archive under `C:\Work\BMS_SILS\data\mendeley_zh58byr53c\`, not
-in git):
-- `1_Single_cell_characterisation`: HPPC multi-sine and pseudo-OCV records of every cell (NMC
-  cells: 19 + 19 files; NCA cells: 18 + 18; aged cells: 2 + 2);
-- `2_Hall_sensors_calibration`: 8 calibration files of the Hall sensors that measure the per-cell
-  currents;
-- `3_Module_level_experiments`: 54 module records, each as a raw `.xlsx` and a processed `.mat`
-  file, one for each combination of cell family (`NMC_cells`, `NCA_cells`, `Mixed_cells`),
-  `Aged` / `Unaged`, interconnect `R_0` / `R_1` / `R_3` and temperature `T_10` / `T_25` / `T_40`
-  (3 x 2 x 3 x 3 = 54).
+Data: the Mendeley module data set (Piombo et al. 2024, doi 10.17632/zh58byr53c.2, CC BY 4.0): four LG M50T cells
+in parallel, with the single-cell records of every cell. One record has the conditions of the platform's pack
+(25 degC, no resistance between the cells, no aged cell); it is the primary one. The record with 3 mOhm between the
+cells is secondary. The article names the "P" cells as the M50T; one record called "Unaged" holds the aged cell and
+was left out with the other aged records (the lead's decision).
 
-The folder names give only the chemistry. `docs/data_manifest.yaml` names two cell types, "LG
-INR21700-M50T + Samsung 50E"; which folder holds the M50T modules must be confirmed from the data
-set's own description before the check is defined, because only M50T modules can test this cell
-model.
+What the data turned out to be: the current the tester logs in the discharge is not the current through the cells
+in seven of the nine records without the aged-cell folder (by 8 to 15 %, in either direction). The charge balance
+shows it: by the tester's current the primary module would give 21.97 Ah and take 19.20 Ah back. The sum of the four
+branch currents agrees with the charge balance within 1.8 % in every record and is the input of the check. The
+primary module was discharged at about 0.66C, not at the 0.75C of the test plan.
 
-Planned protocol (criteria first, blind):
-1. **Write the check down before any module record is simulated** and commit it: which records
-   (proposed order: first the unaged M50T modules at 25 degC without interconnect resistance,
-   which match the scope of the cell model; then 1 and 3 mOhm; 10/40 degC and aged modules only
-   as later steps), which quantities are compared (module terminal voltage and each of the four
-   measured cell currents), which metrics (RMSE and max |error|), and the pass criteria with
-   their reasons. The cell criteria (20 mV / 50 mV) are the obvious candidate for the voltage; a
-   current criterion has to be chosen and justified in that document.
-2. **Fit only on cell-level data**: the single-cell characterisation of exactly the cells that sit
-   in each module, with the same rules as for the M50T. The record types differ (HPPC multi-sine
-   and pseudo-OCV instead of C/10 discharge and GITT), so the fitting code has to be adapted; the
-   adaptation is also fixed in step 1. No module record is used for fitting or tuning.
-3. **Compare only on module data**: drive the virtual 1S4P with the measured module current from
-   the measured initial state and compare with the measured voltage and cell currents. The
-   comparison needs simulated per-cell currents, which `plant.csv` does not log today; the
-   independent group solver of `engine/tests/test_parallel_group_equivalence.m` computes them. How
-   the 1 and 3 mOhm cases are handled (an interconnect element in the model, or reported as an
-   expected misfit) is fixed in step 1.
-4. **Report every result**, pass or fail, against the frozen criteria. A method change after the
-   first result is reported as BEFORE / AFTER and applied to every record, as was done for the cell
-   model.
+Result for the primary record, SOC 0.1 to 0.9 of one discharge of 90 minutes:
+
+| quantity | limit | four cell models identified per cell by the S5 rules | the platform's pack: shipped S5 with the deviations of the four cells |
+|---|---|---|---|
+| module voltage, RMSE | 20 mV | **36.8 mV: outside** | 45.3 mV: outside |
+| module voltage, largest error | 50 mV | **103.2 mV: outside** | 133.6 mV: outside |
+| every branch current, RMSE | 5 % of the mean branch current | **2.45 %: within** | 1.35 %: within |
+| every branch current, largest error | 12.5 % | **7.50 %: within** | 4.58 %: within |
+| closer to the measurement than the equal split | every cell | one cell of four: outside | two cells of four: outside |
+
+The virtual module is too low between SOC 0.5 and 0.8 (up to 64 mV) and below 0.3 (103 mV at SOC 0.1); above SOC
+0.8 and between 0.3 and 0.5 it is within 16 mV at every sample.
+
+What the result is made of (looked at after the result; not part of the check): each cell model alone, driven by
+the current its own cell carried, is off in the same places by the same amounts (RMSE 25.7 to 43.8 mV for the four
+cells, 36.8 mV for the group). So the error is that of the cell model under a long constant discharge, and the
+equations that join the cells add none of their own. The part that carries it is the second, slow RC pair, which is
+identified from rests after pulses of 6 minutes and holds too much between SOC 0.5 and 0.8, and the OCV table below
+SOC 0.3. Both are the weak places section 5.2 already names for the shipped S5 (the bins [0.5, 0.7) and the low
+SOC).
+
+The branch currents of four similar cells are equal within 2 %, which is also the accuracy of the sensors. The model
+is within 2.5 % of the measurement, and a statement that it reproduces the sharing better than "equal" cannot be
+made from this record. In the secondary record, where a resistance between the cells makes the sharing unequal by up
+to 15 %, a ladder model is closer than the equal split in three of four cells without being within the limit; that
+record is outside in every quantity under the assumption that was counted, and the article does not say where its
+resistors sit (`module_blind_check.md`, section 10.3).
+
+**What can be said:** the virtual module was compared with one measured parallel module by criteria fixed in
+advance; its voltage is outside those criteria over a full discharge, because of the cell model; its branch currents
+are within them. **What cannot be said:** that the virtual module or pack is validated against a measured module,
+or anything about a series connection, temperature differences between cells, other temperatures or aged cells.
 
 ## 5. Current accuracy statement
 
@@ -843,7 +847,9 @@ Planned protocol (criteria first, blind):
 | aged cells | after 78 cycles | H3 fails every stage; capacity +4.38 % | `study_holdouts.csv` | not validated |
 | Simscape pack = identified cell model | 3S4P; 1 or 2 RC pairs; with or without hysteresis; identical or heterogeneous cells | <= 0.0015 mV | `consistency.json`, `equivalence.json`, `summary.json` | **verified** (numerical fidelity) |
 | current sharing in a parallel group, as modelled (no inter-cell resistance) | heterogeneous 3S4P | 0.0003 mV vs an independent solver with the same assumptions; equal split would be 67.92 mV off | `summary.json` | verified against an independent solver, **not against measurement** |
-| virtual module or pack vs a measured module | - | none | - | **not validated**; Mendeley 1S4P blind check planned |
+| virtual module vs a measured module: voltage | one module of four M50T cells in parallel, 25 degC, one discharge at 0.66C, SOC 0.1-0.9 | cell models per cell by the S5 rules: 36.8 mV RMSE / 103.2 mV max; the platform's pack with the shipped S5: 45.3 / 133.6 mV (limits 20 / 50) | `docs/module_blind_check.md` 10.2 | **outside the criteria** (fixed before the result); the error is that of the cell model (section 4.4) |
+| virtual module vs a measured module: branch currents | the same record | every cell within 2.45 % RMSE and 7.50 % max of the mean branch current (limits 5 / 12.5); closer than the equal split in one cell of four | `docs/module_blind_check.md` 10.2 | within the criterion on the size of the error; nothing shown beyond the equal split |
+| a series connection, temperature differences between cells, a whole pack vs a measurement | - | none | - | **not validated** |
 | cell-to-cell spread used by the pack | 25 Imperial beginning-of-life cells | capacity 0.387 %, R0 1.582 %, RC 2.356 %, tau 2.076 % (1 sigma) | `engine/plant/m50t_spread.json` | measured statistics |
 
 File paths in this table: `study_*.csv` and `validity_maps.json` are in
@@ -877,7 +883,11 @@ File paths in this table: `study_*.csv` and `validity_maps.json` are in
 - **Low SOC.** The bin [0, 0.1) fails for every stage (pseudo-OCV below about 5 % SOC, RC tables
   flat below SOC 0.0136); the full drive cycles fail on their maximum near SOC 0.1.
 - **Mid-SOC dynamics of S5/S6.** Both fail H1 and H2 in [0.5, 0.7) where S3 passes H1.
-- **Pack.** No measured-module comparison yet; no resistance between parallel cells; no thermal
+- **Long constant discharge.** On the one measured module (section 4.4) the cell model is up to
+  64 mV too low between SOC 0.5 and 0.8 and increasingly too low below 0.3 over a discharge of 90
+  minutes: the slow RC pair comes from rests after short pulses and holds too much there.
+- **Pack.** One measured parallel module compared, outside the voltage criteria (section 4.4); no
+  series connection compared; no resistance between parallel cells; no thermal
   coupling; no OCV spread between cells; spread from Imperial cells at beginning of life only.
 
 ## 6. Sources
@@ -901,7 +911,7 @@ https://creativecommons.org/licenses/by/4.0/; citation strings as in `docs/refer
   Multi-scale Lithium-ion Battery Models" [data set]. Zenodo. https://doi.org/10.5281/zenodo.4032561.
   Licence CC BY 4.0 (rule-4 reference only, never fitted).
 - Piombo G. et al. (2024), Data in Brief; Mendeley Data https://doi.org/10.17632/zh58byr53c.2,
-  CC BY 4.0 (downloaded, not used yet).
+  CC BY 4.0 (the module check of section 4.4).
 
 Files (repository-relative; `runs/` is regenerated as described in `docs/identification_m50t.md`
 section 6):
