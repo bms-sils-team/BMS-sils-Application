@@ -14,7 +14,8 @@
 %   Part D: rest_voltage, the corner cases of fit_ocv_rest, the branches of the selection rule.
 %   Part E: run_rule_candidates end to end on a made-up study: ("s5", "pseudo") is stage S5
 %           and ("one_pair", "pseudo") stage S3 of identification_study on the same records,
-%           number for number; maps, rule 3, selection and files.
+%           number for number; maps, rule 3, selection and files. Added 2026-11-30 with stage
+%           S7: ("tau_pulse", "rest") is stage S7 of that study, number for number.
 % Every output goes to a temporary folder that is removed at the end.
 %
 %   matlab -batch "cd('C:/Work/BMS_SILS/bms_sils'); addpath('engine'); run('engine/tests/test_ident_rule_candidates.m')"
@@ -296,6 +297,28 @@ for j = 1:numel(holdouts)
 end
 assert(abs(out.candidates(1).map.coverage - cov.S5) < 1e-12 && ~out.candidates(1).rule3.ahead_of_the_study_stages, ...
     "the map of (s5, pseudo) must be the map of S5, and a tie with S5 is not ahead of it");
+% ("tau_pulse", "rest") is stage S7 of the study (added 2026-11-30; both are built by
+% bms_engine.ident.rule_params), number for number: tables, scores and map. As one more stage
+% it is numbered after S7 and tied with it, so it is not ahead.
+assert(any(stages == "S7") && isfile(fullfile(study_dir, "m50t_s7.json")), "the made-up study must hold the stage S7");
+assert(isfield(out.reference_check, "s7_max_rel_dev") && out.reference_check.s7_max_rel_dev == 0, ...
+    "(tau_pulse, rest) must be the stage S7 of identification_study on the same records, number for number");
+s7 = study.stages(stages == "S7");
+for j = 1:numel(holdouts)
+    assert(out.table.rmse_mv(4, j) == s7.holdouts(j).rmse_mv && out.table.max_abs_mv(4, j) == s7.holdouts(j).max_abs_mv, ...
+        "hold-out %s: the candidate (tau_pulse, rest) must score exactly as the stage S7", holdouts(j).id);
+end
+assert(abs(out.candidates(4).map.coverage - cov.S7) < 1e-12 && out.candidates(4).rule3.as_stage == "S8" && ~out.candidates(4).rule3.ahead_of_the_study_stages, ...
+    "the map of (tau_pulse, rest) must be the map of S7; as stage S8 it is tied with S7 and not ahead of it");
+% what S7 was built from is in the study: the two rules, tau2 within the pulse, the anchors
+% of its OCV table; capacity, SOC grid and R0 are those of S5
+q7 = study.s7;
+p5e = jsondecode(fileread(fullfile(study_dir, "m50t_s5.json")));
+p7e = jsondecode(fileread(fullfile(study_dir, "m50t_s7.json")));
+assert(q7.rc_rule == "tau_pulse" && q7.ocv_rule == "rest" && all(q7.tau_s(2, q7.used) <= q7.duration_s(q7.used) * (1 + 1e-12)) && ...
+    q7.n_anchors == numel(pe) + 1 && q7.ocv_monotone && p7e.n_rc == 2 && ~isfield(p7e, "hysteresis") && string(p7e.stage) == "S7" && ...
+    p7e.capacity_ah == p5e.capacity_ah && isequal(p7e.soc_bp, p5e.soc_bp) && isequal(p7e.r0_ohm, p5e.r0_ohm) && ~isequal(p7e.ocv_v, p5e.ocv_v), ...
+    "S7: the rules tau_pulse and rest, tau2 within the pulse, one anchor per rest and one at SOC 1, no hysteresis, capacity / SOC grid / R0 of S5");
 for k = 1:8
     c = out.candidates(k);
     vmk = c.map;

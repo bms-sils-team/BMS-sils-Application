@@ -10,10 +10,15 @@ function out = run_rule_candidates(opts)
 %   nothing in them is tuned. ("s5", "pseudo") is identification stage S5 and ("one_pair",
 %   "pseudo") is stage S3: both must reproduce the tables of the committed plant files
 %   (asserted), and the map of ("s5", "pseudo") the coverage of S5 in shipped_stage.json.
+%   ("tau_pulse", "rest"), the candidate the selection rule picked, became stage S7 of the
+%   identification study on 2026-11-30: when the plant folder holds m50t_s7.json, its tables
+%   and its map must be those of this candidate (asserted).
 %
 %   Parameters: from the SAME fitting records as stage S5 of the identification study (cell D,
 %   RPT0: C/10 discharge, 25-pulse GITT with its rests), obtained from
-%   run_m50t_study(DataOnly = true), with the SOC grid and every other rule of S5: capacity =
+%   run_m50t_study(DataOnly = true), by bms_engine.ident.rule_params (the one definition of
+%   how a pair of rules becomes a parameter set; stage S7 is built by the same function),
+%   with the SOC grid and every other rule of S5: capacity =
 %   the charge of the C/10 discharge; R0 from the pulse steps, linear over the onset SOC with
 %   linear extrapolation; the RC values over the relaxation SOC of the used pulses, linear
 %   inside, held flat below the lowest and extrapolated linearly above the highest one (the
@@ -35,7 +40,10 @@ function out = run_rule_candidates(opts)
 %   the strict per-bin validity map of every candidate (derive_validity_map, the settings and
 %   the counted hold-outs of the study) with its coverage, and whether rule 3
 %   (select_shipped_stage: largest coverage, ties to the lower stage number) would put the
-%   candidate ahead of the study's stages if it were one more stage (numbered after S6).
+%   candidate ahead of the study's stages if it were one more stage, numbered after the last
+%   stage that shipped_stage.json lists ("S7" for the study of S1..S6 in which the candidates
+%   were evaluated; "S8" for a study that has its stage S7, with which ("tau_pulse", "rest")
+%   is then tied and so not ahead).
 %
 %   Selection rule (fixed before any number; applied here, not changed): among the eight, the
 %   lowest RMSE on H2 in SOC 0.1..0.9, counting only candidates that keep H1 within 20 mV RMSE
@@ -51,8 +59,8 @@ function out = run_rule_candidates(opts)
 %                  (the self-test with made-up data) are named as such in the files, and
 %                  PlantDir must then hold the stage files of a study of the same records.
 %   opts.PlantDir  folder of the plant files for the reference check: m50t_s5.json,
-%                  m50t_s3.json and shipped_stage.json (default <repo>/engine/plant, the
-%                  committed files; only read)
+%                  m50t_s3.json, shipped_stage.json and, when it is there, m50t_s7.json
+%                  (default <repo>/engine/plant, the committed files; only read)
 %
 %   Files in OutDir (no creation time and no machine-dependent path in any of them):
 %     summary.json             every number of the tables, the reference check, the maps, the
@@ -74,7 +82,6 @@ arguments
 end
 
 t_start = tic;
-R_NEGLIGIBLE_OHM = 1e-7;                                   % bms_engine.m50t_cell_params: an RC pair without effect
 grid = [0:0.025:0.2, 0.25:0.05:1];                         % the SOC grid of identification_study
 crit = struct("rmse_mv", 20, "max_abs_mv", 50, "capacity_pct", 3);
 rc_rules = ["s5", "tau_pulse", "sat_cap", "one_pair"];
@@ -100,75 +107,24 @@ if isfield(data, "gitt_capacity_ah") && ~isempty(data.gitt_capacity_ah)
     gcap = data.gitt_capacity_ah;
 end
 
-% ---- capacity (S1) and the uncorrected curve; the same for every candidate
-[~, ~, cap] = bms_engine.ident.fit_ocv(data.c10_dis, SocBreakpoints = grid);
-io = data.c10_dis.i(:);
-
-% ---- the candidates
+% ---- the candidates: bms_engine.ident.rule_params is the one definition of how a pair of
+% rules becomes a parameter set (stage S7 of identification_study is built by the same call)
 cands = struct("name", {}, "rc_rule", {}, "ocv_rule", {}, "n_changed_rules", {}, "p", {}, "rc", {}, "ocv", {}, "tables", {}, ...
     "metrics", {}, "map", {}, "rule3", {}, "file", {}, "file_sha256", {});
 r0_ref = [];
+cap = NaN;
 for a = 1:numel(rc_rules)
-    rc = bms_engine.ident.fit_rc_rule(data.gitt, rc_rules(a), CapacityAh = gcap);
-    u = rc.used;
-    assert(nnz(u) >= 2, "bms_engine:ident:pulses", "run_rule_candidates: RC rule %s has %d usable pulses", rc_rules(a), nnz(u));
-    % R0 as stage S2: linear over the onset SOC, linear extrapolation (the same for every RC rule)
-    r0 = interp1(rc.fit.soc_bp, rc.fit.r0_ohm, grid, "linear", "extrap");
-    if isempty(r0_ref)
-        r0_ref = r0;
-    end
-    assert(isequal(r0, r0_ref), "bms_engine:ident:tables", "run_rule_candidates: R0 must not depend on the RC rule");
-    % RC tables as stage S5 (rc_interp of identification_study), with the two written-down rules
-    s_rc = rc.soc_relax(u);
-    r_rc = zeros(rc.n_rc, numel(grid));
-    tau_rc = zeros(rc.n_rc, numel(grid));
-    held = strings(1, 0);
-    for j = 1:rc.n_rc
-        [r_rc(j, :), held_r] = rc_interp_study(s_rc, rc.r_ohm(j, u), grid);
-        [tau_rc(j, :), held_tau] = rc_interp_study(s_rc, rc.tau_s(j, u), grid);
-        if held_r
-            held(end + 1) = sprintf("R%d", j); %#ok<AGROW>
-        end
-        if held_tau
-            held(end + 1) = sprintf("tau%d", j); %#ok<AGROW>
-        end
-    end
-    floored = r_rc < R_NEGLIGIBLE_OHM;
-    r_rc(floored) = R_NEGLIGIBLE_OHM;
-    assert(all(r0 > 0) && all(isfinite(r_rc(:))) && all(tau_rc(:) > 0) && all(isfinite(tau_rc(:))), ...
-        "bms_engine:ident:tables", "run_rule_candidates: RC rule %s: the tables are not finite and positive", rc_rules(a));
-    tables = struct("rc_soc_range", rc.soc_range, "held_flat_above", {cellstr(held)}, "n_r_floored", nnz(floored), "r_floor_ohm", R_NEGLIGIBLE_OHM, ...
-        "n_grid_below", nnz(grid < min(s_rc)), "n_grid_above", nnz(grid > max(s_rc)));
-
+    rc = bms_engine.ident.fit_rc_rule(data.gitt, rc_rules(a), CapacityAh = gcap);      % one fit per RC rule, used for both OCV rules
     for b = 1:numel(ocv_rules)
-        if ocv_rules(b) == "pseudo"
-            r_dc = mean(r0 + sum(r_rc, 1));
-            [soc_bp, ocv_v, cap2] = bms_engine.ident.fit_ocv(data.c10_dis, R0Correction = r_dc, SocBreakpoints = grid);
-            ocv = struct("rule", "pseudo", "text", "the C/10 discharge curve plus one constant: mean over the SOC grid of (R0 + sum of the RC resistances) times the current", ...
-                "r_dc_ohm", r_dc, "correction_mv", -1e3 * r_dc * mean(io), "monotone", all(diff(ocv_v) > 0), ...
-                "anchors", struct("soc", zeros(1, 0), "v_rest", zeros(1, 0), "curve_v", zeros(1, 0), "d_v", zeros(1, 0), "kind", strings(1, 0)));
-        else
-            a_soc = rc.soc_relax(u);
-            a_v = rc.v_rest_end(u);
-            a_kind = repmat("end of the rest after a pulse", 1, nnz(u));
-            if abs(data.gitt(1).soc - 1) < 1e-9
-                a_soc(end + 1) = 1; %#ok<AGROW>
-                a_v(end + 1) = data.gitt(1).v_before; %#ok<AGROW>
-                a_kind(end + 1) = "last rest sample before the first pulse (the rest at full charge)"; %#ok<AGROW>
-            end
-            assert(all(isfinite(a_v)), "bms_engine:ident:ocvAnchors", "run_rule_candidates: a rest that enters the RC fit has no rested voltage");
-            [soc_bp, ocv_v, cap2, oi] = bms_engine.ident.fit_ocv_rest(data.c10_dis, a_soc, a_v, SocBreakpoints = grid);
-            [~, ia] = ismember(oi.anchor_soc, a_soc);
-            ocv = struct("rule", "rest", "text", "the C/10 discharge curve shifted by D(SOC) onto the rested voltages; D linear in SOC between the anchors, held beyond them", ...
-                "r_dc_ohm", NaN, "correction_mv", NaN, "monotone", oi.monotone, ...
-                "anchors", struct("soc", oi.anchor_soc, "v_rest", oi.anchor_v, "curve_v", oi.anchor_curve_v, "d_v", oi.anchor_d_v, "kind", a_kind(ia)));
+        [p, det] = bms_engine.ident.rule_params(data, rc_rules(a), ocv_rules(b), SocBreakpoints = grid, Rc = rc);
+        if isempty(r0_ref)
+            r0_ref = p.r0_ohm;
+            cap = p.capacity_ah;
         end
-        assert(cap2 == cap, "bms_engine:ident:capacity", "run_rule_candidates: the capacity must not depend on the OCV rule");
-        p = struct("stage", rc.stage, "capacity_ah", cap, "soc_bp", soc_bp, "ocv_v", ocv_v, "r0_ohm", r0, "has_rc", true, "n_rc", rc.n_rc);
-        p.r_rc_ohm = r_rc;
-        p.tau_rc_s = tau_rc;
-        p.r1_ohm = r_rc(1, :);
-        p.tau1_s = tau_rc(1, :);
+        % capacity (S1) and R0 (S2) are the same for every candidate
+        assert(isequal(p.r0_ohm, r0_ref) && p.capacity_ah == cap, "bms_engine:ident:tables", "run_rule_candidates: R0 and the capacity must not depend on the rules");
+        ocv = det.ocv;
+        tables = det.tables;
 
         % ---- every hold-out of the study, scored as the study scores a stage
         metrics = cell(1, n_h);
@@ -230,13 +186,17 @@ assert(string(decided.("case")) == "as_decided", "bms_engine:ident:reference", "
 study_maps = study_stage_maps(shipped, decided.validated_bins);
 study_cov = shipped.coverage_by_stage;
 h1_pass_study = string(shipped.h1_pass_stages(:)');
+% rule 3 with the candidate as one more stage of the study, numbered after its last stage
+% ("S7" for a study of S1..S6; "S8" once the study has its stage S7, with which the candidate
+% ("tau_pulse", "rest") is then tied, so that the lower stage number wins)
+study_names = string(fieldnames(study_cov))';
+as_name = "S" + (max(str2double(extractAfter(study_names, 1))) + 1);
 for k = 1:n_c
     vm = bms_engine.ident.derive_validity_map(study_like, cands(k).name);
     cands(k).map = vm;
-    % rule 3 with the candidate as one more stage of the study, numbered after S6
-    as_stage = struct("stage", "S7", "empty", vm.empty, "coverage", vm.coverage, "map", vm.map);
+    as_stage = struct("stage", as_name, "empty", vm.empty, "coverage", vm.coverage, "map", vm.map);
     dec = bms_engine.ident.select_shipped_stage([study_maps, as_stage], h1_pass_study);
-    cands(k).rule3 = struct("as_stage", "S7", "ahead_of_the_study_stages", dec.stage == "S7", "shipped_stage", dec.stage, "basis", dec.basis, ...
+    cands(k).rule3 = struct("as_stage", as_name, "ahead_of_the_study_stages", dec.stage == as_name, "shipped_stage", dec.stage, "basis", dec.basis, ...
         "coverage_minus_s5", vm.coverage - study_cov.S5);
 end
 % the map of ("s5", "pseudo") must be the map of S5 of the study
@@ -247,6 +207,22 @@ ref.s5_map_bins = numel(m5.map);
 assert(abs(m5.coverage - study_cov.S5) < 1e-12 && numel(m5.map) == shipped.n_validated_bins_by_stage.S5, "bms_engine:ident:reference", ...
     "run_rule_candidates: the map of (s5, pseudo) has coverage %.12f in %d bins, shipped_stage.json has %.12f in %d bins for S5", ...
     m5.coverage, numel(m5.map), study_cov.S5, shipped.n_validated_bins_by_stage.S5);
+% ("tau_pulse", "rest") is stage S7 of the study (added 2026-11-30, built by the same
+% rule_params call): when the plant folder holds that stage, the tables and the map must be its
+s7_file = fullfile(opts.PlantDir, "m50t_s7.json");
+if isfile(s7_file)
+    c7 = cands(names == "tau_pulse_rest");
+    ref.tau_pulse_rest_against = "m50t_s7.json";
+    ref.s7_max_rel_dev = plant_deviation(c7.p, s7_file);
+    assert(ref.s7_max_rel_dev < 1e-12, "bms_engine:ident:reference", ...
+        "run_rule_candidates: (tau_pulse, rest) differs from the stage file m50t_s7.json by up to %.3g (relative)", ref.s7_max_rel_dev);
+    if isfield(study_cov, "S7")
+        ref.s7_map_coverage = c7.map.coverage;
+        ref.s7_map_coverage_shipped = study_cov.S7;
+        assert(abs(c7.map.coverage - study_cov.S7) < 1e-12 && numel(c7.map.map) == shipped.n_validated_bins_by_stage.S7, "bms_engine:ident:reference", ...
+            "run_rule_candidates: the map of (tau_pulse, rest) has coverage %.12f, shipped_stage.json has %.12f for S7", c7.map.coverage, study_cov.S7);
+    end
+end
 
 % ---- selection (the rule of bms_engine.ident.select_rule_candidate) and the selected candidate
 % against today's model on every counted hold-out
@@ -317,26 +293,6 @@ out.table = struct("rmse_mv", rmse, "max_abs_mv", maxe);
 out.elapsed_s = toc(t_start);
 fprintf("[run_rule_candidates] selected: %s. %s\n", sel.selected, sel.reasoning);
 fprintf("[run_rule_candidates] %d candidates x %d hold-outs in %.1f s -> %s\n", n_c, n_h, out.elapsed_s, out_dir);
-end
-
-
-function [y, held] = rc_interp_study(soc_rc, val, soc_bp)
-%RC_INTERP_STUDY The table rule of identification_study (its local rc_interp): linear inside,
-%   held flat below the lowest relaxation SOC, linear extrapolation above the highest one.
-%   Written-down exception: when that extrapolation gives a value that is not positive, the
-%   row is held flat above the highest relaxation SOC (held = true).
-[x, o] = sort(soc_rc(:)');
-v = val(:)';
-v = v(o);
-[x, iu] = unique(x);
-v = v(iu);
-y = interp1(x, v, soc_bp, "linear", "extrap");
-y(soc_bp < x(1)) = v(1);
-above = soc_bp > x(end);
-held = any(y(above) <= 0);
-if held
-    y(above) = v(end);
-end
 end
 
 

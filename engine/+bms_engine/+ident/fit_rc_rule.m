@@ -20,6 +20,10 @@ function rc = fit_rc_rule(pulses, rule, opts)
 %                  600 s of the rest, saturation correction
 %   opts.CapacityAh  capacity of the SOC axis of the pulses (fit_pulses CapacityAh)
 %   opts.RestEndS    window of the rested voltage at the end of a rest (default 60 s)
+%   opts.PulseFit    struct of further fit_pulses options, for the sensitivity runs of the
+%                    identification study (default none: the rule as it is). The options of
+%                    the rule itself win over a field of the same name; CapacityAh in it is
+%                    used only when opts.CapacityAh is not given.
 %
 %   rc (per pulse, sorted by the relaxation SOC like the outputs of fit_pulses):
 %     rule, n_rc (2, or 1 for "one_pair"), stage ("S5" or "S3": the stage whose structure the
@@ -39,6 +43,7 @@ arguments
     rule (1, 1) string {mustBeMember(rule, ["s5", "tau_pulse", "sat_cap", "one_pair"])} = "s5"
     opts.CapacityAh (1, 1) double = NaN
     opts.RestEndS (1, 1) double = 60
+    opts.PulseFit struct = struct()
 end
 
 switch rule
@@ -55,10 +60,24 @@ switch rule
         extra = struct("FitRC2", false);
         text = "one exponential over the first 600 s of the rest, saturation correction (the rule of stage S3)";
 end
-call = extra;
-call.CapacityAh = opts.CapacityAh;
+% fit_pulses options: those handed in (none by default), then the options of the rule, then
+% the capacity. With no PulseFit this is the rule's own call, field for field.
+call = opts.PulseFit;
+cap_ah = opts.CapacityAh;
+if isfield(call, "CapacityAh")
+    if isnan(cap_ah)
+        cap_ah = call.CapacityAh;
+    end
+    call = rmfield(call, "CapacityAh");
+end
+for f = string(fieldnames(extra))'
+    call.(f) = extra.(f);
+end
+call.CapacityAh = cap_ah;
 args = namedargs2cell(call);
 fit = bms_engine.ident.fit_pulses(pulses, args{:});
+assert(rule == "one_pair" || fit.two_rc.fitted, "bms_engine:ident:pulses", ...
+    "fit_rc_rule: the rule %s needs the two-pair fit of fit_pulses (FitRC2 must not be switched off)", rule);
 
 % the order of fit_pulses (ascending relaxation SOC), to line up what it does not return
 n = numel(pulses);
