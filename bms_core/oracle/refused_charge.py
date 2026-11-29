@@ -23,9 +23,15 @@ Judging (refused_charge_check): one CHK-REFUSED-CHARGE for a closed-loop run tha
 * The request of tick k met the enables the DUT gave in tick k - 1: the plant applies an enable from the tick after
   the one that gave it. So tick k counts as refused when the charge enable of tick k - 1 was off and the scenario asks
   for a charge current at tick k (above the residual level). The first tick has no tick before it and is not judged.
-* A request before the DUT turned its charge FET on for the first time is not judged: the pack had not connected yet
-  (firmware that starts with its FETs off), so no load was on it that it could have cut off. The reason says for how
-  long such a request stood.
+* A request counts from the tick at which a load can be on the pack. A pack that starts with its FETs on (the default
+  start state) is connected from the first tick, so every request counts, also against a charge FET that the DUT never
+  turned on: firmware that keeps its charge FET off while a load runs (on only with a charger, for example) refuses
+  the regeneration of that load from the start. A pack that starts with its FETs off (``starts_off``: the run declares
+  pack.initial_fets "off") counts from the first tick after the DUT had one of its two FETs on: with the discharge FET
+  on a load runs and can return current, whatever the charge FET does. A request before that is not judged, because
+  no load was on the pack that it could have cut off; the reason says for how long such a request stood.
+  (Until 2026-11-29 a request counted only after the DUT had turned its charge FET on once, whatever the start state:
+  a DUT that never turned it on was not judged at all. Changed on the lead's decision.)
 * The request is the one the job gives the pack (stimulus.request on the tick grid, as the run conditions hold it).
 * The estimate is a capacitor at the terminals that is level with the pack while the charge FET is on. A refused tick
   adds request x tick period / C to its voltage above the pack. A tick in which the scenario asks for a discharge takes
@@ -114,9 +120,64 @@ def _time_text(seconds: float) -> str:
     return f"{seconds * 1000.0:.3g} ms" if seconds < 1.0 else f"{seconds:.3g} s"
 
 
-def refused_charge_check(log: SignalLog, schedule, limit: dict, rid: str) -> CheckResult:
+def _which_ticks(log: SignalLog, request: np.ndarray, starts_off: bool) -> tuple:
+    """(off, connected, req, refused) for the requests of ticks 1 to n - 1 (module docstring, "A request counts from"):
+    the charge FET was off for that request, a load could be on the pack, the request itself, and the requests that
+    count as refused."""
+    n = len(log.t)
+    charge_on = np.asarray(log.charge_enable, float)[:-1] > 0.5       # the charge enable in force for the request of tick k
+    if starts_off:                                                    # connected once the DUT had one of its FETs on
+        connected = np.maximum.accumulate(charge_on | (np.asarray(log.discharge_enable, float)[:-1] > 0.5))
+    else:                                                             # the pack is connected from the first tick
+        connected = np.ones(n - 1, dtype=bool)
+    req = request[1:]
+    return ~charge_on, connected, req, connected & ~charge_on & (req > RESIDUAL_A)
+
+
+def returns_current(levels) -> bool:
+    """True when a requested current (its levels in A, + charge) has a discharge part and a charge part: the request of
+    a load that also returns current, a drive that brakes. A request that only charges is a charging source, and one
+    that only discharges returns nothing. Levels below the residual level are no current."""
+    values = [v for v in (_number(x) for x in (levels or [])) if v is not None]
+    return any(v > RESIDUAL_A for v in values) and any(v < -RESIDUAL_A for v in values)
+
+
+def _early_text(early_s: float) -> str:
+    return (f"; {early_s:g} s of charge request before the DUT first connected the pack (it starts with its FETs off) "
+            "are not judged" if early_s else "")
+
+
+def refused_charge_use(log: SignalLog, schedule, *, starts_off: bool = False) -> Optional[dict]:
+    """What a run shows of charge requests that met an open charge FET, without a limit and without a verdict: for how
+    long in all and without a break, the largest refused request and the charge that found no way into the pack. None
+    when no request was refused, when the request of the run is not known on the tick grid, or when the run has one
+    tick. The ticks are the ones CHK-REFUSED-CHARGE counts (_which_ticks). For the information a run folder keeps when
+    the run declares no source that does not stop by itself (bms_core/recovery.py)."""
+    n = len(log.t)
+    request = request_at_ticks(schedule, log.t) if schedule else None
+    if request is None or n < 2:
+        return None
+    ts = float(log.ts_s)
+    _off, connected, req, refused = _which_ticks(log, request, starts_off)
+    if not refused.any():
+        return None
+    spans = _stretches(refused)
+    longest = max(spans, key=lambda s: s[1] - s[0])
+    peak = int(np.flatnonzero(refused)[np.argmax(req[refused])])
+    return {"request_from": "the job", "refused_s": round(float(refused.sum()) * ts, 9),
+            "stretches": len(spans), "longest_stretch_s": round((longest[1] - longest[0] + 1) * ts, 9),
+            "longest_stretch_from_s": round(float(log.t[longest[0] + 1]), 9),
+            "first_time_s": round(float(log.t[spans[0][0] + 1]), 9),
+            "peak_refused_a": round(float(req[peak]), 6), "peak_tick": peak + 1,
+            "refused_charge_as": round(float(req[refused].sum()) * ts, 6),
+            "before_first_connection_s": round(float((~connected & (req > RESIDUAL_A)).sum()) * ts, 9)}
+
+
+def refused_charge_check(log: SignalLog, schedule, limit: dict, rid: str, *, starts_off: bool = False) -> CheckResult:
     """CHK-REFUSED-CHARGE of a run that declares ``limit`` (regeneration_limit): module docstring. ``schedule`` is the
-    requested current of the run as its conditions hold it (RunConditions.current_schedule)."""
+    requested current of the run as its conditions hold it (RunConditions.current_schedule). ``starts_off``: the run
+    declares a pack that starts with its FETs off (pack.initial_fets "off"); such a pack counts as connected from the
+    first turn-on of one of its FETs, every other pack from the first tick."""
     cap, v_max = float(limit["bus_capacitance_f"]), float(limit["max_fet_voltage_v"])
     expected = {"bus_capacitance_f": cap, "max_fet_voltage_v": v_max, "charge_at_the_limit_as": round(cap * v_max, 9)}
     n = len(log.t)
@@ -126,20 +187,15 @@ def refused_charge_check(log: SignalLog, schedule, limit: dict, rid: str) -> Che
                            reason="the current the scenario asks of the pack on the tick grid (stimulus.request of the job)"
                            if request is None else "the run has one tick: no tick has an enable before it")
     ts = float(log.ts_s)
-    enable = np.asarray(log.charge_enable, float)[:-1] > 0.5          # the charge enable in force for the request of tick k
-    off = ~enable
-    connected = np.maximum.accumulate(enable)                         # the DUT has turned its charge FET on before
-    req = request[1:]
-    refused = connected & off & (req > RESIDUAL_A)
+    off, connected, req, refused = _which_ticks(log, request, starts_off)
     early_s = round(float((~connected & (req > RESIDUAL_A)).sum()) * ts, 9)
-    early = (f"; {early_s:g} s of charge request before the DUT first turned its charge FET on are not judged"
-             if early_s else "")
+    early = _early_text(early_s)
     limit_text = f"limit {v_max:g} V across the open charge FET, {cap * 1e6:g} uF at the terminals"
     if not refused.any():
         return CheckResult("CHK-REFUSED-CHARGE", rid, PASS, expected=expected,
                            measured={"request_from": "the job", "refused_s": 0.0, "before_first_connection_s": early_s},
                            reason_code="OK",
-                           reason="no charge request met a charge FET that the DUT had turned off" + early
+                           reason="no charge request met a charge FET that was off" + early
                                   + f" ({limit_text}; request from the job)")
     # the capacitor at the terminals: its voltage above the pack after every tick, and before the request of the tick
     rise, before, v = np.zeros(n - 1), np.zeros(n - 1), 0.0

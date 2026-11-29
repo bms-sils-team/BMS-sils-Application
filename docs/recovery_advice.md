@@ -106,6 +106,27 @@ is not known and nothing judges it: declare the diode on the pack page of the ap
 to see its heat and have it judged.
 ```
 
+## Refused charge (`bms_core/oracle/refused_charge.py`, `refused_charge_use`; since 2026-11-29)
+
+A load that returns current (a drive that brakes: its request has a discharge part and a charge part) can meet a
+charge FET that is off. The pack model lets that current vanish, and CHK-REFUSED-CHARGE judges what it would do at
+the terminals only for a run that declares the load (`pack.regeneration`, [`refused_charge_check.md`](refused_charge_check.md)).
+So that a run without the declaration does not pass in silence, its folder says what was refused: for how long in all
+and without a break, the largest refused request, and the charge that found no way into the pack. The ticks are the
+ones the check counts. A run with a charger gets no such block, and neither does a run whose request only charges.
+
+```
+charge FET off while the load asked to charge: 42.5 s in all, 9.5 s without a break, up to 10.00 A (283.39 A s that
+found no way into the pack; first at 5.5 s). The pack model lets that current vanish; a load that does not stop by
+itself would raise the voltage at the terminals with it. The run declares no load that regenerates, so nothing judges
+it: declare the load on the pack page of the app (pack.regeneration of a scenario file: the capacitance at the
+terminals and the voltage the open charge FET takes) to have it judged.
+```
+
+(The numbers of a sine load of 10 A around 0 A on a 3S4P pack whose first group starts at 99 %: the overvoltage
+protection trips at 5.4 s and the charge FET stays off. Run of 2026-11-29 with the shipped example on the Python
+engine.)
+
 ## Where it is shown
 
 - **Command line**: `run-b` prints the lines after the checks of the run.
@@ -113,8 +134,8 @@ to see its heat and have it judged.
   report it was.
 - **Page ⑥**: a card per entry (the title, the three figures, the sentences on the diode, the table, a chart of the
   signal with the trip level, the recovery level and the level that is tried, and the other side over the runs of the
-  session), then the body diodes of the run. A run folder of before 2026-11-24 has no file; the page works the advice
-  out from its logs and writes nothing.
+  session), then the body diodes of the run, then the charge the open charge FET refused. A run folder of before
+  2026-11-24 has no file; the page works the advice out from its logs and writes nothing.
 
 ## Trying another level on page ⑥
 

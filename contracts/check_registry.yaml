@@ -46,6 +46,15 @@
 #   A recovery sooner than the band allows, or without a sample that could qualify, stays EARLY_RECOVERY. No recorded
 #   run holds such a recovery: the 24 runs of the closed-loop baseline and the re-judge fixtures are judged as
 #   recorded, and the checks of every other run keep their ids, verdicts, order and texts.
+# - 2026-11-29 (one verdict changes; decided by the lead on 2026-11-29): CHK-REFUSED-CHARGE counts a charge request
+#   from the tick at which a load can be on the pack: from the first tick for a pack that starts with its FETs on,
+#   and from the first turn-on of one of its two FETs for a pack that starts with them off (pack.initial_fets "off").
+#   Before, a request counted only after the DUT had turned its charge FET on once, whatever the start state, so a
+#   DUT that keeps its charge FET off while a load runs was PASS with the requests named as not judged; such a run is
+#   now judged on them (FAIL REFUSED_CHARGE_OVER_VOLTAGE when the estimate passes the declared limit). The id, the
+#   reason codes and the keys of ``measured`` are the ones they were; two reason texts changed their words ("... a
+#   charge FET that was off", "... before the DUT first connected the pack (it starts with its FETs off) ..."). No
+#   recorded run holds the check, and the checks of every other run keep their ids, verdicts, order and texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]

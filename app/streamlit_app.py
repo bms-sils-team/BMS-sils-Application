@@ -917,6 +917,28 @@ def _regeneration(pack: dict) -> dict:
             "max_fet_voltage_v": float(pack.get("regeneration_max_fet_voltage_v", REGENERATION_DEFAULTS["max_fet_voltage_v"]))}
 
 
+def _refused_charge_notes(pack: dict, specs: list) -> tuple[str, list]:
+    """Page ⑤, the box of what the queue will run: (the line of the refused charge check, notes). The line is there
+    when page ① declares a load that regenerates, and says its limit. A note is there for every selected scenario
+    whose load returns current (its request has a discharge part and a charge part, and it declares no charger) while
+    page ① declares nothing: the run is then not checked for what a charge current does that the open charge FET
+    refuses, and the note says so before the run starts (asked for by the lead on 2026-11-29). A queue with neither
+    reads as before."""
+    from bms_core.oracle.refused_charge import returns_current
+    regen = _regeneration(pack)
+    if regen:
+        return (f"on, limit {regen['max_fet_voltage_v']:g} V across the open charge FET with "
+                f"{regen['bus_capacitance_f'] * 1e6:g} µF at the terminals (a load that regenerates, page ①)"), []
+    notes = []
+    for spec in specs:
+        stimulus = spec.stimulus or {}
+        if stimulus.get("charger") is None and returns_current((stimulus.get("request") or {}).get("i_a")):
+            notes.append(f"`{spec.id}` returns current to the pack in a part of the run, and page ① does not say that the "
+                         "load regenerates: what that current does when the charge FET is off is not checked. To have it "
+                         "checked, declare the load on page ① (Body diodes and regeneration).")
+    return "", notes
+
+
 def _diode_line(pack: dict) -> str:
     """What page ① checks about the body diodes and a load that regenerates, in one line: for the title of their fold."""
     arrangement, limit, regen = _fet_arrangement(pack), _body_diode(pack), _regeneration(pack)
@@ -5914,10 +5936,14 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
         # line, and only then, so that a pack the set covers reads as before
         rs = _reqset()
         unjudged = _uncovered_channels(rs, pack)
+        # the check of a refused charge: a line when page ① declares a load that regenerates, a note for a selected load
+        # that returns current when it does not, and nothing otherwise, so that every other queue reads as before
+        refused_line, refused_notes = _refused_charge_notes(pack, tier_b)
         st.markdown(f"- Pack: {int(pack['ns'])}S{int(pack['np'])}P, start state of charge {soc_text}\n"
                     f"- DUT: {dut['label']}: {built}\n"
                     f"- Engine: {engine_text}\n"
                     f"- Body diode check: {_body_diode_check_text(pack)}\n"
+                    + (f"- Refused charge check: {refused_line}\n" if refused_line else "")
                     + (f"- Not judged for this pack: {', '.join(unjudged)} ({rs.id} has no trip requirement for "
                        f"{'it' if len(unjudged) == 1 else 'them'} at Np {int(pack['np'])}, {float(pack['temperature_c']):g} °C; "
                        "the DUT runs with its own settings there)\n" if unjudged else "")
@@ -5941,6 +5967,7 @@ def _before_run(pack: dict, dut: dict, engine: str, toolchain: str, tier_b: list
             elif until_stop:
                 notes.append(f"`{spec.id}` was made to run until Stop, and Live is off, so there is no Stop for it: it runs "
                              f"its whole {_length_text(stop)}.")
+        notes += refused_notes
         if not_built:
             notes.append(not_built)
         if notes:
@@ -7235,6 +7262,13 @@ def _show_recovery(run_dir: Path, rec: dict) -> None:
                        "called the right one, and nothing is promised.")
             st.markdown("\n".join(f"- {line}" for line in changes[:-1]))
             st.caption(changes[-1])
+    refused = doc.get("refused_charge_use") or {}
+    lines = refused.get("text") or recovery.refused_use_lines(refused)
+    if lines:                                               # since 2026-11-29, also for a run that declares no such load
+        st.subheader("Charge the open charge FET refused")
+        st.caption("Information, not a verdict: a load that returns current asked to charge while the charge FET was off.")
+        for line in lines:
+            st.write(line)
 
 
 def _show_run() -> None:

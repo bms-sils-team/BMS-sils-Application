@@ -86,3 +86,14 @@ while the diode carried the current; empty when none was), `longest_over_limit_s
 limit as CHK-BODY-DIODE counts it). `body_diode_use.changes` is a list of sentences that only the file of a
 run whose declared limit was exceeded holds: the facts of the run, then what can be changed (the current, the FET, the
 state, the part). It is information for a person; the verdict is CHK-BODY-DIODE of the run record.
+
+## Addition of 2026-11-29: the charge a load asked for while the charge FET was off
+
+`refused_charge_use` is in the file of a run in which a load asked to charge while the charge FET was off: a run
+without a charger whose request returns current (a discharge part and a charge part: a drive that brakes), or one
+that declares a load that regenerates (`pack.regeneration`). It holds `refused_s`, `stretches`, `longest_stretch_s`,
+`longest_stretch_from_s`, `first_time_s`, `peak_refused_a`, `peak_tick`, `refused_charge_as` (the charge that found no
+way into the pack), `before_first_connection_s`, `request_from`, `declared` (the declaration, or null) and `text`.
+The reading is the one of CHK-REFUSED-CHARGE (`bms_core/oracle/refused_charge.py`). With a declaration the verdict
+is that check of the run record; without one nothing judges the refused charge, and the line says where to declare
+the load. The pack model has no bus: nothing of the voltage such a current would build is simulated.

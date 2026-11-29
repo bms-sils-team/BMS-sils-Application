@@ -194,6 +194,100 @@ def test_with_a_declaration_the_line_carries_what_the_check_measures(tmp_path, s
     assert "declare the diode" not in line
 
 
+def _braking_load(n: int = 80) -> tuple:
+    """A load that draws 6 A and returns 4 A in turn, 2 s each, on a DUT that has its charge FET off from tick 30:
+    the log, the current of the plant (a refused charge does not flow) and the schedule of the request."""
+    request = np.where((np.arange(n) // 20) % 2 == 0, -6.0, 4.0)
+    charge = np.ones(n)
+    charge[30:] = 0
+    current = request.copy()
+    current[31:][(request[31:] > 0)] = 0.0                     # the enable of tick 30 holds from tick 31 on
+    log = replace(_inputs(n, current=current), charge_enable=charge.astype(int))
+    return log, current, [{"from_s": 2.0 * k, "a": -6.0 if k % 2 == 0 else 4.0} for k in range(4)]
+
+
+def test_the_charge_a_load_asked_for_while_the_charge_fet_was_off_is_told(tmp_path, short_set):
+    """Decided by the lead on 2026-11-29. A load that returns current met a charge FET that was off, and the run
+    declares no load that regenerates, so CHK-REFUSED-CHARGE did not run: the run folder now says for how long and how
+    much, that nothing judges it, and where to declare the load. With the declaration the numbers are the check's."""
+    from bms_core.oracle.refused_charge import refused_charge_check, regeneration_limit
+
+    rs = load_requirement_set(short_set)
+    log, current, schedule = _braking_load()
+    run = _write_run(tmp_path / "RUN-BRAKES", log, current, rs_path=short_set, verifies=["REQ-CUV-TRIP-01"])
+    assert recovery.run_advice(["REQ-CUV-TRIP-01"], rs, run, scenario_id="SCN-MADE-01", schedule=schedule) == "recovery_advice.json"
+    doc = recovery.read_advice(run)
+    assert _errors(doc) == [] and doc["advice"] == []
+    told = doc["refused_charge_use"]
+    # refused: ticks 31 to 39 and 60 to 79, at 4 A
+    assert {k: v for k, v in told.items() if k != "text"} == {
+        "request_from": "the job", "refused_s": pytest.approx(2.9), "stretches": 2, "longest_stretch_s": pytest.approx(2.0),
+        "longest_stretch_from_s": pytest.approx(6.0), "first_time_s": pytest.approx(3.1), "peak_refused_a": 4.0, "peak_tick": 31,
+        "refused_charge_as": pytest.approx(11.6), "before_first_connection_s": 0.0, "declared": None}
+    (line,) = told["text"]
+    assert line.startswith("charge FET off while the load asked to charge: 2.9 s in all, 2 s without a break, up to 4.00 A "
+                           "(11.6 A s that found no way into the pack; first at 3.1 s).")
+    assert line.endswith("The run declares no load that regenerates, so nothing judges it: declare the load on the pack page of "
+                         "the app (pack.regeneration of a scenario file: the capacitance at the terminals and the voltage the "
+                         "open charge FET takes) to have it judged.")
+    assert f"  {line}" in recovery.advice_lines(doc) and line.isascii()
+    assert doc["body_diode_use"]["by_fet"]["charge"]["conducting_s"] == pytest.approx(2.0)      # ticks 40 to 59, as before
+
+    limit = regeneration_limit({"bus_capacitance_f": 0.001, "max_fet_voltage_v": 40.0})
+    declared = recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run, schedule=schedule, regeneration=limit)
+    assert _errors(declared) == [] and declared["refused_charge_use"]["declared"] == limit
+    judged = refused_charge_check(SignalLog.from_csv(run / "signals.csv", rs.ts_s), schedule, limit, "REQ-A")
+    assert judged.verdict == "FAIL"
+    for key in ("refused_s", "longest_stretch_s", "peak_refused_a", "peak_tick", "refused_charge_as", "before_first_connection_s"):
+        assert declared["refused_charge_use"][key] == judged.measured[key], key
+    (line,) = declared["refused_charge_use"]["text"]
+    assert ("The run declares such a load (1000 uF at the terminals, 40 V across the open charge FET): CHK-REFUSED-CHARGE of "
+            "this run judges it.") in line and "declare the load" not in line
+
+
+def test_a_refused_charge_is_told_only_for_a_load_that_returns_current(tmp_path, short_set):
+    rs = load_requirement_set(short_set)
+    log, current, schedule = _braking_load()
+    run = _write_run(tmp_path / "RUN-BRAKES", log, current, rs_path=short_set, verifies=["REQ-CUV-TRIP-01"])
+    # a charger stops by itself; a request that only charges is a charging source, not a load that returns current
+    assert "refused_charge_use" not in recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run, schedule=schedule, charger=True)
+    only_charges = [{"from_s": 0.0, "a": 4.0}]
+    assert "refused_charge_use" not in recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run, schedule=only_charges)
+    assert "refused_charge_use" not in recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run)               # no request known
+    # a run in which only the refused charge is to be told has a file all the same: the charge FET off, no discharge
+    n = 40
+    charge = np.ones(n)
+    charge[5:] = 0
+    request = np.where(np.arange(n) < 3, -2.0, 4.0)
+    current = np.where(np.arange(n) < 3, -2.0, np.where(np.arange(n) <= 5, 4.0, 0.0))
+    quiet = _write_run(tmp_path / "RUN-ONLY-REFUSED", replace(_inputs(n, current=current), charge_enable=charge.astype(int)),
+                       current, rs_path=short_set, verifies=["REQ-CUV-TRIP-01"])
+    schedule = [{"from_s": 0.0, "a": -2.0}, {"from_s": 0.3, "a": 4.0}]
+    assert request[6] == 4.0 and recovery.advice_document(["REQ-CUV-TRIP-01"], rs, quiet) is None
+    doc = recovery.advice_document(["REQ-CUV-TRIP-01"], rs, quiet, schedule=schedule)
+    assert _errors(doc) == [] and list(doc) == ["schema", "run_id", "scenario_id", "reqset", "body_diode", "what_it_is", "advice",
+                                                "refused_charge_use"]
+    assert doc["refused_charge_use"]["refused_s"] == pytest.approx(3.4)                         # ticks 6 to 39
+
+
+def test_a_run_folder_without_the_file_tells_the_refused_charge_from_its_job(tmp_path, short_set):
+    rs = load_requirement_set(short_set)
+    log, current, schedule = _braking_load()
+    run = _write_run(tmp_path / "RUN-BRAKES", log, current, rs_path=short_set, verifies=["REQ-CUV-TRIP-01"])
+    assert "refused_charge_use" not in recovery.advice_of_folder(run)               # the job of the helper has no request
+    job = _json(run / "job.json")
+    job["stimulus"] = {"mode": "plant", "stop_time_s": 8.0, "ts_s": TS, "request": {"t": [0.0, 2.0, 4.0, 6.0],
+                                                                                   "i_a": [-6.0, 4.0, -6.0, 4.0]}}
+    (run / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    before = sorted(p.name for p in run.iterdir())
+    doc = recovery.advice_of_folder(run)
+    assert _errors(doc) == [] and doc["refused_charge_use"]["refused_s"] == pytest.approx(2.9)
+    assert doc["refused_charge_use"]["declared"] is None and sorted(p.name for p in run.iterdir()) == before
+    job["stimulus"]["charger"] = {"group_voltage_v": 4.2}
+    (run / "job.json").write_text(json.dumps(job), encoding="utf-8")
+    assert "refused_charge_use" not in recovery.advice_of_folder(run)               # a charger stops by itself
+
+
 def test_what_cannot_be_worked_out_is_said_in_the_file(tmp_path, short_set):
     run = _cuv_run(tmp_path, short_set, "RUN-BROKEN")
     rs = load_requirement_set(short_set)

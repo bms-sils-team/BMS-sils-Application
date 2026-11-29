@@ -5,8 +5,12 @@ What these tests hold:
 * a declaration is checked and written in one form, and one that cannot be used is refused with what is wrong with it;
 * the requested current of a run is read from the schedule of its conditions, held from each change to the next;
 * a tick counts as refused when the charge enable of the tick before was off and the scenario asks for a charge
-  current; a request before the DUT turned its charge FET on for the first time is not judged, and neither is a
-  discharge request, a request below the residual level or the first tick;
+  current, from the tick at which a load can be on the pack: from the first tick for a pack that starts with its FETs
+  on, also against a charge FET the DUT never turned on (decided by the lead on 2026-11-29; until then a request
+  counted only after the DUT had turned its charge FET on once), and from the first turn-on of one of its FETs for a
+  pack that starts with them off. A discharge request, a request below the residual level and the first tick do not
+  count;
+* without a limit the same ticks give the numbers a run folder keeps as information (refused_charge_use);
 * the estimate is a capacitor at the terminals: a refused tick adds request x tick / C, a discharge request takes it
   off again, the charge FET turning on sets it to zero; FAIL REFUSED_CHARGE_OVER_VOLTAGE when it is above the declared
   voltage, with how long after the refusal began the limit is reached; PASS otherwise;
@@ -31,7 +35,7 @@ from bms_core.oracle import FAIL, INCONCLUSIVE, PASS
 from bms_core.oracle.applicability import regeneration_of, tier_b_conditions
 from bms_core.oracle.body_diode import RESIDUAL_A
 from bms_core.oracle.checks import SignalLog
-from bms_core.oracle.refused_charge import refused_charge_check, regeneration_limit, request_at_ticks
+from bms_core.oracle.refused_charge import refused_charge_check, refused_charge_use, regeneration_limit, request_at_ticks
 from bms_core.requirements import load_requirement_set
 from bms_core.scenarios import ScenarioSpec
 from bms_core.tier_b import judge_tier_b_full, scenario_to_job
@@ -74,8 +78,9 @@ def _schedule(*levels) -> list:
     return [{"from_s": float(t0), "a": float(a)} for t0, a in levels]
 
 
-def _check(log, schedule, limit=None):
-    return refused_charge_check(log, schedule, regeneration_limit(limit or LIMIT), "REQ-A")
+def _check(log, schedule, limit=None, **start):
+    """``start``: starts_off=True for a pack that starts with its FETs off (the default is a pack that starts on)."""
+    return refused_charge_check(log, schedule, regeneration_limit(limit or LIMIT), "REQ-A", **start)
 
 
 # ----------------------------------------------------------------------------- the form of a declaration
@@ -139,7 +144,7 @@ def test_what_does_not_count_as_a_refused_charge():
     c = _check(_log(n), _schedule((0.0, 8.0)))
     assert (c.verdict, c.reason_code) == (PASS, "OK") and c.measured == {"request_from": "the job", "refused_s": 0.0,
                                                                          "before_first_connection_s": 0.0}
-    assert c.reason.startswith("no charge request met a charge FET that the DUT had turned off (limit 40 V")
+    assert c.reason.startswith("no charge request met a charge FET that was off (limit 40 V")
     # the charge FET off and the scenario asks for a discharge, for nothing, or for less than the residual level
     for level in (-8.0, 0.0, RESIDUAL_A / 2):
         assert _check(_log(n, charge=off), _schedule((0.0, level))).verdict == PASS
@@ -150,22 +155,71 @@ def test_what_does_not_count_as_a_refused_charge():
     assert one.verdict == FAIL and one.measured["refused_s"] == pytest.approx(0.1) and one.measured["refusal_began_tick"] == 6
 
 
-def test_a_request_before_the_dut_first_turned_its_charge_fet_on_is_not_judged():
+def test_a_pack_that_starts_with_its_fets_off_is_not_judged_before_the_dut_connected_it():
+    """(test_a_request_before_the_dut_first_turned_its_charge_fet_on_is_not_judged until 2026-11-29. The pack of these
+    logs starts with its FETs off, which the check is now told: it did not know the start state before.)"""
     n = 60
-    charge = np.zeros(n)
-    charge[20:] = 1.0                                          # firmware that starts with its FETs off connects in tick 20
-    c = _check(_log(n, charge=charge), _schedule((0.0, 0.0), (1.3, 1.6)))
+    both = np.zeros(n)
+    both[20:] = 1.0                                            # firmware that starts with its FETs off connects in tick 20
+    early = ("; 0.8 s of charge request before the DUT first connected the pack (it starts with its FETs off) are not "
+             "judged (limit")
+    c = _check(_log(n, charge=both, discharge=both), _schedule((0.0, 0.0), (1.3, 1.6)), starts_off=True)
     assert (c.verdict, c.reason_code) == (PASS, "OK") and c.measured["refused_s"] == 0.0
     assert c.measured["before_first_connection_s"] == pytest.approx(0.8)                    # ticks 13 to 20
-    assert c.reason.startswith("no charge request met a charge FET that the DUT had turned off; 0.8 s of charge request "
-                               "before the DUT first turned its charge FET on are not judged (limit 40 V")
+    assert c.reason.startswith("no charge request met a charge FET that was off" + early + " 40 V")
+    charge = both.copy()
     charge[40:] = 0.0                                          # and turns the charge FET off later: that part is judged
-    c = _check(_log(n, charge=charge), _schedule((0.0, 0.0), (1.3, 1.6)))
+    c = _check(_log(n, charge=charge, discharge=both), _schedule((0.0, 0.0), (1.3, 1.6)), starts_off=True)
     assert c.verdict == FAIL and c.measured["refusal_began_tick"] == 41 and c.measured["before_first_connection_s"] == pytest.approx(0.8)
     assert c.measured["refused_s"] == pytest.approx(1.9) and c.measured["time_to_limit_s"] == pytest.approx(0.025)
-    assert "; 0.8 s of charge request before the DUT first turned its charge FET on are not judged (limit" in c.reason
-    never = _check(_log(n, charge=np.zeros(n)), _schedule((0.0, 5.0)))                     # a DUT that never connects
+    assert early in c.reason
+    # a DUT that never connects the pack at all: no load was ever on it
+    never = _check(_log(n, charge=np.zeros(n), discharge=np.zeros(n)), _schedule((0.0, 5.0)), starts_off=True)
     assert never.verdict == PASS and never.measured["before_first_connection_s"] == pytest.approx(5.9)
+
+
+def test_a_charge_fet_the_dut_never_turns_on_is_judged_once_a_load_can_be_on_the_pack():
+    """Decided by the lead on 2026-11-29. Firmware that keeps its charge FET off while a load runs (on only with a
+    charger, for example) refuses the regeneration of that load from the start. Until then a request counted only
+    after the DUT had turned its charge FET on once, so such firmware got PASS with "... s are not judged"."""
+    n = 60
+    never = np.zeros(n)
+    # a pack that starts with its FETs on is connected from the first tick: every request counts
+    c = _check(_log(n, charge=never), _schedule((0.0, 5.0)))
+    assert (c.verdict, c.reason_code) == (FAIL, "REFUSED_CHARGE_OVER_VOLTAGE")
+    m = c.measured
+    assert m["refused_s"] == pytest.approx(5.9) and m["refusal_began_tick"] == 1 and m["before_first_connection_s"] == 0.0
+    assert m["time_to_limit_s"] == pytest.approx(0.008) and "not judged" not in c.reason      # 5 A on 1000 uF: 40 V after 8 ms
+    # and so does it when the DUT turns both FETs off from its first tick: the request is what the source does
+    assert _check(_log(n, charge=never, discharge=never), _schedule((0.0, 5.0))).measured["refused_s"] == pytest.approx(5.9)
+    # a pack that starts with its FETs off: from the first tick after the DUT had its discharge FET on, a load runs
+    discharge = np.zeros(n)
+    discharge[5:] = 1.0
+    c = _check(_log(n, charge=never, discharge=discharge), _schedule((0.0, 5.0)), starts_off=True)
+    assert (c.verdict, c.reason_code) == (FAIL, "REFUSED_CHARGE_OVER_VOLTAGE")
+    m = c.measured
+    assert m["refusal_began_tick"] == 6 and m["refused_s"] == pytest.approx(5.4) and m["before_first_connection_s"] == pytest.approx(0.5)
+    assert "; 0.5 s of charge request before the DUT first connected the pack (it starts with its FETs off) are not judged" in c.reason
+
+
+def test_without_a_limit_the_same_ticks_are_told_as_information():
+    n = 60
+    charge = np.ones(n)
+    charge[10:30] = 0.0                                        # two stretches with the charge FET off
+    charge[40:] = 0.0
+    log, schedule = _log(n, charge=charge), _schedule((0.0, 8.0), (2.0, 2.0))
+    use = refused_charge_use(log, schedule)
+    # the enable of tick 10 holds for the request of tick 11: ticks 11 to 30 and 41 to 59
+    assert use == {"request_from": "the job", "refused_s": pytest.approx(3.9), "stretches": 2,
+                   "longest_stretch_s": pytest.approx(2.0), "longest_stretch_from_s": pytest.approx(1.1),
+                   "first_time_s": pytest.approx(1.1), "peak_refused_a": 8.0, "peak_tick": 11,
+                   "refused_charge_as": pytest.approx(0.9 * 8.0 + 1.1 * 2.0 + 1.9 * 2.0), "before_first_connection_s": 0.0}
+    checked = _check(log, schedule).measured                    # the numbers of the check of the same log
+    assert all(use[k] == checked[k] for k in ("refused_s", "longest_stretch_s", "peak_refused_a", "peak_tick",
+                                              "refused_charge_as", "before_first_connection_s"))
+    assert refused_charge_use(_log(n), schedule) is None        # nothing was refused: nothing to tell
+    assert refused_charge_use(log, None) is None and refused_charge_use(log, _schedule((0.0, -8.0))) is None
+    assert refused_charge_use(_log(n, charge=np.zeros(n), discharge=np.zeros(n)), schedule, starts_off=True) is None
 
 
 # ----------------------------------------------------------------------------- the estimate

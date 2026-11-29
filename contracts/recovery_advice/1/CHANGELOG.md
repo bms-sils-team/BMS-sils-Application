@@ -29,3 +29,21 @@
   the run and the places where it can change (the current, the FET, the state, the part). Information, no verdict.
 - Producer and consumers as before; a file written before this addition is read as before (the readers work the
   sentences out from the fields it has). No key of `run_record.json`, no check id.
+
+## 1, addition of 2026-11-29 (additive): the charge a load asked for while the charge FET was off
+
+한국어: 충전 FET이 꺼진 동안 부하가 충전(회생)을 요청한 실행의 파일에 `refused_charge_use`가 더해졌습니다. 얼마 동안,
+얼마의 전류가 팩으로 들어가지 못했는지와, 그 실행이 회생하는 부하를 선언했는지(`declared`)를 담습니다. 선언이 없으면
+아무것도 판정하지 않는다는 것과 선언하는 곳을 문장(`text`)이 말합니다. 선택 항목이고 기존 항목은 그대로입니다. 리드의
+결정(2026-11-29)입니다.
+
+- `refused_charge_use`: optional, only in the file of a run in which such a request was refused. Told for a run without
+  a charger (`stimulus.charger` of its job) whose request returns current (it has a discharge part and a charge part)
+  or that declares a load that regenerates (`pack.regeneration`). Keys: `request_from`, `refused_s`, `stretches`,
+  `longest_stretch_s`, `longest_stretch_from_s`, `first_time_s`, `peak_refused_a`, `peak_tick`, `refused_charge_as`,
+  `before_first_connection_s`, `declared` (the declaration of the run, or null) and `text` (one line).
+- The ticks are the ones CHK-REFUSED-CHARGE counts (`bms_core/oracle/refused_charge.py:refused_charge_use`, ORC), so
+  with a declaration the numbers are the ones of that check. Without one the file is the only place that says it.
+- A run in which only this is to be told now has a file where it had none. Producer and consumers as before (the
+  lines of `run-b`, page ⑥ of the app); a file written before this addition is read as before. No key of
+  `run_record.json`, no check id.
