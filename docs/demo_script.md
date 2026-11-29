@@ -4,6 +4,11 @@ The demo follows the six steps of the definition of done ([`project_focus.md`](p
 and then shows that firmware with a defect is caught: the **main path**, about 8 minutes. The detailed steps
 of the earlier script are kept in the appendix, for questions.
 
+Dated note of 2026-11-30: this script is the demo of 2026-11-24, on the then shipped cell stage S5. Since 2026-11-30
+the shipped stage is S7, with two validated SOC bins (0.3 to 0.5) where S5 had one, and the generated closed-loop set
+has 9 scenarios ([`identification_m50t.md`](identification_m50t.md) section 7). The captions and numbers below are
+those of the demo day.
+
 ## 한국어 요약
 
 - 시연은 **주 경로 6단계 + 결함 펌웨어 검출**로 약 8분입니다: ① 팩 설정 → ② 펌웨어 첨부(빌드·인터페이스

@@ -1,5 +1,8 @@
 # Capability status: what the app can do today (state of 2026-11-03/06)
 
+Dated note of 2026-11-30: the checks on this page ran on the then shipped cell stage S5. Since 2026-11-30 the shipped
+stage is S7 ([`identification_m50t.md`](identification_m50t.md) section 7); this page is not rewritten.
+
 ## Update of 2026-11-06: P0 gaps G1-G10 implemented
 
 The P0 gaps G1-G10 of this check were implemented on 2026-11-06 (G11 waits for the team decision on the

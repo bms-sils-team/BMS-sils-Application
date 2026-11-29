@@ -2,6 +2,11 @@
 
 State of 2026-11-12, measured on the team laptop on the tree of commit `00aeb63`.
 
+Note of 2026-11-30: since that day the shipped cell model is stage S7, where this document says S5
+([`identification_m50t.md`](identification_m50t.md) section 7). The numbers of the virtual pack
+below are those of S5 as measured for the state of 2026-11-12, except the row and the paragraph on
+the measured 1S4P module, which hold both rounds of the check of 2026-11-30.
+
 The course sets no format and no numeric target for a performance validation, so the team reports its own
 table (decision of 2026-11-11, [`project_focus.md`](project_focus.md) section 7). It has three axes: can the
 verdicts be trusted, is the platform itself sound, and how close is the virtual pack to measurements. Every
@@ -23,8 +28,14 @@ misses its target is reported as it is.
     전류 요구사항 3개는 시나리오가 없고, FET 논리 2개와 액추에이터 지연 1개는 검사는 되지만 트립
     요구사항 이름으로 기록되며, 과전압 결과 요구사항 1개는 가상 팩의 검증 구간 밖이라 늘 INCONCLUSIVE입니다.
 - 한계: 변이 시험은 v1 예제 펌웨어 기준입니다(시연 펌웨어 v2 기준은 아직 없음). 가상 팩이 엄격 기준으로
-  검증된 구간은 25 °C, SOC 0.3~0.4뿐입니다. 1S4P 모듈 실측 비교는 2026-11-30에 한 번 했고(기준을 먼저 고정),
-  모듈 전압은 기준 밖, 셀별 전류는 기준 안이었습니다(5절, `module_blind_check.md`).
+  검증된 구간은 25 °C, SOC 0.3~0.4뿐입니다(2026-11-12 기준, 셀 모델 S5).
+- 1S4P 모듈 실측 비교(2026-11-30, 기준을 먼저 고정, 5절, `module_blind_check.md`): 1차(S5 규칙)에서는 모듈
+  전압이 기준 밖(36.8 / 103.2 mV), 셀별 전류는 기준 안이었습니다. 셀 식별 규칙 두 가지를 바꾼 2차에서는 같은
+  기록이 17.0 / 47.8 mV(기준 안, 다만 이미 본 기록이라 블라인드 아님), 한 번도 시뮬레이션하지 않았던 기록이
+  13.2 / 31.1 mV(기준 안; 옛 규칙으로는 36.6 / 90.1 mV)였습니다. 출하 S7로 만든 플랫폼 팩은 17.2 / 50.6 mV로,
+  최대 오차가 기준을 0.6 mV 넘습니다.
+- 2026-11-30부터 출하 셀 모델은 S7입니다(이 문서의 나머지 가상 팩 숫자는 2026-11-12 기준 S5의 값,
+  `identification_m50t.md` 7절).
 - 2026-11-12에 다시 돌려 기록과 같은 값을 확인한 항목은 표의 마지막 열에 적었습니다.
 
 ## 1. Targets
@@ -57,7 +68,7 @@ every branch current an RMSE of at most 5 % and a largest error of at most 12.5 
 | | firmware that cannot be judged | never PASS, never FAIL | build error and interface error: **174 of 174 INCONCLUSIVE**, exit code 3 | yes, same |
 | virtual pack accuracy | voltage error against measurement | RMSE at most 20 mV, maximum at most 50 mV | primary hold-out: **19.18 mV / 47.11 mV**; validated under the strict rule only at 25 °C and SOC 0.3 to 0.4 (section 5) | no (2026-11-03) |
 | | Simscape pack against the identified equations | at most 1 mV | worst case **0.0015 mV** | no (2026-11-06) |
-| | measured 1S4P module (added 2026-11-30) | voltage: RMSE at most 20 mV, maximum at most 50 mV; every branch current: RMSE at most 5 %, maximum at most 12.5 % | one module, one discharge, SOC 0.1 to 0.9: voltage **36.8 mV / 103.2 mV: target missed** (the platform's pack with the shipped cell model: 45.3 mV / 133.6 mV); branch currents **2.45 % / 7.50 %** (section 5) | run once, 2026-11-30 |
+| | measured 1S4P module (added 2026-11-30) | voltage: RMSE at most 20 mV, maximum at most 50 mV; every branch current: RMSE at most 5 %, maximum at most 12.5 % | first round, cell models by the rules of S5; one module, one discharge, SOC 0.1 to 0.9: voltage **36.8 mV / 103.2 mV: outside, target missed** (the platform's pack with S5: 45.3 mV / 133.6 mV); branch currents **2.45 % / 7.50 %: within**. Second round, two identification rules changed (now stage S7): the same record **17.0 mV / 47.8 mV: within** (not blind: the record was known when the rules were changed); a record never simulated before **13.2 mV / 31.1 mV: within** (rules of S5 on it: 36.6 mV / 90.1 mV, outside); branch currents 1.92 % / 7.43 % and 2.19 % / 8.19 %: within; the platform's pack with the shipped S7: 17.2 mV / 50.6 mV, the maximum 0.6 mV above the target (section 5) | both rounds run on 2026-11-30 |
 
 ## 3. Verdict trust
 
@@ -211,14 +222,29 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
   worst maximum 0.0015 mV (limit 1 mV). The shipped stage against the simulator of the identification:
   0.0004 mV (limit 3 mV). A group of unequal parallel cells against an independent solver: 0.0003 mV (limit
   1 mV). Measured on 2026-11-06.
-- **Measured 1S4P module (2026-11-30).** One public module of four M50T cells in parallel (25 °C, one discharge at
-  about 0.66C) against the virtual module, with criteria fixed before the result
-  ([`module_blind_check.md`](module_blind_check.md)). In SOC 0.1 to 0.9 the module voltage is off by 36.8 mV RMSE
-  and 103.2 mV at most (limits 20 and 50): target missed. Every branch current is within 2.45 % RMSE and 7.50 %
-  at most (limits 5 and 12.5), and the model is not closer to the measurement than an equal split, because the
-  measured currents are equal within the accuracy of their sensors. Looked at after the result: one cell model
-  driven by the current its cell carried is off in the same way, so the error is that of the cell model over a long
-  discharge (SOC 0.5 to 0.8 and below 0.3), not of the parallel connection.
+- **Measured 1S4P module (2026-11-30).** Public modules of four M50T cells in parallel (25 °C, one discharge per
+  record) against the virtual module, with criteria fixed before the result
+  ([`module_blind_check.md`](module_blind_check.md)).
+  - First round, the check as it was fixed, with cell models built by the rules of S5 (one module, discharged at
+    about 0.66C). In SOC 0.1 to 0.9 the module voltage is off by 36.8 mV RMSE and 103.2 mV at most (limits 20 and
+    50): outside, target missed. Every branch current is within 2.45 % RMSE and 7.50 % at most (limits 5 and 12.5),
+    and the model is not closer to the measurement than an equal split, because the measured currents are equal
+    within the accuracy of their sensors. Looked at after the result: one cell model driven by the current its cell
+    carried is off in the same way, so the error is that of the cell model over a long discharge (SOC 0.5 to 0.8 and
+    below 0.3), not of the parallel connection.
+  - Second round, after two identification rules of the cell model were changed (the slow time constant bounded by
+    the pulse duration, the OCV through the rested voltages; chosen on cell-level data by a rule fixed before any
+    candidate was evaluated; now stage S7). The same record is at 17.0 mV / 47.8 mV: within. That record was known
+    when the rules were changed, so this number is not blind. A record that had never been simulated before gives
+    13.2 mV / 31.1 mV with the new rules, within, and 36.6 mV / 90.1 mV with the rules of S5, outside; both rule
+    sets ran on it for the first time. Every branch current is within on both records (1.92 % / 7.43 % and 2.19 % /
+    8.19 %).
+  - The platform's pack with the shipped S7 and the deviations of the four cells, on the first record: 17.2 mV /
+    50.6 mV, within by RMSE and 0.6 mV outside by the maximum (with S5: 45.3 mV / 133.6 mV); with four equal cells
+    15.5 mV / 42.9 mV, within.
+  - What stays weak: SOC 0.1 to 0.3 (12 to 45 mV too low in every record) and below 0.1; the record with 1 mOhm
+    resistors at 0.75C is outside (22.5 mV / 71.8 mV); every record is a discharge, at one temperature, from one
+    laboratory. Nothing was compared about a series connection, temperature differences or charging.
 - **Not done.** A series connection or a whole pack against a measurement, and a thermal model. The cell
   temperature is an input.
 

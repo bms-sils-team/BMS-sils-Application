@@ -244,6 +244,8 @@ report; push; pull request. The default pack does not change (ARCH-10).
 `py -3.12 -P tools/regression/compare_closed_loop.py --candidate <run folder>` against
 `tests/fixtures/closed_loop_baseline/`. Full check: G-CL in a fresh sibling worktree: rerun the 24 baseline runs (two
 `suite-b` suites and one `run-b`, all with `--adapter batch`; about 35 minutes; the fixture's README lists the
-commands), then, with one `--candidate` per folder,
+commands; since the regeneration on the shipped stage S7 of 2026-11-30, suite 1 runs the 11 scenarios generated on S5
+that the baseline recorded, `tests\fixtures\generated_b_s5\REQSET-M50T-3S4P-V0`, in place of the
+`scenarios\generated_b\REQSET-M50T-3S4P-V0` its README names), then, with one `--candidate` per folder,
 `compare_closed_loop.py --candidate <gate>\suite1 --candidate <gate>\suite2 --candidate <gate>\runb --all --rejudge`.
 Report a Korean table: per scenario the verdict and "identical" or the file and field that differ.
