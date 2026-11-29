@@ -169,7 +169,7 @@ that day. It has not been run with MATLAB on S7.
 
 | scenario | result |
 |---|---|
-| `scenarios/SCN-EXAMPLE-CL-SOC-REST-01.yaml` (this folder) | PASS: no protection trips, the trace equals the reference model (2026-11-20: MATLAB, stage S5; 2026-11-30: Python engine, stage S7) |
+| `scenarios/SCN-EXAMPLE-CL-SOC-REST-01.yaml` (this folder) | PASS: no protection trips, the trace equals the reference model (2026-11-20: MATLAB, version 1.0.0 on stage S5; 2026-11-30: Python engine, version 1.1.0 on stage S7) |
 | `scenarios/examples/SCN-COV-CL-301.yaml`, `SCN-OCD-CL-302.yaml` | every check of the DUT PASS, the trace included; the run is INCONCLUSIVE only because the outcome bound of stage S3 is unvalidated (`PLANT_UNVALIDATED`), as with the native example |
 | `docs/demo/heat_sensor/SCN-CL-OT-AIR-TWO-SENSOR-01.yaml` (hot air, two temperature sensors) | PASS on every check |
 | the same, with the first conversion (every threshold rounded to the nearest unit) | FAIL on `CHK-TRACE-REFMODEL` only: 53 ticks of OT. The recovery threshold 50 degC (3231.5 in 0.1 K) had become 3232, so the host counted its recovery from 50.10 degC on and recovered 5.3 s before the reference model. Trip and recovery latency were within their tolerance (0.5 degC), the trace is judged without one. This is why the host converts half-way thresholds as described above |

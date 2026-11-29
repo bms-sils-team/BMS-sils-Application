@@ -15,9 +15,9 @@ which the S5 recordings of other tests belong to. scenarios/generated_b itself w
 stage S7 by generator 0.3.3 (9 files: the generator designs no CUV scenario on S7), so the two folders hold different
 scenarios under the same ids, and their evidence keys differ. Raw working-tree bytes are never pinned:
 ScenarioSpec.save writes through Path.write_text, so on Windows a regenerated file is CRLF in the working tree (477 of
-the 485 tracked files under scenarios/ in the lead's tree) and LF in the repository and in a fresh checkout. That the
-repository holds the LF bytes is checked as well: .gitattributes normalises the scenario files, and files stored without
-conversion (the baseline extras, ``* -text``) hold no CR at all.
+the 485 tracked files under scenarios/ in the lead's tree, counted before 2026-11-30) and LF in the repository and in a
+fresh checkout. That the repository holds the LF bytes is checked as well: .gitattributes normalises the scenario files,
+and files stored without conversion (the baseline extras, ``* -text``) hold no CR at all.
 
 Regenerate the manifest only with a lead-approved change of the scenario files (a generator version bump with its
 regenerated snapshots, a new or removed scenario, a new closed-loop baseline), from the repository root:

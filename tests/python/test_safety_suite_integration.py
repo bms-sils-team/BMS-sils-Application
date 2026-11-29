@@ -701,7 +701,7 @@ def test_a_tier2_run_record_carries_the_dev11_label(tmp_path, safety, monkeypatc
         return {"engine_status": "ok", "ticks": 40, "cell_stage": "S5"}
     monkeypatch.setattr(adapters, "choose_adapter", lambda a: "batch")
     monkeypatch.setattr(adapters, "run_job_batch", fake_batch)
-    spec = ScenarioSpec.load(GEN_B / "SCN-CL-COV-CHARGE-01.yaml")
+    spec = ScenarioSpec.load(GEN_B_S5 / "SCN-CL-COV-CHARGE-01.yaml")      # of the stage the fake engine names, S5
     spec.verifies = ["REQ-COVS-TRIP-01"]
     rec = tier_b.run_tier_b(spec, safety, _desc(), _params(), out_dir=tmp_path / "RUN", coverage=False, host_check=False)
     assert set(rec) == OLD_RECORD_KEYS | {"profile"} and set(rec["results"]) == OLD_RECORD_RESULTS_KEYS

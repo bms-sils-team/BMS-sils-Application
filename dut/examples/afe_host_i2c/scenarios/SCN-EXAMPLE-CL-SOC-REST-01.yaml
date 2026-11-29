@@ -4,7 +4,7 @@ title: 'AFE IC + host MCU example, closed loop: the state of charge the host est
 tier: B
 verifies: [REQ-CUV-TRIP-01]
 expect: no_trip
-version: 1.0.0
+version: 1.1.0
 pack:
   ns: 3
   np: 4

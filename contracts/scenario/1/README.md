@@ -9,7 +9,8 @@
 키는 (요구사항 세트 id, 시나리오 id, 시나리오 SHA-256)이고, SHA-256은 파일 바이트가 아니라 읽은 레코드(`to_dict`)의
 JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여부와 상관없습니다. 오늘 판독기는 모르는 최상위 키를 아무
 메시지 없이 버립니다(DEBT-14). 스키마는 최상위와 `segments`·`faults` 항목을 닫아 두고, 테스트가 커밋된 시나리오
-490개(`scenarios/` 481개와 기준선 추가 시나리오 9개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
+499개(`scenarios/` 479개, 기준선 추가 시나리오 9개, `tests/fixtures/generated_b_s5`의 S5 사본 11개; 2026-11-30 전에는
+490개)가 모두 스키마를 지키고 문서의 키만 쓰는지 확인합니다.
 2026-11-14 추가: Tier A 구간에 선택 키 `commands`(팩 바깥에서 들어오는 명령)를 적을 수 있습니다. 명령 진입점이
 있는 DUT에만 전달되며, 이 키가 없는 시나리오의 증거 키는 그대로입니다.
 2026-11-17 추가: Tier B `pack`에 선택 키 `initial_fets`(시작할 때 FET의 상태)와 `startup_s`(FET을 꺼 둔 채 시작하는
@@ -40,7 +41,7 @@ JSON으로 계산하므로 줄바꿈, YAML 서식, 기본값을 적었는지 여
 | `expect` | one of the values below | yes | - | the designed outcome class |
 | `title` | string | no | `""` | a short title |
 | `notes` | string | no | `""` | design notes (the generators explain the design here) |
-| `version` | string | no | `"1.0.0"` | the scenario's own version (`1.0.0` in 487 files, `1.0.1` in 2, `1.1.2` in 1) |
+| `version` | string | no | `"1.0.0"` | the scenario's own version (`1.0.0` in 496 of the 499 committed scenario files, `1.0.1` in 2, `1.1.2` in 1; 487 of 490 before 2026-11-30) |
 | `segments` | list of segments | no | `[]` | Tier A stimulus (below); Tier B files hold an empty list |
 | `faults` | list of faults | no | `[]` | sensor faults in the scenario form (below) |
 | `generator` | object | no | `{}` | provenance (below); part of the evidence key |
