@@ -54,6 +54,14 @@ place.
   방전의 SOC 0.5~0.8(6분 펄스 뒤 휴지로 식별한 느린 RC 쌍이 너무 큼)과 0.3 아래(OCV 표가 낮음). 3 mΩ 기록은 양쪽
   버스바에 3 mΩ씩, 단자 쪽 구간에도 있다고 보면 전압 오차가 주 기록과 구간별로 11 mV 안에서 같아집니다(논문에 저항
   위치가 없어 추정).
+- **2차 (2026-11-30, 12절): 식별 규칙을 고쳐 다시 비교.** 1차 결과는 그대로 둡니다. 바꾼 것은 셀 식별 규칙 두 가지뿐이고
+  (느린 시정수를 펄스 길이 이하로 제한, OCV 표를 60분 휴지 뒤 실측 전압에 고정), 후보 8개 가운데 셀 수준 데이터만으로
+  미리 정한 규칙에 따라 골랐습니다. 주 기록의 전압은 36.8 / 103.2 mV에서 **17.0 / 47.8 mV(기준 안)**가 됐습니다. 이 기록은
+  이미 본 것이라, **한 번도 시뮬레이션하지 않은 기록**(노화 셀 한 개가 든 0 mΩ 모듈)에서 옛 규칙과 새 규칙을 둘 다 처음
+  돌렸습니다: 옛 규칙 36.6 / 90.1 mV(기준 밖), 새 규칙 **13.2 / 31.1 mV(기준 안)**. 플랫폼 팩(새 규칙으로 플랫폼 셀
+  데이터에서 만든 셀 파일 + 셀별 편차)은 45.3 / 133.6 mV에서 17.2 / 50.6 mV가 됐습니다(최대 오차가 기준을 0.6 mV 넘음).
+  남은 약점: SOC 0.1~0.3에서 12~45 mV 낮음, 1 mΩ 기록(0.75C)은 22.5 / 71.8 mV로 기준 밖, 충전 방향은 나빠짐(12.8절),
+  입력 전류를 보정하지 않으면(k = 1) 기준 밖.
 
 ## 1. Why, and what a result can show
 
@@ -704,6 +712,88 @@ Cell models for the records of 12.6 were made from single-cell records by both r
 aged cell Y1 (capacity 4.658 Ah, R0 28.7 to 37.1 mOhm; its pulse record has the same current steps under other step
 numbers).
 
-### 12.9 The module records, second round
+### 12.9 The module records, second round (run on 2026-11-30)
 
-Empty until the runs are done.
+Run after the commit that holds the selected rules and their cell-level results, with the tool, the input rule and
+the criteria of the first round. The fifteen runs were fixed in 12.5 and 12.6 and were started together.
+
+**The records of the first round, before and after.** These two records were known when the rules were changed
+(12.1): the numbers show what the changed rules do on them, not what a blind check would show.
+
+| run | first round: V, RMSE / largest [mV] | second round: V, RMSE / largest / mean [mV] | V | second round: I, worst cell RMSE / largest [%] | I | second round: B, positions 1 to 4 | B |
+|---|---|---|---|---|---|---|---|
+| **primary, counted** (four cell models, k = 0.9879) | 36.8 / 103.2 | **17.0 / 47.8** / -8.4 | **within** | 1.92 / 7.43 | within | 1.20 / 2.20 / 1.66 / 0.77 | outside |
+| primary with k = 1 | 45.7 / 135.6 | 25.3 / 80.2 / -16.9 | outside | 1.93 / 7.61 | within | 1.23 / 2.34 / 1.68 / 0.82 | outside |
+| the platform's pack with the deviations of the four cells (first round: shipped S5; second round: the cell file of the selected rules from the platform's own fitting data) | 45.3 / 133.6 | 17.2 / 50.6 / -10.8 | outside (the largest error by 0.6 mV) | 1.33 / 4.34 | within | 0.93 / 1.64 / 1.15 / 0.45 | outside |
+| the platform's pack, four equal cells | 43.5 / 127.1 | 15.5 / 42.9 / -8.9 | within | 1.88 / 7.22 | within | the model is the equal split | does not apply |
+| **secondary, counted** (3 mOhm between neighbours, none at the terminals) | 113.9 / 141.9 | **133.9 / 154.2** / +133.6 | **outside** | 9.04 / 18.41 | outside | 0.62 / 0.93 / 0.63 / 0.69 | within |
+| secondary with k = 1 | 100.4 / 131.8 | 119.9 / 141.7 / +119.4 | outside | 8.56 / 18.16 | outside | 0.61 / 1.03 / 0.62 / 0.70 | outside |
+| secondary with 6 mOhm between neighbours | 71.1 / 100.6 | 90.8 / 113.3 / +90.2 | outside | 4.98 / 14.23 | outside | 0.34 / 0.93 / 0.41 / 0.43 | within |
+| secondary with no resistance between the cells | 156.3 / 187.0 | 176.4 / 200.1 / +176.0 | outside | 15.20 / 36.20 | outside | 1.04 / 1.10 / 0.99 / 1.09 | outside |
+| secondary with 6 mOhm between neighbours and 6 mOhm at the terminals (declared in 12.5) | 33.6 / 81.3, computed after the result (10.3) | 11.4 / 29.2 / -4.7 | within | 4.98 / 14.23 | outside (the largest error) | 0.34 / 0.93 / 0.41 / 0.43 | within |
+
+**The records that were never simulated before.** Here the rules of the first round and the selected rules were
+both run for the first time, so neither was shaped by these records.
+
+| run | rules of the first round: V, RMSE / largest / mean [mV] | V | I, worst cell RMSE / largest [%] | B | selected rules: V, RMSE / largest / mean [mV] | V | I, worst cell RMSE / largest [%] | B, positions 1 to 4 |
+|---|---|---|---|---|---|---|---|---|
+| **`M1_NMC_Aged_R0_T25`, counted** (P4, P6, P2 and the aged cell Y1; no resistance between the cells; k = 0.9880, 12.30 A) | 36.6 / 90.1 / -27.5 | outside | 3.58 / 9.85: within | 0.77 / 1.29 / 1.92 / 0.91: outside | **13.2 / 31.1** / -4.7 | **within** | 2.19 / 8.19: within | 0.69 / 0.60 / 1.57 / 0.56: outside |
+| `M2_NMC_Unaged_R1_T25` (P20, P11, P17, Y1; k = 0.9992, 14.48 A) with 2 mOhm between neighbours and 2 mOhm at the terminals | 45.0 / 128.8 / -35.1 | outside | 5.14 / 13.96: outside | 0.91 / 1.70 / 1.29 / 0.93: outside | 22.5 / 71.8 / -13.9 | outside | 3.44 / 9.61: within | 0.61 / 0.95 / 0.89 / 0.42: within |
+| the same record with 1 mOhm between neighbours and none at the terminals | 28.5 / 85.4 / +6.4 | outside | 4.17 / 11.01: within | 0.69 / 1.45 / 1.07 / 0.75: outside | 32.5 / 50.7 / +27.6 | outside | 3.18 / 8.86: within | 0.56 / 0.72 / 0.77 / 0.43: within |
+
+Mean voltage error by SOC bin, model minus measurement, in mV:
+
+| SOC bin | 0.9-1.0 | 0.8-0.9 | 0.7-0.8 | 0.6-0.7 | 0.5-0.6 | 0.4-0.5 | 0.3-0.4 | 0.2-0.3 | 0.1-0.2 | 0-0.1 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| primary, first round | +1 | -4 | -26 | -55 | -36 | -5 | -1 | -28 | -63 | -133 |
+| primary, second round | +1 | +0 | -7 | -13 | -6 | +10 | +6 | -26 | -31 | -71 |
+| never simulated, counted: rules of the first round | +1 | -5 | -29 | -59 | -41 | -6 | +0 | -25 | -56 | -111 |
+| never simulated, counted: selected rules | +2 | +0 | -6 | -11 | -4 | +13 | +10 | -20 | -19 | -37 |
+| never simulated, 1 mOhm (2 + 2): selected rules | +6 | +4 | -10 | -19 | -13 | +4 | -0 | -31 | -45 | -113 |
+| secondary with 6 + 6 mOhm: selected rules | +6 | -1 | -9 | -11 | -1 | +12 | +5 | -12 | -20 | -41 |
+
+**What the second round says.**
+
+- On the record that was never simulated and has the conditions of the platform's pack, the rules of the first
+  round are outside (36.6 mV, the error of the first round almost bin for bin) and the selected rules are within:
+  RMSE 13.2 mV and a largest error of 31.1 mV in the core window. Every branch current is within criterion I. This
+  record holds a cell that differs from the others (the aged cell, about 4 % less current than a quarter), and the
+  model is closer to the measured currents than the equal split in three cells of four; in the fourth both are within
+  1 % of a branch current.
+- On the primary record the selected rules bring the voltage within the criteria (17.0 mV, 47.8 mV), where the first
+  round had 36.8 mV and 103.2 mV. The branch currents stay within criterion I, and B stays outside as before: the four
+  cells of this record are too alike for their currents to differ by more than the accuracy of the sensors.
+- The platform's pack built from the cell file of the selected rules is at 17.2 mV RMSE, with a largest error of
+  50.6 mV, 0.6 mV above the limit; with four equal cells it is within (15.5 mV, 42.9 mV). The shipped S5 was at
+  45.3 mV and 133.6 mV. The cell file comes from another cell in another laboratory than the cells of the module.
+- The secondary record under the counted assumption is outside as before. Under the assumption that 12.5 declared
+  before the run (3 mOhm on both bars in every segment, the one at the terminals included) its voltage is within
+  (11.4 mV, 29.2 mV), its branch currents are at the limit by RMSE (4.98 %) and outside by the largest error
+  (14.2 %), and every cell is closer to the measurement than the equal split. Where the resistors sit is still not
+  known from the article.
+- The record with 1 mOhm that was never simulated is outside in voltage with the selected rules as well (22.5 mV,
+  71.8 mV). It ran at the highest current of the records used (14.5 A, 0.75C), and the error is in SOC 0.1 to 0.3
+  (-31 and -45 mV); above SOC 0.3 every bin is within 20 mV RMSE. Its branch currents are within criterion I, and
+  every cell is closer to the measurement than the equal split. With 1 mOhm between neighbours and none at the
+  terminals the selected rules are 28 mV too high on average, from the top of the discharge on (+46 mV in the first
+  SOC bin), which is what a resistance at the terminals that the model lacks looks like; with 2 + 2 mOhm the first
+  bins are within 6 mV.
+
+**What stays weak after the second round.**
+
+- SOC 0.1 to 0.3: the virtual module is 12 to 45 mV too low in every record, and below SOC 0.1 by 37 to 113 mV. The
+  OCV tables have no rested voltage below SOC 0.1 to hold on to (12.8).
+- The input current. With the branch currents as measured (k = 1) the primary record is outside in the second round
+  too (25.3 mV, 80.2 mV): a current that is 1.2 % too high empties the virtual module too early. The check rests on
+  the charge balance of section 5.2.
+- Charging. Every record judged here is a discharge. On the charge hold-outs of the cell study the selected rules
+  are worse than the rules of the first round (12.8).
+- One temperature, one kind of load, four modules of one cell type from one laboratory.
+
+**The two conditions of 12.7.** The second one holds: on the primary record the voltage RMSE fell from 36.8 mV to
+17.0 mV, and on the counted record that was never simulated the selected rules give 13.2 mV where the rules of the
+first round give 36.6 mV. The first one is decided by the cell study when the stage is added (12.10).
+
+### 12.10 The cell study with the selected rules as a stage
+
+Empty until the stage has been added and the study has been run.
