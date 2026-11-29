@@ -60,11 +60,14 @@ def _keys(at) -> set:
 PACK_KEYS = {"pack_ns", "pack_np", "pack_temperature", "pack_stage", "pack_soc_base", "pack_soc_spread", "pack_soc_seed",
              "pack_soc_override_0", "pack_soc_override_1", "pack_soc_override_2",
              "pack_soc_value_0", "pack_soc_value_1", "pack_soc_value_2",
-             "pack_initial_fets", "pack_startup_s", "pack_fet_arrangement", "pack_body_diode_forward_voltage_v",
-             "pack_body_diode_max_power_w", "pack_body_diode_for_s", "pack_regenerates",
-             "pack_regeneration_bus_capacitance_uf", "pack_regeneration_max_fet_voltage_v",
+             "pack_initial_fets", "pack_startup_s",
              "pack_seed", "pack_capacity_spread", "pack_r0_spread", "pack_rc_spread", "pack_tau_spread",
              "pack_topology", "pack_spacing", "pack_thermal_on"}
+#: the inputs of the fold "Body diodes and regeneration": among the keys of page ① until 2026-11-29, on page ⑤ since
+#: (asked for by the lead: what a run is checked for is chosen where the run is started)
+CHECK_KEYS = {"pack_fet_arrangement", "pack_body_diode_forward_voltage_v", "pack_body_diode_max_power_w",
+              "pack_body_diode_for_s", "pack_regenerates", "pack_regeneration_bus_capacitance_uf",
+              "pack_regeneration_max_fet_voltage_v"}
 #: and the ones the heat model adds when it is on
 HEAT_KEYS = {"pack_cooling", "pack_temperature_source", "pack_h_own", "pack_ambient_same", "pack_ambient_profile_on"}
 
@@ -77,13 +80,12 @@ def test_page_1_shows_the_pack_open_and_the_rest_behind_folds_that_say_what_is_s
         "**Layout file of the pack repository** :gray[none]",
         "**State of charge of each group** :gray[G1 99 % · G2 93 % · G3 90 %]",
         "**FETs at the start** :gray[on from the first tick]",
-        "**Body diodes and regeneration** :gray[not checked]",
         "**Cell model** :gray[LG M50T, stage S5]",
-    ]
+    ]                       # ("Body diodes and regeneration" was the sixth until 2026-11-29: it is on page ⑤)
     assert [e.value for e in at.subheader] == ["Differences between the cells", "Cell layout and heat model"]
     assert "3S4P · LG M50T cell model, stage S5 · 4.86 Ah per cell" in _texts(at.caption)
     # only the look changed: every input of before is on the page, with its key and the value a new pack had
-    assert PACK_KEYS <= _keys(at) and not (HEAT_KEYS & _keys(at))
+    assert PACK_KEYS <= _keys(at) and not (HEAT_KEYS & _keys(at)) and not (CHECK_KEYS & _keys(at))
     pack = at.session_state["pack"]
     assert (pack["ns"], pack["np"], pack["temperature_c"], pack["cell_stage"]) == (3, 4, 25.0, "S5")
     assert pack["initial_soc"] == [0.99, 0.93, 0.9] and pack["thermal"]["thermal_model"] == "none"
@@ -98,13 +100,15 @@ def test_a_value_changed_inside_a_fold_is_in_its_title_after_the_same_step(ui_di
     at.radio(key="pack_initial_fets").set_value("off").run()
     at.number_input(key="pack_startup_s").set_value(3.0).run()
     assert "**FETs at the start** :gray[off, connected by 3 s]" in _folds(at)
+    at.number_input(key="pack_spacing").set_value(3.0).run()
+    assert "**Layout of the cells** :gray[square, gap 3 mm]" in _folds(at)
+    # the fold "Body diodes and regeneration" is on page ⑤ since 2026-11-29: the same step there
+    at.sidebar.radio[0].set_value("⑤ Run").run()
     at.radio(key="pack_fet_arrangement").set_value(
         "In series, back to back: one path with both FETs (their body diodes are checked)").run()
     at.checkbox(key="pack_regenerates").check().run()
     assert not at.exception, at.exception
     assert "**Body diodes and regeneration** :gray[body diodes: limit 2.5 W · regeneration: limit 40 V]" in _folds(at)
-    at.number_input(key="pack_spacing").set_value(3.0).run()
-    assert "**Layout of the cells** :gray[square, gap 3 mm]" in _folds(at)
 
 
 def test_the_heat_model_box_opens_the_layout_the_gap_and_the_cooling_and_folds_the_rest(ui_dir):
@@ -313,8 +317,9 @@ def _fold_of(at, title: str):
 def test_page_5_is_the_closed_loop_with_the_engine_behind_a_fold(ui_dir):
     at = _start(P5)
     assert [e.label for e in at.expander if e.label.startswith("**")] == [
+        "**Body diodes and regeneration** :gray[not checked]",       # on this page since 2026-11-29, above the engine
         ENGINE_FOLD + " :gray[MATLAB · as fast as this PC simulates · board current 0 mA]"]
-    assert RUN_KEYS <= _keys(at)
+    assert RUN_KEYS | CHECK_KEYS <= _keys(at)
     assert "**What the queue will run**" in _texts(at.markdown)
     start = _button(at, "Start")
     assert start.disabled                                       # nothing is selected

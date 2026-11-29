@@ -41,7 +41,8 @@ DUT가 FET을 켜기 전에는 전류가 흐르지 않습니다. `startup_s`는 
 같은 날 `pack`에 선택 키 `regeneration`(스스로 멈추지 않는 충전 전류원, 곧 회생하는 부하)도 생겼습니다. 충전 FET이 꺼져
 있을 때 들어오려는 충전 전류는 팩으로 갈 길이 없어 팩 단자의 캐패시턴스를 충전하고, 그 전압이 꺼진 충전 FET에 걸립니다.
 단자의 캐패시턴스와 FET이 견디는 드레인-소스 전압을 사용자가 선언한 것입니다. 엔진은 읽지 않고 판정기만 읽으며, 시나리오가
-선언할 때만 쓰므로 이 키가 없는 job은 전과 바이트가 같습니다.
+선언할 때만 쓰므로 이 키가 없는 job은 전과 바이트가 같습니다. 2026-11-29부터 `fet_arrangement`가 `parallel`인 job은 이 키를
+선언해도 판정하지 않습니다(리드 결정): 경로마다 FET이 하나인 팩에서는 부하의 회생 전류가 방전 경로로 팩에 들어갑니다.
 
 같은 날 `stimulus`에 선택 키 `charger`(전압 설정이 있는 충전기)도 생겼습니다. 이 키가 있으면 요청 전류의 충전(+) 부분은
 충전기의 전류 설정이 되고, 충전기는 팩 단자 전압이 `group_voltage_v` × `ns`를 넘지 않게 전류를 줄입니다(CC-CV). 방전(−)
@@ -116,7 +117,7 @@ The writer starts from `bms_core/tier_b.py:DEFAULT_PACK` (`ns` 3, `np` 4, `cell_
 | `responses` | addition of 2026-11-18 | list of response rules (below) | the scenario's rules, checked; not written when it has none | not read by `run_job.m`; the judge reads it (below) |
 | `body_diode` | addition of 2026-11-24 | object (below) | the scenario's limit, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
 | `fet_arrangement` | eighth addition of 2026-11-24 | `"series"` or `"parallel"` | the scenario's declaration, checked; not written when it declares none | not read by `run_job.m`; the judge and the picture read it: with `"parallel"` the run names no body diode and gets no CHK-BODY-DIODE, and the writer refuses it together with `body_diode`. `"series"` states the arrangement only |
-| `regeneration` | addition of 2026-11-24 | object (below) | the scenario's declaration, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below) |
+| `regeneration` | addition of 2026-11-24 | object (below) | the scenario's declaration, checked; not written when it declares none | not read by `run_job.m`; the judge reads it (below), except in a job with `fet_arrangement` `"parallel"` (since 2026-11-29) |
 | `board_current_a` | sixth addition of 2026-11-24 | number >= 0, or `{t[], i_a[]}` | the scenario's declaration, checked; not written when it declares none | read by the Python engine, not by `run_job.m` (below) |
 | `thermal` | addition of 2026-11-16, PHOST | object (below) | not written unless the scenario asks for the heat model | optional: absent means every cell stays at `temperature_c` |
 
@@ -212,6 +213,12 @@ whether the scenario asked to charge while the charge FET was off and whether th
 builds on the declared capacitance stayed within the declared limit (`docs/refused_charge_check.md`). It is an
 estimate of the case in which nothing else takes the current: a source with a voltage limit of its own, a brake
 resistor or a suppressor diode is not in it.
+
+Since 2026-11-29 (decided by the lead) a job that also declares `fet_arrangement` `"parallel"` gets no
+CHK-REFUSED-CHARGE, whatever this key holds: with a path of its own for each direction every path has one FET, the
+current a load returns comes back through the discharge path, which does not block it, and the open charge FET
+refuses nothing. The writer takes the two keys together as before, and the run folder says that nothing judges
+the refused charge and why (`recovery_advice.json`).
 
 ### `pack.thermal`: the heat model (addition of 2026-11-16)
 

@@ -169,7 +169,7 @@ def test_diode_current_without_a_trip_and_without_a_declaration_gives_the_line(t
     assert line.startswith("  body diode of the charge FET: 49.6 s in all, 24.8 s without a break, up to 10.00 A (")
     assert "the longest stretch began at 6 s" in line and "a discharge current while the charge FET was off" in line
     assert line.endswith("The run declares no body diode, so its heat is not known and nothing judges it: declare the diode on "
-                         "the pack page of the app (pack.body_diode of a scenario file) to see its heat and have it judged.")
+                         "the run page of the app (pack.body_diode of a scenario file) to see its heat and have it judged.")
     assert doc["body_diode_use"]["text"] == [line.strip()] and line.isascii()
 
 
@@ -227,7 +227,8 @@ def test_the_charge_a_load_asked_for_while_the_charge_fet_was_off_is_told(tmp_pa
     (line,) = told["text"]
     assert line.startswith("charge FET off while the load asked to charge: 2.9 s in all, 2 s without a break, up to 4.00 A "
                            "(11.6 A s that found no way into the pack; first at 3.1 s).")
-    assert line.endswith("The run declares no load that regenerates, so nothing judges it: declare the load on the pack page of "
+    # ("... on the pack page of the app ..." until 2026-11-29: the inputs moved from page 1 to page 5 of the app)
+    assert line.endswith("The run declares no load that regenerates, so nothing judges it: declare the load on the run page of "
                          "the app (pack.regeneration of a scenario file: the capacitance at the terminals and the voltage the "
                          "open charge FET takes) to have it judged.")
     assert f"  {line}" in recovery.advice_lines(doc) and line.isascii()
@@ -243,6 +244,39 @@ def test_the_charge_a_load_asked_for_while_the_charge_fet_was_off_is_told(tmp_pa
     (line,) = declared["refused_charge_use"]["text"]
     assert ("The run declares such a load (1000 uF at the terminals, 40 V across the open charge FET): CHK-REFUSED-CHARGE of "
             "this run judges it.") in line and "declare the load" not in line
+
+
+def test_a_run_with_separate_paths_is_told_that_nothing_judges_the_refused_charge(tmp_path, short_set):
+    """Decided by the lead on 2026-11-29. With a charge path and a discharge path of their own every path has one FET,
+    and the current a load returns comes back through the discharge path: the open charge FET refuses nothing, so such
+    a run gets no CHK-REFUSED-CHARGE, whatever it declares. Its folder says what the numbers then are: charge that the
+    pack model, which has one path, did not let in."""
+    from bms_core.oracle.refused_charge import regeneration_limit
+
+    rs = load_requirement_set(short_set)
+    log, current, schedule = _braking_load()
+    run = _write_run(tmp_path / "RUN-BRAKES", log, current, rs_path=short_set, verifies=["REQ-CUV-TRIP-01"])
+    limit = regeneration_limit({"bus_capacitance_f": 0.001, "max_fet_voltage_v": 40.0})
+    one_path = recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run, schedule=schedule)["refused_charge_use"]
+    numbers = {k: v for k, v in one_path.items() if k not in ("text", "declared")}
+    for declared in (None, limit):
+        doc = recovery.advice_document(["REQ-CUV-TRIP-01"], rs, run, schedule=schedule, regeneration=declared, parallel=True)
+        assert _errors(doc) == [] and doc["fet_arrangement"] == "parallel" and "body_diode_use" not in doc
+        told = doc["refused_charge_use"]
+        assert told["declared"] == declared                                 # what the run declares is still told
+        assert {k: v for k, v in told.items() if k not in ("text", "declared")} == numbers         # the same ticks
+        (line,) = told["text"]
+        assert line.startswith("charge FET off while the load asked to charge: 2.9 s in all, 2 s without a break, up to 4.00 A "
+                               "(11.6 A s that found no way into the pack; first at 3.1 s). The run declares separate charge and "
+                               "discharge paths: there the current a load returns comes back through the discharge path and "
+                               "charges the pack, whatever the charge FET does.")
+        assert line.endswith("The pack model has one path and let that current vanish instead: the run shows less charge than "
+                             "such a pack would take, and nothing judges it.")
+        assert "CHK-REFUSED-CHARGE" not in line and "declare the load" not in line and line.isascii()
+        assert f"  {line}" in recovery.advice_lines(doc)
+        # a document without the line (another writer) gets the same one from its numbers and its arrangement
+        bare = {**doc, "refused_charge_use": {k: v for k, v in told.items() if k != "text"}}
+        assert recovery.advice_lines(bare)[-1] == f"  {line}"
 
 
 def test_a_refused_charge_is_told_only_for_a_load_that_returns_current(tmp_path, short_set):

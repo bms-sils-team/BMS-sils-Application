@@ -264,7 +264,8 @@ def test_a_finished_run_reads_the_declared_diode_and_says_where_to_declare_one(t
     assert diode_advice(declared) is None                                          # it is declared: nothing to say
     plain = load_run_view(_run_folder(tmp_path / "plain", {}))
     assert "limit_w" not in state_at(plain, 50)["diode"] and "heat not known" in _texts(circuit_svg(state_at(plain, 50)))
-    assert diode_advice(plain) == DIODE_ADVICE == ("Declare the diode on page ① (forward voltage, the power it takes) to see "
+    # ("... on page ① ..." until 2026-11-29: the inputs of the diode moved to page ⑤, where a run is started)
+    assert diode_advice(plain) == DIODE_ADVICE == ("Declare the diode on page ⑤ (forward voltage, the power it takes) to see "
                                                   "its heat and have it judged.")
     # the sentence is about the run, not about the moment that is shown
     assert state_at(plain, 5)["diode"] is None and diode_advice(plain) == DIODE_ADVICE

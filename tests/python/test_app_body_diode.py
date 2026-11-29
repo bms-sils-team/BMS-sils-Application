@@ -1,4 +1,7 @@
-"""The body diode limit on page ① (asked for by the lead on 2026-11-24), headless with Streamlit AppTest.
+"""The body diode limit of the app (asked for by the lead on 2026-11-24), headless with Streamlit AppTest. Its inputs
+stood on page ① until 2026-11-29 and are on page ⑤ since, in the fold "Body diodes and regeneration" (asked for by
+the lead: where a run is started); what they declare is what it was, so these tests go to that page and expect
+what they expected.
 
 A pack whose charge FET and discharge FET are back to back can carry a current through the body diode of the FET that
 is off. Page ① asks whether the pack is built that way and, if so, what a body diode takes: the forward voltage, the
@@ -81,6 +84,11 @@ def _start() -> AppTest:
     return _page(at, "① Pack & cell")
 
 
+def _checks(at):
+    """To the page with the fold "Body diodes and regeneration": page ⑤ since 2026-11-29 (page ① before)."""
+    return _page(at, "⑤ Run")
+
+
 def _queued_pack(at, calls) -> dict:
     _page(at, "⑤ Run")
     queue = next(b for b in at.button if b.label == "Start")
@@ -94,7 +102,7 @@ def _queued_pack(at, calls) -> dict:
 
 
 def test_the_first_pack_declares_no_body_diode_limit_and_its_runs_are_the_ones_they_were(ui_dir, recorder):
-    at = _start()
+    at = _checks(_start())
     assert "Body diodes of the FETs" in _texts(at.markdown)                            # inside its fold since 2026-11-29
     assert "**Body diodes and regeneration** :gray[not checked]" in [e.label for e in at.expander]
     assert at.radio(key="pack_fet_arrangement").value is None                          # nothing is chosen for a new pack
@@ -107,7 +115,7 @@ def test_the_first_pack_declares_no_body_diode_limit_and_its_runs_are_the_ones_t
 
 
 def test_a_pack_that_is_back_to_back_goes_to_the_closed_loop_with_what_its_body_diode_takes(ui_dir, recorder):
-    at = _start()
+    at = _checks(_start())
     at.radio(key="pack_fet_arrangement").set_value(SERIES).run()
     assert not at.exception, at.exception
     assert [at.number_input(key=k).disabled for k in FIELDS] == [False, False, False]
@@ -116,7 +124,7 @@ def test_a_pack_that_is_back_to_back_goes_to_the_closed_loop_with_what_its_body_
     assert first["body_diode"] == {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
     assert "body diode limit 2.5 W at 1 V" in _texts(at.caption)                        # page ⑤ names the pack it uses
 
-    _page(at, "① Pack & cell")
+    _checks(at)
     at.number_input(key="pack_body_diode_forward_voltage_v").set_value(0.8).run()
     at.number_input(key="pack_body_diode_max_power_w").set_value(4.0).run()
     at.number_input(key="pack_body_diode_for_s").set_value(2.0).run()
@@ -126,7 +134,7 @@ def test_a_pack_that_is_back_to_back_goes_to_the_closed_loop_with_what_its_body_
     assert second["body_diode"] == {"forward_voltage_v": 0.8, "max_power_w": 4.0, "for_s": 2.0}
     assert "body diode limit 4 W at 0.8 V for longer than 2 s" in _texts(at.caption)
 
-    _page(at, "① Pack & cell")
+    _checks(at)
     at.radio(key="pack_fet_arrangement").set_value(PARALLEL).run()     # a choice cannot be emptied again: the other option
     again = _queued_pack(at, recorder)
     assert "body_diode" not in again

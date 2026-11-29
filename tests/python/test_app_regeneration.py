@@ -1,4 +1,7 @@
-"""A load that regenerates on page ① (asked for by the lead on 2026-11-24), headless with Streamlit AppTest.
+"""A load that regenerates, in the app (asked for by the lead on 2026-11-24), headless with Streamlit AppTest. Its
+inputs stood on page ① until 2026-11-29 and are on page ⑤ since, in the fold "Body diodes and regeneration" (asked
+for by the lead: where a run is started), so these tests go to that page and expect what they expected. What the
+box does with separate charge and discharge paths is in tests/python/test_app_run_checks.py.
 
 With the charge FET off, a charge current has no way into the pack. A charger then stops; a load that regenerates goes
 on, and the voltage at the pack terminals climbs. Page ① asks whether the load of the pack is such a source and, if
@@ -77,7 +80,7 @@ def _start() -> AppTest:
     at.session_state["selected_specs"] = [ScenarioSpec.load(ROOT / "scenarios" / "examples" / "SCN-COV-CL-301.yaml")]
     at.run()
     assert not at.exception, at.exception
-    return _page(at, "① Pack & cell")
+    return _page(at, "⑤ Run")                    # the page of the fold since 2026-11-29 (page ① before)
 
 
 def _queued_pack(at, calls) -> dict:
@@ -115,7 +118,7 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
     assert first["regeneration"] == {"bus_capacitance_f": 0.001, "max_fet_voltage_v": 40.0}
     assert "regenerating load (1000 µF at the terminals, 40 V across the open charge FET)" in _texts(at.caption)   # page ⑤
 
-    _page(at, "① Pack & cell")
+    _page(at, "⑤ Run")
     at.number_input(key="pack_regeneration_bus_capacitance_uf").set_value(470.0).run()
     at.number_input(key="pack_regeneration_max_fet_voltage_v").set_value(60.0).run()
     at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()                    # and the body diode limit next to it
@@ -126,7 +129,7 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
     assert second["body_diode"] == {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}
     assert "regenerating load (470 µF at the terminals, 60 V across the open charge FET)" in _texts(at.caption)
 
-    _page(at, "① Pack & cell")
+    _page(at, "⑤ Run")
     at.checkbox(key="pack_regenerates").set_value(False).run()
     at.radio(key="pack_fet_arrangement").set_value("In parallel: a charge path and a discharge path of their own (no body diode carries the pack current)").run()                  # a choice cannot be emptied again
     again = _queued_pack(at, recorder)
@@ -135,11 +138,12 @@ def test_a_load_that_regenerates_goes_to_the_closed_loop_with_the_two_numbers_of
 
 
 # ----------------------------------------------------------------------------- a load that returns current (2026-11-29)
-REFUSED_NOTE = ("- `SCN-LOAD-SINE-01` returns current to the pack in a part of the run, and page ① does not say that the load "
-                "regenerates: what that current does when the charge FET is off is not checked. To have it checked, declare "
-                "the load on page ① (Body diodes and regeneration).")
+# (the two texts named page ① until 2026-11-29: the box that turns the check on is under the box of page ⑤ now)
+REFUSED_NOTE = ("- `SCN-LOAD-SINE-01` returns current to the pack in a part of the run, and nothing says that the load "
+                "regenerates: what that current does when the charge FET is off is not checked. To have it checked, tick "
+                "the box under Body diodes and regeneration below.")
 REFUSED_LINE = ("- Refused charge check: on, limit 40 V across the open charge FET with 1000 µF at the terminals (a load that "
-                "regenerates, page ①)")
+                "regenerates)")
 
 
 def _with_a_load(shape: str) -> AppTest:
@@ -158,16 +162,15 @@ def _with_a_load(shape: str) -> AppTest:
 
 def test_page_5_says_before_a_run_when_a_load_that_returns_current_is_not_checked(ui_dir):
     """Asked for by the lead on 2026-11-29. A load whose request has a charging part returns current, and with the
-    charge FET off that current has nowhere to go. The check for it is on only when page ① declares the load, so the
+    charge FET off that current has nowhere to go. The check for it is on only when the load is declared, so the
     box of page ⑤ says it when a selected load returns current and nothing is declared. With the declaration the box
     names the check and its limit, and a queue with neither reads as before."""
     at = _with_a_load("sine")
     _page(at, "⑤ Run")
     said = _texts(at.markdown)
     assert REFUSED_NOTE in said and "Refused charge check" not in said
-    _page(at, "① Pack & cell")
-    at.checkbox(key="pack_regenerates").set_value(True).run()
-    _page(at, "⑤ Run")
+    at.checkbox(key="pack_regenerates").set_value(True).run()         # in the fold under the box, on this page
+    assert not at.exception, at.exception
     said = _texts(at.markdown)
     assert REFUSED_LINE in said and "returns current to the pack" not in said
     assert said.index("- Body diode check:") < said.index("- Refused charge check:") < said.index("- Scenarios (1)")
@@ -175,7 +178,7 @@ def test_page_5_says_before_a_run_when_a_load_that_returns_current_is_not_checke
     at = _with_a_load("constant")
     _page(at, "⑤ Run")
     said = _texts(at.markdown)
-    assert "- Body diode check: not chosen on page ① (nothing is checked)" in said
+    assert "- Body diode check: not chosen (nothing is checked)" in said
     assert "Refused charge check" not in said and "returns current to the pack" not in said
 
 

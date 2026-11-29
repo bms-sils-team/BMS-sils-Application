@@ -12,7 +12,7 @@
   트립 쪽에 있으면 아무것도 바뀌지 않았는데 복귀 조건이 성립해 팩이 스스로 켜졌다 꺼졌다 합니다.
 - **바디 다이오드 사용**: 꺼진 FET의 바디 다이오드로 전류가 흐른 모든 실행에 한 줄이 나옵니다(어느 FET, 합계 시간, 끊김
   없이 가장 길었던 시간, 최대 전류). 다이오드를 선언하지 않은 실행과 보호가 걸리지 않은 실행도 포함하며, 선언이 없으면
-  "① 화면에서 다이오드를 선언하면 열을 보고 판정받을 수 있다"는 안내가 붙습니다.
+  "⑤ 화면에서 다이오드를 선언하면 열을 보고 판정받을 수 있다"는 안내가 붙습니다(선언하는 자리는 2026-11-29에 ①에서 ⑤로 옮겨졌습니다).
 - **바꿀 수 있는 것**: 선언한 한계를 넘은 실행에는 바디 다이오드 줄 아래에 "What can be changed"가 붙습니다. 어느 FET이
   어떤 보호 때문에 꺼져 있었는지, 최대 전류·시간·전력·열을 한 문장으로 말하고, 전류·FET·상태(복귀 전압)·부품 네 곳을 그
   실행의 숫자로 한 문장씩 적습니다. 판정은 CHK-BODY-DIODE가 하고, 이 문장들은 어느 것이 옳다고 하지 않습니다.
@@ -81,7 +81,7 @@ It says nothing about what follows that recovery. With the FET back on, the run 
 For every FET whose body diode carried a current in the run: the time in all, the longest time without a break and when
 it began, the largest and the mean current. With a declared diode also the largest power, the heat and the time above
 the limit; these values are the ones CHK-BODY-DIODE measures. Without a declaration the line ends with what to do:
-declare the diode on page ① (`pack.body_diode` of a scenario file) to see its heat and have it judged. CHK-BODY-DIODE
+declare the diode on page ⑤ (page ① until 2026-11-29; `pack.body_diode` of a scenario file) to see its heat and have it judged. CHK-BODY-DIODE
 itself is unchanged: it runs only for a run that declares the limit.
 
 **What can be changed.** When the power was above the declared limit (as the check counts it: on consecutive ticks
@@ -102,7 +102,7 @@ discharge):
 ```
 body diode of the charge FET: 49.6 s in all, 24.8 s without a break, up to 10.00 A (a discharge current while the
 charge FET was off, 8.01 A on average; the longest stretch began at 6 s). The run declares no body diode, so its heat
-is not known and nothing judges it: declare the diode on the pack page of the app (pack.body_diode of a scenario file)
+is not known and nothing judges it: declare the diode on the run page of the app (pack.body_diode of a scenario file)
 to see its heat and have it judged.
 ```
 
@@ -119,13 +119,26 @@ ones the check counts. A run with a charger gets no such block, and neither does
 charge FET off while the load asked to charge: 42.5 s in all, 9.5 s without a break, up to 10.00 A (283.39 A s that
 found no way into the pack; first at 5.5 s). The pack model lets that current vanish; a load that does not stop by
 itself would raise the voltage at the terminals with it. The run declares no load that regenerates, so nothing judges
-it: declare the load on the pack page of the app (pack.regeneration of a scenario file: the capacitance at the
+it: declare the load on the run page of the app (pack.regeneration of a scenario file: the capacitance at the
 terminals and the voltage the open charge FET takes) to have it judged.
 ```
 
 (The numbers of a sine load of 10 A around 0 A on a 3S4P pack whose first group starts at 99 %: the overvoltage
 protection trips at 5.4 s and the charge FET stays off. Run of 2026-11-29 with the shipped example on the Python
 engine.)
+
+A run with separate charge and discharge paths (`pack.fet_arrangement` "parallel") is told the same numbers with
+another reading, and nothing judges them whatever the run declares (decided by the lead on 2026-11-29,
+[`refused_charge_check.md`](refused_charge_check.md)). There the current a load returns comes back through the
+discharge path and charges the pack; the pack model has one path and does not let it in:
+
+```
+charge FET off while the load asked to charge: 42.5 s in all, 9.5 s without a break, up to 10.00 A (283.39 A s that
+found no way into the pack; first at 5.5 s). The run declares separate charge and discharge paths: there the current a
+load returns comes back through the discharge path and charges the pack, whatever the charge FET does. The pack model
+has one path and let that current vanish instead: the run shows less charge than such a pack would take, and nothing
+judges it.
+```
 
 ## Where it is shown
 

@@ -55,6 +55,15 @@
 #   reason codes and the keys of ``measured`` are the ones they were; two reason texts changed their words ("... a
 #   charge FET that was off", "... before the DUT first connected the pack (it starts with its FETs off) ..."). No
 #   recorded run holds the check, and the checks of every other run keep their ids, verdicts, order and texts.
+# - 2026-11-29 (second; a run loses a check; decided by the lead on 2026-11-29): CHK-REFUSED-CHARGE is not judged for
+#   a run whose pack declares separate charge and discharge paths (pack.fet_arrangement "parallel"), whatever it
+#   declares in pack.regeneration. With a path of its own for each direction every path has one FET, and the current
+#   a load returns comes back through the discharge path, which does not block it (a FET conducts both ways while it
+#   is on, and through its body diode in the reverse direction while it is off): the open charge FET refuses nothing.
+#   Before, such a run got the check like a pack with one path, and FAIL REFUSED_CHARGE_OVER_VOLTAGE for a voltage
+#   that would not build. Its run folder says instead that the pack model, which has one path, did not let that
+#   current into the pack (recovery_advice.json, refused_charge_use.text). No recorded run holds the check, and the
+#   checks of every other run keep their ids, verdicts, order and texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -228,7 +237,7 @@ checks:
     producers: [ORC]
     tiers: [B]
     sources: ["bms_core/oracle/refused_charge.py:refused_charge_check"]
-    what: only for a closed-loop run that declares a source of charge current that does not stop by itself (a load that regenerates) with the capacitance at the pack terminals and the voltage the open charge FET takes - whether the scenario asked to charge while the charge FET was off, and whether the voltage that the refused current builds on the declared capacitance stayed within the declared limit
+    what: only for a closed-loop run that declares a source of charge current that does not stop by itself (a load that regenerates) with the capacitance at the pack terminals and the voltage the open charge FET takes - whether the scenario asked to charge while the charge FET was off, and whether the voltage that the refused current builds on the declared capacitance stayed within the declared limit - not for a run whose pack has separate charge and discharge paths (pack.fet_arrangement parallel), whatever it declares
     reason_codes: {OK: [PASS], REFUSED_CHARGE_OVER_VOLTAGE: [FAIL], MISSING_SIGNAL: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ plant-side checks (Tier B, plant.csv)
   CHK-PHYS-CUTOFF:
