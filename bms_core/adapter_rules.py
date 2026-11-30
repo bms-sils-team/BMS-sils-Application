@@ -1678,7 +1678,10 @@ class RulesBackend:
         del system, prompt, schema, attachments
         started = time.monotonic()
         root = self.folder
-        texts = firmware_texts(root)
+        try:
+            texts = firmware_texts(root)
+        except ValueError as e:                    # more files or C text than a listing of a folder reads
+            raise BackendError(f"the firmware folder cannot be read whole: {e}") from None
         try:
             scan = adapter_surface.scan_copy(root, texts, clang=self.clang())
         except adapter_surface.SurfaceError as e:

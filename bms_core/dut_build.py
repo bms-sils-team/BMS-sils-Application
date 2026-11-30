@@ -1977,33 +1977,38 @@ def verify_build_record(dll: Union[str, Path]) -> tuple[bool, str]:
 
 
 # ---------------------------------------------------------------------------------------------- a whole workspace
-#: Vendor libraries by the names of their headers (2026-11-30): (name, the headers of its API, the headers a tool of the
-#: vendor generates for one project, or None). The patterns ignore case. A header with the name of an API header is
-#: where :func:`vendor_library` starts to look for the library of an uploaded workspace. A generated header holds the
-#: project's own choices (its pins, clocks and driver instances) and stays with the firmware: a build of the firmware
-#: needs it, and some tools put it into a build folder (Code Composer Studio writes ti_msp_dl_config.h to Debug).
-#: Both kinds name the library of a header that a copy does not hold (bms_core.adapter_intake.library_scan).
+#: Vendor libraries by the names of their headers (2026-11-30): (name, the headers of its API, the headers that a tool of
+#: the vendor generates or that a project writes for itself, or None). The patterns ignore case. A header with the name
+#: of an API header is where :func:`vendor_library` starts to look for the library of an uploaded workspace, once the
+#: workspace holds two API headers of different names of that library. A generated or configuration header holds the
+#: project's own choices (its pins, clocks, driver instances and settings) and stays with the firmware: the search
+#: never enters it, a build of the firmware needs it, and some tools put it into a build folder (Code Composer Studio
+#: writes ti_msp_dl_config.h to Debug). Both kinds name the library of a header that a copy does not hold
+#: (bms_core.adapter_intake.library_scan).
 VENDOR_LIBRARIES = (
     ("STM32 HAL", r"^stm32\w*_hal(_\w+)?\.h$|^stm32\w+xx\.h$", None),
     ("STM32 LL", r"^stm32\w*_ll_\w+\.h$", None),
-    ("Infineon HAL (cyhal)", r"^cyhal(_\w+)?\.h$|^cybsp(_\w+)?\.h$", None),
+    ("STM32 USB library", r"^usbd_(core|def|ioreq|ctlreq)\.h$|^usbh_(core|def|ioreq|ctlreq|pipes)\.h$", None),
+    ("Infineon HAL (cyhal)", r"^cyhal(_\w+)?\.h$|^cybsp(_\w+)?\.h$|^cy_retarget_io\.h$", None),
     ("Infineon PDL", r"^cy_pdl\.h$|^cy_(gpio|scb\w*|sysclk|syslib|sysint|syspm|tcpwm\w*|sar\w*|canfd|device\w*)\.h$", None),
     ("Renesas FSP", r"^bsp_api\.h$|^r_\w+\.h$", r"^hal_data\.h$|^common_data\.h$"),
     ("NXP MCUXpresso SDK", r"^fsl_\w+\.h$", None),
-    ("TI DriverLib", r"^driverlib\.h$", r"^ti_msp_dl_config\.h$"),
+    ("TI DriverLib", r"^driverlib\.h$|^dl_\w+\.h$", r"^ti_msp_dl_config\.h$"),
     ("Microchip (Harmony or MCC)", r"^plib_\w+\.h$", r"^definitions\.h$|^mcc\.h$"),
     ("Zephyr", r"^zephyr\.h$", None),
-    ("FreeRTOS", r"^freertos\.h$|^task\.h$|^queue\.h$|^semphr\.h$|^timers\.h$", None),
+    ("FreeRTOS", r"^freertos\.h$|^task\.h$|^queue\.h$|^semphr\.h$|^timers\.h$", r"^freertosconfig\.h$"),
     ("CMSIS-RTOS", r"^cmsis_os2?\.h$", None),
     ("CMSIS core", r"^core_cm\w+\.h$|^cmsis_(compiler|gcc|version)\.h$", None),
 )
 _LIBRARY_API = tuple((name, re.compile(api, re.I)) for name, api, _generated in VENDOR_LIBRARIES)
+_LIBRARY_OWN = tuple(re.compile(generated, re.I) for _name, _api, generated in VENDOR_LIBRARIES if generated)
 #: the files a listing of a folder reads at most (a workspace with its vendor library), and the C text in which a
 #: vendor library is looked for at most
 MAX_FOLDER_FILES = 20000
 MAX_LIBRARY_SEARCH_BYTES = 256 * 1024 * 1024
-#: a definition of a function a firmware starts in (bms_core.adapter_surface.ENTRY_FUNCTIONS), with its body
-_START_DEFINITION_RE = re.compile(r"(?m)^[ \t]*(?:int|void)[ \t]+(?:main|hal_entry)[ \t]*\([^;{]*\)\s*\{")
+#: a definition of a function a firmware starts in (bms_core.adapter_surface.ENTRY_FUNCTIONS), with its body; the
+#: return type may stand on the line before the name
+_START_DEFINITION_RE = re.compile(r"(?m)^[ \t]*(?:int|void)\s+(?:main|hal_entry)\s*\([^;{]*\)\s*\{")
 _COMMENT_OR_LITERAL_RE = re.compile(r'//[^\n]*|/\*.*?\*/|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', re.S)
 _INCLUDE_NAME_RE = re.compile(r'^[ \t]*#[ \t]*include[ \t]*[<"]([^>"\n]+)[>"]', re.M)
 _COPY_WHY = "a copy of {} (the same name and bytes), as a build of the vendor's tools makes one"
@@ -2020,51 +2025,72 @@ def _comments_blanked(text: str) -> str:
     return _COMMENT_OR_LITERAL_RE.sub(blank, text)
 
 
-def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
+def vendor_library(files: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
     """The files of an uploaded workspace that belong to its vendor library, by a rule whose only knowledge of a vendor
-    is the names of the API headers in VENDOR_LIBRARIES; the rest is read from the ``#include`` lines (2026-11-30).
-    ``texts`` maps the relative POSIX path of every .c and .h file to its text. Returns::
+    is the names of the headers in VENDOR_LIBRARIES; the rest is read from the ``#include`` lines (2026-11-30).
+    ``files`` maps the relative POSIX path of every .c and .h file to its bytes (or to its text, which is then taken as
+    UTF-8). Returns::
 
         {"files": {path: why},                    # every file left out, with the reason
          "folders": [{"path", "files", "why"}],   # the same as the largest folders left out whole (the path ends with
                                                   # "/") and the files left out alone
-         "libraries": [name, ...],                # the libraries an API header of the workspace names
-         "notes": [sentence, ...]}
+         "libraries": [name, ...],                # the libraries whose API headers the workspace holds
+         "kept_because": sentence or None,        # why nothing was left out although a library is there
+         "notes": [sentence, ...]}                # only when files are left out
 
-    1. The firmware's side starts in the folders of the .c files that define ``main`` or ``hal_entry`` (the main
-       folders). The headers its sources include, and the sources that pair with (same name) or include such a header,
-       join it round by round.
-    2. The library's side starts at the headers with the name of an API header outside the main folders and follows
-       their ``#include`` lines. It never enters a main folder, nor a header that pairs with a source of a main folder
-       and lies near it (``Core/Inc/main.h`` of ``Core/Src/main.c``). A source outside the main folders that pairs with
-       a library header, or pairs with none and includes only library headers, is a source of the library, and what it
-       includes joins the library.
-    3. The largest folders that hold a file of the library and none of the firmware's side are left out whole. A
+    1. A library is there when the workspace holds two API headers of it with different names (one header with the
+       name of an API header can be the firmware's own, a fake for a host build for example).
+    2. The firmware's side starts in the folders of the .c files that define ``main`` or ``hal_entry`` (the main
+       folders). The headers they include, the headers those headers include, and the sources that pair with or
+       include such a header join it round by round. A source pairs with the header of its name in the nearest folder.
+    3. The library's side starts at the API headers of the libraries that are there, outside the main folders, and
+       follows their ``#include`` lines. It never enters a main folder, a generated or configuration header of the
+       table, a header that pairs with a source of a main folder and lies near it (``Core/Inc/main.h`` of
+       ``Core/Src/main.c``), nor a header that a source of a main folder includes by a name that is no API name. A
+       source outside the main folders that pairs with a library header, or that pairs with none, lies next to a
+       library header and includes only library headers, is a source of the library, and what it includes joins it.
+    4. The largest folders that hold a file of the library and none of the firmware's side are left out whole. A
        folder that holds both stays as it is.
-    4. A file outside the main folders with the name and the bytes of a file of a main folder is left out as a copy of
+    5. A file outside the main folders with the name and the bytes of a file of a main folder is left out as a copy of
        it: a build of the vendor's tools copies its generated files into a build folder, and two copies of a source
        would define everything twice.
-    5. Nothing is left out when no .c file defines ``main`` or ``hal_entry``, or when a file defines the platform's
+    6. Nothing is left out when no .c file defines ``main`` or ``hal_entry``, or when a file defines the platform's
        ``entry`` (firmware written for the platform). Nothing is left out as the library when no source of the library
-       is among the files of step 3.
+       is among the files of step 4.
 
     An ``#include`` is resolved as a compiler finds it: next to the including file, else by the end of the path it
-    names, else by the file name alone; of several candidates the one nearest to the including file counts. Pure:
-    nothing is read or written."""
-    paths = sorted(texts)
-    result: dict = {"files": {}, "folders": [], "libraries": [], "notes": []}
-    plain = {p: _comments_blanked(texts[p]) for p in paths}
-    starts = [p for p in paths if p.lower().endswith(".c") and _START_DEFINITION_RE.search(plain[p])]
-    if not starts or any(entry in texts[p] and find_symbol_uses(texts[p], entry)["definitions"] for p in paths):
-        return result
+    names, else by the file name alone; of several candidates the nearest one counts. Pure: nothing is read or
+    written."""
+    paths = sorted(files)
+    raw = {p: files[p] if isinstance(files[p], (bytes, bytearray)) else str(files[p]).encode("utf-8", "surrogateescape")
+           for p in paths}
+    texts = {p: raw[p].decode("utf-8", "surrogateescape") for p in paths}
+    result: dict = {"files": {}, "folders": [], "libraries": [], "kept_because": None, "notes": []}
     folder = {p: p.rpartition("/")[0] for p in paths}
     parts = {p: folder[p].split("/") if folder[p] else [] for p in paths}
     name = {p: p.rpartition("/")[2].lower() for p in paths}
+
+    def api_of(p: str) -> Optional[str]:
+        return next((lib for lib, rx in _LIBRARY_API if rx.match(name[p])), None)
+
+    def own(p: str) -> bool:
+        return any(rx.match(name[p]) for rx in _LIBRARY_OWN)
+
+    names_of: dict = {}
+    for p in paths:
+        if p.lower().endswith(".h") and api_of(p):
+            names_of.setdefault(api_of(p), set()).add(name[p])
+    present = {lib for lib, names in names_of.items() if len(names) >= 2}
+    result["libraries"] = [lib for lib, _rx in _LIBRARY_API if lib in present]
+    plain = {p: _comments_blanked(texts[p]) for p in paths}
+    starts = [p for p in paths if p.lower().endswith(".c") and _START_DEFINITION_RE.search(plain[p])]
+    if not starts:
+        result["kept_because"] = "no .c file defines main() or hal_entry()"
+        return result
+    if any(entry in texts[p] and find_symbol_uses(texts[p], entry)["definitions"] for p in paths):
+        result["kept_because"] = f"a file defines {entry}, as firmware written for the platform does"
+        return result
     mains = {folder[p] for p in starts}
-    if len(starts) > 1:
-        result["notes"].append(f"{len(starts)} files define main() or hal_entry() ({', '.join(starts[:4])}"
-                               f"{', ...' if len(starts) > 4 else ''}): the folders of all of them count as the "
-                               "firmware's when its vendor library is looked for")
 
     def ancestors(p: str) -> list:
         return ["/".join(parts[p][:k]) for k in range(len(parts[p]) + 1)]
@@ -2075,8 +2101,14 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
             k += 1
         return k
 
-    # step 4: the copies a build made of the files of a main folder
-    digest = {p: hashlib.sha256(texts[p].encode("utf-8", "surrogatepass")).hexdigest() for p in paths}
+    def nearest(p: str, candidates: list) -> list:
+        if len(candidates) <= 1:
+            return list(candidates)
+        best = max(shared(parts[p], parts[q]) for q in candidates)
+        return [q for q in candidates if shared(parts[p], parts[q]) == best]
+
+    # step 5: the copies a build made of the files of a main folder (compared byte for byte)
+    digest = {p: hashlib.sha256(raw[p]).hexdigest() for p in paths}
     originals: dict = {}
     for p in paths:
         if folder[p] in mains:
@@ -2100,11 +2132,7 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
         candidates = by_name.get(tail[-1].lower(), [])
         end = "/".join(tail).lower()
         by_end = [q for q in candidates if q.lower() == end or q.lower().endswith("/" + end)]
-        candidates = by_end or candidates
-        if len(candidates) > 1:
-            best = max(shared(parts[includer], parts[q]) for q in candidates)
-            candidates = [q for q in candidates if shared(parts[includer], parts[q]) == best]
-        return candidates
+        return nearest(includer, by_end or candidates)
 
     inc = {}
     for p in rest:
@@ -2113,7 +2141,7 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
             found += [q for q in resolve(p, written) if q != p and q not in found]
         inc[p] = found
     sources = [p for p in rest if p.lower().endswith(".c")]
-    pair = {c: by_name.get(name[c][:-2] + ".h", []) for c in sources}
+    pair = {c: nearest(c, by_name.get(name[c][:-2] + ".h", [])) for c in sources}
     top = parts[rest[0]] if rest else []
     for p in rest:                                    # the folder that every file shares
         top = top[:shared(top, parts[p])]
@@ -2122,22 +2150,21 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
         return shared(parts[a], parts[b]) > len(top)
 
     blocked = {h for c in sources if folder[c] in mains for h in pair[c] if near(c, h) or folder[h] in mains}
-    # step 2: the library's side, with the names of the libraries it was reached from
+    blocked |= {h for c in sources if folder[c] in mains for h in inc[c] if h.lower().endswith(".h") and not api_of(h)}
+    # step 3: the library's side, with the names of the libraries it was reached from
     lib_h: set = set()
     lib_c: set = set()
     lib_of: dict = {}
     why: dict = {}
     todo = []
     for h in rest:
-        if h.lower().endswith(".h") and folder[h] not in mains and h not in blocked:
-            named = next((lib for lib, rx in _LIBRARY_API if rx.match(name[h])), None)
-            if named:
-                todo.append((h, frozenset([named]), f"has the name of an API header of {named}"))
-    result["libraries"] = sorted({next(iter(libs)) for _h, libs, _w in todo})
+        named = api_of(h) if h.lower().endswith(".h") else None
+        if named in present and folder[h] not in mains and h not in blocked:
+            todo.append((h, frozenset([named]), f"has the name of an API header of {named}"))
     while True:
         while todo:
             h, libs, reason = todo.pop()
-            if not h.lower().endswith(".h") or folder[h] in mains or h in blocked:
+            if not h.lower().endswith(".h") or folder[h] in mains or h in blocked or own(h):
                 continue
             if h in lib_h:
                 if not libs <= lib_of[h]:
@@ -2149,6 +2176,7 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
             why[h] = reason
             todo += [(q, libs, f"included by {h}") for q in inc[h]]
         grown = False
+        lib_folders = {folder[h] for h in lib_h}
         for c in sources:
             if c in lib_c or folder[c] in mains:
                 continue
@@ -2157,27 +2185,28 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
                 taken = bool(hit)
             else:
                 hit = [q for q in inc[c] if q in lib_h]
-                taken = bool(inc[c]) and len(hit) == len(inc[c])
+                taken = bool(inc[c]) and len(hit) == len(inc[c]) and folder[c] in lib_folders
             if taken:
                 lib_c.add(c)
                 lib_of[c] = set().union(*(lib_of[h] for h in hit))
                 why[c] = (f"a source of the library (it pairs with {hit[0]})" if pair[c] else
-                          "a source of the library (it includes only headers of the library)")
+                          "a source of the library (it lies next to the library's headers and includes only them)")
                 todo += [(q, frozenset(lib_of[c]), f"included by {c}") for q in inc[c]]
                 grown = True
         if not grown and not todo:
             break
-    # step 1: the firmware's side
+    # step 2: the firmware's side
     user_c = {c for c in sources if folder[c] in mains}
     user_h = set(blocked)
     while True:
         before = len(user_c) + len(user_h)
-        user_h |= {h for c in user_c for h in inc[c] + pair[c] if h not in lib_h and h.lower().endswith(".h")}
+        for x in sorted(user_c | user_h):
+            user_h.update(h for h in inc[x] + pair.get(x, []) if h.lower().endswith(".h") and h not in lib_h)
         user_c |= {c for c in sources if c not in lib_c and any(h in user_h for h in inc[c] + pair[c])}
         if len(user_c) + len(user_h) == before:
             break
     user = user_c | user_h | {p for p in rest if folder[p] in mains}
-    # step 3: the largest folders with a file of the library and none of the firmware's side
+    # step 4: the largest folders with a file of the library and none of the firmware's side
     has_user: set = set()
     has_lib: set = set()
     for p in user:
@@ -2188,9 +2217,13 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
     out = {p: why.get(p) or f"in the folder {d} of the library" for d in roots for p in rest
            if folder[p] == d or folder[p].startswith(d + "/")}
     if not any(p in lib_c for p in out):
+        if present:
+            result["kept_because"] = "no source of the library lies in a folder without the firmware's files"
         out = {}
     left = {**out, **{p: _COPY_WHY.format(original) for p, original in copies.items()}}
     result["files"] = dict(sorted(left.items()))
+    if not left:
+        return result
     # the rows of a person's list: the largest folders left out whole, then the files left out alone
     kept_anc: set = set()
     left_anc: set = set()
@@ -2208,6 +2241,10 @@ def vendor_library(texts: dict, *, entry: str = DEFAULT_ENTRY) -> dict:
         rows.append({"path": d + "/", "files": len(members), "why": "; ".join(said)})
     rows += [{"path": p, "files": 1, "why": left[p]} for p in sorted(set(left) - covered)]
     result["folders"] = rows
+    if len(starts) > 1:
+        result["notes"].append(f"{len(starts)} files define main() or hal_entry() ({', '.join(starts[:4])}"
+                               f"{', ...' if len(starts) > 4 else ''}): the folders of all of them counted as the "
+                               "firmware's when its vendor library was looked for")
     in_mains: dict = {}
     for q in paths:
         if folder[q] in mains:
@@ -2237,18 +2274,25 @@ def _folder_listing(root: Path, max_files: int) -> tuple:
     return c_files, h_files, ignored, False
 
 
-def _library_of_listing(root: Path, blobs: dict, entry: str, stopped: bool) -> tuple:
-    """(:func:`vendor_library` of the .c and .h files ``blobs`` {Path: bytes} under ``root``, its notes). Not looked
-    for in a listing that stopped, nor in more C text than MAX_LIBRARY_SEARCH_BYTES."""
-    none = {"files": {}, "folders": [], "libraries": [], "notes": []}
+_NO_LIBRARY = {"files": {}, "folders": [], "libraries": [], "kept_because": None, "notes": []}
+
+
+def _listing_bytes(paths: list, stopped: bool) -> tuple:
+    """(the bytes of the .c and .h files ``paths`` {Path: bytes} when a vendor library is looked for in them, else
+    None; the sentence why it is not, or None). It is not looked for in a listing that stopped, nor in more C text than
+    MAX_LIBRARY_SEARCH_BYTES: the sizes are read first, so that no more than that is held in memory."""
     if stopped:
-        return none, []
-    total = sum(len(b) for b in blobs.values())
+        return None, None
+    total = sum(p.stat().st_size for p in paths)
     if total > MAX_LIBRARY_SEARCH_BYTES:
-        return none, [f"the .c and .h files hold {total // 2 ** 20} MB, more than the "
-                      f"{MAX_LIBRARY_SEARCH_BYTES // 2 ** 20} MB in which a vendor library is looked for"]
-    found = vendor_library({p.relative_to(root).as_posix(): b.decode("utf-8", errors="replace") for p, b in blobs.items()},
-                           entry=entry)
+        return None, (f"the .c and .h files hold {total // 2 ** 20} MB, more than the "
+                      f"{MAX_LIBRARY_SEARCH_BYTES // 2 ** 20} MB in which a vendor library is looked for")
+    return {p: p.read_bytes() for p in paths}, None
+
+
+def _library_of_listing(root: Path, blobs: dict, entry: str) -> tuple:
+    """(:func:`vendor_library` of the .c and .h files ``blobs`` {Path: bytes} under ``root``, its notes)."""
+    found = vendor_library({p.relative_to(root).as_posix(): b for p, b in blobs.items()}, entry=entry)
     notes = list(found["notes"])
     if found["files"]:
         copies = sum(1 for w in found["files"].values() if w.startswith("a copy of "))
@@ -2264,11 +2308,16 @@ def _library_of_listing(root: Path, blobs: dict, entry: str, stopped: bool) -> t
 def firmware_texts(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max_files: int = MAX_FOLDER_FILES) -> dict:
     """{relative path: text} of the .c and .h files of a firmware folder that its build uses, in the order of their
     paths: the files :func:`describe_folder` lists, so a vendor library that a workspace brings is not among them.
-    Bytes that are not UTF-8 are replaced and every line ends with '\\n'."""
+    Bytes that are not UTF-8 are replaced and every line ends with '\\n'. ValueError for a folder with more than
+    ``max_files`` files or more C text than MAX_LIBRARY_SEARCH_BYTES, whose files could not all be read."""
     root = Path(os.path.abspath(folder))
     c_files, h_files, _ignored, stopped = _folder_listing(root, max_files)
-    blobs = {p: p.read_bytes() for p in c_files + h_files}
-    library, _notes = _library_of_listing(root, blobs, entry, stopped)
+    if stopped:
+        raise ValueError(f"{root.as_posix()} holds more than {max_files} files: give the folder of one firmware project")
+    blobs, too_big = _listing_bytes(c_files + h_files, stopped)
+    if blobs is None:
+        raise ValueError(f"{root.as_posix()}: {too_big}; give the folder of one firmware project")
+    library, _notes = _library_of_listing(root, blobs, entry)
     out = {}
     for p in sorted(blobs):
         rel = p.relative_to(root).as_posix()
@@ -2302,15 +2351,18 @@ def describe_folder(folder: Union[str, Path], *, entry: str = DEFAULT_ENTRY, max
     if not root.is_dir():
         raise FileNotFoundError(f"not a folder: {root}")
     c_files, h_files, ignored, stopped = _folder_listing(root, max_files)
-    blobs = {p: p.read_bytes() for p in c_files + h_files}
-    library, library_notes = _library_of_listing(root, blobs, entry, stopped)
+    blobs, too_big = _listing_bytes(c_files + h_files, stopped)
+    if blobs is None:
+        library, library_notes = _NO_LIBRARY, ([too_big] if too_big else [])
+    else:
+        library, library_notes = _library_of_listing(root, blobs, entry)
     if library["files"]:
         kept = {p for p in blobs if p.relative_to(root).as_posix() not in library["files"]}
         c_files = [p for p in c_files if p in kept]
         h_files = [p for p in h_files if p in kept]
     files, defs, decls, mentions, hints, olds = [], [], [], [], [], []
     for p in c_files + h_files:
-        data = blobs[p]
+        data = blobs[p] if blobs is not None else p.read_bytes()
         files.append({"path": _posix(p), "kind": "source" if p.suffix.lower() == ".c" else "header",
                       "size": len(data), "sha256": _sha256_bytes(data)})
         text = data.decode("utf-8", errors="replace")

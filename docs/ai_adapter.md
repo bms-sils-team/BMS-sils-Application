@@ -457,38 +457,46 @@ its own settings, as it always did.
 A person can give the workspace of a vendor's tools as it is, as a folder or a zip: an STM32CubeIDE project with its
 `Drivers`, a ModusToolbox application with its BSP and `mtb_shared`, a project of the MSPM0 SDK next to the part of
 the SDK it builds against. The vendor's library in it is what an adapter stands in for, so the platform leaves it
-out (`bms_core.dut_build.vendor_library`). Its only knowledge of a vendor is the names of the API headers of each
-library (`VENDOR_LIBRARIES`, the table that the scan by name of page ② uses as well); the rest is read from the
-`#include` lines:
+out (`bms_core.dut_build.vendor_library`). Its only knowledge of a vendor is the names of the headers of each library
+(`VENDOR_LIBRARIES`, the table that the scan by name of page ② uses as well); the rest is read from the `#include`
+lines:
 
-1. The firmware's side starts in the folders of the `.c` files that define `main` (or `hal_entry`). The headers they
-   include, and the sources that pair with or include those headers, join it round by round.
-2. The library's side starts at the headers that have the name of an API header (`stm32g0xx_hal.h`, `cyhal.h`,
-   `driverlib.h` ...) outside those folders, and follows their `#include` lines. It never enters the folders of
-   `main`, nor a header that pairs with a source there and lies near it (`Core/Inc/main.h`). A source that pairs with
-   a library header, or includes only library headers, is a source of the library.
-3. The largest folders that hold a file of the library and none of the firmware's side are left out whole; a folder
+1. A library is there when the workspace holds two API headers of it with different names (`stm32g0xx_hal.h` and
+   `stm32g0xx_hal_gpio.h`, `cyhal.h` and `cyhal_gpio.h`, `driverlib.h` and `dl_gpio.h` ...). One header with such a
+   name may be the firmware's own, a fake for a build on a PC for example.
+2. The firmware's side starts in the folders of the `.c` files that define `main` (or `hal_entry`). The headers they
+   include, the headers those include, and the sources that pair with or include such a header join it round by round.
+   A source pairs with the header of its name in the nearest folder.
+3. The library's side starts at the API headers of the libraries that are there, outside the folders of `main`, and
+   follows their `#include` lines. It never enters the folders of `main`, a header that pairs with a source there and
+   lies near it (`Core/Inc/main.h`), a header that such a source includes by a name that is no API name, nor a header
+   that a vendor's tool generates or a project writes for itself (`ti_msp_dl_config.h` of SysConfig, `hal_data.h` of
+   Renesas FSP, `definitions.h` of Microchip Harmony, `FreeRTOSConfig.h`). Those hold the project's pins, clocks,
+   driver instances and settings: they name their library on page ② but stay with the firmware wherever the tool put
+   them (Code Composer Studio writes `ti_msp_dl_config.h` to `Debug`). A source that pairs with a library header, or
+   that pairs with none, lies next to library headers and includes only them, is a source of the library.
+4. The largest folders that hold a file of the library and none of the firmware's side are left out whole; a folder
    with both stays as it is.
-4. A file outside the folders of `main` with the name and the bytes of a file in them is a copy that a build made
+5. A file outside the folders of `main` with the name and the bytes of a file in them is a copy that a build made
    (the makefile of the MSPM0 SDK generates the configuration into `gcc/` next to the project's own copy). It goes
    too, or every function in it would be defined twice.
-5. Nothing is left out without `main`, for firmware that defines `bms_dut_step_v2`, or when no source of the library
-   is among the files of step 3.
+6. Nothing is left out without `main`, for firmware that defines `bms_dut_step_v2`, or when no source of the library
+   is among the files of step 4.
 
 An `#include` is resolved as a compiler finds it: next to the including file, else by the end of its path, else by
-the file name alone, and of several candidates the nearest one. A header that a vendor's tool generates for one
-project (`ti_msp_dl_config.h` of SysConfig, `hal_data.h` of Renesas FSP, `definitions.h` of Microchip Harmony) holds
-the project's pins, clocks and driver instances: it names its library on page ② but starts nothing, and it stays with
-the firmware wherever the tool put it (Code Composer Studio writes it to `Debug`).
+the file name alone, and of several candidates the nearest one.
 
 Every listing of a firmware folder applies the rule: `describe_folder` (the descriptor, the hashes an approval keeps,
 what a draft of a model sends), `firmware_texts` (the drafts from the tables, and the scan with clang, whose include
 path then holds only the firmware's folders) and the intake of page ②. A listing reads up to 20,000 files and looks
-for the library in up to 256 MB of C text. Page ② reads a zip or a folder within those limits and copies the
-firmware's files only; the caps of a copy (2,000 files, 16 MB) count those. What was left out is in the list "Not
-copied" of page ②, one row per folder and before the other rows, and in the keys `vendor_library` and
-`vendor_library_folders` of `describe_folder`; `adapter-draft` prints one line. A folder of firmware alone is listed
-as before.
+for the library in up to 256 MB of C text; `firmware_texts` refuses a folder over either limit rather than give a
+part of it. Page ② takes a zip of up to 64 MB, reads a zip or a folder within those limits and copies the firmware's
+files only; the caps of a copy (2,000 files, 16 MB) count those, and a refusal says whether a library was found. What
+was left out is in the list "Not copied" of page ②, one row per folder and before the other rows, and in the keys
+`vendor_library` and `vendor_library_folders` of `describe_folder`; `adapter-draft` prints one line. A folder of
+firmware alone is listed as before, and its notes are those it had: the notes of the rule come only with files left
+out. An adapter drafted before 2026-11-30 from a folder that holds a vendor library listed those files too; such an
+adapter is drafted again (none of the work folders of this PC, checked on 2026-11-30).
 
 Checked on 2026-11-30 with the single-pack firmware given as three workspaces, outside the repository (STM32G0B1 in
 STM32CubeIDE, PSoC 4100S Max in ModusToolbox, MSPM0G3507 with the MSPM0 SDK): 73 of 90, 2,303 of 2,313 and 309 of 322
@@ -1595,8 +1603,10 @@ that were approved. A new draft has them.
   has moved on never ends inside one period.
 - `SilFw_ResetStatics` sets the variables of the main file again at a restart of the MCU. The variables of the other
   files of the firmware keep their values: their own start-up functions set them, as on the drafts of a model.
-- A whole workspace (2026-11-30): a header of the firmware outside the folders of `main` that has the name of an API
-  header of a library (`task.h`, `queue.h` and `timers.h` of FreeRTOS are common names) starts the library's side, and
-  its folder is left out; the list "Not copied" and `vendor_library` show it with the reason. A source of a library
-  that includes a header of the firmware (a template a vendor ships) joins the firmware's side, and the folders above
-  it stay. A listing that stops at 20,000 files, or holds more than 256 MB of C text, leaves nothing out.
+- A whole workspace (2026-11-30): when the library of a name is there, a header of the firmware outside the folders of
+  `main` with an API name of it (`task.h`, `queue.h` and `timers.h` of FreeRTOS, `r_filter.h` next to Renesas FSP)
+  starts the library's side and its folder is left out; the list "Not copied" and `vendor_library` show it with the
+  reason. A library whose headers have no name in the table (a USB class driver, a file system, a network stack)
+  stays with the firmware when its files are reached from the firmware's side. A source of a library that includes a
+  header of the firmware (a template a vendor ships) joins the firmware's side, and the folders above it stay. A
+  listing that stops at 20,000 files, or holds more than 256 MB of C text, leaves nothing out.

@@ -87,7 +87,8 @@ TI_LIBRARY = {
     "sdk/source/ti/driverlib/dl_gpio.c": "#include <ti/driverlib/dl_gpio.h>\nvoid DL_GPIO_togglePins(int p, unsigned m) {}\n",
     "sdk/source/ti/devices/msp/msp.h": '#include "m0p/mspm0g350x.h"\n',
     "sdk/source/ti/devices/msp/m0p/mspm0g350x.h": '#include "core_cm0plus.h"\n',
-    "sdk/source/third_party/CMSIS/Core/Include/core_cm0plus.h": "#define CM0PLUS 1\n",
+    "sdk/source/third_party/CMSIS/Core/Include/core_cm0plus.h": '#include "cmsis_compiler.h"\n#define CM0PLUS 1\n',
+    "sdk/source/third_party/CMSIS/Core/Include/cmsis_compiler.h": "#define __STATIC_INLINE static inline\n",
 }
 TI = {**TI_APP, **TI_LIBRARY}
 
@@ -107,7 +108,7 @@ def _write(base: Path, files: dict) -> Path:
 @pytest.mark.parametrize("texts, library, rows", [
     (ST, ST_LIBRARY, [("PCBFW/Drivers/", 9, ("STM32 HAL", "CMSIS core"))]),
     (INFINEON, INFINEON_LIBRARY, [("app/bsps/", 5, ("Infineon HAL (cyhal)",)), ("mtb_shared/", 6, ("Infineon HAL (cyhal)",))]),
-    (TI, TI_LIBRARY, [("sdk/", 6, ("TI DriverLib", "CMSIS core"))]),
+    (TI, TI_LIBRARY, [("sdk/", 7, ("TI DriverLib", "CMSIS core"))]),
 ], ids=["stm32cubeide", "modustoolbox", "mspm0_sdk"])
 def test_the_library_of_each_vendor_s_workspace_is_left_out_and_the_firmware_stays(texts, library, rows):
     found = db.vendor_library(texts)
@@ -182,11 +183,13 @@ def test_an_include_is_resolved_next_to_its_file_first_so_a_same_named_header_of
     texts = {
         "fw/main.c": '#include "common/types.h"\n#include "fsl_gpio.h"\nint main(void)\n{\n    for (;;) {}\n}\n',
         "fw/common/types.h": "typedef int fw_int;\n",
-        "vendor/drv/fsl_gpio.h": '#include "common/types.h"\nvoid GPIO_Write(int a);\n',
+        "vendor/drv/fsl_gpio.h": '#include "common/types.h"\n#include "fsl_common.h"\nvoid GPIO_Write(int a);\n',
+        "vendor/drv/fsl_common.h": "#define FSL_COMMON 1\n",
         "vendor/drv/fsl_gpio.c": '#include "fsl_gpio.h"\nvoid GPIO_Write(int a) {}\n',
         "vendor/drv/common/types.h": "typedef int vendor_int;\n",
     }
-    assert _left(texts) == {"vendor/drv/fsl_gpio.h", "vendor/drv/fsl_gpio.c", "vendor/drv/common/types.h"}
+    assert _left(texts) == {"vendor/drv/fsl_gpio.h", "vendor/drv/fsl_common.h", "vendor/drv/fsl_gpio.c",
+                            "vendor/drv/common/types.h"}
 
 
 def test_an_include_with_backslashes_and_another_case_is_followed():
@@ -213,10 +216,130 @@ def test_two_files_with_a_main_are_named_and_both_folders_count_as_the_firmware_
 def test_the_scan_of_page_2_and_the_intake_know_the_same_libraries():
     """One table (bms_core.dut_build.VENDOR_LIBRARIES): every library of the scan by name is one of it, in its order."""
     assert [name for name, _rx in ai._LIBRARIES] == [name for name, _api, _gen in db.VENDOR_LIBRARIES]
-    for header in ("stm32g0xx_hal.h", "cyhal.h", "cy_canfd.h", "r_i2c_master.h", "hal_data.h", "fsl_gpio.h",
-                   "driverlib.h", "ti_msp_dl_config.h", "plib_port.h", "definitions.h", "FreeRTOS.h", "cmsis_os2.h",
-                   "core_cm0plus.h"):
+    for header in ("stm32g0xx_hal.h", "usbd_core.h", "cyhal.h", "cy_retarget_io.h", "cy_canfd.h", "r_i2c_master.h",
+                   "hal_data.h", "fsl_gpio.h", "driverlib.h", "dl_mcan.h", "ti_msp_dl_config.h", "plib_port.h",
+                   "definitions.h", "FreeRTOS.h", "FreeRTOSConfig.h", "cmsis_os2.h", "core_cm0plus.h"):
         assert any(rx.search(header) for _name, rx in ai._LIBRARIES), header
+
+
+# ----------------------------------------------------------------------------------------- the review of 2026-11-30
+def test_a_driver_of_the_firmware_under_drivers_stays_when_only_its_headers_include_it():
+    """ST's place for the drivers of components is Drivers/BSP. The firmware's own driver there is reached through its
+    headers only (main.c -> app.h -> bms.h -> bq76952.h): the firmware's side follows headers into headers, so the
+    driver stays, and the HAL and CMSIS next to it go."""
+    texts = dict(ST)
+    texts["PCBFW/Core/Inc/app.h"] = texts["PCBFW/Core/Inc/app.h"].replace('#include "main.h"\n',
+                                                                          '#include "main.h"\n#include "bms.h"\n')
+    texts["PCBFW/Core/Inc/bms.h"] = '#include "bq76952.h"\n'
+    texts["PCBFW/Drivers/BSP/BQ76952/bq76952.h"] = "int BQ_Read(int cmd);\n"
+    texts["PCBFW/Drivers/BSP/BQ76952/bq76952.c"] = '#include "bq76952.h"\nint BQ_Read(int cmd) { return cmd; }\n'
+    found = db.vendor_library(texts)
+    assert set(found["files"]) == set(ST_LIBRARY)
+    assert [r["path"] for r in found["folders"]] == ["PCBFW/Drivers/CMSIS/", "PCBFW/Drivers/STM32G0xx_HAL_Driver/"]
+
+
+FREERTOS = {
+    "P/Middlewares/FreeRTOS/Source/include/FreeRTOS.h": '#include "FreeRTOSConfig.h"\n#include "portmacro.h"\n',
+    "P/Middlewares/FreeRTOS/Source/include/task.h": '#include "list.h"\nvoid vTaskDelay(int t);\n',
+    "P/Middlewares/FreeRTOS/Source/include/list.h": "typedef struct xLIST List_t;\n",
+    "P/Middlewares/FreeRTOS/Source/list.c": '#include "FreeRTOS.h"\n#include "list.h"\n',
+    "P/Middlewares/FreeRTOS/Source/tasks.c": '#include "FreeRTOS.h"\n#include "task.h"\nvoid vTaskDelay(int t) {}\n',
+    "P/Middlewares/FreeRTOS/Source/portable/GCC/ARM_CM0/portmacro.h": "#define portYIELD() 0\n",
+    "P/Middlewares/FreeRTOS/Source/portable/GCC/ARM_CM0/port.c": '#include "FreeRTOS.h"\n#include "task.h"\n',
+}
+
+
+def test_a_module_of_the_firmware_pairs_with_its_own_header_not_with_a_library_s_of_the_same_name():
+    """The firmware's App/Utils/list.c and FreeRTOS's list.c both have a list.h; each pairs with the nearest one, and
+    the firmware's App/app.h includes its own (the nearest to it)."""
+    texts = {
+        "P/Core/Src/main.c": '#include "FreeRTOS.h"\n#include "task.h"\n#include "app.h"\nint main(void)\n{\n'
+                             "    for (;;) {}\n}\n",
+        "P/Core/Inc/FreeRTOSConfig.h": "#define configTICK_RATE_HZ 1000\n",
+        "P/App/app.h": '#include "list.h"\n',
+        "P/App/Utils/list.h": "void List_Push(int v);\n",
+        "P/App/Utils/list.c": '#include "list.h"\nvoid List_Push(int v) {}\n',
+        **FREERTOS,
+    }
+    found = db.vendor_library(texts)
+    assert set(found["files"]) == {p for p in FREERTOS}
+    assert found["libraries"] == ["FreeRTOS"]
+
+
+def test_the_library_does_not_enter_a_configuration_header_of_the_project():
+    """FreeRTOSConfig.h in its own folder includes a header of the firmware. The library's side does not enter a
+    configuration header, so the folder stays with both, whether main.c includes the firmware's header or a header
+    of the firmware does."""
+    for includer in ("P/Core/Src/main.c", "P/Core/Inc/app.h"):
+        texts = {
+            "P/Core/Src/main.c": '#include "FreeRTOS.h"\n#include "task.h"\n#include "app.h"\nint main(void)\n{\n'
+                                 "    for (;;) {}\n}\n",
+            "P/Core/Inc/app.h": "void App_Run(void);\n",
+            "P/Config/FreeRTOSConfig.h": '#include "bms_limits.h"\n#define configTICK_RATE_HZ 1000\n',
+            "P/Config/bms_limits.h": "#define BMS_MAX_MV 4200\n",
+            "P/Config/bms_limits.c": '#include "bms_limits.h"\nint bms_limits_version = 1;\n',
+            **FREERTOS,
+        }
+        texts[includer] = texts[includer].replace("\n", '\n#include "bms_limits.h"\n', 1)
+        found = db.vendor_library(texts)
+        assert set(found["files"]) == set(FREERTOS), includer
+
+
+def test_a_source_of_the_firmware_that_includes_only_vendor_headers_stays():
+    """The firmware's HAL callbacks in a folder of their own include stm32g0xx_hal.h and nothing else. Only a source
+    that lies next to library headers is taken for the library by its includes alone."""
+    texts = dict(ST, **{"PCBFW/Callbacks/hal_callbacks.c": '#include "stm32g0xx_hal.h"\n'
+                                                           "void HAL_GPIO_EXTI_Callback(unsigned short pin) { (void)pin; }\n"})
+    assert _left(texts) == set(ST_LIBRARY)
+
+
+@pytest.mark.parametrize("own", [
+    {"host_fakes/stm32g0xx_hal.h": "void HAL_Init(void);\n", "host_fakes/stm32g0xx_hal.c": '#include "stm32g0xx_hal.h"\n'},
+    {"fw/dsp/r_filter.h": "int Filter(int x);\n", "fw/dsp/r_filter.c": '#include "r_filter.h"\nint Filter(int x) { return x; }\n'},
+], ids=["a_fake_hal_for_a_pc_build", "a_module_named_like_renesas_fsp"])
+def test_one_header_with_an_api_name_is_no_library(own):
+    texts = {"fw/main.c": "int main(void)\n{\n    for (;;) {}\n}\n", **own}
+    found = db.vendor_library(texts)
+    assert found["files"] == {} and found["libraries"] == [] and found["kept_because"] is None and found["notes"] == []
+
+
+def test_main_with_its_type_on_the_line_before_counts():
+    texts = dict(ST, **{"PCBFW/Core/Src/main.c": ST["PCBFW/Core/Src/main.c"].replace("int main(void)", "int\nmain(void)")})
+    assert _left(texts) == set(ST_LIBRARY)
+
+
+def test_a_copy_is_the_same_bytes_not_the_same_text():
+    """Two files of the same name in Korean code page 949, which differ in one word of the same length: decoded as
+    UTF-8 both become the same replacement characters, but their bytes differ, so the second is no copy."""
+    a = "/* 충전 한계 */\nint limit = 1;\n".encode("cp949")
+    b = "/* 방전 한계 */\nint limit = 1;\n".encode("cp949")
+    assert len(a) == len(b) and a != b and a.decode("utf-8", "replace") == b.decode("utf-8", "replace")
+    files = {k: v.encode() for k, v in ST.items()}
+    files.update({"PCBFW/Core/Src/limits.c": a, "PCBFW/Module/limits.c": b})
+    found = db.vendor_library(files)
+    assert "PCBFW/Module/limits.c" not in found["files"] and set(found["files"]) == set(ST_LIBRARY)
+    assert any(n.startswith("PCBFW/Module/limits.c has the name of PCBFW/Core/Src/limits.c but other bytes") for n in found["notes"])
+    files["PCBFW/Module/limits.c"] = a
+    assert db.vendor_library(files)["files"]["PCBFW/Module/limits.c"].startswith("a copy of PCBFW/Core/Src/limits.c")
+
+
+def test_firmware_alone_gets_no_note_of_the_rule_and_a_kept_library_says_why():
+    two_mains = {"fw/main.c": "int main(void)\n{\n    return 0;\n}\n", "tests/main.c": "int main(void)\n{\n    return 0;\n}\n"}
+    found = db.vendor_library(two_mains)
+    assert found["files"] == {} and found["notes"] == [] and found["kept_because"] is None
+    no_main = {k: v for k, v in ST.items() if k != "PCBFW/Core/Src/main.c"}
+    found = db.vendor_library(no_main)
+    assert found["files"] == {} and found["libraries"] == ["STM32 HAL", "CMSIS core"]
+    assert found["kept_because"] == "no .c file defines main() or hal_entry()"
+
+
+def test_retarget_io_of_modustoolbox_goes_with_the_hal():
+    texts = dict(INFINEON, **{
+        "mtb_shared/retarget-io/release-v1.11.0/cy_retarget_io.h": '#include "cyhal_gpio.h"\nint cy_retarget_io_init(int tx);\n',
+        "mtb_shared/retarget-io/release-v1.11.0/cy_retarget_io.c": '#include "cy_retarget_io.h"\nint cy_retarget_io_init(int tx) { return tx; }\n'})
+    texts["app/main.c"] = texts["app/main.c"].replace('#include "cybsp.h"\n', '#include "cybsp.h"\n#include "cy_retarget_io.h"\n')
+    assert _left(texts) == set(INFINEON_LIBRARY) | {"mtb_shared/retarget-io/release-v1.11.0/cy_retarget_io.h",
+                                                     "mtb_shared/retarget-io/release-v1.11.0/cy_retarget_io.c"}
 
 
 # ----------------------------------------------------------------------------------------- the platform's listings
@@ -240,13 +363,19 @@ def test_describe_folder_hashes_and_texts_of_a_workspace_are_those_of_the_firmwa
 
 
 def test_a_listing_that_stops_or_more_text_than_is_searched_leaves_nothing_out(tmp_path, monkeypatch):
+    """describe_folder lists such a folder as before, with a note; firmware_texts, whose texts a draft reads, refuses
+    it rather than give a part of it."""
     ws = _write(tmp_path / "ws", ST)
     d = db.describe_folder(ws, max_files=5)
     assert d["vendor_library"] == [] and d["notes"][-1] == "stopped after 5 files"
+    with pytest.raises(ValueError, match="holds more than 5 files"):
+        db.firmware_texts(ws, max_files=5)
     monkeypatch.setattr(db, "MAX_LIBRARY_SEARCH_BYTES", 100)
     d = db.describe_folder(ws)
     assert d["vendor_library"] == [] and len(d["files"]) == len(ST)
     assert any("in which a vendor library is looked for" in n for n in d["notes"])
+    with pytest.raises(ValueError, match="in which a vendor library is looked for"):
+        db.firmware_texts(ws)
 
 
 @pytest.mark.skipif(not HAVE_CLANG, reason="the clang compiler of llvm-mingw is absent (set BMS_CLANG_ROOT)")
@@ -337,3 +466,8 @@ def test_the_caps_of_a_copy_count_the_files_that_are_copied(tmp_path, ui):
     assert at.session_state["team_fw"] is None
     err = p._texts(at.error)
     assert "more C sources and headers than the cap" in err and "no header of a known vendor library was found" in err
+    # the library is there, and nothing goes because no file defines main(): the refusal says that
+    at = p._attach_zip(p._firmware_page(), p._zip({k: v.encode() for k, v in library.items()}))
+    err = p._texts(at.error)
+    assert at.session_state["team_fw"] is None and "headers of NXP MCUXpresso SDK are in it" in err
+    assert "no .c file defines main() or hal_entry()" in err

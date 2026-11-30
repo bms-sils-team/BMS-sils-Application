@@ -1628,7 +1628,7 @@ def _without_vendor_library(files: dict[str, bytes], skipped: list[dict], kind: 
     brings is left out (bms_core.dut_build.vendor_library, 2026-11-30): its folders come first in the list of what is
     not copied, one row each. The caps of a copy (FW_MAX_FILES, FW_MAX_TOTAL_BYTES) count the files that are copied."""
     from bms_core.dut_build import vendor_library
-    found = vendor_library({p: b.decode("utf-8", errors="replace") for p, b in files.items()})
+    found = vendor_library(files)
     kept = {p: b for p, b in files.items() if p not in found["files"]}
     rows = []
     for r in found["folders"]:
@@ -1637,8 +1637,13 @@ def _without_vendor_library(files: dict[str, bytes], skipped: list[dict], kind: 
         else:
             rows.append({"path": r["path"], "why": r["why"]})
     if len(kept) > FW_MAX_FILES or sum(len(b) for b in kept.values()) > FW_MAX_TOTAL_BYTES:
-        after = (f" after {len(found['files'])} file(s) of a vendor library were left out" if found["files"] else
-                 " (no header of a known vendor library was found in it, so nothing was left out as one)")
+        if found["files"]:
+            after = f" after {len(found['files'])} file(s) of a vendor library were left out"
+        elif found["libraries"]:
+            after = (f" (headers of {', '.join(found['libraries'])} are in it, but nothing was left out: "
+                     f"{found['kept_because'] or 'no folder holds only the library'})")
+        else:
+            after = " (no header of a known vendor library was found in it, so nothing was left out as one)"
         raise FirmwareRejected(f"the {kind} holds more C sources and headers than the cap ({_cap_text()}){after}: give the "
                                "folder of the firmware's own files")
     return kept, rows + skipped
@@ -1657,8 +1662,9 @@ def _zip_files(data: bytes) -> tuple[dict[str, bytes], list[dict]]:
         raise FirmwareRejected(f"not a readable zip archive ({e})") from None
     with zf:
         infos = zf.infolist()
-        if len(infos) > FW_MAX_ENTRIES:
-            raise FirmwareRejected(f"the zip has more than {FW_MAX_ENTRIES} members")
+        if sum(1 for i in infos if not i.is_dir()) > FW_MAX_ENTRIES:     # files, as a listing of a folder counts them
+            raise FirmwareRejected(f"the zip holds more than {FW_MAX_ENTRIES} files, more than a listing reads: give the "
+                                   "folder of one firmware project")
         unsafe: list[str] = []
         skipped: list[dict] = []
         accepted: list[tuple[str, zipfile.ZipInfo]] = []
@@ -1734,19 +1740,19 @@ def _folder_files(text: str) -> tuple[dict[str, bytes], list[dict]]:
             skipped.append({"path": prefix or ".", "why": f"not readable ({e.strerror or e})"})
             continue
         for e in entries:
-            seen += 1
-            if seen > FW_MAX_ENTRIES:
-                raise FirmwareRejected(f"the folder holds more than {FW_MAX_ENTRIES} entries: give the folder of the protection "
-                                       "layer, not a whole project")
             rel = prefix + e.name
-            if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
-                skipped.append({"path": rel, "why": "symbolic link or junction (not followed)"})
-                continue
-            if e.is_dir(follow_symlinks=False):
+            if e.is_dir(follow_symlinks=False) and not (hasattr(e, "is_junction") and e.is_junction()):
                 if e.name.startswith("."):
                     skipped.append({"path": rel + "/", "why": "hidden folder (not searched)"})
                 else:
                     stack.append((Path(e.path), rel + "/"))
+                continue
+            seen += 1                               # files, as a listing of a folder counts them
+            if seen > FW_MAX_ENTRIES:
+                raise FirmwareRejected(f"the folder holds more than {FW_MAX_ENTRIES} files, more than a listing reads: "
+                                       "give the folder of one firmware project")
+            if e.is_symlink() or (hasattr(e, "is_junction") and e.is_junction()):
+                skipped.append({"path": rel, "why": "symbolic link or junction (not followed)"})
                 continue
             if Path(e.name).suffix.lower() not in FW_EXTENSIONS:
                 skipped.append({"path": rel, "why": "not a .c or .h file"})
