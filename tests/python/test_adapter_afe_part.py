@@ -114,9 +114,10 @@ def _draft(**over) -> dict:
 def test_the_request_offers_both_parts_and_says_which_fits(tmp_path):
     prompt = aa.build_prompt(_firmware(tmp_path), None)
     rules = " ".join(aa.RULES.split())
-    assert sorted(aa.PLATFORM_PARTS) == ["gauge_smbus", "sim_can", "sim_mcu", "sim_serial", "virtual_afe", "virtual_gauge"]
+    assert sorted(aa.PLATFORM_PARTS) == ["gauge_smbus", "sim_can", "sim_i2c", "sim_mcu", "sim_serial", "virtual_afe",
+                                         "virtual_gauge"]
     assert sorted(n for n, p in aa.PLATFORM_PARTS.items() if p["kind"] == "ic") == ["virtual_afe", "virtual_gauge"]
-    assert aa.DRAFT_SCHEMA["properties"]["platform_parts"]["items"]["enum"] == ["gauge_smbus", "sim_can", "sim_mcu",
+    assert aa.DRAFT_SCHEMA["properties"]["platform_parts"]["items"]["enum"] == ["gauge_smbus", "sim_can", "sim_i2c", "sim_mcu",
                                                                                 "sim_serial", "virtual_afe", "virtual_gauge"]
     for name in ("virtual_gauge", "virtual_afe"):
         part = aa.PLATFORM_PARTS[name]

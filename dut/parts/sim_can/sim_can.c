@@ -40,6 +40,8 @@ typedef struct {
     uint32_t last_error;
     uint32_t event_rx[2];
     uint32_t event_tx_mask;
+    uint32_t flags;                         /* SIM_CAN_FLAG_* since the last clear (2026-12-01) */
+    uint32_t flags_tx;                      /* the buffers of SIM_CAN_FLAG_TX_DONE */
 } SimCanController;
 
 typedef struct {
@@ -501,6 +503,124 @@ int SimCan_Receive(uint32_t controller, uint32_t fifo, SimCanFrame *frame)
     return 1;
 }
 
+/* ------------------------------------------------------------------ the steps of an M_CAN (2026-12-01) */
+
+uint32_t SimCan_TxPutIndex(uint32_t controller)
+{
+    SimCanController *c = controller_of(controller);
+
+    return (c != NULL) ? ((c->tx_first + c->tx_count) % c->tx_buffers) : 0U;
+}
+
+uint32_t SimCan_TxGetIndex(uint32_t controller)
+{
+    SimCanController *c = controller_of(controller);
+
+    return (c != NULL) ? c->tx_first : 0U;
+}
+
+int SimCan_Stage(uint32_t controller, uint32_t buffer, const SimCanFrame *frame)
+{
+    SimCanController *c = controller_of(controller);
+
+    if ((c == NULL) || (frame == NULL) || (buffer >= c->tx_buffers) || (frame->dlc > SIM_CAN_DATA_BYTES) ||
+        ((SimCan_TxPending(controller) & (1UL << buffer)) != 0UL)) {
+        return -1;
+    }
+    c->tx[buffer] = *frame;
+    c->tx[buffer].filter = SIM_CAN_NO_FILTER;
+    return 0;
+}
+
+int SimCan_Commit(uint32_t controller, uint32_t buffer)
+{
+    SimCanController *c = controller_of(controller);
+
+    if ((c == NULL) || (c->started == 0) || (c->tx_chosen != 0U) || (c->tx_count >= c->tx_buffers) ||
+        (buffer != ((c->tx_first + c->tx_count) % c->tx_buffers))) {
+        return -1;
+    }
+    ++c->tx_count;
+    return (int)buffer;
+}
+
+uint32_t SimCan_RxGetIndex(uint32_t controller, uint32_t fifo)
+{
+    SimCanController *c = controller_of(controller);
+
+    return ((c != NULL) && (fifo < 2U)) ? c->fifo[fifo].first : 0U;
+}
+
+uint32_t SimCan_RxPutIndex(uint32_t controller, uint32_t fifo)
+{
+    SimCanController *c = controller_of(controller);
+
+    if ((c == NULL) || (fifo >= 2U) || (c->fifo[fifo].depth == 0U)) {
+        return 0U;
+    }
+    return (c->fifo[fifo].first + c->fifo[fifo].count) % c->fifo[fifo].depth;
+}
+
+int SimCan_Peek(uint32_t controller, uint32_t fifo, SimCanFrame *frame)
+{
+    SimCanController *c = controller_of(controller);
+
+    if ((c == NULL) || (fifo >= 2U) || (frame == NULL) || (c->fifo[fifo].count == 0U)) {
+        return 0;
+    }
+    *frame = c->fifo[fifo].frames[c->fifo[fifo].first];
+    return 1;
+}
+
+uint32_t SimCan_Ack(uint32_t controller, uint32_t fifo, uint32_t slot)
+{
+    SimCanController *c = controller_of(controller);
+    SimCanFifo *q;
+    uint32_t n;
+
+    if ((c == NULL) || (fifo >= 2U)) {
+        return 0U;
+    }
+    q = &c->fifo[fifo];
+    if ((q->count == 0U) || (slot >= q->depth)) {
+        return 0U;
+    }
+    n = ((slot + q->depth - q->first) % q->depth) + 1U;
+    if (n > q->count) {
+        return 0U;
+    }
+    q->first = (q->first + n) % q->depth;
+    q->count -= n;
+    return n;
+}
+
+uint32_t SimCan_Flags(uint32_t controller)
+{
+    SimCanController *c = controller_of(controller);
+
+    return (c != NULL) ? c->flags : 0U;
+}
+
+uint32_t SimCan_FlagsTxBuffers(uint32_t controller)
+{
+    SimCanController *c = controller_of(controller);
+
+    return (c != NULL) ? c->flags_tx : 0U;
+}
+
+void SimCan_FlagsClear(uint32_t controller, uint32_t mask)
+{
+    SimCanController *c = controller_of(controller);
+
+    if (c == NULL) {
+        return;
+    }
+    c->flags &= ~mask;
+    if ((mask & SIM_CAN_FLAG_TX_DONE) != 0U) {
+        c->flags_tx = 0U;
+    }
+}
+
 uint32_t SimCan_LastError(uint32_t controller)
 {
     return (controller < SIM_CAN_CONTROLLERS) ? s_ctl[controller].last_error : SIM_CAN_ERROR_NONE;
@@ -579,6 +699,8 @@ void SimCan_BusTick(uint32_t controller, int acknowledged)
         done |= (1UL << index);
         c->tx_chosen &= ~(1UL << index);
     }
+    c->flags |= SIM_CAN_FLAG_TX_DONE;
+    c->flags_tx |= done;
     c->last_error = SIM_CAN_ERROR_NONE;
     if ((c->notify & SIM_CAN_NOTIFY_TX_DONE) != 0U) {
         c->event_tx_mask |= (done & c->tx_notify_mask);
@@ -647,6 +769,7 @@ int SimCan_Deliver(uint32_t controller, const SimCanFrame *frame)
     q->frames[slot] = *frame;
     q->frames[slot].filter = filter;
     ++q->count;
+    c->flags |= (to == SIM_CAN_TO_FIFO0) ? SIM_CAN_FLAG_RX_FIFO0 : SIM_CAN_FLAG_RX_FIFO1;
     if ((c->notify & ((to == SIM_CAN_TO_FIFO0) ? SIM_CAN_NOTIFY_RX_FIFO0 : SIM_CAN_NOTIFY_RX_FIFO1)) != 0U) {
         c->event_rx[to] = 1U;
     }

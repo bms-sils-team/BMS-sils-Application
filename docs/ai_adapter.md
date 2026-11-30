@@ -63,6 +63,15 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
   - `sim_can`에 펌웨어가 고르는 송신 버퍼를 더했습니다(`SimCan_SendAt`, `SimCan_TxPending`). 한 틱에 기다리던 프레임은
     ID가 낮은 것부터 나갑니다(M_CAN의 전용 버퍼). 기존 함수의 동작은 그대로입니다.
   - 오류 카운터·bus-off·오류 인터럽트는 ST 표와 같이 모델하지 않습니다. 자세한 것은 아래 "CAN and serial ports".
+- **TI MSPM0 DriverLib(2026-12-01)**: MSPM0의 DriverLib로 쓴 펌웨어도 표(`mspm0_driverlib`)로 초안을 씁니다.
+  - DriverLib의 I2C는 한 번의 전송을 여러 호출로 나눕니다(FIFO에 넣기, 구간 시작, 상태 보기, 받은 바이트 꺼내기). 새 부품
+    `sim_i2c`가 그 걸음을 바이트 단위로 받고, 구간이 바이트를 다 가지면 그 순간 가상 게이지에 닿습니다(FIFO 8바이트).
+  - CAN은 `sim_can`에 걸음을 더했습니다(써 두기·요청, 보기·확인, 일어난 일 플래그). 송신은 Tx FIFO의 put 순서대로
+    나갑니다. 기존 함수의 동작은 그대로입니다.
+  - 펌웨어의 인터럽트 처리기(`GROUP1_IRQHandler`, SysConfig가 `MCAN0_INST_IRQHandler`로 이름 붙인 CANFD0 처리기,
+    `SysTick_Handler`)는 펌웨어가 정의했을 때만 불립니다. 1 ms 틱의 주기는 SysConfig 헤더의 `CPUCLK_FREQ`로 계산하고,
+    없으면 표의 기본값을 쓰고 초안에 그렇게 적습니다.
+  - 전용 송신 버퍼, 필터 요소, 비트 타이밍, 오류 상태는 모델하지 않습니다. 자세한 것은 아래 "I2C step by step".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -1069,7 +1078,8 @@ compared 21 approved adapters: each draft of a model had its own bus framing, pi
 What the draft holds, and where it comes from:
 
 - **Stand-ins of the vendor library** (`bms_core/adapter_rules.py`): the platform tables
-  `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL) and `cyhal.yaml` (Infineon cyhal, ModusToolbox) hold the
+  `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL), `cyhal.yaml` (Infineon cyhal, ModusToolbox) and, since
+  2026-12-01, `mspm0_driverlib.yaml` (TI MSPM0 DriverLib) hold the
   platform's own minimal declarations, written from the public APIs, and one row per vendor function. A row says
   what its stand-in does in a small vocabulary: `constant` (a fixed result and fixed members of an argument),
   `translate` (`pin_write`, `pin_read`, `pin_toggle`, `pin_config`, `bus_read`, `bus_write`, `tick_ms`, and since
@@ -1096,7 +1106,8 @@ What the draft holds, and where it comes from:
 - **Platform parts**: `virtual_gauge` (the gauge IC: protections, FET pins, registers), `sim_mcu` (pins, the
   time of the MCU, timers, pin edges, a halt) and `gauge_smbus` (the bytes of the bus to the gauge, with a log of
   the commands and a tap of the last read of SafetyStatus and, since 2026-11-28, of the measurement registers);
-  since 2026-11-28 `sim_can` and `sim_serial` for firmware that uses a CAN controller or sends on a serial port.
+  since 2026-11-28 `sim_can` and `sim_serial` for firmware that uses a CAN controller or sends on a serial port;
+  since 2026-12-01 `sim_i2c` for firmware whose I2C calls are the steps of a transfer.
 
 One call of `bms_dut_step_v2` is one control period: the commands of the period and the charger; a latched supply
 that MCU_Wake gives back; the virtual gauge; a supply that is a level (without MCU_Wake: NOT MCU_Power_off); after a
@@ -1310,6 +1321,46 @@ six rows and the others folded; then the serial ports and the notes.
   - Every closed loop (REGEN, CHARGER and SHUTDOWN of the firmware of the lead, LOWBAT of the single-pack version,
     OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
     equal byte for byte to those of the model adapter.
+
+### I2C step by step, and TI MSPM0 DriverLib (2026-12-01)
+
+Firmware on TI DriverLib for the MSPM0 gets its draft from the tables (stage 3 of the plan of 2026-11-30). DriverLib
+does in several calls what the HAL of ST does in one: a read of the gauge is "put the command into the transmit
+FIFO, start a write of one byte without STOP, wait, start a read with a repeated START, take the bytes", and a
+frame is "write it into the element of the put index, then ask for that element". The platform takes such steps
+with one controller per bus, whatever the vendor:
+
+| part | what it is |
+|---|---|
+| `sim_i2c` (new) | up to 4 I2C controllers byte by byte: a transmit FIFO of the depth the stand-in gives, phases with or without START and STOP, the received bytes, a status (busy, the bus held, not acknowledged at the address or at a byte). A phase ends the moment it has its bytes: a write reaches `GaugeSmbus_Write`, one command byte without STOP is kept for the read after a repeated START (`GaugeSmbus_Read`), a STOP alone releases the bus. A write longer than the FIFO waits busy for the bytes the firmware puts while it runs |
+| `sim_can` (added) | the steps of an M_CAN: `SimCan_Stage` and `SimCan_Commit` (a frame written into the element of the put index of the transmit FIFO, then asked for: the frames go out in the order they were asked for), `SimCan_Peek` and `SimCan_Ack` (the oldest frame of a receive FIFO read without taking it out, then acknowledged up to a slot), the put and get indexes, and the flags of what happened since they were cleared (a frame in FIFO 0 or 1, a frame that went out with its buffers), whatever the notifications. The functions of before are unchanged |
+
+The vocabulary of the tables gained `i2c_put`, `i2c_start`, `i2c_get`, `i2c_rx_level`, `i2c_status`, `i2c_flush`
+and `can_stage`, `can_commit`, `can_peek`, `can_ack`, `can_flags`, `can_flags_clear`; `can_tx_free` and
+`can_rx_level` may set the members of a status (`sets`, with `sil_put` and `sil_get`), `pin_read` gives the mask of
+the pins read that are high (`sil_levels`), and a row of a function that returns nothing needs no result. An entry
+of `pin_events` or `can_events` may name a call `before` of a helper of the table: it runs first for every event
+(the flag of the pin, the lines of the module) and gives 0 when the MCU would call nothing. `timer_start` may name
+a `handler` of the firmware (an interrupt vector such as `SysTick_Handler`) in place of a trampoline; a function
+the firmware names through a macro of its headers counts as defined (SysConfig: `#define MCAN0_INST_IRQHandler
+CANFD0_IRQHandler`). A table may read a whole number from a macro of the firmware's files (`defines`, here
+`CPUCLK_FREQ`): the stand-ins see it as `SIL_DEFINE_<name>`, and without it they take the default of the table and
+the draft says so. The scan of the firmware takes an unknown name that begins a declaration (`Name var;`) for a
+type, so that a local of a type such as `DL_MCAN_TxBufElement` is not a red name.
+
+The table `mspm0_driverlib` was written from the public API of MSPM0 SDK 2.11.00.07 and checked against its
+DriverLib sources (`dl_i2c.c`, `dl_mcan.c`) and the device header of the MSPM0G350x. Its rows: the GPIO of ports
+A and B (`setPins`, `clearPins`, `togglePins`, `readPins`, `enableOutput`; the polarity of a pin, its interrupt
+and its flag, `DL_GPIO_getPendingInterrupt` and `DL_Interrupt_getPendingGroup` for the vector `GROUP1_IRQHandler`);
+the I2C controller (FIFOs of 8 bytes); the MCAN as SysConfig sets it up (the message RAM and the global filter take
+effect when the module leaves its initialization mode; `DL_MCAN_getOpMode` and `DL_MCAN_isMemInitDone` answer at
+once, so the waits of the generated set-up end); the SysTick of a millisecond at the CPU clock of the firmware;
+the clock, power and pin set-up functions without effect. `ti_msp_dl_config.c` stays in the firmware's build.
+The stand-ins of the headers SysConfig includes are deeper than two folders (`ti/devices/msp/msp.h`,
+`ti/driverlib/m0p/dl_core.h`): a drafted header may be, when the firmware includes it by that path.
+Not modelled: dedicated transmit buffers (the controller does not start with them), filter elements, dedicated
+receive buffers, the bit timing, the error flags and counters, a phase without START that goes on with bytes, and
+a device on the bus other than the gauge.
 
 ### The frame table (2026-11-28)
 

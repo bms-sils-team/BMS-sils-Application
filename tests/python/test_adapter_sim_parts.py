@@ -698,7 +698,7 @@ def test_the_request_offers_the_mcu_parts_with_their_headers(tmp_path):
         header = next(f for f in part["files"] if f.endswith(".h"))
         assert (ROOT / header).read_text(encoding="utf-8").rstrip() in prompt
         assert "----- BEGIN " + Path(next(f for f in part["files"] if f.endswith(".c"))).name not in prompt
-    assert ('Four more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu", "sim_can" '
+    assert ('Five more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu", "sim_can" '
             'and "sim_serial" also alone') in rules
     assert '"gauge_smbus", only with "virtual_gauge"' in rules
     assert "never by a change of a firmware file" in rules

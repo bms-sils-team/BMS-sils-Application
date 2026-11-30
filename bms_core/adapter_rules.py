@@ -13,7 +13,9 @@ module writes them from tables, so that the same firmware always gets the same b
   (the firmware's own function is called back: ``call``, ``pin_edges``, ``timer_start``, ``timer_stop``). The parts
   are dut/parts/sim_mcu (pins, time, timers, pin edges, a halt), dut/parts/gauge_smbus (the bytes of the virtual
   gauge), dut/parts/sim_can (CAN controllers and the frames of the bus; the table's ``can_events`` say which
-  callback of the firmware an event calls) and dut/parts/sim_serial (what the firmware sends on a serial port). A row
+  callback of the firmware an event calls), dut/parts/sim_serial (what the firmware sends on a serial port) and, since
+  2026-12-01, dut/parts/sim_i2c (the I2C controllers byte by byte, for a library whose calls are the steps of a
+  transfer). A row
   with ``headers`` answers only for firmware with such a missing header (the FDCAN rows: the STM32G0). A row's
   expressions may use only the function's own parameters, the names its
   table declares, its table's helpers and the placeholder of its operation (:func:`check_row`): no row can read a
@@ -79,6 +81,14 @@ KIND_OPS = {
         "bus_read": (("address7", "command", "data", "size", "ok", "error"), ("requires",)),
         "bus_write": (("address7", "command", "data", "size", "ok", "error"), ("requires",)),
         "tick_ms": ((), ()),
+        # the I2C controllers of the part sim_i2c, step by step: bytes into the transmit FIFO, one phase of a transfer,
+        # a received byte, the bytes that wait, the status, a flush (2026-12-01)
+        "i2c_put": (("bus", "data", "size", "depth"), ("requires", "error", "returns")),
+        "i2c_start": (("bus", "address7", "read", "length", "start", "stop"), ("requires", "error", "returns")),
+        "i2c_get": (("bus", "returns"), ("requires", "error")),
+        "i2c_rx_level": (("bus", "returns"), ("requires", "error")),
+        "i2c_status": (("bus", "returns"), ("requires", "error")),
+        "i2c_flush": (("bus", "fifo"), ("requires", "error", "returns")),
         # the CAN controllers of the part sim_can (2026-11-28)
         "can_init": (("controller", "tx_buffers", "fifo0", "fifo1", "ok", "error"), ("requires", "sets")),
         "can_filter_global": (("controller", "standard", "extended", "remote_standard", "remote_extended", "ok", "error"),
@@ -90,12 +100,21 @@ KIND_OPS = {
         "can_stop": (("controller", "ok", "error"), ("requires", "sets")),
         "can_send": (("controller", "id", "extended", "remote", "dlc", "data", "ok", "error"),
                      ("requires", "sets", "buffer")),
-        "can_tx_free": (("controller", "returns"), ("requires", "error")),
+        "can_tx_free": (("controller", "returns|sets"), ("requires", "error")),
         # the transmit buffers a firmware chooses, whose frames wait for the bus (2026-12-01)
         "can_tx_pending": (("controller", "returns"), ("requires", "error")),
-        "can_rx_level": (("controller", "fifo", "returns"), ("requires", "error")),
+        "can_rx_level": (("controller", "fifo", "returns|sets"), ("requires", "error")),
         "can_receive": (("controller", "fifo", "data", "sets", "ok", "error"), ("requires",)),
         "can_status": (("controller", "ok|returns"), ("requires", "sets", "error")),
+        # the steps of an M_CAN whose library writes a frame and asks for its transmission apart, reads a received
+        # frame and takes it out apart, and reads and clears the flags of what happened (TI DriverLib, 2026-12-01)
+        "can_stage": (("controller", "buffer", "id", "extended", "remote", "dlc", "data"),
+                      ("requires", "error", "returns")),
+        "can_commit": (("controller", "buffer"), ("requires", "error", "returns")),
+        "can_peek": (("controller", "fifo", "data", "sets"), ("requires", "error", "returns")),
+        "can_ack": (("controller", "fifo", "index"), ("requires", "error", "returns")),
+        "can_flags": (("controller", "returns"), ("requires", "error")),
+        "can_flags_clear": (("controller", "mask"), ("requires", "error", "returns")),
         # what the firmware sends on a serial port, to the part sim_serial (2026-11-28)
         "serial_write": (("key", "data", "size", "ok"), ("requires", "error")),
         "serial_put": (("key", "byte", "ok"), ("requires", "error")),
@@ -106,7 +125,10 @@ KIND_OPS = {
         # draft then holds the part sim_can (2026-12-01)
         "can_call": (("call",), ("returns", "requires", "error")),
         "pin_edges": (("port", "pins|pin", "edges"), ("requires",)),
-        "timer_start": (("period_us", "trampoline", "argument", "event", "store", "returns", "error"), ("requires",)),
+        # handler (2026-12-01): the fixed name of a function of the firmware (an interrupt vector such as
+        # SysTick_Handler) that the timer calls in place of a trampoline of the table, when the firmware defines it
+        "timer_start": (("period_us", "trampoline|handler", "argument", "event", "store", "returns", "error"),
+                        ("requires",)),
         "timer_stop": (("store",), ("returns", "requires", "error")),
     },
     "body": {None: (("body",), ())},
@@ -124,32 +146,53 @@ EXPRESSION_FIELDS = ("requires", "error", "returns", "port", "pins", "pin", "lev
                      "address7", "command", "data", "size", "ok", "period_us", "argument", "event",
                      "controller", "tx_buffers", "fifo0", "fifo1", "standard", "extended", "remote_standard",
                      "remote_extended", "index", "type", "id1", "id2", "to", "notify", "buffers", "handle", "id",
-                     "remote", "dlc", "fifo", "key", "byte", "buffer")
+                     "remote", "dlc", "fifo", "key", "byte", "buffer", "bus", "depth", "read", "length", "start",
+                     "stop", "mask")
 LVALUE_FIELDS = ("store",)
 STATEMENT_FIELDS = ("sets", "call")
 HELPER_FIELDS = ("trampoline",)
+#: a field that names a function of the firmware (2026-12-01)
+FIRMWARE_FIELDS = ("handler",)
 #: the words of C and of <stdint.h>/<stdbool.h>/<stddef.h> an expression may use besides the names of its table
 C_WORDS = frozenset({
     "NULL", "true", "false", "sizeof", "unsigned", "signed", "int", "char", "short", "long", "float", "double", "void",
     "const", "volatile", "struct", "enum", "bool", "_Bool", "size_t", "uintptr_t", "intptr_t",
     "uint8_t", "uint16_t", "uint32_t", "uint64_t", "int8_t", "int16_t", "int32_t", "int64_t"})
-#: the constants of the platform parts sim_mcu and sim_can an expression may use
+#: the constants of the platform parts sim_mcu, sim_can and sim_i2c an expression may use
 PART_WORDS = frozenset({"SIM_MCU_EDGE_RISING", "SIM_MCU_EDGE_FALLING", "SIM_MCU_EDGE_BOTH", "SIM_MCU_PINS",
                         "SIM_MCU_PORTS", "SIM_CAN_TO_FIFO0", "SIM_CAN_TO_FIFO1", "SIM_CAN_REJECT", "SIM_CAN_FILTER_OFF",
                         "SIM_CAN_FILTER_RANGE", "SIM_CAN_FILTER_DUAL", "SIM_CAN_FILTER_MASK", "SIM_CAN_NO_FILTER",
                         "SIM_CAN_NOTIFY_RX_FIFO0", "SIM_CAN_NOTIFY_RX_FIFO1", "SIM_CAN_NOTIFY_TX_DONE",
                         "SIM_CAN_ERROR_NONE", "SIM_CAN_ERROR_ACK", "SIM_CAN_ERROR_NO_CHANGE", "SIM_CAN_DATA_BYTES",
-                        "SIM_CAN_FILTERS"})
+                        "SIM_CAN_FILTERS", "SIM_CAN_FLAG_RX_FIFO0", "SIM_CAN_FLAG_RX_FIFO1", "SIM_CAN_FLAG_TX_DONE",
+                        "SIM_I2C_BUSY", "SIM_I2C_HELD", "SIM_I2C_NACK_ADDRESS", "SIM_I2C_NACK_DATA"})
 #: what an operation gives an expression of its row besides the parameters (pin_read: the level read, 0 or 1; the
 #: CAN operations: the buffer a frame went to, a count, the frame taken out, the last error code and bus-off)
-PLACEHOLDERS = {"pin_read": frozenset({"sil_level"}), "can_send": frozenset({"sil_buffer"}),
-                "can_tx_free": frozenset({"sil_count"}), "can_rx_level": frozenset({"sil_count"}),
+PLACEHOLDERS = {"pin_read": frozenset({"sil_level", "sil_levels"}), "can_send": frozenset({"sil_buffer"}),
+                "can_tx_free": frozenset({"sil_count", "sil_put", "sil_get"}),
+                "can_rx_level": frozenset({"sil_count", "sil_put", "sil_get"}),
                 "can_receive": frozenset({"sil_frame"}), "can_status": frozenset({"sil_error", "sil_bus_off"}),
                 "can_tx_pending": frozenset({"sil_pending"}), "call": frozenset({"sil_result"}),
-                "can_call": frozenset({"sil_result"})}
+                "can_call": frozenset({"sil_result"}),
+                # 2026-12-01: sil_levels the mask of the pins read that are high; sil_put and sil_get the element the
+                # next frame goes to and that of the oldest; and what the steps of sim_i2c and of an M_CAN give
+                "i2c_put": frozenset({"sil_count"}), "i2c_get": frozenset({"sil_byte"}),
+                "i2c_rx_level": frozenset({"sil_count"}), "i2c_status": frozenset({"sil_status"}),
+                "can_stage": frozenset({"sil_put", "sil_staged"}), "can_commit": frozenset({"sil_committed"}),
+                "can_peek": frozenset({"sil_frame", "sil_found"}), "can_ack": frozenset({"sil_count"}),
+                "can_flags": frozenset({"sil_flags", "sil_tx_done"})}
 #: the operations of the parts sim_can and sim_serial
 CAN_OPS = frozenset(op for kind in ("translate", "callback") for op in KIND_OPS[kind] if op.startswith("can_"))
 SERIAL_OPS = frozenset({"serial_write", "serial_put"})
+#: the operations of the part sim_i2c (2026-12-01)
+I2C_OPS = frozenset(op for op in KIND_OPS["translate"] if op.startswith("i2c_"))
+#: the operations whose returns may be left out, which a row of a function that returns a value must give, and
+#: the fields of the result that a row of a function returning nothing does not need (2026-12-01)
+VALUE_OPS = ("can_tx_free", "can_rx_level", "can_stage", "can_commit", "can_peek", "can_ack", "can_flags_clear",
+             "i2c_put", "i2c_start", "i2c_flush")
+RESULT_FIELDS = frozenset({"ok", "error", "returns"})
+#: the name a value of the table's defines has in the stand-ins (2026-12-01)
+DEFINE_PREFIX = "SIL_DEFINE_"
 #: what a pin event hands to the expression of the table's pin_events
 EVENT_WORDS = frozenset({"port", "pin", "edge"})
 #: words no expression of a row may name, whatever its table declares: the inputs and the configuration of the
@@ -252,6 +295,27 @@ def struct_members(text: str) -> dict:
     return out
 
 
+_ALIAS = re.compile(r"(?m)^[ \t]*#[ \t]*define[ \t]+(\w+)[ \t]+\(?[ \t]*([A-Za-z_]\w*)[ \t]*\)?[ \t]*$")
+
+
+def firmware_function_names(texts: Mapping[str, str]) -> set:
+    """The functions the C files of ``texts`` define (defined_functions), also by the name a macro of the firmware
+    gives one (2026-12-01): SysConfig writes ``#define MCAN0_INST_IRQHandler CANFD0_IRQHandler`` and the firmware
+    defines MCAN0_INST_IRQHandler, which its build names CANFD0_IRQHandler, the interrupt vector the MCU runs."""
+    names = defined_functions(texts)
+    aliases = []
+    for text in texts.values():
+        aliases += _ALIAS.findall(_without_comments(text))
+    grown = True
+    while grown:
+        grown = False
+        for alias, name in aliases:
+            if alias in names and name not in names:
+                names.add(name)
+                grown = True
+    return names
+
+
 def defined_functions(texts: Mapping[str, str]) -> set:
     """The names of the functions the C files of ``texts`` define (a body, not only a prototype)."""
     names = set()
@@ -298,6 +362,7 @@ class Table:
     team: Optional[dict] = None             # {"path", "sha256", "rows": {name: row}} of the team table merged in
     names: set = field(default_factory=set)  # every name the declarations and the helpers define
     can_events: list = field(default_factory=list)   # what an event of a CAN controller calls (2026-11-28)
+    defines: list = field(default_factory=list)      # macros of the firmware a row reads (2026-12-01)
 
     def declaration_for(self, name: str) -> Optional[Declaration]:
         for d in self.declarations:
@@ -344,6 +409,20 @@ def _declarations(items, source: str, where: str) -> list:
     return out
 
 
+def _defines(items, where: str) -> list:
+    """The entries of a table's ``defines`` (2026-12-01): macros of the firmware's own headers whose value a row
+    reads as SIL_DEFINE_<name>, each with the default the stand-ins take when the firmware does not give it as a
+    whole number, and what it is."""
+    out = []
+    for item in items or []:
+        if (not isinstance(item, dict) or not isinstance(item.get("name"), str)
+                or not re.fullmatch(r"[A-Za-z_]\w*", item["name"]) or isinstance(item.get("default"), bool)
+                or not isinstance(item.get("default"), int) or item["default"] < 0):
+            raise RulesError(f"{where}: an entry of defines needs a name and a default that is a whole number")
+        out.append({"name": item["name"], "default": int(item["default"]), "about": str(item.get("about") or "")})
+    return out
+
+
 def _read_yaml(path: Path) -> dict:
     try:
         data = yaml.safe_load(path.read_text(encoding="utf-8"))
@@ -378,10 +457,14 @@ def load_table(sdk_or_path) -> Table:
                   sha256=_sha256(path.read_bytes()), headers=[re.compile(h) for h in data.get("headers") or []],
                   pins=dict(data.get("pins") or {}), pin_events=list(data.get("pin_events") or []),
                   declarations=declarations, helpers=helpers, rows={},
-                  can_events=list(data.get("can_events") or []))
+                  can_events=list(data.get("can_events") or []), defines=_defines(data.get("defines"), path.name))
     _index_names(table)
     for entry in table.can_events:
         problem = _check_can_event(entry, table)
+        if problem:
+            raise RulesError(f"{path.name}: {problem}")
+    for entry in table.pin_events:
+        problem = _check_pin_event(entry, table)
         if problem:
             raise RulesError(f"{path.name}: {problem}")
     for item in data.get("functions") or []:
@@ -406,6 +489,7 @@ def _index_names(table: Table) -> None:
         names |= set(d.provides) | (declared_names(d.text) if d.pattern is None else set())
     for h in table.helpers:
         names |= declared_names(h["text"])
+    names |= {DEFINE_PREFIX + d["name"] for d in table.defines}
     table.names = names
 
 
@@ -648,6 +732,9 @@ def check_row(row: dict, table: Table) -> Optional[str]:
     allowed_fields = {f for r in required for f in r.split("|")} | set(optional)
     for r in required:
         if not any(f in row for f in r.split("|")):
+            if (sig["returns"] == "void" and set(r.split("|")) <= RESULT_FIELDS
+                    and row.get("op") in CAN_OPS | SERIAL_OPS | I2C_OPS):
+                continue                         # a function that returns nothing gives no result (2026-12-01)
             return f"the row of {name} lacks {' or '.join(r.split('|'))}"
     unknown = sorted(given - allowed_fields)
     if unknown:
@@ -664,7 +751,8 @@ def check_row(row: dict, table: Table) -> Optional[str]:
     if "slot" in row and row["slot"] not in LIBRARY_SLOTS:
         return f"the row of {name} has the slot {row['slot']!r}, which page 2 does not have"
     void = sig["returns"] == "void"
-    if not void and (row["kind"] == "constant" or row.get("op") in ("call", "can_call")) and "returns" not in row:
+    if (not void and (row["kind"] == "constant" or row.get("op") in ("call", "can_call") + VALUE_OPS)
+            and "returns" not in row):
         return f"the row of {name} returns {sig['returns']} and gives no value (returns)"
     if not void and row.get("requires") and "error" not in row and row.get("op") not in ("bus_read", "bus_write"):
         return f"the row of {name} has requirements and no value for when one fails (error)"
@@ -672,7 +760,7 @@ def check_row(row: dict, table: Table) -> Optional[str]:
         return _check_body(row, sig)
     words = {p["name"] for p in sig["params"]} | table.names | C_WORDS | PART_WORDS | PLACEHOLDERS.get(row.get("op"), set())
     helpers = {n for h in table.helpers for n in declared_names(h["text"])}
-    for f in EXPRESSION_FIELDS + LVALUE_FIELDS + STATEMENT_FIELDS + HELPER_FIELDS:
+    for f in EXPRESSION_FIELDS + LVALUE_FIELDS + STATEMENT_FIELDS + HELPER_FIELDS + FIRMWARE_FIELDS:
         if f not in row:
             continue
         values = row[f] if isinstance(row[f], list) else [row[f]]
@@ -688,6 +776,10 @@ def check_row(row: dict, table: Table) -> Optional[str]:
             if f in HELPER_FIELDS:
                 if text not in helpers:
                     return f"the row of {name}: {f} {text!r} is no helper of the table"
+                continue
+            if f in FIRMWARE_FIELDS:
+                if not re.fullmatch(r"\s*[A-Za-z_]\w*\s*", text):
+                    return f"the row of {name}: {f} {text!r} is no name of a function"
                 continue
             if f == "sets" and not re.fullmatch(r"\s*[A-Za-z_][\w.\->\[\] ]*?\s=\s[^=].*", text):
                 return f"the row of {name}: sets {text!r} is not one assignment"
@@ -1040,6 +1132,45 @@ def _helpers_used(res: Resolution, declarations: Sequence[str]) -> list:
     return [h for h in res.table.helpers if set(h["for"]) & (set(declarations) | used_rows)]
 
 
+#: the keys of an entry of a table's pin_events; ``before`` (2026-12-01): a call of a function of the helper the
+#: entry names that runs first for every edge, notes which pin it was for a library that asks the MCU that, and
+#: gives 0 when the MCU would call nothing
+PIN_EVENT_KEYS = frozenset({"header", "rising", "falling", "any", "argument", "firmware", "helper", "before"})
+
+
+def _check_before(before, table: Table, words: frozenset, where: str, helper: Optional[str] = None) -> Optional[str]:
+    """None when ``before`` of an entry of pin_events or can_events is one call of a function of a helper of the
+    table (of ``helper`` when given) whose arguments name only ``words`` and the names of the table."""
+    text = str(before)
+    m = re.fullmatch(r"\s*([A-Za-z_]\w*)\s*\((.*)\)\s*", text, re.S)
+    if not m or re.search(r"[;{}]|\"|'|#", text):
+        return f"before {text!r} of {where} is not one call"
+    if FORBIDDEN_WORDS.search(text):
+        return f"before {text!r} of {where} names {FORBIDDEN_WORDS.search(text).group(1)}"
+    helpers = [h for h in table.helpers if helper is None or h["id"] == helper]
+    if m.group(1) not in {n for h in helpers for n in declared_names(h["text"])}:
+        return f"before {text!r} of {where} calls no function of " + (f"the helper {helper!r}" if helper else
+                                                                     "a helper of the table")
+    names = sorted(identifiers(m.group(2)) - table.names - C_WORDS - PART_WORDS - words)
+    if names:
+        return f"before {text!r} of {where} names {names[0]}, which is no name of the table nor of the event"
+    return None
+
+
+def _check_pin_event(entry, table: Table) -> Optional[str]:
+    """None when an entry of a table's pin_events may generate code, else one sentence (2026-12-01)."""
+    if not isinstance(entry, dict):
+        return "an entry of pin_events is no map"
+    unknown = sorted(set(entry) - PIN_EVENT_KEYS)
+    if unknown:
+        return f"an entry of pin_events has the key {unknown[0]!r}"
+    if entry.get("before") is None:
+        return None
+    if not entry.get("helper"):
+        return "before of pin_events needs the helper of the table that has its function (helper)"
+    return _check_before(entry["before"], table, EVENT_WORDS, "pin_events", entry["helper"])
+
+
 def _pin_event(res: Resolution, firmware_functions: set, helpers: Sequence[dict]) -> Optional[dict]:
     """The entry of the table's pin_events for this firmware, with the calls it makes ({"rising", "falling",
     "any"}: [C call]); None when a pin edge calls nothing."""
@@ -1073,7 +1204,7 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
     """None when an entry of a table's can_events may generate code, else one sentence."""
     if not isinstance(entry, dict):
         return "an entry of can_events is no map"
-    unknown = sorted(set(entry) - {"header", "firmware", "controllers", "count_from", *CAN_EVENT_KINDS})
+    unknown = sorted(set(entry) - {"header", "firmware", "controllers", "count_from", "before", *CAN_EVENT_KINDS})
     if unknown:
         return f"an entry of can_events has the key {unknown[0]!r}"
     if entry.get("count_from", 1) not in (0, 1):
@@ -1103,6 +1234,8 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
         if names:
             return (f"can_events {kind} {call!r} names {names[0]}, which is neither a name of the table nor "
                     "handle, flags or controller")
+    if entry.get("before") is not None:          # a call of a helper of the table first (2026-12-01)
+        return _check_before(entry["before"], table, CAN_EVENT_WORDS, "can_events")
     return None
 
 
@@ -1190,10 +1323,15 @@ def frame_scan(res: Resolution, texts: Mapping[str, str], root, *, clang, define
 def _can_event_text(event: Optional[dict]) -> str:
     """sil_can_event (the handler of sim_can's events: the callbacks of the firmware) and SilSdk_CanEvents."""
     calls = (event or {}).get("calls") or {}
-    used = identifiers(" ".join(calls.values()))
+    before = str(((event or {}).get("entry") or {}).get("before") or "").strip()
+    used = identifiers(" ".join(calls.values()) + " " + before)
     body = [f"(void){w};" for w in ("controller", "flags", "argument") if w not in used]
     if calls:
         body += ["if (handle == NULL) {", "    return;", "}"]
+        if before:                               # the call before gives 0: the MCU calls nothing
+            body += [f"if (({before}) == 0) {{", "    return;", "}"]
+    elif before:
+        body += ["(void)event;", "if (handle != NULL) {", f"    (void)({before});", "}"]
     else:
         body.append("(void)event;")
         body.append("(void)handle;")
@@ -1231,6 +1369,8 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
 
     sets = [f"{s};" for s in row.get("sets") or []]
     ok = row.get("ok")
+    if op in I2C_OPS:
+        return _i2c_stub(row, void, local, code)
     if op in SERIAL_OPS:
         key = f"(uint32_t){_c(row['key'])}"
         if op == "serial_write":
@@ -1277,13 +1417,83 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
                  "if (sil_buffer < 0) {", *failed(), *sets, done(ok)]
     elif op == "can_tx_pending":
         local.append("uint32_t sil_pending;")
-        code += [f"sil_pending = SimCan_TxPending({ctrl});", f"return {row['returns']};"]
-    elif op == "can_tx_free":
+        code += [f"sil_pending = SimCan_TxPending({ctrl});", done(row.get("returns"))]
+    elif op == "can_tx_free" and "sets" not in row and not {"sil_put", "sil_get"} & identifiers(str(row.get("returns"))):
         local.append("uint32_t sil_count;")
-        code += [f"sil_count = SimCan_TxFree({ctrl});", f"return {row['returns']};"]
-    elif op == "can_rx_level":
+        code += [f"sil_count = SimCan_TxFree({ctrl});", done(row.get("returns"))]
+    elif op == "can_rx_level" and "sets" not in row and not {"sil_put", "sil_get"} & identifiers(str(row.get("returns"))):
         local.append("uint32_t sil_count;")
-        code += [f"sil_count = SimCan_RxLevel({ctrl}, (uint32_t){_c(row['fifo'])});", f"return {row['returns']};"]
+        code += [f"sil_count = SimCan_RxLevel({ctrl}, (uint32_t){_c(row['fifo'])});", done(row.get("returns"))]
+    elif op in ("can_tx_free", "can_rx_level"):      # with sets (2026-12-01): the elements of the FIFO too
+        used = identifiers(" ".join(row.get("sets") or []) + " " + str(row.get("returns") or ""))
+        tx = op == "can_tx_free"
+        fifo = "" if tx else f", (uint32_t){_c(row['fifo'])}"
+        side = "Tx" if tx else "Rx"
+        for word, call in (("sil_count", f"SimCan_{'TxFree' if tx else 'RxLevel'}({ctrl}{fifo})"),
+                           ("sil_put", f"SimCan_{side}PutIndex({ctrl}{fifo})"),
+                           ("sil_get", f"SimCan_{side}GetIndex({ctrl}{fifo})")):
+            if word in used:
+                local.append(f"uint32_t {word};")
+                code.append(f"{word} = {call};")
+        code += [*sets, done(row.get("returns"))]
+    elif op == "can_stage":
+        used = identifiers(" ".join(str(row.get(f) or "") for f in ("buffer", "id", "extended", "remote", "dlc",
+                                                                     "data", "returns")))
+        local += ["SimCanFrame sil_frame;", "uint32_t sil_i;"]
+        if "sil_put" in used:
+            local.append("uint32_t sil_put;")
+            code.append(f"sil_put = SimCan_TxPutIndex({ctrl});")
+        code += [f"sil_frame.id = (uint32_t){_c(row['id'])};",
+                 f"sil_frame.extended = {_c(row['extended'])} ? 1 : 0;",
+                 f"sil_frame.remote = {_c(row['remote'])} ? 1 : 0;",
+                 f"sil_frame.dlc = (uint32_t){_c(row['dlc'])};",
+                 "sil_frame.filter = SIM_CAN_NO_FILTER;",
+                 "for (sil_i = 0U; sil_i < SIM_CAN_DATA_BYTES; ++sil_i) {",
+                 f"    sil_frame.data[sil_i] = (uint8_t)(((sil_frame.remote == 0) && (sil_i < sil_frame.dlc)) ? "
+                 f"{_c(row['data'])}[sil_i] : 0U);",
+                 "}"]
+        call = f"SimCan_Stage({ctrl}, (uint32_t){_c(row['buffer'])}, &sil_frame)"
+        if "sil_staged" in used:
+            local.append("uint32_t sil_staged;")
+            code.append(f"sil_staged = ({call} == 0) ? 1U : 0U;")
+        else:
+            code.append(f"(void){call};")
+        code.append(done(row.get("returns")))
+    elif op == "can_commit":
+        call = f"SimCan_Commit({ctrl}, (uint32_t){_c(row['buffer'])})"
+        if "sil_committed" in identifiers(str(row.get("returns") or "")):
+            local.append("uint32_t sil_committed;")
+            code.append(f"sil_committed = ({call} >= 0) ? 1U : 0U;")
+        else:
+            code.append(f"(void){call};")
+        code.append(done(row.get("returns")))
+    elif op == "can_peek":
+        used = identifiers(" ".join(row.get("sets") or []) + " " + str(row.get("returns") or ""))
+        local += ["SimCanFrame sil_frame;", "uint32_t sil_i;"]
+        if "sil_found" in used:
+            local.append("uint32_t sil_found = 0U;")
+        code += [f"if (SimCan_Peek({ctrl}, (uint32_t){_c(row['fifo'])}, &sil_frame) != 0) {{",
+                 "    for (sil_i = 0U; (sil_i < sil_frame.dlc) && (sil_i < SIM_CAN_DATA_BYTES); ++sil_i) {",
+                 f"        {_c(row['data'])}[sil_i] = sil_frame.data[sil_i];", "    }",
+                 *[f"    {s}" for s in sets], *(["    sil_found = 1U;"] if "sil_found" in used else []), "}",
+                 done(row.get("returns"))]
+    elif op == "can_ack":
+        call = f"SimCan_Ack({ctrl}, (uint32_t){_c(row['fifo'])}, (uint32_t){_c(row['index'])})"
+        if "sil_count" in identifiers(str(row.get("returns") or "")):
+            local.append("uint32_t sil_count;")
+            code.append(f"sil_count = {call};")
+        else:
+            code.append(f"(void){call};")
+        code.append(done(row.get("returns")))
+    elif op == "can_flags":
+        used = identifiers(str(row.get("returns") or ""))
+        for word, call in (("sil_flags", f"SimCan_Flags({ctrl})"), ("sil_tx_done", f"SimCan_FlagsTxBuffers({ctrl})")):
+            if word in used:
+                local.append(f"uint32_t {word};")
+                code.append(f"{word} = {call};")
+        code.append(done(row.get("returns")))
+    elif op == "can_flags_clear":
+        code += [f"SimCan_FlagsClear({ctrl}, (uint32_t){_c(row['mask'])});", done(row.get("returns"))]
     elif op == "can_receive":
         local += ["SimCanFrame sil_frame;", "uint32_t sil_i;"]
         code += [f"if (SimCan_Receive({ctrl}, (uint32_t){_c(row['fifo'])}, &sil_frame) == 0) {{", *failed(),
@@ -1300,6 +1510,36 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
             local.append("int sil_bus_off;")
             code.append(f"sil_bus_off = SimCan_BusOff({ctrl});")
         code += [*sets, f"return {row['returns']};" if "returns" in row else done(ok)]
+    return local, code
+
+
+def _i2c_stub(row: dict, void: bool, local: list, code: list) -> tuple:
+    """The statements of the stand-in of a row of the part sim_i2c (I2C_OPS, 2026-12-01), after the checks of its
+    requirements: (local declarations, statements). A placeholder is kept only when the row reads it."""
+    op = row["op"]
+    bus = f"(uint32_t){_c(row['bus'])}"
+    used = identifiers(str(row.get("returns") or ""))
+    if op == "i2c_start":
+        code.append(f"(void)SimI2c_Start({bus}, (uint32_t){_c(row['address7'])}, {_c(row['read'])} ? 1 : 0, "
+                    f"(uint32_t){_c(row['length'])}, {_c(row['start'])} ? 1 : 0, {_c(row['stop'])} ? 1 : 0);")
+    elif op == "i2c_flush":                        # 0: the transmit side, else the receive side
+        local.append("uint32_t sil_fifo;")
+        code += [f"sil_fifo = (uint32_t){_c(row['fifo'])};", "if (sil_fifo == 0U) {", f"    SimI2c_TxFlush({bus});",
+                 "} else {", f"    SimI2c_RxFlush({bus});", "}"]
+    else:
+        word, kind, call = {
+            "i2c_put": ("sil_count", "uint32_t", f"SimI2c_TxPut({bus}, (const uint8_t *){_c(row.get('data'))}, "
+                                                f"(uint32_t){_c(row.get('size'))}, (uint32_t){_c(row.get('depth'))})"),
+            "i2c_get": ("sil_byte", "uint32_t", f"(uint32_t)SimI2c_RxGet({bus})"),
+            "i2c_rx_level": ("sil_count", "uint32_t", f"SimI2c_RxLevel({bus})"),
+            "i2c_status": ("sil_status", "uint32_t", f"SimI2c_Status({bus})"),
+        }[op]
+        if word in used:
+            local.append(f"{kind} {word};")
+            code.append(f"{word} = {call};")
+        else:
+            code.append(f"(void){call};")
+    code.append("return;" if void else f"return {row['returns']};")
     return local, code
 
 
@@ -1339,11 +1579,23 @@ def _stub(row: dict) -> str:
         each_pin(["SimMcu_PinWrite(sil_port, sil_pin, sil_value);"],
                  value_first=[f"sil_value = {_c(row['level'])} ? 1 : 0;"])
     elif op == "pin_read":
-        local.append("int sil_level = 0;")
-        if single:
+        read = identifiers(str(row.get("returns") or ""))
+        levels = "sil_levels" in read                # the mask of the pins read that are high (2026-12-01)
+        level = "sil_level" in read or not levels
+        if level:
+            local.append("int sil_level = 0;")
+        if levels:
+            local.append("uint32_t sil_levels = 0U;")
+        if single and not levels:
             each_pin(["sil_level = SimMcu_PinLevel(sil_port, sil_pin);"])
-        else:
+        elif single:
+            each_pin(["if (SimMcu_PinLevel(sil_port, sil_pin) != 0) {"] + (["    sil_level = 1;"] if level else [])
+                     + ["    sil_levels = (1UL << sil_pin);", "}"])
+        elif not levels:
             each_pin(["if (SimMcu_PinLevel(sil_port, sil_pin) != 0) {", "    sil_level = 1;", "}"])
+        else:
+            each_pin(["if (SimMcu_PinLevel(sil_port, sil_pin) != 0) {"] + (["    sil_level = 1;"] if level else [])
+                     + ["    sil_levels |= (1UL << sil_pin);", "}"])
         code.append(f"return {row['returns']};")
     elif op == "pin_toggle":
         each_pin(["SimMcu_PinWrite(sil_port, sil_pin, (SimMcu_PinLevel(sil_port, sil_pin) != 0) ? 0 : 1);"])
@@ -1379,8 +1631,10 @@ def _stub(row: dict) -> str:
             code.append(f"return {row['returns']};")
     elif op == "timer_start":
         store = str(row["store"]).strip()
+        callback = (row["trampoline"] if "trampoline" in row else
+                    f"sil_timer_{str(row['handler']).strip()}")      # written by _stubs_text (2026-12-01)
         code += [f"if ({store} > 0) {{", f"    SimMcu_TimerStop({store} - 1);", "}",
-                 f"{store} = SimMcu_TimerStart((uint32_t){_c(row['period_us'])}, {row['trampoline']}, "
+                 f"{store} = SimMcu_TimerStart((uint32_t){_c(row['period_us'])}, {callback}, "
                  f"(void *){_c(row['argument'])}, (uint32_t){_c(row['event'])}) + 1;",
                  f"return ({store} > 0) ? {row['returns']} : {row['error']};"]
     elif op == "timer_stop":
@@ -1388,7 +1642,7 @@ def _stub(row: dict) -> str:
         code += [f"if ({store} > 0) {{", f"    SimMcu_TimerStop({store} - 1);", f"    {store} = 0;", "}"]
         if not void:
             code.append(f"return {row['returns']};")
-    elif op in CAN_OPS or op in SERIAL_OPS:
+    elif op in CAN_OPS or op in SERIAL_OPS or op in I2C_OPS:
         local, code = _bus_stub(row, void, local, code)
     else:                                          # check_row lets no other operation through
         raise RulesError(f"the row of {row['name']} has the operation {op!r}")
@@ -1417,6 +1671,16 @@ def standin_files(res: Resolution, firmware_texts: Mapping[str, str]) -> list:
                       f"firmware uses. Written by the platform from its table \"{table.sdk}\" ({table.path}){team_note}; "
                       "nothing is copied from the vendor's headers."),
              f"#ifndef {_guard(SDK_HEADER)}", f"#define {_guard(SDK_HEADER)}", ""]
+    defines = firmware_defines(res, firmware_texts)
+    if defines:                                  # 2026-12-01
+        lines.append("/* the values of macros of the firmware that the stand-ins read (the defines of the table) */")
+        for d in defines:
+            said = (f"{d['name']} of {d['where']}" if d["where"] else
+                    f"{d['name']} is not a whole number in the firmware's files: the default of the table")
+            said = said.encode("ascii", "backslashreplace").decode("ascii").replace("*/", "* /")
+            suffix = "UL" if d["value"] <= 0xFFFFFFFF else "ULL"
+            lines.append(f"#define {DEFINE_PREFIX}{d['name']} {d['value']}{suffix}  /* {said} */")
+        lines.append("")
     for d, names in order:
         if names is None:
             lines.append(_indent(d.text))
@@ -1437,7 +1701,7 @@ def standin_files(res: Resolution, firmware_texts: Mapping[str, str]) -> list:
                                  f"#ifndef {g}\n#define {g}\n\n#include \"{SDK_HEADER}\"\n\n#endif /* {g} */\n"})
     ids = [d.id for d, _ in order]
     helpers = _helpers_used(res, ids)
-    firmware_functions = defined_functions(firmware_texts)
+    firmware_functions = firmware_function_names(firmware_texts)
     event = _pin_event(res, firmware_functions, helpers)
     can = uses_can(rows)
     can_event = _can_event(res, firmware_functions) if can else None
@@ -1446,13 +1710,84 @@ def standin_files(res: Resolution, firmware_texts: Mapping[str, str]) -> list:
     files.append({"path": STUBS_FILE, "purpose": f"the stand-ins of the {table.title} functions the firmware calls "
                                                  f"(table {table.sdk})",
                   "content": _stubs_text(res, rows, helpers, event, can_event=can_event if can else None,
-                                         can=can, serial=uses_serial(rows))})
+                                         can=can, serial=uses_serial(rows), i2c=uses_i2c(rows),
+                                         firmware_functions=firmware_functions)})
     return files
+
+
+def _c_number(text: str) -> int:
+    t = text.lower()
+    if t.startswith("0x"):
+        return int(t, 16)
+    return int(t, 8) if len(t) > 1 and t.startswith("0") else int(t)
+
+
+def firmware_defines(res: Resolution, texts: Mapping[str, str]) -> list:
+    """The entries of the table's defines that the stand-ins of this resolution read (their SIL_DEFINE_ name in a
+    row, a helper or a declaration of the draft), each with ``value`` and ``where`` ("path:line") as a file of the
+    firmware defines it as a whole number, or with the default of the table and ``where`` None (2026-12-01)."""
+    table = res.table
+    if not table.defines:
+        return []
+    order = _declaration_order(res)
+    helpers = _helpers_used(res, [d.id for d, _ in order])
+    used = identifiers(" ".join([str(v) for r in _rows_used(res) for k, v in r.items() if k not in ("note", "probe")]
+                                + [h["text"] for h in helpers] + [d.text for d, _ in order]))
+    out = []
+    for d in table.defines:
+        if DEFINE_PREFIX + d["name"] not in used:
+            continue
+        value, where = d["default"], None
+        rx = re.compile(rf"(?m)^[ \t]*#[ \t]*define[ \t]+{re.escape(d['name'])}[ \t]+\(?[ \t]*(0[xX][0-9A-Fa-f]+|\d+)"
+                        r"[uUlL]*[ \t]*\)?[ \t]*$")
+        for path in sorted(texts):
+            code = _without_comments(texts[path])
+            m = rx.search(code)
+            if m:
+                try:
+                    value = _c_number(m.group(1))
+                except ValueError:                     # 08 or 09: no number of C
+                    continue
+                where = f"{path}:{code.count(chr(10), 0, m.start()) + 1}"
+                break
+        out.append(dict(d, value=value, where=where))
+    return out
+
+
+def draft_notes(res: Resolution, texts: Mapping[str, str]) -> dict:
+    """What a draft says about the macros of the firmware its stand-ins read (the table's defines) and about the
+    functions of the firmware a timer calls by name (2026-12-01): {"summary", "assumptions", "open_questions"}."""
+    out: dict = {"summary": "", "assumptions": [], "open_questions": []}
+    for d in firmware_defines(res, texts):
+        if d["where"]:
+            out["assumptions"].append(f"{d['name']} = {d['value']} as {d['where']} defines it: {d['about']}")
+        else:
+            out["assumptions"].append(f"{d['name']} = {d['value']}, the default of the table: {d['about']}")
+            out["open_questions"].append(f"{d['name']} is not a whole number in the firmware's files: the stand-ins "
+                                         f"use {d['value']}, the default of the table")
+            out["summary"] += (f" The firmware's files do not give {d['name']} as a whole number: the stand-ins use "
+                               f"{d['value']}, the default of the table.")
+    functions = firmware_function_names(texts)
+    for r in _rows_used(res):
+        handler = str(r.get("handler") or "").strip()
+        if r.get("op") != "timer_start" or not handler:
+            continue
+        if handler in functions:
+            out["assumptions"].append(f"the timer {r['name']} starts calls {handler} of the firmware")
+        else:
+            out["open_questions"].append(f"the timer {r['name']} starts calls nothing: the firmware defines no "
+                                         f"{handler}")
+    return out
 
 
 def uses_can(rows: Sequence[dict]) -> bool:
     """Whether stand-ins of these rows call the part sim_can."""
     return any(r.get("op") in CAN_OPS for r in rows)
+
+
+def uses_i2c(rows: Sequence[dict]) -> bool:
+    """Whether stand-ins of these rows call the part sim_i2c (2026-12-01)."""
+    return any(r.get("op") in I2C_OPS for r in rows)
 
 
 def uses_serial(rows: Sequence[dict]) -> bool:
@@ -1491,16 +1826,18 @@ void SilFw_LoopOnce(void);
 
 
 def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], event: Optional[dict], *,
-                can_event: Optional[dict] = None, can: bool = False, serial: bool = False) -> str:
+                can_event: Optional[dict] = None, can: bool = False, serial: bool = False, i2c: bool = False,
+                firmware_functions=frozenset()) -> str:
     table = res.table
     bus = any(r.get("op") in ("bus_read", "bus_write") or (r["kind"] == "body" and "GaugeSmbus_" in str(r.get("body")))
               for r in rows)
     team = (f" and the rows of the team table {PurePosixPath(table.team['path']).name}"
             if table.team and table.team["rows"] else "")
     more = ""
-    if can or serial:
+    if can or serial or i2c:
         more = (" The stand-ins of the " + " and the ".join(
-            (["CAN controllers use sim_can (controllers, filters, the frames of the bus)"] if can else [])
+            (["I2C controllers use sim_i2c (the steps of a transfer, byte by byte)"] if i2c else [])
+            + (["CAN controllers use sim_can (controllers, filters, the frames of the bus)"] if can else [])
             + (["serial ports use sim_serial (what the firmware sends)"] if serial else [])) + ".")
     out = [_comment(f"Stand-ins of the {table.title} functions this firmware calls, written by the platform from its "
                     f"table \"{table.sdk}\"{team} (bms_core/adapter_rules.py). A stand-in moves its arguments to a "
@@ -1514,18 +1851,38 @@ def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], 
         out.append('#include "sim_can.h"')
     if serial:
         out.append('#include "sim_serial.h"')
+    if i2c:
+        out.append('#include "sim_i2c.h"')
     out.append("")
     for h in helpers:
         out.append(f"/* helper \"{h['id']}\" of the table */")
         out.append(_indent(h["text"]))
+    timers = {}                                  # handler -> the row whose timer calls it (2026-12-01)
+    for r in rows:
+        if r.get("op") == "timer_start" and r.get("handler"):
+            timers.setdefault(str(r["handler"]).strip(), r["name"])
+    for handler, name in timers.items():
+        if handler in firmware_functions:
+            out.append(f"/* the timer of {name} calls {handler}, a function of the firmware */\nvoid {handler}(void);\n"
+                       f"static void sil_timer_{handler}(void *argument, uint32_t event)\n{{\n    (void)argument;\n"
+                       f"    (void)event;\n    {handler}();\n}}\n")
+        else:
+            out.append(f"/* the timer of {name} would call {handler}, which the firmware does not define: it calls "
+                       f"nothing */\nstatic void sil_timer_{handler}(void *argument, uint32_t event)\n{{\n"
+                       "    (void)argument;\n    (void)event;\n}\n")
     calls = (event or {}).get("calls") or {}
+    before = str(((event or {}).get("entry") or {}).get("before") or "").strip()
     out.append("/* a pin edge the firmware configured: what the MCU would call for it */")
     out.append("static void sil_pin_event(uint32_t port, uint32_t pin, uint32_t edge, void *argument)\n{")
     body = []
-    used = identifiers(" ".join(calls.values()))
+    used = identifiers(" ".join(calls.values()) + " " + before)
     for word in ("port", "pin", "edge", "argument"):
         if word not in used and not (word == "edge" and ("rising" in calls or "falling" in calls)):
             body.append(f"(void){word};")
+    if before and calls:                         # the call before gives 0: the MCU calls nothing (2026-12-01)
+        body += [f"if (({before}) == 0) {{", "    return;", "}"]
+    elif before:
+        body.append(f"(void)({before});")
     if "rising" in calls:
         body += ["if ((edge & SIM_MCU_EDGE_RISING) != 0U) {", f"    {calls['rising']};", "}"]
     if "falling" in calls:
@@ -1537,7 +1894,8 @@ def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], 
         out.append(_can_event_text(can_event))
     out.append("void SilSdk_Start(void)\n{")
     starts = [h["start"].strip() for h in helpers if h["start"].strip()]
-    out.append("".join(_indent(s, "    ") for s in starts) + "    SimMcu_SetPinEventHandler(sil_pin_event, NULL);\n"
+    out.append("".join(_indent(s, "    ") for s in starts) + ("    SimI2c_McuReset();\n" if i2c else "")
+               + "    SimMcu_SetPinEventHandler(sil_pin_event, NULL);\n"
                + ("    SimCan_SetEventHandler(sil_can_event, NULL);\n" if can else "") + "}\n")
     for r in rows:
         where = "row of the platform" if r["source"] == "platform" else f"row of the team, marked {r.get('review')}"
@@ -1550,13 +1908,15 @@ def _stubs_text(res: Resolution, rows: Sequence[dict], helpers: Sequence[dict], 
 # ------------------------------------------------------------------------------------------------ the backend
 BACKEND_NAME = "rules"
 #: the platform parts a draft from the tables builds with: the gauge of the pack, the MCU and the bus between them;
-#: with the CAN controllers and the serial ports of the MCU when its rows use them (draft_parts)
+#: with the I2C controllers (2026-12-01), the CAN controllers and the serial ports of the MCU when its rows use them
+#: (draft_parts)
 DRAFT_PARTS = ("virtual_gauge", "sim_mcu", "gauge_smbus")
 
 
 def draft_parts(rows: Sequence[dict]) -> list:
     """The platform parts of a draft whose stand-ins are these rows."""
-    return list(DRAFT_PARTS) + (["sim_can"] if uses_can(rows) else []) + (["sim_serial"] if uses_serial(rows) else [])
+    return (list(DRAFT_PARTS) + (["sim_i2c"] if uses_i2c(rows) else []) + (["sim_can"] if uses_can(rows) else [])
+            + (["sim_serial"] if uses_serial(rows) else []))
 PROBE_DIR, PROBE_FILE, PROBE_NAME = "probe_build", "sil_probe.c", "sil_probe"
 PROBE_TIMEOUT_S = 120
 #: the run of the system probe: thresholds of a made-up requirement set in the order of the contract (COV, CUV,
@@ -1602,7 +1962,12 @@ _SLOT_OF_OP = {"pin_write": "Virtual_gpio_write", "pin_toggle": "Virtual_gpio_wr
                "can_send": "Virtual_can_send", "can_tx_free": "Virtual_can_send", "can_status": "Virtual_can_send",
                "can_tx_pending": "Virtual_can_send", "can_call": "Virtual_can_config",
                "can_receive": "Virtual_can_receive", "can_rx_level": "Virtual_can_receive",
-               "serial_write": "Virtual_serial_write", "serial_put": "Virtual_serial_write"}
+               "serial_write": "Virtual_serial_write", "serial_put": "Virtual_serial_write",
+               # 2026-12-01
+               **{op: "Virtual_i2c_write" for op in ("i2c_put", "i2c_start", "i2c_flush")},
+               **{op: "Virtual_i2c_read" for op in ("i2c_get", "i2c_rx_level", "i2c_status")},
+               "can_stage": "Virtual_can_send", "can_commit": "Virtual_can_send", "can_peek": "Virtual_can_receive",
+               "can_ack": "Virtual_can_receive", "can_flags": "Virtual_can_event", "can_flags_clear": "Virtual_can_event"}
 
 
 def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
@@ -1632,7 +1997,8 @@ def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
                         "kind": "declaration", "op": None, "source": f["source"], "review": None, "calls": f["calls"],
                         "where": f["where"], "why": ""})
     helpers = _helpers_used(res, [d.id for d, _ in _declaration_order(res)]) if not res.red else []
-    event = _pin_event(res, defined_functions(texts), helpers) if not res.red else None
+    functions = firmware_function_names(texts)
+    event = _pin_event(res, functions, helpers) if not res.red else None
     for edge, call in sorted(((event or {}).get("calls") or {}).items()):
         name = call.split("(", 1)[0]
         if name in res.table.rows or name.startswith("Sil"):
@@ -1640,7 +2006,7 @@ def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
         out.append({"slot": "Virtual_pin_event", "function": name, "prototype": f"{name}(...), defined by the firmware",
                     "kind": "callback", "op": f"{edge} edge", "source": "firmware", "review": None, "calls": 0,
                     "where": [], "why": "the platform calls it for an edge of a pin the firmware set up"})
-    can_event = _can_event(res, defined_functions(texts)) if not res.red and uses_can(_rows_used(res)) else None
+    can_event = _can_event(res, functions) if not res.red and uses_can(_rows_used(res)) else None
     for kind, call in sorted(((can_event or {}).get("calls") or {}).items()):
         name = call.split("(", 1)[0].strip()
         if name in res.table.rows or name.startswith("Sil"):      # a helper of the table (the PDL), not the firmware
@@ -1648,6 +2014,14 @@ def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
         out.append({"slot": "Virtual_can_event", "function": name, "prototype": f"{name}(...), defined by the firmware",
                     "kind": "callback", "op": kind.replace("_", " "), "source": "firmware", "review": None, "calls": 0,
                     "where": [], "why": "the platform calls it for an event of the CAN controller the firmware started"})
+    for r in [] if res.red else _rows_used(res):  # a function of the firmware a timer calls (2026-12-01)
+        handler = str(r.get("handler") or "").strip()
+        if (r.get("op") == "timer_start" and handler in functions
+                and all(x["function"] != handler for x in out)):
+            out.append({"slot": "Virtual_timer_callback", "function": handler,
+                        "prototype": f"{handler}(void), defined by the firmware", "kind": "callback", "op": "timer",
+                        "source": "firmware", "review": None, "calls": 0, "where": [],
+                        "why": f"the platform calls it from the timer {r['name']} starts"})
     for r in res.red:
         if r["what"] == "function":
             out.append({"slot": "Not in the table", "function": r["name"], "prototype": "", "kind": None, "op": None,
@@ -1759,13 +2133,14 @@ class RulesBackend:
                              "purpose": f"the split copy of {split.path}: {split.function}() as SilFw_Start and "
                                         "SilFw_LoopOnce"}, entry]
         parts = draft_parts(rows)
+        notes = draft_notes(res, texts)
         named = ", ".join(["the virtual gauge"] + parts[1:-1]) + f" and {parts[-1]}"
         draft = {
             "summary": (f"Written by the platform from its table {table.sdk} without a model: stand-ins for "
                         f"{len(rows)} function(s) of the {table.title}, {split.path} split into its start-up and one "
                         f"pass of its loop, and the entry of the contract from the board logic of page 2. The firmware's "
-                        f"own files are built as they are, with {named}."),
-            "mapping": self._mapping(scan, res, split, board, rows),
+                        f"own files are built as they are, with {named}." + notes["summary"]),
+            "mapping": self._mapping(scan, res, split, board, rows, notes=notes),
             "files": files,
             "platform_parts": parts,
         }
@@ -1777,7 +2152,8 @@ class RulesBackend:
                 "board": {"text": board.text, "given": board.given, "latched": board.latched}}
         return draft, info
 
-    def _mapping(self, scan: dict, res: Resolution, split, board, rows: Sequence[dict]) -> dict:
+    def _mapping(self, scan: dict, res: Resolution, split, board, rows: Sequence[dict],
+                 notes: Optional[dict] = None) -> dict:
         from bms_core import adapter_board
         table = res.table
         supply = ("a latched supply: MCU_Wake gives it back, MCU_Power_off takes it at the end of a period"
@@ -1861,8 +2237,10 @@ class RulesBackend:
         for r in rows:
             if r["source"] == "team":
                 assumptions.append(f"team row {r['name']} ({r['kind']}), marked {r.get('review')} by {r.get('by')}")
+        assumptions += (notes or {}).get("assumptions") or []
         open_questions = [f"command {c}: no input of this firmware in the board logic" for c in COMMAND_NAMES
                           if c not in used]
+        open_questions += (notes or {}).get("open_questions") or []
         open_questions += [f"{x['name']} of {x['function']}(): not set again at a restart of the MCU ({x['why']})"
                            for x in split.not_reset]
         if split.dropped:
@@ -1966,14 +2344,14 @@ def probe_source(res: Resolution) -> tuple:
         if d is not None and d.pattern is not None:
             instances.append(f"#ifndef {n}\n{d.instance(n).rstrip()}\n#endif\n")
     used = _rows_used(res)
-    can, serial = uses_can(used), uses_serial(used)
+    can, serial, i2c = uses_can(used), uses_serial(used), uses_i2c(used)
     out = [_comment("Probes of the stand-ins of this draft, written by the platform (bms_core/adapter_rules.py) and built "
                     "only into the probe build: each calls one stand-in with fixed arguments and checks the platform "
                     "part. Not part of the adapter that is approved."),
            "#include <stddef.h>\n#include <stdint.h>\n#include <string.h>\n",
            f'#include "{SDK_HEADER}"\n#include "{GLUE_HEADER}"\n#include "sim_mcu.h"\n#include "gauge_smbus.h"\n'
            '#include "virtual_gauge.h"\n' + ('#include "sim_can.h"\n' if can else "")
-           + ('#include "sim_serial.h"\n' if serial else ""),
+           + ('#include "sim_serial.h"\n' if serial else "") + ('#include "sim_i2c.h"\n' if i2c else ""),
            "".join(instances),
            "static int sil_probe_same(const uint8_t *a, const uint8_t *b, uint32_t n)\n{\n    uint32_t i;\n"
            "    for (i = 0U; i < n; ++i) {\n        if (a[i] != b[i]) {\n            return 0;\n        }\n    }\n"
@@ -1984,7 +2362,8 @@ def probe_source(res: Resolution) -> tuple:
            "    VGaugeSettings settings;\n    VGaugePackValues pack;\n    VGaugeProtectionState state_in;\n"
            "    VGaugeProtectionState state_out;\n    uint32_t i;\n\n"
            "    SimMcu_PowerOn();\n    VGauge_SetSeriesCells(4U);\n    VGauge_PowerOn();\n    GaugeSmbus_Reset();\n"
-           + ("    SimCan_PowerOn();\n" if can else "") + ("    SimSerial_PowerOn();\n" if serial else "") +
+           + ("    SimCan_PowerOn();\n" if can else "") + ("    SimSerial_PowerOn();\n" if serial else "")
+           + ("    SimI2c_PowerOn();\n" if i2c else "") +
            "    for (i = 0U; i < VGAUGE_PROTECTIONS; ++i) {\n        settings.protection[i].trip = trip[i];\n"
            "        settings.protection[i].recovery = recovery[i];\n        settings.protection[i].trip_ticks = 5U;\n"
            "        settings.protection[i].recovery_ticks = 5U;\n        state_in.count[i] = 0U;\n"
