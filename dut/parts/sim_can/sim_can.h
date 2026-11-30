@@ -11,10 +11,15 @@
  *              depths of its receive FIFOs 0 and 1, and clears its filters and notifications; SimCan_Start lets it take
  *              part in the bus and keeps the handle the stand-ins give (an opaque pointer handed back with each event).
  * Transmit     SimCan_Send puts a frame into the next transmit buffer (the buffers work as a FIFO) and returns that
- *              buffer's index, or -1 when every buffer waits or the controller is not started. A frame waits until the
- *              bus moves on: SimCan_BusTick with an acknowledging bus sends every waiting frame in the order it was put
- *              (each is logged), frees its buffer and, for the buffers whose transmit notification is on, records one
- *              transmit-done event with their mask; without an acknowledge no frame is sent and the last error is ACK.
+ *              buffer's index, or -1 when every buffer waits or the controller is not started. SimCan_SendAt puts it
+ *              into the buffer the stand-in chooses (the dedicated buffers of an M_CAN), or -1 while that buffer
+ *              waits; SimCan_TxPending gives the mask of the waiting buffers. A controller takes frames one way at a
+ *              time (SimCan_Send refuses while a chosen buffer waits, SimCan_SendAt while a frame of the FIFO waits).
+ *              A frame waits until the bus moves on: SimCan_BusTick with an acknowledging bus sends every waiting
+ *              frame (those of the FIFO in the order they were put, those of chosen buffers in the order of
+ *              arbitration: the lower identifier first), logs each, frees its buffer and, for the buffers whose
+ *              transmit notification is on, records one transmit-done event with their mask; without an
+ *              acknowledge no frame is sent and the last error is ACK.
  * Receive      SimCan_Deliver (the board side) takes a frame through the filters of the controller: the standard or the
  *              extended filters in the order of their index, the first one that matches decides (a FIFO or reject),
  *              and a frame no filter matches follows the global rule of its kind. A frame for a full FIFO is dropped.
@@ -122,8 +127,12 @@ int SimCan_Started(uint32_t controller);
 
 /* the firmware's side, from the stand-ins */
 int SimCan_Send(uint32_t controller, const SimCanFrame *frame);
+/* the buffer given, or -1 (2026-12-01) */
+int SimCan_SendAt(uint32_t controller, uint32_t buffer, const SimCanFrame *frame);
 uint32_t SimCan_TxFree(uint32_t controller);
 uint32_t SimCan_TxWaiting(uint32_t controller);
+/* the mask of the buffers whose frame waits for the bus */
+uint32_t SimCan_TxPending(uint32_t controller);
 uint32_t SimCan_RxLevel(uint32_t controller, uint32_t fifo);
 /* 1 with the oldest frame of the FIFO in *frame (taken out), 0 for an empty FIFO */
 int SimCan_Receive(uint32_t controller, uint32_t fifo, SimCanFrame *frame);

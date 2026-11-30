@@ -88,17 +88,23 @@ KIND_OPS = {
         "can_notify_off": (("controller", "notify", "ok", "error"), ("requires",)),
         "can_start": (("controller", "handle", "ok", "error"), ("requires", "sets")),
         "can_stop": (("controller", "ok", "error"), ("requires", "sets")),
-        "can_send": (("controller", "id", "extended", "remote", "dlc", "data", "ok", "error"), ("requires", "sets")),
+        "can_send": (("controller", "id", "extended", "remote", "dlc", "data", "ok", "error"),
+                     ("requires", "sets", "buffer")),
         "can_tx_free": (("controller", "returns"), ("requires", "error")),
+        # the transmit buffers a firmware chooses, whose frames wait for the bus (2026-12-01)
+        "can_tx_pending": (("controller", "returns"), ("requires", "error")),
         "can_rx_level": (("controller", "fifo", "returns"), ("requires", "error")),
         "can_receive": (("controller", "fifo", "data", "sets", "ok", "error"), ("requires",)),
-        "can_status": (("controller", "sets", "ok", "error"), ("requires",)),
+        "can_status": (("controller", "ok|returns"), ("requires", "sets", "error")),
         # what the firmware sends on a serial port, to the part sim_serial (2026-11-28)
         "serial_write": (("key", "data", "size", "ok"), ("requires", "error")),
         "serial_put": (("key", "byte", "ok"), ("requires", "error")),
     },
     "callback": {
         "call": (("call",), ("returns", "requires", "error")),
+        # a call of a helper of the table that drives a CAN controller (a bundle such as the init of the PDL): the
+        # draft then holds the part sim_can (2026-12-01)
+        "can_call": (("call",), ("returns", "requires", "error")),
         "pin_edges": (("port", "pins|pin", "edges"), ("requires",)),
         "timer_start": (("period_us", "trampoline", "argument", "event", "store", "returns", "error"), ("requires",)),
         "timer_stop": (("store",), ("returns", "requires", "error")),
@@ -109,13 +115,16 @@ KIND_OPS = {
 #: C statements and an expression that may call the platform parts, written in a platform table only
 #: ``headers`` (2026-11-28): regular expressions on the names of the missing vendor headers; a row that has them
 #: answers only for firmware with such a header (the FDCAN rows: the families whose controller the row describes)
-ROW_KEYS = {"name", "prototype", "kind", "op", "needs", "note", "review", "by", "utc", "origin", "probe", "headers"}
+#: ``slot`` (2026-12-01): the slot of page 2 the function fills, when it is not the slot of its operation (the
+#: registration and the enabling of the interrupt handler of a library that reaches the firmware through it)
+ROW_KEYS = {"name", "prototype", "kind", "op", "needs", "note", "review", "by", "utc", "origin", "probe", "headers",
+            "slot"}
 #: fields whose value is one C expression (``requires`` and ``sets`` are lists), and those that name a helper
 EXPRESSION_FIELDS = ("requires", "error", "returns", "port", "pins", "pin", "level", "output", "edges", "initial",
                      "address7", "command", "data", "size", "ok", "period_us", "argument", "event",
                      "controller", "tx_buffers", "fifo0", "fifo1", "standard", "extended", "remote_standard",
                      "remote_extended", "index", "type", "id1", "id2", "to", "notify", "buffers", "handle", "id",
-                     "remote", "dlc", "fifo", "key", "byte")
+                     "remote", "dlc", "fifo", "key", "byte", "buffer")
 LVALUE_FIELDS = ("store",)
 STATEMENT_FIELDS = ("sets", "call")
 HELPER_FIELDS = ("trampoline",)
@@ -135,9 +144,11 @@ PART_WORDS = frozenset({"SIM_MCU_EDGE_RISING", "SIM_MCU_EDGE_FALLING", "SIM_MCU_
 #: CAN operations: the buffer a frame went to, a count, the frame taken out, the last error code and bus-off)
 PLACEHOLDERS = {"pin_read": frozenset({"sil_level"}), "can_send": frozenset({"sil_buffer"}),
                 "can_tx_free": frozenset({"sil_count"}), "can_rx_level": frozenset({"sil_count"}),
-                "can_receive": frozenset({"sil_frame"}), "can_status": frozenset({"sil_error", "sil_bus_off"})}
+                "can_receive": frozenset({"sil_frame"}), "can_status": frozenset({"sil_error", "sil_bus_off"}),
+                "can_tx_pending": frozenset({"sil_pending"}), "call": frozenset({"sil_result"}),
+                "can_call": frozenset({"sil_result"})}
 #: the operations of the parts sim_can and sim_serial
-CAN_OPS = frozenset(op for op in KIND_OPS["translate"] if op.startswith("can_"))
+CAN_OPS = frozenset(op for kind in ("translate", "callback") for op in KIND_OPS[kind] if op.startswith("can_"))
 SERIAL_OPS = frozenset({"serial_write", "serial_put"})
 #: what a pin event hands to the expression of the table's pin_events
 EVENT_WORDS = frozenset({"port", "pin", "edge"})
@@ -650,8 +661,10 @@ def check_row(row: dict, table: Table) -> Optional[str]:
                 re.compile(h)
             except re.error as e:
                 return f"the row of {name}: the header pattern {h!r} is not accepted ({e})"
+    if "slot" in row and row["slot"] not in LIBRARY_SLOTS:
+        return f"the row of {name} has the slot {row['slot']!r}, which page 2 does not have"
     void = sig["returns"] == "void"
-    if not void and row["kind"] == "constant" and "returns" not in row:
+    if not void and (row["kind"] == "constant" or row.get("op") in ("call", "can_call")) and "returns" not in row:
         return f"the row of {name} returns {sig['returns']} and gives no value (returns)"
     if not void and row.get("requires") and "error" not in row and row.get("op") not in ("bus_read", "bus_write"):
         return f"the row of {name} has requirements and no value for when one fails (error)"
@@ -1060,9 +1073,11 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
     """None when an entry of a table's can_events may generate code, else one sentence."""
     if not isinstance(entry, dict):
         return "an entry of can_events is no map"
-    unknown = sorted(set(entry) - {"header", "firmware", "controllers", *CAN_EVENT_KINDS})
+    unknown = sorted(set(entry) - {"header", "firmware", "controllers", "count_from", *CAN_EVENT_KINDS})
     if unknown:
         return f"an entry of can_events has the key {unknown[0]!r}"
+    if entry.get("count_from", 1) not in (0, 1):
+        return f"count_from of can_events is {entry['count_from']!r}; the controllers are counted from 0 or 1"
     try:
         re.compile(str(entry.get("header", ".*")))
     except re.error as e:
@@ -1074,7 +1089,7 @@ def _check_can_event(entry, table: Table) -> Optional[str]:
             return f"the controllers pattern {entry['controllers']!r} of can_events is not accepted ({e})"
         if groups != 1:
             return (f"the controllers pattern {entry['controllers']!r} of can_events has {groups} groups; it has one, the "
-                    "number of the controller counted from 1")
+                    "number of the controller (counted from 1, or from count_from)")
     for kind in CAN_EVENT_KINDS:
         call = entry.get(kind)
         if call is None:
@@ -1121,14 +1136,15 @@ def can_controllers(res: Resolution) -> list:
     """The CAN controllers the firmware names, by the ``controllers`` pattern of the table's can_events entry for its
     headers (page 2 names the controllers of the CAN lines and of the frames with it): [{"controller" (of sim_can,
     from 0), "name", "where"}] in the order of the controllers; [] without such an entry or pattern."""
-    pattern = (_can_events_entry(res) or {}).get("controllers")
+    entry = _can_events_entry(res) or {}
+    pattern, first = entry.get("controllers"), int(entry.get("count_from", 1))
     if not pattern:
         return []
     found = {}
     for n in res.names:
         m = re.fullmatch(str(pattern), n["name"])
         if m and n["declaration"]:
-            c = int(m.group(1)) - 1
+            c = int(m.group(1)) - first
             found[c] = {"controller": c, "name": n["name"], "where": list(n["where"])}
     return [found[c] for c in sorted(found)]
 
@@ -1256,8 +1272,12 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
                  f"    sil_frame.data[sil_i] = (uint8_t)(((sil_frame.remote == 0) && (sil_i < sil_frame.dlc)) ? "
                  f"{_c(row['data'])}[sil_i] : 0U);",
                  "}",
-                 f"sil_buffer = SimCan_Send({ctrl}, &sil_frame);",
+                 (f"sil_buffer = SimCan_SendAt({ctrl}, (uint32_t){_c(row['buffer'])}, &sil_frame);" if "buffer" in row
+                  else f"sil_buffer = SimCan_Send({ctrl}, &sil_frame);"),
                  "if (sil_buffer < 0) {", *failed(), *sets, done(ok)]
+    elif op == "can_tx_pending":
+        local.append("uint32_t sil_pending;")
+        code += [f"sil_pending = SimCan_TxPending({ctrl});", f"return {row['returns']};"]
     elif op == "can_tx_free":
         local.append("uint32_t sil_count;")
         code += [f"sil_count = SimCan_TxFree({ctrl});", f"return {row['returns']};"]
@@ -1270,7 +1290,7 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
                  "for (sil_i = 0U; (sil_i < sil_frame.dlc) && (sil_i < SIM_CAN_DATA_BYTES); ++sil_i) {",
                  f"    {_c(row['data'])}[sil_i] = sil_frame.data[sil_i];", "}", *sets, done(ok)]
     elif op == "can_status":
-        used = identifiers(" ".join(row.get("sets") or []))
+        used = identifiers(" ".join(row.get("sets") or []) + " " + str(row.get("returns") or ""))
         if "sil_error" in used:
             local.append("uint32_t sil_error;")
             code.append(f"sil_error = SimCan_ReadLastError({ctrl});")
@@ -1279,7 +1299,7 @@ def _bus_stub(row: dict, void: bool, local: list, code: list) -> tuple:
         if "sil_bus_off" in used:
             local.append("int sil_bus_off;")
             code.append(f"sil_bus_off = SimCan_BusOff({ctrl});")
-        code += [*sets, done(ok)]
+        code += [*sets, f"return {row['returns']};" if "returns" in row else done(ok)]
     return local, code
 
 
@@ -1349,8 +1369,12 @@ def _stub(row: dict) -> str:
                     f"(uint32_t){_c(row['size'])}) == GAUGE_SMBUS_OK) ? {row['ok']} : {row['error']};")
     elif op == "tick_ms":
         code.append(f"return ({sig['returns']})SimMcu_TickMs();")
-    elif op == "call":
-        code.append(f"{row['call']};")
+    elif op in ("call", "can_call"):
+        if "sil_result" in identifiers(str(row.get("returns") or "")):
+            local.append("uint32_t sil_result;")
+            code.append(f"sil_result = (uint32_t)({row['call']});")
+        else:
+            code.append(f"{row['call']};")
         if not void:
             code.append(f"return {row['returns']};")
     elif op == "timer_start":
@@ -1576,6 +1600,7 @@ _SLOT_OF_OP = {"pin_write": "Virtual_gpio_write", "pin_toggle": "Virtual_gpio_wr
                **{op: "Virtual_can_config" for op in ("can_init", "can_filter_global", "can_filter", "can_notify_on",
                                                       "can_notify_off", "can_start", "can_stop")},
                "can_send": "Virtual_can_send", "can_tx_free": "Virtual_can_send", "can_status": "Virtual_can_send",
+               "can_tx_pending": "Virtual_can_send", "can_call": "Virtual_can_config",
                "can_receive": "Virtual_can_receive", "can_rx_level": "Virtual_can_receive",
                "serial_write": "Virtual_serial_write", "serial_put": "Virtual_serial_write"}
 
@@ -1591,7 +1616,9 @@ def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
     for f in res.functions:
         row = res.table.rows.get(f["name"]) if f["name"] not in red_functions else None
         if row is not None:
-            if row["kind"] == "constant" and re.search(r"(?i)delay", f["name"]):
+            if row.get("slot"):
+                slot = row["slot"]
+            elif row["kind"] == "constant" and re.search(r"(?i)delay", f["name"]):
                 slot = "Virtual_delay"
             elif row["kind"] == "body":
                 slot = "Body of the team"
@@ -1616,6 +1643,8 @@ def simulation_slots(res: Resolution, texts: Mapping[str, str]) -> list:
     can_event = _can_event(res, defined_functions(texts)) if not res.red and uses_can(_rows_used(res)) else None
     for kind, call in sorted(((can_event or {}).get("calls") or {}).items()):
         name = call.split("(", 1)[0].strip()
+        if name in res.table.rows or name.startswith("Sil"):      # a helper of the table (the PDL), not the firmware
+            continue
         out.append({"slot": "Virtual_can_event", "function": name, "prototype": f"{name}(...), defined by the firmware",
                     "kind": "callback", "op": kind.replace("_", " "), "source": "firmware", "review": None, "calls": 0,
                     "where": [], "why": "the platform calls it for an event of the CAN controller the firmware started"})

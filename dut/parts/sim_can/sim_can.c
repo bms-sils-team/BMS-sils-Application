@@ -30,6 +30,7 @@ typedef struct {
     SimCanFrame tx[SIM_CAN_TX_BUFFERS_MAX];
     uint32_t tx_first;                      /* the buffer of the oldest waiting frame */
     uint32_t tx_count;                      /* the waiting frames */
+    uint32_t tx_chosen;                     /* the buffers whose frame, put by SimCan_SendAt, waits */
     SimCanFifo fifo[2];
     SimCanFilter filters[2][SIM_CAN_FILTERS];   /* [0] standard, [1] extended identifiers */
     uint32_t global_to[2];
@@ -395,6 +396,7 @@ int SimCan_Stop(uint32_t controller)
     c->started = 0;
     c->tx_first = 0U;
     c->tx_count = 0U;
+    c->tx_chosen = 0U;
     c->event_tx_mask = 0U;
     return 0;
 }
@@ -412,7 +414,7 @@ int SimCan_Send(uint32_t controller, const SimCanFrame *frame)
     uint32_t index;
 
     if ((c == NULL) || (frame == NULL) || (c->started == 0) || (c->tx_count >= c->tx_buffers) ||
-        (frame->dlc > SIM_CAN_DATA_BYTES)) {
+        (frame->dlc > SIM_CAN_DATA_BYTES) || (c->tx_chosen != 0U)) {
         return -1;
     }
     index = (c->tx_first + c->tx_count) % c->tx_buffers;
@@ -422,18 +424,59 @@ int SimCan_Send(uint32_t controller, const SimCanFrame *frame)
     return (int)index;
 }
 
+static uint32_t count_bits(uint32_t mask)
+{
+    uint32_t n = 0U;
+
+    while (mask != 0U) {
+        mask &= (mask - 1U);
+        ++n;
+    }
+    return n;
+}
+
+int SimCan_SendAt(uint32_t controller, uint32_t buffer, const SimCanFrame *frame)
+{
+    SimCanController *c = controller_of(controller);
+
+    if ((c == NULL) || (frame == NULL) || (c->started == 0) || (buffer >= c->tx_buffers) ||
+        (frame->dlc > SIM_CAN_DATA_BYTES) || (c->tx_count != 0U) || ((c->tx_chosen & (1UL << buffer)) != 0UL)) {
+        return -1;
+    }
+    c->tx[buffer] = *frame;
+    c->tx[buffer].filter = SIM_CAN_NO_FILTER;
+    c->tx_chosen |= (1UL << buffer);
+    return (int)buffer;
+}
+
 uint32_t SimCan_TxFree(uint32_t controller)
 {
     SimCanController *c = controller_of(controller);
 
-    return (c != NULL) ? (c->tx_buffers - c->tx_count) : 0U;
+    return (c != NULL) ? (c->tx_buffers - c->tx_count - count_bits(c->tx_chosen)) : 0U;
 }
 
 uint32_t SimCan_TxWaiting(uint32_t controller)
 {
     SimCanController *c = controller_of(controller);
 
-    return (c != NULL) ? c->tx_count : 0U;
+    return (c != NULL) ? (c->tx_count + count_bits(c->tx_chosen)) : 0U;
+}
+
+uint32_t SimCan_TxPending(uint32_t controller)
+{
+    SimCanController *c = controller_of(controller);
+    uint32_t mask;
+    uint32_t k;
+
+    if (c == NULL) {
+        return 0U;
+    }
+    mask = c->tx_chosen;
+    for (k = 0U; k < c->tx_count; ++k) {
+        mask |= (1UL << ((c->tx_first + k) % c->tx_buffers));
+    }
+    return mask;
 }
 
 uint32_t SimCan_RxLevel(uint32_t controller, uint32_t fifo)
@@ -483,6 +526,25 @@ int SimCan_BusOff(uint32_t controller)
 
 /* ------------------------------------------------------------------ the board's side */
 
+/* the order of arbitration on the bus: the lower 11 bits of the base identifier first, then a standard frame before
+   an extended one with the same base, then the lower extension, then a data frame before a remote one */
+static int arbitrates_before(const SimCanFrame *a, const SimCanFrame *b)
+{
+    uint32_t base_a = (a->extended != 0) ? (a->id >> 18) : a->id;
+    uint32_t base_b = (b->extended != 0) ? (b->id >> 18) : b->id;
+
+    if (base_a != base_b) {
+        return (base_a < base_b) ? 1 : 0;
+    }
+    if ((a->extended != 0) != (b->extended != 0)) {
+        return (a->extended == 0) ? 1 : 0;
+    }
+    if ((a->extended != 0) && ((a->id & 0x3FFFFU) != (b->id & 0x3FFFFU))) {
+        return ((a->id & 0x3FFFFU) < (b->id & 0x3FFFFU)) ? 1 : 0;
+    }
+    return ((a->remote == 0) && (b->remote != 0)) ? 1 : 0;
+}
+
 void SimCan_BusTick(uint32_t controller, int acknowledged)
 {
     SimCanController *c = controller_of(controller);
@@ -490,7 +552,7 @@ void SimCan_BusTick(uint32_t controller, int acknowledged)
     uint32_t k;
     uint32_t index;
 
-    if ((c == NULL) || (c->started == 0) || (c->tx_count == 0U)) {
+    if ((c == NULL) || (c->started == 0) || ((c->tx_count == 0U) && (c->tx_chosen == 0U))) {
         return;
     }
     if (acknowledged == 0) {
@@ -505,6 +567,18 @@ void SimCan_BusTick(uint32_t controller, int acknowledged)
     }
     c->tx_first = (c->tx_first + c->tx_count) % c->tx_buffers;
     c->tx_count = 0U;
+    while (c->tx_chosen != 0U) {               /* the chosen buffers, in the order of arbitration */
+        index = SIM_CAN_TX_BUFFERS_MAX;
+        for (k = 0U; k < c->tx_buffers; ++k) {
+            if (((c->tx_chosen & (1UL << k)) != 0UL) &&
+                ((index == SIM_CAN_TX_BUFFERS_MAX) || (arbitrates_before(&c->tx[k], &c->tx[index]) != 0))) {
+                index = k;
+            }
+        }
+        log_frame(controller, SIM_CAN_LOG_SENT, &c->tx[index]);
+        done |= (1UL << index);
+        c->tx_chosen &= ~(1UL << index);
+    }
     c->last_error = SIM_CAN_ERROR_NONE;
     if ((c->notify & SIM_CAN_NOTIFY_TX_DONE) != 0U) {
         c->event_tx_mask |= (done & c->tx_notify_mask);

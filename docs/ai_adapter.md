@@ -54,6 +54,15 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
   `#include`만으로 찾아 빼고, 펌웨어 자신의 파일만 빌드·해시·전송·복사합니다. 도구가 프로젝트마다 생성한 설정
   헤더(`ti_msp_dl_config.h` 등)는 펌웨어 쪽에 남깁니다. ② 화면의 "Not copied"에 뺀 폴더가 맨 앞에 나옵니다. 자세한
   것은 아래 "A whole workspace".
+- **Infineon PDL의 CAN FD(2026-12-01)**: PSoC 4의 CAN FD 블록을 PDL(`cy_canfd`)로 쓰는 펌웨어도 표로 초안을 씁니다.
+  - `Cy_CANFD_Init`처럼 한 번에 여러 일을 하는 함수는 표의 헬퍼가 PDL 소스와 같은 순서로 합니다(콜백 보관, 버퍼·FIFO·
+    필터 설정, 수신 인터럽트 켬, 시작). 펌웨어가 등록하고 켠 인터럽트 처리기(`Cy_SysInt_Init`, `NVIC_EnableIRQ`)가
+    프레임이 올 때 불리고, 그 안의 `Cy_CANFD_IrqHandler`가 FIFO의 프레임을 수신 콜백으로 넘깁니다.
+  - 펌웨어가 이름으로 쓰는 레지스터(IE, IR, `CANFD_TXBTIE`)는 대역 구조체의 칸입니다. 예: `CANFD_TXBTIE`를 0으로 쓰면
+    송신 완료 콜백이 오지 않습니다(실제와 같음).
+  - `sim_can`에 펌웨어가 고르는 송신 버퍼를 더했습니다(`SimCan_SendAt`, `SimCan_TxPending`). 한 틱에 기다리던 프레임은
+    ID가 낮은 것부터 나갑니다(M_CAN의 전용 버퍼). 기존 함수의 동작은 그대로입니다.
+  - 오류 카운터·bus-off·오류 인터럽트는 ST 표와 같이 모델하지 않습니다. 자세한 것은 아래 "CAN and serial ports".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -1162,7 +1171,7 @@ model.
 
 | part | what it is |
 |---|---|
-| `sim_can` | up to 4 CAN controllers; each with the transmit buffers and the depths of its two receive FIFOs that the stand-in of the vendor's set-up gives, the global rule of each kind of identifier (FIFO 0, FIFO 1 or reject; remote frames rejected or not), 32 filters of each kind (range, dual or mask; the first that matches decides), the notifications of a new frame in FIFO 0 or 1 and of sent buffers, and a log. A frame waits in its buffer until the bus moves on (`SimCan_BusTick`): with an acknowledge every waiting frame is sent and logged, without one none is and the last error is ACK. The frames of the board go through the filters into a FIFO (`SimCan_Deliver`); a frame for a full FIFO is dropped and counted. The events reach the firmware's callbacks through a handler of the adapter, run as firmware code. Error counters and bus-off are not modelled |
+| `sim_can` | up to 4 CAN controllers; each with the transmit buffers and the depths of its two receive FIFOs that the stand-in of the vendor's set-up gives, the global rule of each kind of identifier (FIFO 0, FIFO 1 or reject; remote frames rejected or not), 32 filters of each kind (range, dual or mask; the first that matches decides), the notifications of a new frame in FIFO 0 or 1 and of sent buffers, and a log. A frame waits in its buffer until the bus moves on (`SimCan_BusTick`): with an acknowledge every waiting frame is sent and logged, without one none is and the last error is ACK. A stand-in may instead put a frame into a transmit buffer it chooses (`SimCan_SendAt`, the dedicated buffers of an M_CAN, refused while that buffer waits): such frames go out in the order of arbitration (the lower identifier first, a standard frame before an extended one with the same base, a data frame before a remote one), and `SimCan_TxPending` gives the mask of the waiting buffers; a controller takes frames one way at a time (2026-12-01). The frames of the board go through the filters into a FIFO (`SimCan_Deliver`); a frame for a full FIFO is dropped and counted. The events reach the firmware's callbacks through a handler of the adapter, run as firmware code. Error counters and bus-off are not modelled |
 | `sim_serial` | up to 8 serial ports, by a key the stand-in chooses (the USART instance of an STM32, the transmit pin of cyhal): per port the writes, the bytes, the time of the last write and its last 32 bytes. Nothing is received |
 
 The log of `sim_can` keeps, per controller, direction (sent by the firmware, or sent by the board) and identifier,
@@ -1192,16 +1201,38 @@ periods in which frames waited without an acknowledge. A reset of the MCU clears
   and never complete. Sending with `_IT` or `_DMA` needs a completion callback and has no row.
 - Infineon cyhal, UART: `cyhal_uart_init` (the transmit pin is the port's key), `set_baud` (the rate asked for is
   the rate given), `write` and `putc` send, `read` gives 0 bytes, `getc` times out, `free`.
+- Infineon PDL, CAN FD (2026-12-01; rows of the table `cyhal` with `headers: ['^cy_pdl\.h$']`, written from the
+  source of mtb-pdl-cat2 2.23.0, `cy_canfd.c`): channel 0 of `CANFD0` is controller 0 of `sim_can`, with classic
+  frames of at most 8 bytes. `Cy_CANFD_Init` and `Cy_CANFD_IrqHandler` are bundles, done by the helper `pdl_canfd`
+  of the table as the PDL does them: the init keeps the callbacks in the context, sets up the transmit buffers, the
+  depths of the FIFOs, the global rule and the filters, enables the receive interrupts and the transmission
+  interrupt of every used buffer and starts the controller; the handler takes one cause per call (every frame of
+  FIFO 0 to the receive callback, else of FIFO 1, else a completed transmission to the transmit callback). An event
+  of `sim_can` sets its flag in the stand-in of IR (a completed transmission only for a buffer whose bit of TXBTIE
+  is set) and, while a flag of IR is enabled in IE, calls the handler the firmware registered for interrupt line 0
+  (`Cy_SysInt_Init`) and switched on (`NVIC_EnableIRQ`). The registers the firmware reaches by name (IE, IR,
+  `CANFD_TXBTIE`) are fields of the stand-in `CANFD_Type`; `Cy_CANFD_SetInterruptMask`, `GetInterruptMask` and
+  `ClearInterrupt` set and read them. `Cy_CANFD_UpdateAndTransmitMsgBuffer` puts the frame into the buffer the
+  firmware chooses and is refused while that buffer waits, `Cy_CANFD_GetTxBufferStatus` says PENDING while it waits
+  (else IDLE: a transmission that occurred is not told apart), `Cy_CANFD_GetLastError` gives the last error code in
+  the place of the PSR (0, 3 for ACK, 7 once read). Dedicated receive buffers and a filter to one, the bit timing,
+  error counters, bus-off and the error callback are not modelled; no error flag is ever set.
 - The operations of the vocabulary: `can_init`, `can_filter_global`, `can_filter`, `can_notify_on`,
-  `can_notify_off`, `can_start`, `can_stop`, `can_send`, `can_tx_free`, `can_rx_level`, `can_receive`, `can_status`,
-  `serial_write`, `serial_put`. A row still only moves arguments; the calls of `SimCan_` and `SimSerial_` are written
+  `can_notify_off`, `can_start`, `can_stop`, `can_send`, `can_tx_free`, `can_tx_pending`, `can_rx_level`,
+  `can_receive`, `can_status`, `can_call`, `serial_write`, `serial_put`. Since 2026-12-01 `can_send` takes a
+  `buffer` (the transmit buffer the firmware chooses), `can_status` may give a value (`returns`) instead of a
+  status, `can_tx_pending` gives the mask of the waiting buffers (`sil_pending`), and `can_call` is a `call` of a
+  helper of the table that drives a CAN controller (the draft then holds `sim_can`); a `call` or `can_call` may
+  return what its helper gave (`sil_result`), and one of a function that returns a value must say what it returns.
+  A row may name its slot of page 2 (`slot`) when it is not the slot of its operation. A row still only moves arguments; the calls of `SimCan_` and `SimSerial_` are written
   by the platform (`FORBIDDEN_WORDS`), and a draft without CAN or serial rows is byte for byte what it was before.
 - Page 2 has five more slots of the MCU library: `Virtual_can_config`, `Virtual_can_send`, `Virtual_can_receive`,
   `Virtual_can_event` and `Virtual_serial_write`, one row each with the firmware's functions in it, where it calls
   them and what the slot does ("not used by this firmware" when it has none).
 - The entry of `can_events` also says how the firmware names the controllers (`controllers: '^FDCAN([1-3])$'`, the
-  group counting them from 1). Page 2 names the controllers of the CAN lines and of the frames with it; nothing that
-  is built uses it.
+  group counting them from 1, or from `count_from`: `CANFD0` of the PDL is controller 0). Page 2 names the
+  controllers of the CAN lines and of the frames with it; nothing that is built uses it. A call of `can_events` may
+  be a helper of the table (`SilCy_CanEvent` of the PDL); page 2 lists only functions of the firmware there.
 
 **The frames of the board** are lines of the board logic. One frame a line, with an identifier, 1 to 8 bytes (each
 0 to 255, or a condition that gives 0 or 1) and when it is sent:

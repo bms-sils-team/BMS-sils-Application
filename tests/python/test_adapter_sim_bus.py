@@ -88,6 +88,13 @@ int T_Send(uint32_t c, uint32_t id, int extended, uint32_t dlc, uint32_t first)
     return SimCan_Send(c, &f);
 }
 
+int T_SendAt(uint32_t c, uint32_t buffer, uint32_t id, int extended, int remote, uint32_t dlc)
+{
+    SimCanFrame f;
+    fill(&f, id, extended, remote, dlc, id & 0xFFU);
+    return SimCan_SendAt(c, buffer, &f);
+}
+
 int T_Deliver(uint32_t c, uint32_t id, int extended, int remote, uint32_t dlc, uint32_t first)
 {
     SimCanFrame f;
@@ -120,7 +127,8 @@ CAN_EXPORTS = ["SimCan_PowerOn", "SimCan_McuReset", "SimCan_SetTimeMs", "SimCan_
                "SimCan_LogEntries", "SimCan_LogController", "SimCan_LogDirection", "SimCan_LogId", "SimCan_LogExtended",
                "SimCan_LogFrames", "SimCan_LogRejected", "SimCan_LogDropped", "SimCan_LogFirstMs", "SimCan_LogLastMs",
                "SimCan_LogMinGapMs", "SimCan_LogMaxGapMs", "SimCan_LogDlc", "SimCan_LogByte", "SimCan_LogEntriesLost",
-               "SimCan_LogUnacked", "T_EchoOnce", "T_EventCount", "T_Event", "T_StartTagged", "T_Send", "T_Deliver", "T_Receive", "T_Fresh"]
+               "SimCan_LogUnacked", "T_EchoOnce", "T_EventCount", "T_Event", "T_StartTagged", "T_Send", "T_Deliver", "T_Receive", "T_Fresh",
+               "SimCan_TxPending", "T_SendAt"]
 
 SERIAL_HELPER = """\
 #include <stddef.h>
@@ -161,7 +169,7 @@ def can(request, tmp_path_factory):
     for fn in ("SimCan_LogController", "SimCan_LogDirection", "SimCan_LogId", "SimCan_LogExtended", "SimCan_LogFrames",
                "SimCan_LogRejected", "SimCan_LogDropped", "SimCan_LogFirstMs", "SimCan_LogLastMs", "SimCan_LogMinGapMs",
                "SimCan_LogMaxGapMs", "SimCan_LogDlc", "SimCan_TxFree", "SimCan_TxWaiting", "SimCan_LastError",
-               "SimCan_ReadLastError", "SimCan_Stop", "SimCan_Started", "SimCan_BusOff"):
+               "SimCan_ReadLastError", "SimCan_Stop", "SimCan_Started", "SimCan_BusOff", "SimCan_TxPending"):
         getattr(lib, fn).argtypes = [U32]
     lib.SimCan_LogByte.argtypes = lib.SimCan_RxLevel.argtypes = lib.T_Event.argtypes = [U32, U32]
     lib.SimCan_SetTimeMs.argtypes = [U32]
@@ -173,6 +181,7 @@ def can(request, tmp_path_factory):
     lib.SimCan_BusTick.argtypes = [U32, ctypes.c_int]
     lib.T_StartTagged.argtypes = [U32, U32]
     lib.T_Send.argtypes = [U32, U32, ctypes.c_int, U32, U32]
+    lib.T_SendAt.argtypes = [U32, U32, U32, ctypes.c_int, ctypes.c_int, U32]
     lib.T_Deliver.argtypes = [U32, U32, ctypes.c_int, ctypes.c_int, U32, U32]
     lib.T_Receive.argtypes = [U32, U32, ctypes.POINTER(U32)]
     yield lib
@@ -309,6 +318,51 @@ def test_a_transmit_done_event_comes_only_for_the_buffers_whose_notification_is_
         can.T_Send(0, 0x20, 0, 8, k)
     can.SimCan_BusTick(0, 1)
     assert can.SimCan_EventsWaiting() == 0
+
+
+def test_frames_in_buffers_the_firmware_chooses_go_out_in_the_order_of_arbitration(can):
+    _ready(can, tag=0x77)
+    assert can.SimCan_NotifyOn(0, NOTIFY_TX, 0b011) == 0
+    extended_100 = (0x100 << 18) | 5                                   # an extended identifier with the base 0x100
+    assert can.T_SendAt(0, 0, 0x050, 0, 0, 9) == -1                    # at most 8 bytes, in a buffer that is free
+    assert can.T_SendAt(0, 2, 0x300, 0, 0, 8) == 2
+    assert can.T_SendAt(0, 0, extended_100, 1, 0, 2) == 0
+    assert can.T_SendAt(0, 1, 0x100, 0, 0, 1) == 1
+    assert can.T_SendAt(0, 2, 0x050, 0, 0, 1) == -1                    # buffer 2 still waits
+    assert can.T_SendAt(0, 3, 0x050, 0, 0, 1) == -1                    # there is no buffer 3
+    assert can.SimCan_TxPending(0) == 0b111 and can.SimCan_TxWaiting(0) == 3 and can.SimCan_TxFree(0) == 0
+    can.SimCan_BusTick(0, 0)                                           # nobody acknowledges: they wait
+    assert can.SimCan_TxPending(0) == 0b111 and can.SimCan_LastError(0) == ERROR_ACK and can.SimCan_LogEntries() == 0
+    assert can.SimCan_LogUnacked(0) == 1
+    can.SimCan_BusTick(0, 1)
+    # the lower base identifier first; with the same base, the standard frame before the extended one
+    assert [(e["id"], e["extended"], e["dlc"]) for e in _log(can)] == [(0x100, 0, 1), (extended_100, 1, 2), (0x300, 0, 8)]
+    assert can.SimCan_TxPending(0) == 0 and can.SimCan_TxFree(0) == 3 and can.SimCan_LastError(0) == ERROR_NONE
+    assert can.SimCan_DeliverEvents() == 1                             # one transmit-done event, for buffers 0 and 1
+    assert [can.T_Event(0, k) for k in range(4)] == [0, EVENT_TX, 0b011, 0x77]
+    # a remote frame after a data frame of the same identifier
+    assert can.T_SendAt(0, 0, 0x200, 0, 1, 0) == 0 and can.T_SendAt(0, 1, 0x200, 0, 0, 1) == 1
+    can.SimCan_LogClear()
+    can.SimCan_BusTick(0, 1)
+    assert can.SimCan_LogEntries() == 1 and can.SimCan_LogFrames(0) == 2 and can.SimCan_LogDlc(0) == 0
+
+
+def test_a_controller_takes_frames_one_way_at_a_time_and_a_stop_drops_the_chosen_ones(can):
+    _ready(can)
+    assert can.T_Send(0, 0x10, 0, 1, 0) == 0
+    assert can.T_SendAt(0, 1, 0x20, 0, 0, 1) == -1                     # frames wait in the order they were put
+    can.SimCan_BusTick(0, 1)
+    assert can.T_SendAt(0, 1, 0x20, 0, 0, 1) == 1
+    assert can.T_Send(0, 0x10, 0, 1, 0) == -1                          # a frame waits in a chosen buffer
+    assert can.SimCan_TxPending(0) == 0b010
+    assert can.SimCan_Stop(0) == 0 and can.SimCan_TxPending(0) == 0 and can.SimCan_TxWaiting(0) == 0
+    assert can.T_StartTagged(0, 1) == 0
+    assert can.T_Send(0, 0x10, 0, 1, 0) == 0                           # a stop starts the FIFO at buffer 0 again
+    assert can.SimCan_TxPending(0) == 0b001                            # a frame of the FIFO is pending as well
+    can.SimCan_BusTick(0, 1)
+    assert can.T_SendAt(0, 2, 0x20, 0, 0, 1) == 2
+    can.SimCan_McuReset()
+    assert can.SimCan_TxPending(0) == 0 and can.SimCan_Started(0) == 0
 
 
 def test_the_filters_decide_in_the_order_of_their_index_and_the_global_rule_takes_the_rest(can):
