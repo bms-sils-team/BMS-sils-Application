@@ -32,7 +32,7 @@ needs_clang = pytest.mark.skipif(not HAVE_CLANG, reason="the clang compiler of l
 # --------------------------------------------------------------------------------------------- the tables
 def test_both_platform_tables_load_with_every_row_accepted():
     tables = {t.sdk: t for t in ar.platform_tables()}
-    assert set(tables) == {"stm32_hal", "cyhal"}
+    assert set(tables) == {"stm32_hal", "cyhal", "mspm0_driverlib"}
     for table in tables.values():
         assert table.rows and table.headers
         for row in table.rows.values():

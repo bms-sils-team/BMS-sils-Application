@@ -1,0 +1,1684 @@
+# Platform table "mspm0_driverlib": rows that generate the stand-ins of TI DriverLib for the MSPM0 (MSPM0 SDK) for a
+# host adapter (bms_core/adapter_rules.py; docs/ai_adapter.md, "Adapters from the platform's tables").
+#
+# The declarations are the platform's own minimal text, written from the public API of DriverLib (MSPM0 SDK
+# 2.11.00.07: dl_gpio.h, dl_i2c.h, dl_mcan.h, m0p/dl_interrupt.h, m0p/dl_systick.h, m0p/dl_core.h and the SYSCTL
+# header of the MSPM0G1x0x/G3x0x); nothing is copied from the vendor's headers. Where firmware could depend on a value
+# (the bits of a status, the pin masks, the interrupt indexes and the interrupt numbers), the value is the one of
+# DriverLib and of the device header of the MSPM0G350x. DriverLib's I2C and CAN calls are the steps of a transfer: the
+# I2C rows drive the platform part sim_i2c (the controller byte by byte, with the 8-byte FIFOs of the MSPM0G), the
+# MCAN rows the steps of sim_can (its transmit FIFO in the order of the put index, the receive FIFOs and the flags of
+# what happened). The configuration SysConfig generates (ti_msp_dl_config.c and .h) stays in the firmware's build; the
+# table reads the CPU clock of its header (defines). A port is GPIOA (0) or GPIOB (1), so the board logic names a pin
+# MCU.PA7. A row may use only its own parameters, the names this table declares, its helpers and the placeholders of
+# its operation, so no row can hold protection logic. Changes to this file go through a pull request; rows a person
+# picks on page 2 go to the team table of the PC instead.
+
+schema: bms_sils.adapter_table/1
+sdk: mspm0_driverlib
+title: TI MSPM0 DriverLib (MSPM0 SDK)
+headers:                      # the missing headers this table stands in for (ti/driverlib/..., ti/devices/msp/...)
+  - '^driverlib\.h$'
+  - '^msp\.h$'
+  - '^dl_\w+\.h$'
+  - '^mspm0[a-z0-9_]*\.h$'
+pins:                         # how the board logic of page 2 names a pin (MCU.<name>); GPIOA is port 0
+  port_pin: 'P([AB])(\d+)'                                          # MCU.PA7
+defines:                      # macros of the firmware's own headers whose value a row reads (SIL_DEFINE_<name>)
+  - name: CPUCLK_FREQ
+    default: 32000000
+    about: the clock of the CPU in Hz that SysConfig writes into ti_msp_dl_config.h, whose cycles DL_SYSTICK_config counts
+pin_events:                   # an edge of a pin of a port: its flag in RIS when the polarity the firmware set asks for it;
+                              # while that pin's interrupt is enabled and the NVIC lets group 1 through, the MCU runs the
+                              # vector GROUP1_IRQHandler of the firmware, which asks DriverLib which pin it was
+  - header: '^(driverlib|msp|dl_\w+)\.h$'
+    helper: gpio_interrupts
+    before: 'SilDl_GpioEdge(port, pin, edge)'
+    any: GROUP1_IRQHandler
+    argument: ''
+    firmware: true
+can_events:                   # an event of controller 0 (sim_can): while a flag of what happened is enabled in IE, routed
+                              # to a line that is enabled and reaches the CPU, and the NVIC lets CANFD0 through, the MCU
+                              # runs the vector of the firmware (SysConfig names it MCAN0_INST_IRQHandler). CANFD0 is
+                              # controller 0 (count_from 0).
+  - header: '^(driverlib|msp|dl_\w+)\.h$'
+    controllers: '^CANFD([0-9])$'
+    count_from: 0
+    before: 'SilDl_McanRaised(handle)'
+    rx_fifo0: 'CANFD0_IRQHandler()'
+    rx_fifo1: 'CANFD0_IRQHandler()'
+    tx_done: 'CANFD0_IRQHandler()'
+    firmware: true
+
+declarations:
+  - id: base
+    always: true
+    provides: ['NULL', size_t, bool, 'true', 'false', uint8_t, uint16_t, uint32_t, uint64_t, int8_t, int16_t, int32_t,
+               int64_t]
+    text: |
+      #include <stdbool.h>
+      #include <stddef.h>
+      #include <stdint.h>
+  - id: sysconfig_weak
+    always: true
+    text: |
+      /* SysConfig marks the functions it generates weak only for the compilers it knows (TI, IAR, GNU, which
+         includes clang); for MSVC they are plain functions */
+      #if !defined(SYSCONFIG_WEAK) && !defined(__GNUC__)
+      #define SYSCONFIG_WEAK
+      #endif
+  - id: vectors
+    always: true
+    text: |
+      /* interrupt vectors of the MSPM0G350x that a firmware defines by name and the platform may call */
+      void SysTick_Handler(void);
+      void GROUP0_IRQHandler(void);
+      void GROUP1_IRQHandler(void);
+      void CANFD0_IRQHandler(void);
+      void I2C0_IRQHandler(void);
+      void I2C1_IRQHandler(void);
+  - id: irqn
+    provides: [IRQn_Type, NonMaskableInt_IRQn, HardFault_IRQn, SVCall_IRQn, PendSV_IRQn, SysTick_IRQn, SYSCTL_INT_IRQn,
+               WWDT1_INT_IRQn, WWDT0_INT_IRQn, FLASHCTL_INT_IRQn, DEBUGSS_INT_IRQn, GPIOB_INT_IRQn, GPIOA_INT_IRQn,
+               TRNG_INT_IRQn, COMP0_INT_IRQn, COMP1_INT_IRQn, COMP2_INT_IRQn, TIMG8_INT_IRQn, UART3_INT_IRQn,
+               ADC0_INT_IRQn, ADC1_INT_IRQn, CANFD0_INT_IRQn, DAC0_INT_IRQn, SPI0_INT_IRQn, SPI1_INT_IRQn, UART1_INT_IRQn,
+               UART2_INT_IRQn, UART0_INT_IRQn, TIMG0_INT_IRQn, TIMG6_INT_IRQn, TIMA0_INT_IRQn, TIMA1_INT_IRQn,
+               TIMG7_INT_IRQn, TIMG12_INT_IRQn, I2C0_INT_IRQn, I2C1_INT_IRQn, AES_INT_IRQn, RTC_INT_IRQn, DMA_INT_IRQn]
+    text: |
+      /* the interrupt numbers of the MSPM0G350x; group 1 holds the ports of GPIO */
+      typedef enum {
+          NonMaskableInt_IRQn = -14, HardFault_IRQn = -13, SVCall_IRQn = -5, PendSV_IRQn = -2, SysTick_IRQn = -1,
+          SYSCTL_INT_IRQn = 0, WWDT1_INT_IRQn = 0, WWDT0_INT_IRQn = 0, FLASHCTL_INT_IRQn = 0, DEBUGSS_INT_IRQn = 0,
+          GPIOB_INT_IRQn = 1, GPIOA_INT_IRQn = 1, TRNG_INT_IRQn = 1, COMP0_INT_IRQn = 1, COMP1_INT_IRQn = 1,
+          COMP2_INT_IRQn = 1, TIMG8_INT_IRQn = 2, UART3_INT_IRQn = 3, ADC0_INT_IRQn = 4, ADC1_INT_IRQn = 5,
+          CANFD0_INT_IRQn = 6, DAC0_INT_IRQn = 7, SPI0_INT_IRQn = 9, SPI1_INT_IRQn = 10, UART1_INT_IRQn = 13,
+          UART2_INT_IRQn = 14, UART0_INT_IRQn = 15, TIMG0_INT_IRQn = 16, TIMG6_INT_IRQn = 17, TIMA0_INT_IRQn = 18,
+          TIMA1_INT_IRQn = 19, TIMG7_INT_IRQn = 20, TIMG12_INT_IRQn = 21, I2C0_INT_IRQn = 24, I2C1_INT_IRQn = 25,
+          AES_INT_IRQn = 28, RTC_INT_IRQn = 30, DMA_INT_IRQn = 31
+      } IRQn_Type;
+  - id: nvic
+    provides: [SilDl_NvicEnabled]
+    needs: [irqn]
+    text: |
+      /* the interrupt numbers 0 to 31 that the firmware switched on (NVIC_EnableIRQ), bit by number */
+      extern uint32_t SilDl_NvicEnabled;
+  - id: cmsis
+    provides: [__disable_irq, __enable_irq, __NOP, __WFI, __WFE]
+    text: |
+      #define __disable_irq() do { } while (0)
+      #define __enable_irq() do { } while (0)
+      #define __NOP() do { } while (0)
+      #define __WFI() do { } while (0)
+      #define __WFE() do { } while (0)
+  # ------------------------------------------------------------------ clocks and power (SYSCTL)
+  - id: sysctl
+    provides: [DL_SYSCTL_BOR_THRESHOLD_LEVEL, DL_SYSCTL_BOR_THRESHOLD_LEVEL_0, DL_SYSCTL_BOR_THRESHOLD_LEVEL_1,
+               DL_SYSCTL_BOR_THRESHOLD_LEVEL_2, DL_SYSCTL_BOR_THRESHOLD_LEVEL_3, DL_SYSCTL_SYSOSC_FREQ,
+               DL_SYSCTL_SYSOSC_FREQ_4M, DL_SYSCTL_SYSOSC_FREQ_BASE, DL_SYSCTL_SYSOSC_FREQ_USERTRIM, DL_SYSCTL_HFXT_RANGE,
+               DL_SYSCTL_HFXT_RANGE_4_8_MHZ, DL_SYSCTL_HFXT_RANGE_8_16_MHZ, DL_SYSCTL_HFXT_RANGE_16_32_MHZ,
+               DL_SYSCTL_HFXT_RANGE_32_48_MHZ, DL_SYSCTL_CLK_STATUS_HFCLK_GOOD, DL_SYSCTL_CLK_STATUS_SYSPLL_GOOD,
+               DL_SYSCTL_CLK_STATUS_LFXT_GOOD, DL_SYSCTL_CLK_STATUS_LFOSC_GOOD, DL_SYSCTL_CLK_STATUS_HSCLK_GOOD]
+    text: |
+      typedef enum {
+          DL_SYSCTL_BOR_THRESHOLD_LEVEL_0 = 0, DL_SYSCTL_BOR_THRESHOLD_LEVEL_1 = 1, DL_SYSCTL_BOR_THRESHOLD_LEVEL_2 = 2,
+          DL_SYSCTL_BOR_THRESHOLD_LEVEL_3 = 3
+      } DL_SYSCTL_BOR_THRESHOLD_LEVEL;
+      typedef enum {
+          DL_SYSCTL_SYSOSC_FREQ_4M = 1, DL_SYSCTL_SYSOSC_FREQ_BASE = 0, DL_SYSCTL_SYSOSC_FREQ_USERTRIM = 2
+      } DL_SYSCTL_SYSOSC_FREQ;
+      typedef enum {
+          DL_SYSCTL_HFXT_RANGE_4_8_MHZ = 0x0000, DL_SYSCTL_HFXT_RANGE_8_16_MHZ = 0x1000,
+          DL_SYSCTL_HFXT_RANGE_16_32_MHZ = 0x2000, DL_SYSCTL_HFXT_RANGE_32_48_MHZ = 0x3000
+      } DL_SYSCTL_HFXT_RANGE;
+      /* the bits of the clock status that say a clock started correctly */
+      #define DL_SYSCTL_CLK_STATUS_HFCLK_GOOD     (0x00000100U)
+      #define DL_SYSCTL_CLK_STATUS_SYSPLL_GOOD    (0x00000200U)
+      #define DL_SYSCTL_CLK_STATUS_LFXT_GOOD      (0x00000400U)
+      #define DL_SYSCTL_CLK_STATUS_LFOSC_GOOD     (0x00000800U)
+      #define DL_SYSCTL_CLK_STATUS_HSCLK_GOOD     (0x00200000U)
+  - id: systick
+    provides: [SilDl_SysTickTimer]
+    text: |
+      /* the timer of sim_mcu that DL_SYSTICK_config started, + 1 (0: none) */
+      extern int SilDl_SysTickTimer;
+  # ------------------------------------------------------------------ GPIO and the interrupt group
+  - id: gpio
+    provides: [GPIO_Regs, SilDl_Gpio, DL_GPIO_IIDX, DL_GPIO_IIDX_NO_INTR, DL_GPIO_INVERSION, DL_GPIO_INVERSION_ENABLE,
+               DL_GPIO_INVERSION_DISABLE, DL_GPIO_RESISTOR, DL_GPIO_RESISTOR_NONE, DL_GPIO_RESISTOR_PULL_UP,
+               DL_GPIO_RESISTOR_PULL_DOWN, DL_GPIO_HYSTERESIS, DL_GPIO_HYSTERESIS_ENABLE, DL_GPIO_HYSTERESIS_DISABLE,
+               DL_GPIO_WAKEUP, DL_GPIO_WAKEUP_ENABLE, DL_GPIO_WAKEUP_DISABLE, DL_GPIO_WAKEUP_ON_0, DL_GPIO_WAKEUP_ON_1,
+               SIL_DL_EDGE_RISE, SIL_DL_EDGE_FALL, SIL_DL_EDGE_RISE_FALL]
+    text: |
+      /* a port of GPIO: its number in sim_mcu (GPIOA 0, GPIOB 1) and what the firmware set up for its interrupts */
+      typedef struct {
+          uint32_t sil_port;
+          uint8_t sil_polarity[32];    /* the edges a pin detects: 0 none, 1 rising, 2 falling, 3 both */
+          uint32_t sil_imask;          /* the pins whose interrupt is enabled (IMASK) */
+          uint32_t sil_ris;            /* the pins whose edge came and was not cleared (RIS) */
+      } GPIO_Regs;
+      extern GPIO_Regs SilDl_Gpio[2];
+      typedef uint32_t DL_GPIO_IIDX;
+      #define DL_GPIO_IIDX_NO_INTR ((DL_GPIO_IIDX)0U)
+      typedef enum { DL_GPIO_INVERSION_ENABLE = 0x04000000, DL_GPIO_INVERSION_DISABLE = 0x00000000 } DL_GPIO_INVERSION;
+      typedef enum {
+          DL_GPIO_RESISTOR_NONE = 0x00000000, DL_GPIO_RESISTOR_PULL_UP = 0x00020000, DL_GPIO_RESISTOR_PULL_DOWN = 0x00010000
+      } DL_GPIO_RESISTOR;
+      typedef enum { DL_GPIO_HYSTERESIS_ENABLE = 0x00000000, DL_GPIO_HYSTERESIS_DISABLE = 0x00080000 } DL_GPIO_HYSTERESIS;
+      typedef enum {
+          DL_GPIO_WAKEUP_ENABLE = 0x08000000, DL_GPIO_WAKEUP_DISABLE = 0x00000000, DL_GPIO_WAKEUP_ON_0 = 0x08000000,
+          DL_GPIO_WAKEUP_ON_1 = 0x18000000
+      } DL_GPIO_WAKEUP;
+      /* the two bits of a pin in the polarity registers */
+      #define SIL_DL_EDGE_RISE      1UL
+      #define SIL_DL_EDGE_FALL      2UL
+      #define SIL_DL_EDGE_RISE_FALL 3UL
+  - id: gpio_port
+    pattern: '^GPIO([AB])$'
+    text: |
+      #define {0} (&SilDl_Gpio[(uint32_t)('{1}' - 'A')])
+    needs: [gpio]
+  - id: gpio_pin
+    pattern: '^DL_GPIO_PIN_([0-9]|[12][0-9]|3[01])$'
+    text: |
+      #define {0} (1UL << {1}U)
+  - id: gpio_pin_edge
+    pattern: '^DL_GPIO_PIN_([0-9]|[12][0-9]|3[01])_EDGE_(RISE|FALL|RISE_FALL)$'
+    text: |
+      #define {0} (SIL_DL_EDGE_{2} << (2U * ({1}U % 16U)))
+    needs: [gpio]
+  - id: gpio_iidx
+    pattern: '^DL_GPIO_IIDX_DIO([0-9]|[12][0-9]|3[01])$'
+    text: |
+      #define {0} ((DL_GPIO_IIDX)({1}U + 1U))
+    needs: [gpio]
+  - id: iomux_pin
+    pattern: '^IOMUX_PINCM([1-9][0-9]?)$'
+    text: |
+      #define {0} ((uint32_t)({1}U - 1U))
+  - id: iomux_function
+    pattern: '^IOMUX_PINCM([1-9][0-9]?)_PF_(\w+)$'
+    text: |
+      #define {0} ((uint32_t)0U)
+  - id: interrupt_group
+    provides: [DL_INTERRUPT_GROUP, DL_INTERRUPT_GROUP_0, DL_INTERRUPT_GROUP_1, DL_INTERRUPT_GROUP1_IIDX_GPIOA,
+               DL_INTERRUPT_GROUP1_IIDX_GPIOB]
+    text: |
+      typedef enum { DL_INTERRUPT_GROUP_0 = 0, DL_INTERRUPT_GROUP_1 = 1 } DL_INTERRUPT_GROUP;
+      /* the interrupt index of group 1 for a port of GPIO */
+      #define DL_INTERRUPT_GROUP1_IIDX_GPIOA (1U)
+      #define DL_INTERRUPT_GROUP1_IIDX_GPIOB (2U)
+  # ------------------------------------------------------------------ I2C (the controller of sim_i2c)
+  - id: i2c
+    provides: [I2C_Regs, SilDl_I2c, SIL_DL_I2C_FIFO_BYTES, DL_I2C_CLOCK, DL_I2C_CLOCK_BUSCLK, DL_I2C_CLOCK_MFCLK,
+               DL_I2C_CLOCK_DIVIDE, DL_I2C_CLOCK_DIVIDE_1, DL_I2C_CLOCK_DIVIDE_2, DL_I2C_CLOCK_DIVIDE_3,
+               DL_I2C_CLOCK_DIVIDE_4, DL_I2C_CLOCK_DIVIDE_5, DL_I2C_CLOCK_DIVIDE_6, DL_I2C_CLOCK_DIVIDE_7,
+               DL_I2C_CLOCK_DIVIDE_8, DL_I2C_ClockConfig]
+    text: |
+      /* an I2C module: its bus of the platform part sim_i2c and the clock the firmware gave it */
+      typedef struct {
+          uint32_t sil_bus;
+          uint32_t sil_clock;          /* the source of DL_I2C_setClockConfig */
+          uint32_t sil_divide;         /* its divider */
+      } I2C_Regs;
+      extern I2C_Regs SilDl_I2c[2];
+      /* the depth of the transmit and the receive FIFO of a controller (8 entries on the MSPM0G350x) */
+      #define SIL_DL_I2C_FIFO_BYTES 8U
+      typedef enum { DL_I2C_CLOCK_BUSCLK = 0x00000008, DL_I2C_CLOCK_MFCLK = 0x00000004 } DL_I2C_CLOCK;
+      typedef enum {
+          DL_I2C_CLOCK_DIVIDE_1 = 0, DL_I2C_CLOCK_DIVIDE_2 = 1, DL_I2C_CLOCK_DIVIDE_3 = 2, DL_I2C_CLOCK_DIVIDE_4 = 3,
+          DL_I2C_CLOCK_DIVIDE_5 = 4, DL_I2C_CLOCK_DIVIDE_6 = 5, DL_I2C_CLOCK_DIVIDE_7 = 6, DL_I2C_CLOCK_DIVIDE_8 = 7
+      } DL_I2C_CLOCK_DIVIDE;
+      typedef struct {
+          DL_I2C_CLOCK clockSel;
+          DL_I2C_CLOCK_DIVIDE divideRatio;
+      } DL_I2C_ClockConfig;
+  - id: i2c_instance
+    pattern: '^I2C([01])$'
+    text: |
+      #define {0} (&SilDl_I2c[{1}U])
+    needs: [i2c]
+  - id: i2c_controller
+    provides: [DL_I2C_CONTROLLER_DIRECTION, DL_I2C_CONTROLLER_DIRECTION_TX, DL_I2C_CONTROLLER_DIRECTION_RX,
+               DL_I2C_CONTROLLER_START, DL_I2C_CONTROLLER_START_ENABLE, DL_I2C_CONTROLLER_START_DISABLE,
+               DL_I2C_CONTROLLER_STOP, DL_I2C_CONTROLLER_STOP_ENABLE, DL_I2C_CONTROLLER_STOP_DISABLE,
+               DL_I2C_CONTROLLER_ACK, DL_I2C_CONTROLLER_ACK_ENABLE, DL_I2C_CONTROLLER_ACK_DISABLE,
+               DL_I2C_CONTROLLER_STATUS_BUSY, DL_I2C_CONTROLLER_STATUS_ERROR, DL_I2C_CONTROLLER_STATUS_ADDR_ACK,
+               DL_I2C_CONTROLLER_STATUS_DATA_ACK, DL_I2C_CONTROLLER_STATUS_ARBITRATION_LOST,
+               DL_I2C_CONTROLLER_STATUS_IDLE, DL_I2C_CONTROLLER_STATUS_BUSY_BUS, DL_I2C_TX_FIFO_LEVEL,
+               DL_I2C_TX_FIFO_LEVEL_EMPTY, DL_I2C_TX_FIFO_LEVEL_BYTES_1, DL_I2C_TX_FIFO_LEVEL_BYTES_2,
+               DL_I2C_TX_FIFO_LEVEL_BYTES_3, DL_I2C_TX_FIFO_LEVEL_BYTES_4, DL_I2C_TX_FIFO_LEVEL_BYTES_5,
+               DL_I2C_TX_FIFO_LEVEL_BYTES_6, DL_I2C_TX_FIFO_LEVEL_BYTES_7, DL_I2C_RX_FIFO_LEVEL,
+               DL_I2C_RX_FIFO_LEVEL_BYTES_1, DL_I2C_RX_FIFO_LEVEL_BYTES_2, DL_I2C_RX_FIFO_LEVEL_BYTES_3,
+               DL_I2C_RX_FIFO_LEVEL_BYTES_4, DL_I2C_RX_FIFO_LEVEL_BYTES_5, DL_I2C_RX_FIFO_LEVEL_BYTES_6,
+               DL_I2C_RX_FIFO_LEVEL_BYTES_7, DL_I2C_RX_FIFO_LEVEL_BYTES_8, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH,
+               DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_5NS, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_10NS,
+               DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_25NS, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_50NS]
+    text: |
+      typedef enum { DL_I2C_CONTROLLER_DIRECTION_TX = 0, DL_I2C_CONTROLLER_DIRECTION_RX = 1 } DL_I2C_CONTROLLER_DIRECTION;
+      typedef enum { DL_I2C_CONTROLLER_START_ENABLE = 0x2, DL_I2C_CONTROLLER_START_DISABLE = 0x0 } DL_I2C_CONTROLLER_START;
+      typedef enum { DL_I2C_CONTROLLER_STOP_ENABLE = 0x4, DL_I2C_CONTROLLER_STOP_DISABLE = 0x0 } DL_I2C_CONTROLLER_STOP;
+      typedef enum { DL_I2C_CONTROLLER_ACK_ENABLE = 0x8, DL_I2C_CONTROLLER_ACK_DISABLE = 0x0 } DL_I2C_CONTROLLER_ACK;
+      /* the bits of the controller status: BUSY while a transfer runs, ERROR and ADDR_ACK or DATA_ACK when the address
+         or a byte was not acknowledged, IDLE, BUSY_BUS between a START and its STOP */
+      #define DL_I2C_CONTROLLER_STATUS_BUSY              (0x00000001U)
+      #define DL_I2C_CONTROLLER_STATUS_ERROR             (0x00000002U)
+      #define DL_I2C_CONTROLLER_STATUS_ADDR_ACK          (0x00000004U)
+      #define DL_I2C_CONTROLLER_STATUS_DATA_ACK          (0x00000008U)
+      #define DL_I2C_CONTROLLER_STATUS_ARBITRATION_LOST  (0x00000010U)
+      #define DL_I2C_CONTROLLER_STATUS_IDLE              (0x00000020U)
+      #define DL_I2C_CONTROLLER_STATUS_BUSY_BUS          (0x00000040U)
+      typedef enum {
+          DL_I2C_TX_FIFO_LEVEL_EMPTY = 0, DL_I2C_TX_FIFO_LEVEL_BYTES_1 = 1, DL_I2C_TX_FIFO_LEVEL_BYTES_2 = 2,
+          DL_I2C_TX_FIFO_LEVEL_BYTES_3 = 3, DL_I2C_TX_FIFO_LEVEL_BYTES_4 = 4, DL_I2C_TX_FIFO_LEVEL_BYTES_5 = 5,
+          DL_I2C_TX_FIFO_LEVEL_BYTES_6 = 6, DL_I2C_TX_FIFO_LEVEL_BYTES_7 = 7
+      } DL_I2C_TX_FIFO_LEVEL;
+      typedef enum {
+          DL_I2C_RX_FIFO_LEVEL_BYTES_1 = 0x000, DL_I2C_RX_FIFO_LEVEL_BYTES_2 = 0x100, DL_I2C_RX_FIFO_LEVEL_BYTES_3 = 0x200,
+          DL_I2C_RX_FIFO_LEVEL_BYTES_4 = 0x300, DL_I2C_RX_FIFO_LEVEL_BYTES_5 = 0x400, DL_I2C_RX_FIFO_LEVEL_BYTES_6 = 0x500,
+          DL_I2C_RX_FIFO_LEVEL_BYTES_7 = 0x600, DL_I2C_RX_FIFO_LEVEL_BYTES_8 = 0x700
+      } DL_I2C_RX_FIFO_LEVEL;
+      typedef enum {
+          DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_5NS = 0x000, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_10NS = 0x200,
+          DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_25NS = 0x400, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH_50NS = 0x600
+      } DL_I2C_ANALOG_GLITCH_FILTER_WIDTH;
+  # ------------------------------------------------------------------ MCAN (controller 0 of sim_can)
+  - id: mcan
+    provides: [MCAN_Regs, SilDl_Canfd0, CANFD0]
+    needs: [nvic, mcan_constants]
+    text: |
+      /* the CAN-FD module (an M_CAN): controller 0 of the platform part sim_can, and what the firmware set through
+         DriverLib, which takes effect when the controller leaves its initialization mode (DL_MCAN_setOpMode) */
+      typedef struct {
+          uint32_t sil_controller;
+          uint32_t sil_init;           /* CCCR.INIT: 1 after a reset, 0 in operation */
+          uint32_t sil_anfs;           /* the global filter: frames no filter takes, standard (0 FIFO 0, 1 FIFO 1, else reject) */
+          uint32_t sil_anfe;           /* ... extended */
+          uint32_t sil_rrfs;           /* 1: remote standard frames are rejected */
+          uint32_t sil_rrfe;           /* 1: remote extended frames are rejected */
+          uint32_t sil_tx_buffers;     /* dedicated transmit buffers */
+          uint32_t sil_tx_fifo;        /* the elements of the transmit FIFO */
+          uint32_t sil_rx_fifo0;       /* the elements of receive FIFO 0 */
+          uint32_t sil_rx_fifo1;       /* the elements of receive FIFO 1 */
+          uint32_t sil_ie;             /* IE: the flags that reach an interrupt line */
+          uint32_t sil_ils;            /* ILS: a flag whose bit is 1 goes to line 1, else to line 0 */
+          uint32_t sil_ile;            /* ILE: bit 0 line 0, bit 1 line 1 */
+          uint32_t sil_txbtie;         /* TXBTIE: the transmit buffers whose transmission sets TC */
+          uint32_t sil_imask;          /* IMASK of the module: the lines that reach the CPU */
+      } MCAN_Regs;
+      extern MCAN_Regs SilDl_Canfd0;
+      #define CANFD0 (&SilDl_Canfd0)
+  - id: mcan_constants
+    provides: [DL_MCAN_OPERATION_MODE, DL_MCAN_OPERATION_MODE_NORMAL, DL_MCAN_OPERATION_MODE_SW_INIT, DL_MCAN_MEM_TYPE,
+               DL_MCAN_MEM_TYPE_BUF, DL_MCAN_MEM_TYPE_FIFO, DL_MCAN_RX_FIFO_NUM, DL_MCAN_RX_FIFO_NUM_0,
+               DL_MCAN_RX_FIFO_NUM_1, DL_MCAN_ELEM_SIZE, DL_MCAN_ELEM_SIZE_8BYTES, DL_MCAN_ELEM_SIZE_12BYTES,
+               DL_MCAN_ELEM_SIZE_16BYTES, DL_MCAN_ELEM_SIZE_20BYTES, DL_MCAN_ELEM_SIZE_24BYTES, DL_MCAN_ELEM_SIZE_32BYTES,
+               DL_MCAN_ELEM_SIZE_48BYTES, DL_MCAN_ELEM_SIZE_64BYTES, DL_MCAN_TIMEOUT_SELECT, DL_MCAN_TIMEOUT_SELECT_CONT,
+               DL_MCAN_TIMEOUT_SELECT_TX_EVENT_FIFO, DL_MCAN_TIMEOUT_SELECT_RX_FIFO0, DL_MCAN_TIMEOUT_SELECT_RX_FIFO1,
+               DL_MCAN_INTR_LINE_NUM, DL_MCAN_INTR_LINE_NUM_0, DL_MCAN_INTR_LINE_NUM_1, DL_MCAN_INTR_SRC_MCAN,
+               DL_MCAN_INTR_SRC_MCAN_EXT_TS, DL_MCAN_INTR_SRC_MCAN_LINE_0, DL_MCAN_INTR_SRC_MCAN_LINE_1, DL_MCAN_ERR_CODE,
+               DL_MCAN_ERR_CODE_NO_ERROR, DL_MCAN_ERR_CODE_STUFF_ERROR, DL_MCAN_ERR_CODE_FORM_ERROR,
+               DL_MCAN_ERR_CODE_ACK_ERROR, DL_MCAN_ERR_CODE_BIT1_ERROR, DL_MCAN_ERR_CODE_BIT0_ERROR,
+               DL_MCAN_ERR_CODE_CRC_ERROR, DL_MCAN_ERR_CODE_NO_CHANGE, DL_MCAN_FCLK, DL_MCAN_FCLK_HFCLK,
+               DL_MCAN_FCLK_SYSPLLCLK1, DL_MCAN_FCLK_DIV, DL_MCAN_FCLK_DIV_1, DL_MCAN_FCLK_DIV_2, DL_MCAN_FCLK_DIV_4,
+               DL_MCAN_IIDX, DL_MCAN_IIDX_LINE0, DL_MCAN_IIDX_LINE1, DL_MCAN_MAX_PAYLOAD_BYTES, DL_MCAN_INTERRUPT_RF0N,
+               DL_MCAN_INTERRUPT_RF0W, DL_MCAN_INTERRUPT_RF0F, DL_MCAN_INTERRUPT_RF0L, DL_MCAN_INTERRUPT_RF1N,
+               DL_MCAN_INTERRUPT_RF1W, DL_MCAN_INTERRUPT_RF1F, DL_MCAN_INTERRUPT_RF1L, DL_MCAN_INTERRUPT_HPM,
+               DL_MCAN_INTERRUPT_TC, DL_MCAN_INTERRUPT_TCF, DL_MCAN_INTERRUPT_TFE, DL_MCAN_INTERRUPT_TEFN,
+               DL_MCAN_INTERRUPT_TEFW, DL_MCAN_INTERRUPT_TEFF, DL_MCAN_INTERRUPT_TEFL, DL_MCAN_INTERRUPT_TSW,
+               DL_MCAN_INTERRUPT_MRAF, DL_MCAN_INTERRUPT_TOO, DL_MCAN_INTERRUPT_DRX, DL_MCAN_INTERRUPT_BEU,
+               DL_MCAN_INTERRUPT_ELO, DL_MCAN_INTERRUPT_EP, DL_MCAN_INTERRUPT_EW, DL_MCAN_INTERRUPT_BO,
+               DL_MCAN_INTERRUPT_WDI, DL_MCAN_INTERRUPT_PEA, DL_MCAN_INTERRUPT_PED, DL_MCAN_INTERRUPT_ARA,
+               DL_MCAN_INTR_MASK_ALL, DL_MCAN_MSP_INTERRUPT_LINE0, DL_MCAN_MSP_INTERRUPT_LINE1,
+               DL_MCAN_MSP_INTERRUPT_SINGLE_ERROR_CORRECTION, DL_MCAN_MSP_INTERRUPT_DOUBLE_ERROR_DETECTION,
+               DL_MCAN_MSP_INTERRUPT_TIMESTAMP_OVERFLOW, DL_MCAN_MSP_INTERRUPT_WAKEUP]
+    text: |
+      typedef enum { DL_MCAN_OPERATION_MODE_NORMAL = 0, DL_MCAN_OPERATION_MODE_SW_INIT = 1 } DL_MCAN_OPERATION_MODE;
+      typedef enum { DL_MCAN_MEM_TYPE_BUF = 0, DL_MCAN_MEM_TYPE_FIFO = 1 } DL_MCAN_MEM_TYPE;
+      typedef enum { DL_MCAN_RX_FIFO_NUM_0 = 0, DL_MCAN_RX_FIFO_NUM_1 = 1 } DL_MCAN_RX_FIFO_NUM;
+      typedef enum {
+          DL_MCAN_ELEM_SIZE_8BYTES = 0, DL_MCAN_ELEM_SIZE_12BYTES = 1, DL_MCAN_ELEM_SIZE_16BYTES = 2,
+          DL_MCAN_ELEM_SIZE_20BYTES = 3, DL_MCAN_ELEM_SIZE_24BYTES = 4, DL_MCAN_ELEM_SIZE_32BYTES = 5,
+          DL_MCAN_ELEM_SIZE_48BYTES = 6, DL_MCAN_ELEM_SIZE_64BYTES = 7
+      } DL_MCAN_ELEM_SIZE;
+      typedef enum {
+          DL_MCAN_TIMEOUT_SELECT_CONT = 0, DL_MCAN_TIMEOUT_SELECT_TX_EVENT_FIFO = 1, DL_MCAN_TIMEOUT_SELECT_RX_FIFO0 = 2,
+          DL_MCAN_TIMEOUT_SELECT_RX_FIFO1 = 3
+      } DL_MCAN_TIMEOUT_SELECT;
+      typedef enum { DL_MCAN_INTR_LINE_NUM_0 = 0, DL_MCAN_INTR_LINE_NUM_1 = 1 } DL_MCAN_INTR_LINE_NUM;
+      typedef enum {
+          DL_MCAN_INTR_SRC_MCAN_EXT_TS = 0, DL_MCAN_INTR_SRC_MCAN_LINE_0 = 1, DL_MCAN_INTR_SRC_MCAN_LINE_1 = 2
+      } DL_MCAN_INTR_SRC_MCAN;
+      typedef enum {
+          DL_MCAN_ERR_CODE_NO_ERROR = 0, DL_MCAN_ERR_CODE_STUFF_ERROR = 1, DL_MCAN_ERR_CODE_FORM_ERROR = 2,
+          DL_MCAN_ERR_CODE_ACK_ERROR = 3, DL_MCAN_ERR_CODE_BIT1_ERROR = 4, DL_MCAN_ERR_CODE_BIT0_ERROR = 5,
+          DL_MCAN_ERR_CODE_CRC_ERROR = 6, DL_MCAN_ERR_CODE_NO_CHANGE = 7
+      } DL_MCAN_ERR_CODE;
+      typedef enum { DL_MCAN_FCLK_HFCLK = 0x000, DL_MCAN_FCLK_SYSPLLCLK1 = 0x100 } DL_MCAN_FCLK;
+      typedef enum { DL_MCAN_FCLK_DIV_1 = 0, DL_MCAN_FCLK_DIV_2 = 1, DL_MCAN_FCLK_DIV_4 = 2 } DL_MCAN_FCLK_DIV;
+      /* the pending interrupt line of the module: 1 line 0, 2 line 1 (0: none) */
+      typedef enum { DL_MCAN_IIDX_LINE1 = 2, DL_MCAN_IIDX_LINE0 = 1 } DL_MCAN_IIDX;
+      #define DL_MCAN_MAX_PAYLOAD_BYTES (64U)
+      /* the flags of IR and the bits of IE, ILS and of DL_MCAN_getIntrStatus (those of the M_CAN) */
+      #define DL_MCAN_INTERRUPT_RF0N (0x00000001U)
+      #define DL_MCAN_INTERRUPT_RF0W (0x00000002U)
+      #define DL_MCAN_INTERRUPT_RF0F (0x00000004U)
+      #define DL_MCAN_INTERRUPT_RF0L (0x00000008U)
+      #define DL_MCAN_INTERRUPT_RF1N (0x00000010U)
+      #define DL_MCAN_INTERRUPT_RF1W (0x00000020U)
+      #define DL_MCAN_INTERRUPT_RF1F (0x00000040U)
+      #define DL_MCAN_INTERRUPT_RF1L (0x00000080U)
+      #define DL_MCAN_INTERRUPT_HPM  (0x00000100U)
+      #define DL_MCAN_INTERRUPT_TC   (0x00000200U)
+      #define DL_MCAN_INTERRUPT_TCF  (0x00000400U)
+      #define DL_MCAN_INTERRUPT_TFE  (0x00000800U)
+      #define DL_MCAN_INTERRUPT_TEFN (0x00001000U)
+      #define DL_MCAN_INTERRUPT_TEFW (0x00002000U)
+      #define DL_MCAN_INTERRUPT_TEFF (0x00004000U)
+      #define DL_MCAN_INTERRUPT_TEFL (0x00008000U)
+      #define DL_MCAN_INTERRUPT_TSW  (0x00010000U)
+      #define DL_MCAN_INTERRUPT_MRAF (0x00020000U)
+      #define DL_MCAN_INTERRUPT_TOO  (0x00040000U)
+      #define DL_MCAN_INTERRUPT_DRX  (0x00080000U)
+      #define DL_MCAN_INTERRUPT_BEU  (0x00200000U)
+      #define DL_MCAN_INTERRUPT_ELO  (0x00400000U)
+      #define DL_MCAN_INTERRUPT_EP   (0x00800000U)
+      #define DL_MCAN_INTERRUPT_EW   (0x01000000U)
+      #define DL_MCAN_INTERRUPT_BO   (0x02000000U)
+      #define DL_MCAN_INTERRUPT_WDI  (0x04000000U)
+      #define DL_MCAN_INTERRUPT_PEA  (0x08000000U)
+      #define DL_MCAN_INTERRUPT_PED  (0x10000000U)
+      #define DL_MCAN_INTERRUPT_ARA  (0x20000000U)
+      #define DL_MCAN_INTR_MASK_ALL  (0x3FEFFFFFU)
+      /* the interrupts of the module itself (its IMASK): the two lines first */
+      #define DL_MCAN_MSP_INTERRUPT_LINE0                   (0x00000001U)
+      #define DL_MCAN_MSP_INTERRUPT_LINE1                   (0x00000002U)
+      #define DL_MCAN_MSP_INTERRUPT_SINGLE_ERROR_CORRECTION (0x00000004U)
+      #define DL_MCAN_MSP_INTERRUPT_DOUBLE_ERROR_DETECTION  (0x00000008U)
+      #define DL_MCAN_MSP_INTERRUPT_TIMESTAMP_OVERFLOW      (0x00000010U)
+      #define DL_MCAN_MSP_INTERRUPT_WAKEUP                  (0x00000020U)
+  - id: mcan_types
+    provides: [DL_MCAN_ClockConfig, DL_MCAN_BitTimingParams, DL_MCAN_TDCConfig, DL_MCAN_GlobalFiltConfig,
+               DL_MCAN_InitParams, DL_MCAN_ConfigParams, DL_MCAN_MsgRAMConfigParams, DL_MCAN_ProtocolStatus,
+               DL_MCAN_RxFIFOStatus, DL_MCAN_TxFIFOStatus, DL_MCAN_TxBufElement, DL_MCAN_RxBufElement, DL_MCAN_RevisionId,
+               DL_MCAN_backupConfig]
+    needs: [base, mcan_constants]
+    text: |
+      typedef struct { DL_MCAN_FCLK clockSel; DL_MCAN_FCLK_DIV divider; } DL_MCAN_ClockConfig;
+      typedef struct {
+          uint32_t nomRatePrescalar;
+          uint32_t nomTimeSeg1;
+          uint32_t nomTimeSeg2;
+          uint32_t nomSynchJumpWidth;
+          uint32_t dataRatePrescalar;
+          uint32_t dataTimeSeg1;
+          uint32_t dataTimeSeg2;
+          uint32_t dataSynchJumpWidth;
+      } DL_MCAN_BitTimingParams;
+      typedef struct { uint32_t tdcf; uint32_t tdco; } DL_MCAN_TDCConfig;
+      typedef struct { uint32_t rrfe; uint32_t rrfs; uint32_t anfe; uint32_t anfs; } DL_MCAN_GlobalFiltConfig;
+      typedef struct {
+          uint32_t fdMode;
+          uint32_t brsEnable;
+          uint32_t txpEnable;
+          uint32_t efbi;
+          uint32_t pxhddisable;
+          uint32_t darEnable;
+          uint32_t wkupReqEnable;
+          uint32_t autoWkupEnable;
+          uint32_t emulationEnable;
+          uint32_t wdcPreload;
+          DL_MCAN_TDCConfig tdcConfig;
+          uint32_t tdcEnable;
+      } DL_MCAN_InitParams;
+      typedef struct {
+          uint32_t monEnable;
+          uint32_t asmEnable;
+          uint32_t tsPrescalar;
+          uint32_t tsSelect;
+          uint32_t timeoutSelect;
+          uint32_t timeoutPreload;
+          uint32_t timeoutCntEnable;
+          DL_MCAN_GlobalFiltConfig filterConfig;
+      } DL_MCAN_ConfigParams;
+      typedef struct {
+          uint32_t flssa;
+          uint32_t lss;
+          uint32_t flesa;
+          uint32_t lse;
+          uint32_t txStartAddr;
+          uint32_t txBufNum;
+          uint32_t txFIFOSize;
+          uint32_t txBufMode;
+          uint32_t txBufElemSize;
+          uint32_t txEventFIFOStartAddr;
+          uint32_t txEventFIFOSize;
+          uint32_t txEventFIFOWaterMark;
+          uint32_t rxFIFO0startAddr;
+          uint32_t rxFIFO0size;
+          uint32_t rxFIFO0waterMark;
+          uint32_t rxFIFO0OpMode;
+          uint32_t rxFIFO1startAddr;
+          uint32_t rxFIFO1size;
+          uint32_t rxFIFO1waterMark;
+          uint32_t rxFIFO1OpMode;
+          uint32_t rxBufStartAddr;
+          uint32_t rxBufElemSize;
+          uint32_t rxFIFO0ElemSize;
+          uint32_t rxFIFO1ElemSize;
+      } DL_MCAN_MsgRAMConfigParams;
+      typedef struct {
+          uint32_t lastErrCode;
+          uint32_t act;
+          uint32_t errPassive;
+          uint32_t warningStatus;
+          uint32_t busOffStatus;
+          uint32_t dlec;
+          uint32_t resi;
+          uint32_t rbrs;
+          uint32_t rfdf;
+          uint32_t pxe;
+          uint32_t tdcv;
+      } DL_MCAN_ProtocolStatus;
+      typedef struct {
+          uint32_t num;
+          uint32_t fillLvl;
+          uint32_t getIdx;
+          uint32_t putIdx;
+          uint32_t fifoFull;
+          uint32_t msgLost;
+      } DL_MCAN_RxFIFOStatus;
+      typedef struct { uint32_t freeLvl; uint32_t getIdx; uint32_t putIdx; uint32_t fifoFull; } DL_MCAN_TxFIFOStatus;
+      /* an element of the message RAM: the identifier as the M_CAN keeps it (a standard one in bits 28 to 18) */
+      typedef struct {
+          uint32_t id;
+          uint32_t rtr;
+          uint32_t xtd;
+          uint32_t esi;
+          uint32_t dlc;
+          uint32_t brs;
+          uint32_t fdf;
+          uint32_t efc;
+          uint32_t mm;
+          uint8_t data[DL_MCAN_MAX_PAYLOAD_BYTES];
+      } DL_MCAN_TxBufElement;
+      typedef struct {
+          uint32_t id;
+          uint32_t rtr;
+          uint32_t xtd;
+          uint32_t esi;
+          uint32_t rxts;
+          uint32_t dlc;
+          uint32_t brs;
+          uint32_t fdf;
+          uint32_t fidx;
+          uint32_t anmf;
+          uint8_t data[DL_MCAN_MAX_PAYLOAD_BYTES];
+      } DL_MCAN_RxBufElement;
+      typedef struct {
+          uint32_t scheme;
+          uint32_t modId;
+          uint32_t major;
+          uint32_t minor;
+          uint32_t day;
+          uint32_t mon;
+          uint32_t year;
+          uint32_t subStep;
+          uint32_t step;
+          uint32_t rel;
+      } DL_MCAN_RevisionId;
+      /* what a retention keeps of the module; the stand-ins keep the module as it is, so only the flag is used */
+      typedef struct { uint32_t sil_saved; bool backupRdy; } DL_MCAN_backupConfig;
+
+helpers:                      # platform code of sil_stubs.c, written when a function or a declaration of "for" is used
+  - id: nvic_storage
+    for: [nvic]
+    start: SilDl_NvicEnabled = 0U;
+    text: |
+      uint32_t SilDl_NvicEnabled;
+  - id: systick_storage
+    for: [systick]
+    start: SilDl_SysTickTimer = 0;
+    text: |
+      int SilDl_SysTickTimer;
+  - id: gpio_storage
+    for: [gpio]
+    start: SilDl_ClearGpio();
+    text: |
+      GPIO_Regs SilDl_Gpio[2];
+
+      static void SilDl_ClearGpio(void)
+      {
+          uint32_t port;
+          uint32_t pin;
+          for (port = 0U; port < 2U; ++port) {
+              SilDl_Gpio[port].sil_port = port;
+              for (pin = 0U; pin < 32U; ++pin) {
+                  SilDl_Gpio[port].sil_polarity[pin] = 0U;
+              }
+              SilDl_Gpio[port].sil_imask = 0U;
+              SilDl_Gpio[port].sil_ris = 0U;
+          }
+      }
+  - id: gpio_interrupts
+    for: [DL_GPIO_setLowerPinsPolarity, DL_GPIO_setUpperPinsPolarity, DL_GPIO_getPendingInterrupt,
+          DL_Interrupt_getPendingGroup]
+    text: |
+      /* DL_GPIO_setLowerPinsPolarity and setUpperPinsPolarity: the polarity of each pin of a half of the port (two bits:
+         1 rising, 2 falling, 3 both), added to what the pin had as in the register, and the edges sim_mcu records */
+      static void SilDl_GpioPolarity(GPIO_Regs *gpio, uint32_t first, uint32_t polarity)
+      {
+          uint32_t k;
+          uint32_t bits;
+          for (k = 0U; k < 16U; ++k) {
+              bits = (polarity >> (2U * k)) & 3U;
+              if (bits != 0U) {
+                  gpio->sil_polarity[first + k] = (uint8_t)(gpio->sil_polarity[first + k] | bits);
+                  SimMcu_PinEdges(gpio->sil_port, first + k,
+                                  (((gpio->sil_polarity[first + k] & 1U) != 0U) ? SIM_MCU_EDGE_RISING : 0U) |
+                                  (((gpio->sil_polarity[first + k] & 2U) != 0U) ? SIM_MCU_EDGE_FALLING : 0U));
+              }
+          }
+      }
+
+      /* an edge sim_mcu recorded: the flag of its pin in RIS when its polarity asks for that edge; 1 when the MCU then
+         runs the vector of group 1 (the pin's interrupt is enabled in IMASK and the NVIC lets the group through) */
+      static int SilDl_GpioEdge(uint32_t port, uint32_t pin, uint32_t edge)
+      {
+          GPIO_Regs *gpio;
+          uint32_t wanted;
+          if ((port >= 2U) || (pin >= 32U)) {
+              return 0;
+          }
+          gpio = &SilDl_Gpio[port];
+          wanted = (((gpio->sil_polarity[pin] & 1U) != 0U) ? SIM_MCU_EDGE_RISING : 0U) |
+                   (((gpio->sil_polarity[pin] & 2U) != 0U) ? SIM_MCU_EDGE_FALLING : 0U);
+          if ((wanted & edge) == 0U) {
+              return 0;
+          }
+          gpio->sil_ris |= (1UL << pin);
+          return (((gpio->sil_ris & gpio->sil_imask) != 0U) &&
+                  ((SilDl_NvicEnabled & (1UL << (uint32_t)GPIOA_INT_IRQn)) != 0U)) ? 1 : 0;
+      }
+
+      /* DL_GPIO_getPendingInterrupt: the lowest pin whose flag is set and enabled (its index: the pin + 1), whose flag
+         the read clears; 0 for none */
+      static uint32_t SilDl_GpioPending(GPIO_Regs *gpio)
+      {
+          uint32_t pending = gpio->sil_ris & gpio->sil_imask;
+          uint32_t k;
+          for (k = 0U; k < 32U; ++k) {
+              if ((pending & (1UL << k)) != 0U) {
+                  gpio->sil_ris &= ~(1UL << k);
+                  return k + 1U;
+              }
+          }
+          return 0U;
+      }
+
+      /* DL_Interrupt_getPendingGroup: group 1 holds the ports of GPIO (GPIOA first); nothing else of a group is modelled */
+      static uint32_t SilDl_GroupPending(uint32_t group)
+      {
+          if (group != (uint32_t)DL_INTERRUPT_GROUP_1) {
+              return 0U;
+          }
+          if ((SilDl_Gpio[0].sil_ris & SilDl_Gpio[0].sil_imask) != 0U) {
+              return DL_INTERRUPT_GROUP1_IIDX_GPIOA;
+          }
+          if ((SilDl_Gpio[1].sil_ris & SilDl_Gpio[1].sil_imask) != 0U) {
+              return DL_INTERRUPT_GROUP1_IIDX_GPIOB;
+          }
+          return 0U;
+      }
+  - id: i2c_storage
+    for: [i2c]
+    start: SilDl_ClearI2c();
+    text: |
+      I2C_Regs SilDl_I2c[2];
+
+      static void SilDl_ClearI2c(void)
+      {
+          uint32_t k;
+          for (k = 0U; k < 2U; ++k) {
+              SilDl_I2c[k].sil_bus = k;
+              SilDl_I2c[k].sil_clock = 0U;
+              SilDl_I2c[k].sil_divide = 0U;
+          }
+      }
+  - id: mcan_storage
+    for: [mcan]
+    start: SilDl_McanClear(&SilDl_Canfd0);
+    text: |
+      MCAN_Regs SilDl_Canfd0;
+
+      /* the module as after a reset: in its initialization mode, nothing set up */
+      static void SilDl_McanClear(MCAN_Regs *mcan)
+      {
+          mcan->sil_controller = 0U;
+          mcan->sil_init = 1U;
+          mcan->sil_anfs = 0U;
+          mcan->sil_anfe = 0U;
+          mcan->sil_rrfs = 0U;
+          mcan->sil_rrfe = 0U;
+          mcan->sil_tx_buffers = 0U;
+          mcan->sil_tx_fifo = 0U;
+          mcan->sil_rx_fifo0 = 0U;
+          mcan->sil_rx_fifo1 = 0U;
+          mcan->sil_ie = 0U;
+          mcan->sil_ils = 0U;
+          mcan->sil_ile = 0U;
+          mcan->sil_txbtie = 0U;
+          mcan->sil_imask = 0U;
+      }
+  - id: mcan_steps
+    for: [DL_MCAN_reset, DL_MCAN_setOpMode, DL_MCAN_getPendingInterrupt, DL_MCAN_getIntrStatus, DL_MCAN_clearIntrStatus,
+          DL_MCAN_getProtocolStatus, DL_MCAN_getTxFIFOQueStatus, DL_MCAN_writeMsgRam, DL_MCAN_TXBufAddReq,
+          DL_MCAN_getRxFIFOStatus, DL_MCAN_readMsgRam, DL_MCAN_writeRxFIFOAck]
+    text: |
+      /* DL_MCAN_reset: the controller leaves the bus and the module is as after a reset */
+      static void SilDl_McanReset(MCAN_Regs *mcan)
+      {
+          if (SimCan_Started(mcan->sil_controller) != 0) {
+              (void)SimCan_Stop(mcan->sil_controller);
+          }
+          SilDl_McanClear(mcan);
+      }
+
+      /* the global filter of the M_CAN for frames no filter takes: 0 FIFO 0, 1 FIFO 1, 2 and 3 reject */
+      static uint32_t SilDl_McanTo(uint32_t accept)
+      {
+          return (accept == 0U) ? SIM_CAN_TO_FIFO0 : ((accept == 1U) ? SIM_CAN_TO_FIFO1 : SIM_CAN_REJECT);
+      }
+
+      /* DL_MCAN_setOpMode: the initialization mode takes the controller off the bus; leaving it sets the controller up
+         as the message RAM and the global filter say and starts it, with every event of sim_can on (the interrupt
+         enables of the module decide what reaches the firmware). Only a transmit FIFO is modelled: with dedicated
+         transmit buffers, or without a transmit FIFO, the controller does not start. */
+      static void SilDl_McanSetOpMode(MCAN_Regs *mcan, uint32_t mode)
+      {
+          uint32_t c = mcan->sil_controller;
+          if (mode != (uint32_t)DL_MCAN_OPERATION_MODE_NORMAL) {
+              mcan->sil_init = 1U;
+              if (SimCan_Started(c) != 0) {
+                  (void)SimCan_Stop(c);
+              }
+              return;
+          }
+          if (mcan->sil_init == 0U) {
+              return;
+          }
+          mcan->sil_init = 0U;
+          if ((mcan->sil_tx_buffers != 0U) ||
+              (SimCan_Configure(c, mcan->sil_tx_fifo, mcan->sil_rx_fifo0, mcan->sil_rx_fifo1) != 0) ||
+              (SimCan_SetGlobalFilter(c, SilDl_McanTo(mcan->sil_anfs), SilDl_McanTo(mcan->sil_anfe),
+                                      (mcan->sil_rrfs != 0U) ? 1 : 0, (mcan->sil_rrfe != 0U) ? 1 : 0) != 0)) {
+              return;
+          }
+          (void)SimCan_NotifyOn(c, SIM_CAN_NOTIFY_RX_FIFO0 | SIM_CAN_NOTIFY_RX_FIFO1 | SIM_CAN_NOTIFY_TX_DONE, 0xFFFFFFFFUL);
+          (void)SimCan_Start(c, mcan);
+      }
+
+      /* the lines of the module that reach the CPU (bit 0 line 0, bit 1 line 1): the flags of what happened as IR has
+         them (TC only for a buffer whose bit of TXBTIE is set), enabled in IE, routed by ILS to a line enabled in ILE
+         and let through by IMASK */
+      static uint32_t SilDl_McanLines(const MCAN_Regs *mcan)
+      {
+          uint32_t flags = SimCan_Flags(mcan->sil_controller);
+          uint32_t ir = 0U;
+          uint32_t lines = 0U;
+          if ((flags & SIM_CAN_FLAG_RX_FIFO0) != 0U) {
+              ir |= DL_MCAN_INTERRUPT_RF0N;
+          }
+          if ((flags & SIM_CAN_FLAG_RX_FIFO1) != 0U) {
+              ir |= DL_MCAN_INTERRUPT_RF1N;
+          }
+          if ((SimCan_FlagsTxBuffers(mcan->sil_controller) & mcan->sil_txbtie) != 0U) {
+              ir |= DL_MCAN_INTERRUPT_TC;
+          }
+          ir &= mcan->sil_ie;
+          if (((ir & ~mcan->sil_ils) != 0U) && ((mcan->sil_ile & 1U) != 0U)) {
+              lines |= DL_MCAN_MSP_INTERRUPT_LINE0;
+          }
+          if (((ir & mcan->sil_ils) != 0U) && ((mcan->sil_ile & 2U) != 0U)) {
+              lines |= DL_MCAN_MSP_INTERRUPT_LINE1;
+          }
+          return lines & mcan->sil_imask;
+      }
+
+      /* DL_MCAN_getPendingInterrupt: the pending line, line 0 first */
+      static uint32_t SilDl_McanPending(const MCAN_Regs *mcan)
+      {
+          uint32_t lines = SilDl_McanLines(mcan);
+          if ((lines & DL_MCAN_MSP_INTERRUPT_LINE0) != 0U) {
+              return (uint32_t)DL_MCAN_IIDX_LINE0;
+          }
+          if ((lines & DL_MCAN_MSP_INTERRUPT_LINE1) != 0U) {
+              return (uint32_t)DL_MCAN_IIDX_LINE1;
+          }
+          return 0U;
+      }
+
+      /* an event of the controller: 1 when the MCU then runs the vector of CANFD0 (a line reaches the CPU and the NVIC
+         lets CANFD0 through) */
+      static int SilDl_McanRaised(void *handle)
+      {
+          const MCAN_Regs *mcan = (const MCAN_Regs *)handle;
+          return ((SilDl_McanLines(mcan) != 0U) &&
+                  ((SilDl_NvicEnabled & (1UL << (uint32_t)CANFD0_INT_IRQn)) != 0U)) ? 1 : 0;
+      }
+
+functions:
+  # ------------------------------------------------------------------ clocks, power and the core
+  - name: DL_SYSCTL_setBORThreshold
+    prototype: 'void DL_SYSCTL_setBORThreshold(DL_SYSCTL_BOR_THRESHOLD_LEVEL thresholdLevel)'
+    kind: constant
+    note: the brown-out level of the MCU's supply; the simulated MCU has no brown-out
+    needs: [sysctl]
+  - name: DL_SYSCTL_setSYSOSCFreq
+    prototype: 'void DL_SYSCTL_setSYSOSCFreq(DL_SYSCTL_SYSOSC_FREQ freq)'
+    kind: constant
+    needs: [sysctl]
+  - name: DL_SYSCTL_disableHFXT
+    prototype: 'void DL_SYSCTL_disableHFXT(void)'
+    kind: constant
+  - name: DL_SYSCTL_disableSYSPLL
+    prototype: 'void DL_SYSCTL_disableSYSPLL(void)'
+    kind: constant
+  - name: DL_SYSCTL_setHFCLKSourceHFXTParams
+    prototype: 'void DL_SYSCTL_setHFCLKSourceHFXTParams(DL_SYSCTL_HFXT_RANGE range, uint32_t startupTime, bool monitorEnable)'
+    kind: constant
+    needs: [sysctl]
+  - name: DL_SYSCTL_getClockStatus
+    prototype: 'uint32_t DL_SYSCTL_getClockStatus(void)'
+    kind: constant
+    note: every clock the table names started correctly, so a wait of the firmware for its clocks ends
+    returns: '(DL_SYSCTL_CLK_STATUS_HFCLK_GOOD | DL_SYSCTL_CLK_STATUS_SYSPLL_GOOD | DL_SYSCTL_CLK_STATUS_LFXT_GOOD | DL_SYSCTL_CLK_STATUS_LFOSC_GOOD | DL_SYSCTL_CLK_STATUS_HSCLK_GOOD)'
+    needs: [sysctl]
+    probe:
+      says: the HFCLK and the LFOSC are good, which the clock set-up of SysConfig waits for
+      expect: '(DL_SYSCTL_getClockStatus() & (DL_SYSCTL_CLK_STATUS_HFCLK_GOOD | DL_SYSCTL_CLK_STATUS_LFOSC_GOOD)) == (DL_SYSCTL_CLK_STATUS_HFCLK_GOOD | DL_SYSCTL_CLK_STATUS_LFOSC_GOOD)'
+  - name: delay_cycles
+    prototype: 'void delay_cycles(uint32_t cycles)'
+    kind: constant
+    note: a wait of the firmware takes no simulated time; one control period stands for one pass of its loop
+  - name: NVIC_EnableIRQ
+    prototype: 'void NVIC_EnableIRQ(IRQn_Type IRQn)'
+    kind: constant
+    note: 'switches on an interrupt number: group 1 (the pins) and CANFD0 reach the firmware only while theirs is on'
+    slot: Virtual_pin_event
+    requires: ['(int32_t)IRQn >= 0', '(int32_t)IRQn < 32']
+    sets: ['SilDl_NvicEnabled = SilDl_NvicEnabled | (1UL << (uint32_t)IRQn)']
+    needs: [nvic]
+    probe:
+      says: group 1 and CANFD0 are switched on, and a number below 0 is not kept
+      steps: ['NVIC_EnableIRQ(GPIOA_INT_IRQn)', 'NVIC_EnableIRQ(CANFD0_INT_IRQn)', 'NVIC_EnableIRQ(SysTick_IRQn)']
+      expect: 'SilDl_NvicEnabled == ((1UL << 1) | (1UL << 6))'
+  - name: NVIC_ClearPendingIRQ
+    prototype: 'void NVIC_ClearPendingIRQ(IRQn_Type IRQn)'
+    kind: constant
+    note: the stand-ins keep no pending interrupt number; an interrupt runs when its event comes
+    needs: [irqn]
+  - name: DL_SYSTICK_config
+    prototype: 'uint32_t DL_SYSTICK_config(uint32_t period)'
+    kind: callback
+    op: timer_start
+    note: 'SysTick_Config of CMSIS: a timer of sim_mcu whose period is the cycles given at the CPU clock of the firmware (CPUCLK_FREQ), which calls the firmware''s SysTick_Handler; 1 for a period of more than 24 bits or of less than a microsecond'
+    requires: ['period != 0U', 'period <= 0x1000000U']
+    error: '1U'
+    period_us: '(uint32_t)(((uint64_t)period * 1000000U) / (uint64_t)SIL_DEFINE_CPUCLK_FREQ)'
+    handler: SysTick_Handler
+    argument: 'NULL'
+    event: '0U'
+    store: 'SilDl_SysTickTimer'
+    returns: '0U'
+    needs: [systick]
+    probe:
+      says: a period of a millisecond of the CPU clock starts the timer, and a period of more than 24 bits is refused
+      locals: ['uint32_t sil_first', 'uint32_t sil_again']
+      steps: ['sil_first = DL_SYSTICK_config((uint32_t)(SIL_DEFINE_CPUCLK_FREQ / 1000UL))', 'sil_again = DL_SYSTICK_config(0x1000001U)']
+      expect: '(sil_first == 0U) && (SilDl_SysTickTimer > 0) && (sil_again == 1U)'
+  # ------------------------------------------------------------------ GPIO
+  - name: DL_GPIO_reset
+    prototype: 'void DL_GPIO_reset(GPIO_Regs *gpio)'
+    kind: constant
+    needs: [gpio]
+  - name: DL_GPIO_enablePower
+    prototype: 'void DL_GPIO_enablePower(GPIO_Regs *gpio)'
+    kind: constant
+    needs: [gpio]
+  - name: DL_GPIO_initPeripheralAnalogFunction
+    prototype: 'void DL_GPIO_initPeripheralAnalogFunction(uint32_t pincmIndex)'
+    kind: constant
+  - name: DL_GPIO_initPeripheralInputFunctionFeatures
+    prototype: 'void DL_GPIO_initPeripheralInputFunctionFeatures(uint32_t pincmIndex, uint32_t function, DL_GPIO_INVERSION inversion, DL_GPIO_RESISTOR internalResistor, DL_GPIO_HYSTERESIS hysteresis, DL_GPIO_WAKEUP wakeup)'
+    kind: constant
+    note: 'a pin of a peripheral (I2C, CAN); the platform parts take its transfers by call, not by pin'
+    needs: [gpio]
+  - name: DL_GPIO_initPeripheralInputFunction
+    prototype: 'void DL_GPIO_initPeripheralInputFunction(uint32_t pincmIndex, uint32_t function)'
+    kind: constant
+  - name: DL_GPIO_initPeripheralOutputFunction
+    prototype: 'void DL_GPIO_initPeripheralOutputFunction(uint32_t pincmIndex, uint32_t function)'
+    kind: constant
+  - name: DL_GPIO_enableHiZ
+    prototype: 'void DL_GPIO_enableHiZ(uint32_t pincmIndex)'
+    kind: constant
+  - name: DL_GPIO_initDigitalOutput
+    prototype: 'void DL_GPIO_initDigitalOutput(uint32_t pincmIndex)'
+    kind: constant
+    note: the pin function only; DL_GPIO_enableOutput makes a pin an output, as on the MCU
+  - name: DL_GPIO_initDigitalInputFeatures
+    prototype: 'void DL_GPIO_initDigitalInputFeatures(uint32_t pincmIndex, DL_GPIO_INVERSION inversion, DL_GPIO_RESISTOR internalResistor, DL_GPIO_HYSTERESIS hysteresis, DL_GPIO_WAKEUP wakeup)'
+    kind: constant
+    note: a pin is an input until DL_GPIO_enableOutput makes it an output; the board drives its level
+    needs: [gpio]
+  - name: DL_GPIO_enableOutput
+    prototype: 'void DL_GPIO_enableOutput(GPIO_Regs *gpio, uint32_t pins)'
+    kind: translate
+    op: pin_config
+    requires: ['gpio != NULL']
+    port: 'gpio->sil_port'
+    pins: 'pins'
+    output: '1'
+    edges: '0U'
+    needs: [gpio]
+    probe:
+      says: pins 7 and 22 of GPIOA become outputs and keep their latch
+      steps: ['SimMcu_PinWrite(0U, 7U, 1)', 'DL_GPIO_enableOutput(GPIOA, DL_GPIO_PIN_7 | DL_GPIO_PIN_22)']
+      expect: '(SimMcu_PinIsOutput(0U, 7U) == 1) && (SimMcu_PinIsOutput(0U, 22U) == 1) && (SimMcu_PinLevel(0U, 7U) == 1)'
+  - name: DL_GPIO_setPins
+    prototype: 'void DL_GPIO_setPins(GPIO_Regs *gpio, uint32_t pins)'
+    kind: translate
+    op: pin_write
+    requires: ['gpio != NULL']
+    port: 'gpio->sil_port'
+    pins: 'pins'
+    level: '1'
+    needs: [gpio]
+    probe:
+      says: pins 7 and 15 of GPIOA go high
+      steps: ['DL_GPIO_setPins(GPIOA, DL_GPIO_PIN_7 | DL_GPIO_PIN_15)']
+      expect: '(SimMcu_PinLevel(0U, 7U) == 1) && (SimMcu_PinLevel(0U, 15U) == 1) && (SimMcu_PinLevel(0U, 8U) == 0)'
+  - name: DL_GPIO_clearPins
+    prototype: 'void DL_GPIO_clearPins(GPIO_Regs *gpio, uint32_t pins)'
+    kind: translate
+    op: pin_write
+    requires: ['gpio != NULL']
+    port: 'gpio->sil_port'
+    pins: 'pins'
+    level: '0'
+    needs: [gpio]
+    probe:
+      says: pin 21 of GPIOA goes low and pin 22 stays high
+      steps: ['SimMcu_PinConfigure(0U, 21U, 1, 0U)', 'SimMcu_PinConfigure(0U, 22U, 1, 0U)', 'SimMcu_PinWrite(0U, 21U, 1)',
+              'SimMcu_PinWrite(0U, 22U, 1)', 'DL_GPIO_clearPins(GPIOA, DL_GPIO_PIN_21)']
+      expect: '(SimMcu_PinLevel(0U, 21U) == 0) && (SimMcu_PinLevel(0U, 22U) == 1)'
+  - name: DL_GPIO_togglePins
+    prototype: 'void DL_GPIO_togglePins(GPIO_Regs *gpio, uint32_t pins)'
+    kind: translate
+    op: pin_toggle
+    requires: ['gpio != NULL']
+    port: 'gpio->sil_port'
+    pins: 'pins'
+    needs: [gpio]
+    probe:
+      says: a toggle of pin 22 of GPIOA turns a low output high
+      steps: ['SimMcu_PinConfigure(0U, 22U, 1, 0U)', 'DL_GPIO_togglePins(GPIOA, DL_GPIO_PIN_22)']
+      expect: 'SimMcu_PinLevel(0U, 22U) == 1'
+  - name: DL_GPIO_readPins
+    prototype: 'uint32_t DL_GPIO_readPins(GPIO_Regs *gpio, uint32_t pins)'
+    kind: translate
+    op: pin_read
+    note: the pins of the mask whose level is high, as DriverLib gives them
+    requires: ['gpio != NULL']
+    error: '0U'
+    port: 'gpio->sil_port'
+    pins: 'pins'
+    returns: 'sil_levels'
+    needs: [gpio]
+    probe:
+      says: a read of pins 8 and 17 of GPIOA gives pin 17, the one the board drives high
+      steps: ['SimMcu_PinDrive(0U, 17U, 1)', 'SimMcu_PinDrive(0U, 8U, 0)']
+      expect: 'DL_GPIO_readPins(GPIOA, DL_GPIO_PIN_8 | DL_GPIO_PIN_17) == DL_GPIO_PIN_17'
+  - name: DL_GPIO_setLowerPinsPolarity
+    prototype: 'void DL_GPIO_setLowerPinsPolarity(GPIO_Regs *gpio, uint32_t polarity)'
+    kind: callback
+    op: call
+    note: the edges pins 0 to 15 detect, added to those they had
+    requires: ['gpio != NULL']
+    call: 'SilDl_GpioPolarity(gpio, 0U, polarity)'
+    needs: [gpio, nvic, interrupt_group]
+    probe:
+      says: pin 8 of GPIOA set for the falling edge records a falling edge and no rising one
+      steps: ['DL_GPIO_setLowerPinsPolarity(GPIOA, DL_GPIO_PIN_8_EDGE_FALL)', 'SimMcu_PinDrive(0U, 8U, 1)',
+              'SimMcu_PinDrive(0U, 8U, 0)']
+      expect: '(SimMcu_EventsWaiting() == 1U) && (GPIOA->sil_polarity[8] == 2U)'
+  - name: DL_GPIO_setUpperPinsPolarity
+    prototype: 'void DL_GPIO_setUpperPinsPolarity(GPIO_Regs *gpio, uint32_t polarity)'
+    kind: callback
+    op: call
+    note: the edges pins 16 to 31 detect, added to those they had
+    requires: ['gpio != NULL']
+    call: 'SilDl_GpioPolarity(gpio, 16U, polarity)'
+    needs: [gpio, nvic, interrupt_group]
+    probe:
+      says: pin 17 of GPIOA set for the falling edge, then for the rising one, records both
+      steps: ['DL_GPIO_setUpperPinsPolarity(GPIOA, DL_GPIO_PIN_17_EDGE_FALL)', 'DL_GPIO_setUpperPinsPolarity(GPIOA, DL_GPIO_PIN_17_EDGE_RISE)',
+              'SimMcu_PinDrive(0U, 17U, 1)', 'SimMcu_PinDrive(0U, 17U, 0)']
+      expect: '(SimMcu_EventsWaiting() == 2U) && (GPIOA->sil_polarity[17] == 3U)'
+  - name: DL_GPIO_enableInterrupt
+    prototype: 'void DL_GPIO_enableInterrupt(GPIO_Regs *gpio, uint32_t pins)'
+    kind: constant
+    note: the pins whose edge interrupts (IMASK)
+    slot: Virtual_pin_event
+    requires: ['gpio != NULL']
+    sets: ['gpio->sil_imask = gpio->sil_imask | pins']
+    needs: [gpio]
+    probe:
+      says: the interrupt of pins 8 and 17 of GPIOA is enabled
+      steps: ['DL_GPIO_enableInterrupt(GPIOA, DL_GPIO_PIN_8)', 'DL_GPIO_enableInterrupt(GPIOA, DL_GPIO_PIN_17)']
+      expect: 'GPIOA->sil_imask == (DL_GPIO_PIN_8 | DL_GPIO_PIN_17)'
+  - name: DL_GPIO_clearInterruptStatus
+    prototype: 'void DL_GPIO_clearInterruptStatus(GPIO_Regs *gpio, uint32_t pins)'
+    kind: constant
+    note: clears the flags of the pins (RIS)
+    slot: Virtual_pin_event
+    requires: ['gpio != NULL']
+    sets: ['gpio->sil_ris = gpio->sil_ris & ~pins']
+    needs: [gpio]
+    probe:
+      says: clearing pin 8 of GPIOA leaves the flag of pin 17
+      steps: ['GPIOA->sil_ris = DL_GPIO_PIN_8 | DL_GPIO_PIN_17', 'DL_GPIO_clearInterruptStatus(GPIOA, DL_GPIO_PIN_8)']
+      expect: 'GPIOA->sil_ris == DL_GPIO_PIN_17'
+  - name: DL_GPIO_getPendingInterrupt
+    prototype: 'DL_GPIO_IIDX DL_GPIO_getPendingInterrupt(GPIO_Regs *gpio)'
+    kind: callback
+    op: call
+    note: 'the lowest pin whose flag is set and enabled (its index is the pin + 1), whose flag the read clears; 0 for none'
+    requires: ['gpio != NULL']
+    error: 'DL_GPIO_IIDX_NO_INTR'
+    call: 'SilDl_GpioPending(gpio)'
+    returns: '(DL_GPIO_IIDX)sil_result'
+    needs: [gpio, nvic, interrupt_group]
+    probe:
+      says: with pins 3, 8 and 17 flagged and 8 and 17 enabled, the reads give pin 8, then pin 17, then none, and the flag of pin 3 stays
+      locals: ['DL_GPIO_IIDX sil_a', 'DL_GPIO_IIDX sil_b', 'DL_GPIO_IIDX sil_c']
+      steps: ['GPIOA->sil_imask = DL_GPIO_PIN_8 | DL_GPIO_PIN_17', 'GPIOA->sil_ris = DL_GPIO_PIN_3 | DL_GPIO_PIN_8 | DL_GPIO_PIN_17',
+              'sil_a = DL_GPIO_getPendingInterrupt(GPIOA)', 'sil_b = DL_GPIO_getPendingInterrupt(GPIOA)',
+              'sil_c = DL_GPIO_getPendingInterrupt(GPIOA)']
+      expect: '(sil_a == DL_GPIO_IIDX_DIO8) && (sil_b == DL_GPIO_IIDX_DIO17) && (sil_c == DL_GPIO_IIDX_NO_INTR) && (GPIOA->sil_ris == DL_GPIO_PIN_3)'
+  - name: DL_Interrupt_getPendingGroup
+    prototype: 'uint32_t DL_Interrupt_getPendingGroup(DL_INTERRUPT_GROUP group)'
+    kind: callback
+    op: call
+    note: 'group 1: the first port of GPIO with a flag set and enabled; nothing else of a group is modelled'
+    call: 'SilDl_GroupPending((uint32_t)group)'
+    returns: 'sil_result'
+    needs: [gpio, nvic, interrupt_group]
+    probe:
+      says: a flag of pin 17 of GPIOA that is enabled is pending in group 1 as GPIOA, and group 0 has none
+      steps: ['GPIOA->sil_imask = DL_GPIO_PIN_17', 'GPIOA->sil_ris = DL_GPIO_PIN_17']
+      expect: '(DL_Interrupt_getPendingGroup(DL_INTERRUPT_GROUP_1) == DL_INTERRUPT_GROUP1_IIDX_GPIOA) && (DL_Interrupt_getPendingGroup(DL_INTERRUPT_GROUP_0) == 0U)'
+  # ------------------------------------------------------------------ I2C: the controller, step by step (platform part sim_i2c)
+  - name: DL_I2C_reset
+    prototype: 'void DL_I2C_reset(I2C_Regs *i2c)'
+    kind: constant
+    needs: [i2c]
+  - name: DL_I2C_enablePower
+    prototype: 'void DL_I2C_enablePower(I2C_Regs *i2c)'
+    kind: constant
+    needs: [i2c]
+  - name: DL_I2C_setClockConfig
+    prototype: 'void DL_I2C_setClockConfig(I2C_Regs *i2c, const DL_I2C_ClockConfig *config)'
+    kind: constant
+    note: the clock is kept for DL_I2C_getClockConfig; a transfer takes no simulated time
+    requires: ['i2c != NULL', 'config != NULL']
+    sets: ['i2c->sil_clock = (uint32_t)config->clockSel', 'i2c->sil_divide = (uint32_t)config->divideRatio']
+    needs: [i2c]
+    probe:
+      says: I2C0 keeps the MFCLK divided by 4
+      locals: ['DL_I2C_ClockConfig sil_cfg']
+      steps: ['sil_cfg.clockSel = DL_I2C_CLOCK_MFCLK', 'sil_cfg.divideRatio = DL_I2C_CLOCK_DIVIDE_4', 'DL_I2C_setClockConfig(I2C0, &sil_cfg)']
+      expect: '(I2C0->sil_clock == (uint32_t)DL_I2C_CLOCK_MFCLK) && (I2C0->sil_divide == (uint32_t)DL_I2C_CLOCK_DIVIDE_4)'
+  - name: DL_I2C_getClockConfig
+    prototype: 'void DL_I2C_getClockConfig(const I2C_Regs *i2c, DL_I2C_ClockConfig *config)'
+    kind: constant
+    requires: ['i2c != NULL', 'config != NULL']
+    sets: ['config->clockSel = (DL_I2C_CLOCK)i2c->sil_clock', 'config->divideRatio = (DL_I2C_CLOCK_DIVIDE)i2c->sil_divide']
+    needs: [i2c]
+    probe:
+      says: the clock of I2C1 reads back as it was set
+      locals: ['DL_I2C_ClockConfig sil_cfg']
+      steps: ['I2C1->sil_clock = (uint32_t)DL_I2C_CLOCK_BUSCLK', 'I2C1->sil_divide = (uint32_t)DL_I2C_CLOCK_DIVIDE_2',
+              'memset(&sil_cfg, 0, sizeof(sil_cfg))', 'DL_I2C_getClockConfig(I2C1, &sil_cfg)']
+      expect: '(sil_cfg.clockSel == DL_I2C_CLOCK_BUSCLK) && (sil_cfg.divideRatio == DL_I2C_CLOCK_DIVIDE_2)'
+  - name: DL_I2C_setAnalogGlitchFilterPulseWidth
+    prototype: 'void DL_I2C_setAnalogGlitchFilterPulseWidth(I2C_Regs *i2c, DL_I2C_ANALOG_GLITCH_FILTER_WIDTH filterWidth)'
+    kind: constant
+    needs: [i2c, i2c_controller]
+  - name: DL_I2C_enableAnalogGlitchFilter
+    prototype: 'void DL_I2C_enableAnalogGlitchFilter(I2C_Regs *i2c)'
+    kind: constant
+    needs: [i2c]
+  - name: DL_I2C_resetControllerTransfer
+    prototype: 'void DL_I2C_resetControllerTransfer(I2C_Regs *i2c)'
+    kind: constant
+    note: the settings of the next transfer; a phase of sim_i2c ends when it starts or takes its last byte, and a STOP alone releases the bus
+    needs: [i2c]
+  - name: DL_I2C_setTimerPeriod
+    prototype: 'void DL_I2C_setTimerPeriod(I2C_Regs *i2c, uint8_t period)'
+    kind: constant
+    note: the bit rate; a transfer takes no simulated time
+    needs: [i2c]
+  - name: DL_I2C_setControllerTXFIFOThreshold
+    prototype: 'void DL_I2C_setControllerTXFIFOThreshold(I2C_Regs *i2c, DL_I2C_TX_FIFO_LEVEL level)'
+    kind: constant
+    needs: [i2c, i2c_controller]
+  - name: DL_I2C_setControllerRXFIFOThreshold
+    prototype: 'void DL_I2C_setControllerRXFIFOThreshold(I2C_Regs *i2c, DL_I2C_RX_FIFO_LEVEL level)'
+    kind: constant
+    needs: [i2c, i2c_controller]
+  - name: DL_I2C_enableControllerClockStretching
+    prototype: 'void DL_I2C_enableControllerClockStretching(I2C_Regs *i2c)'
+    kind: constant
+    needs: [i2c]
+  - name: DL_I2C_enableController
+    prototype: 'void DL_I2C_enableController(I2C_Regs *i2c)'
+    kind: constant
+    needs: [i2c]
+  - name: DL_I2C_fillControllerTXFIFO
+    prototype: 'uint16_t DL_I2C_fillControllerTXFIFO(I2C_Regs *i2c, const uint8_t *buffer, uint16_t count)'
+    kind: translate
+    op: i2c_put
+    note: 'at most 8 bytes wait in the FIFO; while a write phase waits for bytes they go to it, at most 8 per call'
+    requires: ['i2c != NULL']
+    error: '0U'
+    bus: 'i2c->sil_bus'
+    data: 'buffer'
+    size: 'count'
+    depth: 'SIL_DL_I2C_FIFO_BYTES'
+    returns: '(uint16_t)sil_count'
+    needs: [i2c]
+    probe:
+      says: a write of 12 bytes to ManufacturerAccess 0x00 at 0x0B with its PEC, longer than the FIFO, takes 8 bytes, waits busy for the other 4 and is acknowledged when they come
+      locals: ['uint8_t sil_tx[12]', 'uint8_t sil_head[2]', 'uint16_t sil_first', 'uint16_t sil_rest', 'uint32_t sil_busy',
+               'uint32_t sil_before', 'uint32_t sil_i']
+      steps: ['for (sil_i = 0U; sil_i < 12U; ++sil_i) { sil_tx[sil_i] = 0U; }', 'sil_head[0] = 0x16U', 'sil_head[1] = 0x00U',
+              'sil_tx[3] = GaugeSmbus_Pec(GaugeSmbus_Pec(0U, sil_head, 2U), &sil_tx[1], 2U)',
+              'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)', 'sil_first = DL_I2C_fillControllerTXFIFO(I2C0, sil_tx, 12U)',
+              '(void)SimI2c_Start(0U, 0x0BU, 0, 12U, 1, 1)', 'sil_busy = SimI2c_Status(0U) & SIM_I2C_BUSY',
+              'sil_rest = DL_I2C_fillControllerTXFIFO(I2C0, &sil_tx[8], 4U)']
+      expect: '(sil_first == 8U) && (sil_busy != 0U) && (sil_rest == 4U) && (SimI2c_Status(0U) == 0U) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U)'
+  - name: DL_I2C_flushControllerTXFIFO
+    prototype: 'void DL_I2C_flushControllerTXFIFO(I2C_Regs *i2c)'
+    kind: translate
+    op: i2c_flush
+    requires: ['i2c != NULL']
+    bus: 'i2c->sil_bus'
+    fifo: '0U'
+    needs: [i2c]
+    probe:
+      says: after a flush the transmit FIFO takes 8 bytes again
+      locals: ['uint8_t sil_tx[8]']
+      steps: ['memset(sil_tx, 0, sizeof(sil_tx))', '(void)SimI2c_TxPut(0U, sil_tx, 3U, 8U)', 'DL_I2C_flushControllerTXFIFO(I2C0)']
+      expect: 'SimI2c_TxPut(0U, sil_tx, 8U, 8U) == 8U'
+  - name: DL_I2C_flushControllerRXFIFO
+    prototype: 'void DL_I2C_flushControllerRXFIFO(I2C_Regs *i2c)'
+    kind: translate
+    op: i2c_flush
+    requires: ['i2c != NULL']
+    bus: 'i2c->sil_bus'
+    fifo: '1U'
+    needs: [i2c]
+    probe:
+      says: after a flush no received byte waits
+      locals: ['uint8_t sil_command']
+      steps: ['sil_command = 0x09U', '(void)SimI2c_TxPut(0U, &sil_command, 1U, 8U)', '(void)SimI2c_Start(0U, 0x0BU, 0, 1U, 1, 0)',
+              '(void)SimI2c_Start(0U, 0x0BU, 1, 3U, 1, 1)', 'DL_I2C_flushControllerRXFIFO(I2C0)']
+      expect: 'SimI2c_RxLevel(0U) == 0U'
+  - name: DL_I2C_startControllerTransfer
+    prototype: 'void DL_I2C_startControllerTransfer(I2C_Regs *i2c, uint32_t targetAddr, DL_I2C_CONTROLLER_DIRECTION direction, uint16_t length)'
+    kind: translate
+    op: i2c_start
+    note: a phase with START and STOP
+    requires: ['i2c != NULL']
+    bus: 'i2c->sil_bus'
+    address7: 'targetAddr'
+    read: '(direction == DL_I2C_CONTROLLER_DIRECTION_RX)'
+    length: 'length'
+    start: '1'
+    stop: '1'
+    needs: [i2c, i2c_controller]
+    probe:
+      says: a word written to ManufacturerAccess 0x00 at 0x0B is acknowledged by the gauge, and a write to 0x0C is not acknowledged at its address
+      locals: ['uint8_t sil_tx[3]', 'uint32_t sil_before', 'uint32_t sil_written']
+      steps: ['sil_tx[0] = 0x00U', 'sil_tx[1] = 0x00U', 'sil_tx[2] = 0x00U', 'sil_before = GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK)',
+              '(void)SimI2c_TxPut(0U, sil_tx, 3U, 8U)', 'DL_I2C_startControllerTransfer(I2C0, 0x0BU, DL_I2C_CONTROLLER_DIRECTION_TX, 3U)',
+              'sil_written = SimI2c_Status(0U)', '(void)SimI2c_TxPut(0U, sil_tx, 1U, 8U)',
+              'DL_I2C_startControllerTransfer(I2C0, 0x0CU, DL_I2C_CONTROLLER_DIRECTION_TX, 1U)']
+      expect: '(sil_written == 0U) && (GaugeSmbus_LogCount(0x00U, GAUGE_SMBUS_LOG_WRITE_OK) == sil_before + 1U) && (SimI2c_Status(0U) == SIM_I2C_NACK_ADDRESS)'
+  - name: DL_I2C_startControllerTransferAdvanced
+    prototype: 'void DL_I2C_startControllerTransferAdvanced(I2C_Regs *i2c, uint32_t targetAddr, DL_I2C_CONTROLLER_DIRECTION direction, uint16_t length, DL_I2C_CONTROLLER_START start, DL_I2C_CONTROLLER_STOP stop, DL_I2C_CONTROLLER_ACK ack)'
+    kind: translate
+    op: i2c_start
+    note: 'a phase with or without START and STOP: one command byte without STOP, then a repeated START and the read; a STOP alone (no START, no byte) releases the bus. Whether the last byte is acknowledged changes nothing: the gauge sends the bytes asked for'
+    requires: ['i2c != NULL']
+    bus: 'i2c->sil_bus'
+    address7: 'targetAddr'
+    read: '(direction == DL_I2C_CONTROLLER_DIRECTION_RX)'
+    length: 'length'
+    start: '(start == DL_I2C_CONTROLLER_START_ENABLE)'
+    stop: '(stop == DL_I2C_CONTROLLER_STOP_ENABLE)'
+    needs: [i2c, i2c_controller]
+    probe:
+      says: Voltage 0x09 read in steps (the command without STOP, a repeated START, 3 bytes and STOP) gives the bytes gauge_smbus gives, and a STOP alone releases a held bus
+      locals: ['uint8_t sil_command', 'uint8_t sil_ref[3]', 'uint8_t sil_rx[3]', 'uint32_t sil_held', 'uint32_t sil_i']
+      steps: ['(void)GaugeSmbus_Read(0x0BU, 0x09U, sil_ref, 3U)', 'sil_command = 0x09U', '(void)SimI2c_TxPut(0U, &sil_command, 1U, 8U)',
+              'DL_I2C_startControllerTransferAdvanced(I2C0, 0x0BU, DL_I2C_CONTROLLER_DIRECTION_TX, 1U, DL_I2C_CONTROLLER_START_ENABLE, DL_I2C_CONTROLLER_STOP_DISABLE, DL_I2C_CONTROLLER_ACK_DISABLE)',
+              'sil_held = SimI2c_Status(0U)',
+              'DL_I2C_startControllerTransferAdvanced(I2C0, 0x0BU, DL_I2C_CONTROLLER_DIRECTION_RX, 3U, DL_I2C_CONTROLLER_START_ENABLE, DL_I2C_CONTROLLER_STOP_ENABLE, DL_I2C_CONTROLLER_ACK_DISABLE)',
+              'for (sil_i = 0U; sil_i < 3U; ++sil_i) { sil_rx[sil_i] = SimI2c_RxGet(0U); }',
+              '(void)SimI2c_TxPut(0U, &sil_command, 1U, 8U)',
+              'DL_I2C_startControllerTransferAdvanced(I2C0, 0x0BU, DL_I2C_CONTROLLER_DIRECTION_TX, 1U, DL_I2C_CONTROLLER_START_ENABLE, DL_I2C_CONTROLLER_STOP_DISABLE, DL_I2C_CONTROLLER_ACK_DISABLE)',
+              'DL_I2C_startControllerTransferAdvanced(I2C0, 0x00U, DL_I2C_CONTROLLER_DIRECTION_TX, 0U, DL_I2C_CONTROLLER_START_DISABLE, DL_I2C_CONTROLLER_STOP_ENABLE, DL_I2C_CONTROLLER_ACK_DISABLE)']
+      expect: '(sil_held == SIM_I2C_HELD) && (sil_probe_same(sil_rx, sil_ref, 3U) != 0) && (SimI2c_Status(0U) == 0U)'
+  - name: DL_I2C_getControllerStatus
+    prototype: 'uint32_t DL_I2C_getControllerStatus(const I2C_Regs *i2c)'
+    kind: translate
+    op: i2c_status
+    note: 'BUSY while a write phase waits for bytes, ERROR with ADDR_ACK or DATA_ACK after a phase that was not acknowledged, BUSY_BUS while the bus is held, IDLE otherwise'
+    requires: ['i2c != NULL']
+    error: '0U'
+    bus: 'i2c->sil_bus'
+    returns: '((((sil_status & SIM_I2C_BUSY) != 0U) ? DL_I2C_CONTROLLER_STATUS_BUSY : 0U) | (((sil_status & (SIM_I2C_NACK_ADDRESS | SIM_I2C_NACK_DATA)) != 0U) ? DL_I2C_CONTROLLER_STATUS_ERROR : 0U) | (((sil_status & SIM_I2C_NACK_ADDRESS) != 0U) ? DL_I2C_CONTROLLER_STATUS_ADDR_ACK : 0U) | (((sil_status & SIM_I2C_NACK_DATA) != 0U) ? DL_I2C_CONTROLLER_STATUS_DATA_ACK : 0U) | (((sil_status & (SIM_I2C_BUSY | SIM_I2C_HELD)) != 0U) ? DL_I2C_CONTROLLER_STATUS_BUSY_BUS : DL_I2C_CONTROLLER_STATUS_IDLE))'
+    needs: [i2c, i2c_controller]
+    probe:
+      says: an idle bus is IDLE, a write phase that waits for bytes is BUSY and BUSY_BUS, and a write to 0x0C is ERROR and ADDR_ACK
+      locals: ['uint32_t sil_idle', 'uint32_t sil_busy']
+      steps: ['sil_idle = DL_I2C_getControllerStatus(I2C0)', '(void)SimI2c_Start(0U, 0x0BU, 0, 4U, 1, 1)',
+              'sil_busy = DL_I2C_getControllerStatus(I2C0)', '(void)SimI2c_Start(0U, 0x0CU, 0, 1U, 1, 1)']
+      expect: '(sil_idle == DL_I2C_CONTROLLER_STATUS_IDLE) && (sil_busy == (DL_I2C_CONTROLLER_STATUS_BUSY | DL_I2C_CONTROLLER_STATUS_BUSY_BUS)) && (DL_I2C_getControllerStatus(I2C0) == (DL_I2C_CONTROLLER_STATUS_ERROR | DL_I2C_CONTROLLER_STATUS_ADDR_ACK | DL_I2C_CONTROLLER_STATUS_IDLE))'
+  - name: DL_I2C_isControllerRXFIFOEmpty
+    prototype: 'bool DL_I2C_isControllerRXFIFOEmpty(const I2C_Regs *i2c)'
+    kind: translate
+    op: i2c_rx_level
+    requires: ['i2c != NULL']
+    error: 'true'
+    bus: 'i2c->sil_bus'
+    returns: '(sil_count == 0U)'
+    needs: [i2c]
+    probe:
+      says: the receive FIFO is empty before a read and holds bytes after one
+      locals: ['bool sil_before', 'uint8_t sil_command']
+      steps: ['sil_before = DL_I2C_isControllerRXFIFOEmpty(I2C0)', 'sil_command = 0x09U', '(void)SimI2c_TxPut(0U, &sil_command, 1U, 8U)',
+              '(void)SimI2c_Start(0U, 0x0BU, 0, 1U, 1, 0)', '(void)SimI2c_Start(0U, 0x0BU, 1, 3U, 1, 1)']
+      expect: '(sil_before == true) && (DL_I2C_isControllerRXFIFOEmpty(I2C0) == false)'
+  - name: DL_I2C_receiveControllerData
+    prototype: 'uint8_t DL_I2C_receiveControllerData(const I2C_Regs *i2c)'
+    kind: translate
+    op: i2c_get
+    requires: ['i2c != NULL']
+    error: '0U'
+    bus: 'i2c->sil_bus'
+    returns: '(uint8_t)sil_byte'
+    needs: [i2c]
+    probe:
+      says: the bytes of a read of Voltage 0x09 come out in their order, as gauge_smbus gives them
+      locals: ['uint8_t sil_command', 'uint8_t sil_ref[3]', 'uint8_t sil_rx[3]', 'uint32_t sil_i']
+      steps: ['(void)GaugeSmbus_Read(0x0BU, 0x09U, sil_ref, 3U)', 'sil_command = 0x09U', '(void)SimI2c_TxPut(0U, &sil_command, 1U, 8U)',
+              '(void)SimI2c_Start(0U, 0x0BU, 0, 1U, 1, 0)', '(void)SimI2c_Start(0U, 0x0BU, 1, 3U, 1, 1)',
+              'for (sil_i = 0U; sil_i < 3U; ++sil_i) { sil_rx[sil_i] = DL_I2C_receiveControllerData(I2C0); }']
+      expect: '(sil_probe_same(sil_rx, sil_ref, 3U) != 0) && (SimI2c_RxLevel(0U) == 0U)'
+  # ------------------------------------------------------------------ MCAN: the CAN-FD module (controller 0 of sim_can)
+  - name: DL_MCAN_reset
+    prototype: 'void DL_MCAN_reset(MCAN_Regs *mcan)'
+    kind: callback
+    op: can_call
+    note: the controller leaves the bus; the module is in its initialization mode with nothing set up
+    requires: ['mcan != NULL']
+    call: 'SilDl_McanReset(mcan)'
+    needs: [mcan, mcan_constants, nvic]
+    probe:
+      says: a started controller leaves the bus and the module is back in its initialization mode
+      steps: ['CANFD0->sil_init = 0U', 'CANFD0->sil_ie = DL_MCAN_INTERRUPT_RF0N', '(void)SimCan_Configure(0U, 3U, 3U, 0U)',
+              '(void)SimCan_Start(0U, CANFD0)', 'DL_MCAN_reset(CANFD0)']
+      expect: '(SimCan_Started(0U) == 0) && (CANFD0->sil_init == 1U) && (CANFD0->sil_ie == 0U)'
+  - name: DL_MCAN_enablePower
+    prototype: 'void DL_MCAN_enablePower(MCAN_Regs *mcan)'
+    kind: constant
+    needs: [mcan]
+  - name: DL_MCAN_enableModuleClock
+    prototype: 'void DL_MCAN_enableModuleClock(MCAN_Regs *mcan)'
+    kind: constant
+    needs: [mcan]
+  - name: DL_MCAN_setClockConfig
+    prototype: 'void DL_MCAN_setClockConfig(MCAN_Regs *mcan, const DL_MCAN_ClockConfig *config)'
+    kind: constant
+    note: the clock of the CAN bit timing; the bit timing is not modelled
+    needs: [mcan, mcan_types]
+  - name: DL_MCAN_getRevisionId
+    prototype: 'void DL_MCAN_getRevisionId(const MCAN_Regs *mcan, DL_MCAN_RevisionId *revId)'
+    kind: constant
+    note: the stand-in has no revision; every field is 0
+    requires: ['revId != NULL']
+    sets: ['revId->scheme = 0U', 'revId->modId = 0U', 'revId->major = 0U', 'revId->minor = 0U', 'revId->day = 0U',
+           'revId->mon = 0U', 'revId->year = 0U', 'revId->subStep = 0U', 'revId->step = 0U', 'revId->rel = 0U']
+    needs: [mcan, mcan_types]
+    probe:
+      says: every field of the revision is 0
+      locals: ['DL_MCAN_RevisionId sil_rev']
+      steps: ['memset(&sil_rev, 0xFF, sizeof(sil_rev))', 'DL_MCAN_getRevisionId(CANFD0, &sil_rev)']
+      expect: '(sil_rev.scheme == 0U) && (sil_rev.modId == 0U) && (sil_rev.major == 0U) && (sil_rev.minor == 0U) && (sil_rev.day == 0U) && (sil_rev.mon == 0U) && (sil_rev.year == 0U) && (sil_rev.subStep == 0U) && (sil_rev.step == 0U) && (sil_rev.rel == 0U)'
+  - name: DL_MCAN_isMemInitDone
+    prototype: 'bool DL_MCAN_isMemInitDone(const MCAN_Regs *mcan)'
+    kind: constant
+    note: the message RAM is ready at once, so the wait of SysConfig ends
+    returns: 'true'
+    needs: [mcan]
+    probe:
+      says: the message RAM is ready
+      expect: 'DL_MCAN_isMemInitDone(CANFD0) == true'
+  - name: DL_MCAN_setOpMode
+    prototype: 'void DL_MCAN_setOpMode(MCAN_Regs *mcan, uint32_t mode)'
+    kind: callback
+    op: can_call
+    note: 'leaving the initialization mode sets controller 0 up as DL_MCAN_msgRAMConfig and DL_MCAN_config said (a transmit FIFO, the receive FIFOs, the global filter; no filter element) and starts it; the initialization mode takes it off the bus. With dedicated transmit buffers the controller does not start'
+    slot: Virtual_can_config
+    requires: ['mcan != NULL']
+    call: 'SilDl_McanSetOpMode(mcan, mode)'
+    needs: [mcan, mcan_constants, nvic]
+    probe:
+      says: a module set up with a transmit FIFO of 3, a FIFO 0 of 3, standard frames to FIFO 0 and extended and remote frames rejected starts with 3 free buffers, takes a standard frame and rejects an extended and a remote one, and the initialization mode takes it off the bus
+      locals: ['SimCanFrame sil_std', 'SimCanFrame sil_ext', 'SimCanFrame sil_remote', 'int sil_started', 'uint32_t sil_free',
+               'int sil_std_to', 'int sil_ext_to', 'int sil_remote_to']
+      steps: ['CANFD0->sil_tx_fifo = 3U', 'CANFD0->sil_rx_fifo0 = 3U', 'CANFD0->sil_anfs = 0U', 'CANFD0->sil_anfe = 2U',
+              'CANFD0->sil_rrfs = 1U', 'CANFD0->sil_rrfe = 1U', 'DL_MCAN_setOpMode(CANFD0, DL_MCAN_OPERATION_MODE_NORMAL)',
+              'sil_started = SimCan_Started(0U)', 'memset(&sil_std, 0, sizeof(sil_std))', 'sil_std.id = 0x030U', 'sil_std.dlc = 1U',
+              'memset(&sil_ext, 0, sizeof(sil_ext))', 'sil_ext.id = 0x18FF50E5U', 'sil_ext.extended = 1', 'sil_ext.dlc = 1U',
+              'memset(&sil_remote, 0, sizeof(sil_remote))', 'sil_remote.id = 0x031U', 'sil_remote.remote = 1',
+              'sil_free = SimCan_TxFree(0U)', 'sil_std_to = SimCan_Deliver(0U, &sil_std)', 'sil_ext_to = SimCan_Deliver(0U, &sil_ext)',
+              'sil_remote_to = SimCan_Deliver(0U, &sil_remote)', 'DL_MCAN_setOpMode(CANFD0, DL_MCAN_OPERATION_MODE_SW_INIT)']
+      expect: '(sil_started == 1) && (sil_free == 3U) && (sil_std_to == SIM_CAN_DELIVERED) && (sil_ext_to == SIM_CAN_REJECTED) && (sil_remote_to == SIM_CAN_REJECTED) && (SimCan_Started(0U) == 0) && (CANFD0->sil_init == 1U)'
+  - name: DL_MCAN_getOpMode
+    prototype: 'uint32_t DL_MCAN_getOpMode(const MCAN_Regs *mcan)'
+    kind: constant
+    note: the mode the firmware set, at once, so the waits of SysConfig end
+    slot: Virtual_can_config
+    requires: ['mcan != NULL']
+    error: '(uint32_t)DL_MCAN_OPERATION_MODE_SW_INIT'
+    returns: 'mcan->sil_init'
+    needs: [mcan, mcan_constants]
+    probe:
+      says: the module is in its initialization mode after a reset and in operation once it has left it
+      locals: ['uint32_t sil_reset']
+      steps: ['sil_reset = DL_MCAN_getOpMode(CANFD0)', 'CANFD0->sil_init = 0U']
+      expect: '(sil_reset == (uint32_t)DL_MCAN_OPERATION_MODE_SW_INIT) && (DL_MCAN_getOpMode(CANFD0) == (uint32_t)DL_MCAN_OPERATION_MODE_NORMAL)'
+  - name: DL_MCAN_init
+    prototype: 'int32_t DL_MCAN_init(MCAN_Regs *mcan, const DL_MCAN_InitParams *initParams)'
+    kind: constant
+    note: 'classic frames of at most 8 bytes are modelled; the FD mode, the bit rate switch, the transmit pause, the automatic retransmission and the delay compensation change nothing'
+    requires: ['mcan != NULL', 'initParams != NULL']
+    error: '-1'
+    returns: '0'
+    needs: [mcan, mcan_types]
+    probe:
+      says: the parameters are taken, and no parameters are refused
+      locals: ['DL_MCAN_InitParams sil_params', 'int32_t sil_ok', 'int32_t sil_none']
+      steps: ['memset(&sil_params, 0, sizeof(sil_params))', 'sil_ok = DL_MCAN_init(CANFD0, &sil_params)',
+              'sil_none = DL_MCAN_init(CANFD0, NULL)']
+      expect: '(sil_ok == 0) && (sil_none == -1)'
+  - name: DL_MCAN_config
+    prototype: 'int32_t DL_MCAN_config(MCAN_Regs *mcan, const DL_MCAN_ConfigParams *configParams)'
+    kind: constant
+    note: the global filter is kept for the start of the controller; the monitoring and restricted modes, the time stamp and the time-out counter are not modelled
+    slot: Virtual_can_config
+    requires: ['mcan != NULL', 'configParams != NULL']
+    error: '-1'
+    sets: ['mcan->sil_anfs = configParams->filterConfig.anfs', 'mcan->sil_anfe = configParams->filterConfig.anfe',
+           'mcan->sil_rrfs = configParams->filterConfig.rrfs', 'mcan->sil_rrfe = configParams->filterConfig.rrfe']
+    returns: '0'
+    needs: [mcan, mcan_types]
+    probe:
+      says: the global filter of the configuration is kept
+      locals: ['DL_MCAN_ConfigParams sil_cfg', 'int32_t sil_status']
+      steps: ['memset(&sil_cfg, 0, sizeof(sil_cfg))', 'sil_cfg.filterConfig.rrfs = 1U', 'sil_cfg.filterConfig.rrfe = 1U',
+              'sil_cfg.filterConfig.anfe = 2U', 'sil_cfg.filterConfig.anfs = 1U', 'sil_status = DL_MCAN_config(CANFD0, &sil_cfg)']
+      expect: '(sil_status == 0) && (CANFD0->sil_anfs == 1U) && (CANFD0->sil_anfe == 2U) && (CANFD0->sil_rrfs == 1U) && (CANFD0->sil_rrfe == 1U)'
+  - name: DL_MCAN_setBitTime
+    prototype: 'int32_t DL_MCAN_setBitTime(MCAN_Regs *mcan, const DL_MCAN_BitTimingParams *configParams)'
+    kind: constant
+    note: the bit timing is not modelled
+    requires: ['mcan != NULL', 'configParams != NULL']
+    error: '-1'
+    returns: '0'
+    needs: [mcan, mcan_types]
+    probe:
+      says: the bit timing is taken, and no bit timing is refused
+      locals: ['DL_MCAN_BitTimingParams sil_timing', 'int32_t sil_ok', 'int32_t sil_none']
+      steps: ['memset(&sil_timing, 0, sizeof(sil_timing))', 'sil_ok = DL_MCAN_setBitTime(CANFD0, &sil_timing)',
+              'sil_none = DL_MCAN_setBitTime(CANFD0, NULL)']
+      expect: '(sil_ok == 0) && (sil_none == -1)'
+  - name: DL_MCAN_msgRAMConfig
+    prototype: 'int32_t DL_MCAN_msgRAMConfig(MCAN_Regs *mcan, const DL_MCAN_MsgRAMConfigParams *msgRAMConfigParams)'
+    kind: constant
+    note: 'the transmit buffers and the depths of the receive FIFOs are kept for the start of the controller; addresses, element sizes, watermarks, the event FIFO and the filter lists are not modelled. -1 for more than 32 transmit elements or none, as DriverLib'
+    slot: Virtual_can_config
+    requires: ['mcan != NULL', 'msgRAMConfigParams != NULL',
+               '(msgRAMConfigParams->txBufNum + msgRAMConfigParams->txFIFOSize) <= 32U',
+               '(msgRAMConfigParams->txBufNum + msgRAMConfigParams->txFIFOSize) != 0U']
+    error: '-1'
+    sets: ['mcan->sil_tx_buffers = msgRAMConfigParams->txBufNum', 'mcan->sil_tx_fifo = msgRAMConfigParams->txFIFOSize',
+           'mcan->sil_rx_fifo0 = msgRAMConfigParams->rxFIFO0size', 'mcan->sil_rx_fifo1 = msgRAMConfigParams->rxFIFO1size']
+    returns: '0'
+    needs: [mcan, mcan_types]
+    probe:
+      says: a transmit FIFO of 3 and a FIFO 0 of 3 are kept, and 33 transmit elements are refused
+      locals: ['DL_MCAN_MsgRAMConfigParams sil_ram', 'int32_t sil_ok', 'int32_t sil_too_many']
+      steps: ['memset(&sil_ram, 0, sizeof(sil_ram))', 'sil_ram.txFIFOSize = 3U', 'sil_ram.rxFIFO0size = 3U',
+              'sil_ok = DL_MCAN_msgRAMConfig(CANFD0, &sil_ram)', 'sil_ram.txBufNum = 30U',
+              'sil_too_many = DL_MCAN_msgRAMConfig(CANFD0, &sil_ram)']
+      expect: '(sil_ok == 0) && (sil_too_many == -1) && (CANFD0->sil_tx_fifo == 3U) && (CANFD0->sil_tx_buffers == 0U) && (CANFD0->sil_rx_fifo0 == 3U) && (CANFD0->sil_rx_fifo1 == 0U)'
+  - name: DL_MCAN_setExtIDAndMask
+    prototype: 'int32_t DL_MCAN_setExtIDAndMask(MCAN_Regs *mcan, uint32_t idMask)'
+    kind: constant
+    note: the mask of the extended filters; no filter element is modelled
+    requires: ['mcan != NULL', 'idMask <= 0x1FFFFFFFU']
+    error: '-1'
+    returns: '0'
+    needs: [mcan]
+    probe:
+      says: a mask of 29 bits is taken and a wider one is refused
+      locals: ['int32_t sil_ok', 'int32_t sil_wide']
+      steps: ['sil_ok = DL_MCAN_setExtIDAndMask(CANFD0, 0x1FFFFFFFU)', 'sil_wide = DL_MCAN_setExtIDAndMask(CANFD0, 0x20000000U)']
+      expect: '(sil_ok == 0) && (sil_wide == -1)'
+  - name: DL_MCAN_enableIntr
+    prototype: 'void DL_MCAN_enableIntr(MCAN_Regs *mcan, uint32_t intrMask, bool enable)'
+    kind: constant
+    note: the flags that reach an interrupt line (IE)
+    slot: Virtual_can_event
+    requires: ['mcan != NULL']
+    sets: ['mcan->sil_ie = enable ? (mcan->sil_ie | intrMask) : (mcan->sil_ie & ~intrMask)']
+    needs: [mcan, mcan_constants]
+    probe:
+      says: the new-message flag of FIFO 0 and the transmission flag are enabled, then the transmission flag is disabled again
+      steps: ['DL_MCAN_enableIntr(CANFD0, DL_MCAN_INTERRUPT_RF0N | DL_MCAN_INTERRUPT_TC, true)', 'DL_MCAN_enableIntr(CANFD0, DL_MCAN_INTERRUPT_TC, false)']
+      expect: 'CANFD0->sil_ie == DL_MCAN_INTERRUPT_RF0N'
+  - name: DL_MCAN_selectIntrLine
+    prototype: 'void DL_MCAN_selectIntrLine(MCAN_Regs *mcan, uint32_t intrMask, uint32_t lineNum)'
+    kind: constant
+    note: the interrupt line each flag goes to (ILS)
+    slot: Virtual_can_event
+    requires: ['mcan != NULL']
+    sets: ['mcan->sil_ils = (lineNum == (uint32_t)DL_MCAN_INTR_LINE_NUM_0) ? (mcan->sil_ils & ~intrMask) : (mcan->sil_ils | intrMask)']
+    needs: [mcan, mcan_constants]
+    probe:
+      says: every flag goes to line 1, then the new-message flag of FIFO 0 back to line 0
+      steps: ['DL_MCAN_selectIntrLine(CANFD0, DL_MCAN_INTR_MASK_ALL, DL_MCAN_INTR_LINE_NUM_1)', 'DL_MCAN_selectIntrLine(CANFD0, DL_MCAN_INTERRUPT_RF0N, DL_MCAN_INTR_LINE_NUM_0)']
+      expect: 'CANFD0->sil_ils == (DL_MCAN_INTR_MASK_ALL & ~DL_MCAN_INTERRUPT_RF0N)'
+  - name: DL_MCAN_enableIntrLine
+    prototype: 'void DL_MCAN_enableIntrLine(MCAN_Regs *mcan, uint32_t lineNum, bool enable)'
+    kind: constant
+    note: the interrupt lines that are enabled (ILE)
+    slot: Virtual_can_event
+    requires: ['mcan != NULL', 'lineNum < 2U']
+    sets: ['mcan->sil_ile = (mcan->sil_ile & ~(1UL << lineNum)) | ((enable ? 1UL : 0UL) << lineNum)']
+    needs: [mcan, mcan_constants]
+    probe:
+      says: line 1 and line 0 are enabled, then line 1 is disabled again
+      steps: ['DL_MCAN_enableIntrLine(CANFD0, DL_MCAN_INTR_LINE_NUM_1, true)', 'DL_MCAN_enableIntrLine(CANFD0, DL_MCAN_INTR_LINE_NUM_0, true)',
+              'DL_MCAN_enableIntrLine(CANFD0, DL_MCAN_INTR_LINE_NUM_1, false)']
+      expect: 'CANFD0->sil_ile == 1U'
+  - name: DL_MCAN_enableInterrupt
+    prototype: 'void DL_MCAN_enableInterrupt(MCAN_Regs *mcan, uint32_t interruptMask)'
+    kind: constant
+    note: the lines of the module that reach the CPU (IMASK)
+    slot: Virtual_can_event
+    requires: ['mcan != NULL']
+    sets: ['mcan->sil_imask = mcan->sil_imask | interruptMask']
+    needs: [mcan, mcan_constants]
+    probe:
+      says: line 1 of the module reaches the CPU
+      steps: ['DL_MCAN_enableInterrupt(CANFD0, DL_MCAN_MSP_INTERRUPT_LINE1)']
+      expect: 'CANFD0->sil_imask == DL_MCAN_MSP_INTERRUPT_LINE1'
+  - name: DL_MCAN_clearInterruptStatus
+    prototype: 'void DL_MCAN_clearInterruptStatus(MCAN_Regs *mcan, uint32_t interruptMask)'
+    kind: constant
+    note: a line of the module is pending while a flag that reaches it is set (DL_MCAN_clearIntrStatus clears the flags), so there is no latch of the line to clear
+    slot: Virtual_can_event
+    needs: [mcan]
+  - name: DL_MCAN_TXBufTransIntrEnable
+    prototype: 'int32_t DL_MCAN_TXBufTransIntrEnable(MCAN_Regs *mcan, uint32_t bufNum, bool enable)'
+    kind: constant
+    note: the buffers whose transmission sets the flag TC (TXBTIE)
+    slot: Virtual_can_event
+    requires: ['mcan != NULL', 'bufNum < 32U']
+    error: '-1'
+    sets: ['mcan->sil_txbtie = enable ? (mcan->sil_txbtie | (1UL << bufNum)) : (mcan->sil_txbtie & ~(1UL << bufNum))']
+    returns: '0'
+    needs: [mcan]
+    probe:
+      says: the transmission of buffer 1 sets TC
+      locals: ['int32_t sil_status']
+      steps: ['sil_status = DL_MCAN_TXBufTransIntrEnable(CANFD0, 1U, true)']
+      expect: '(sil_status == 0) && (CANFD0->sil_txbtie == 2U)'
+  - name: DL_MCAN_getPendingInterrupt
+    prototype: 'DL_MCAN_IIDX DL_MCAN_getPendingInterrupt(const MCAN_Regs *mcan)'
+    kind: callback
+    op: can_call
+    note: 'the line of the module that is pending (line 0 first): a flag of what happened, enabled in IE, routed to an enabled line that reaches the CPU'
+    slot: Virtual_can_event
+    requires: ['mcan != NULL']
+    error: '(DL_MCAN_IIDX)0'
+    call: 'SilDl_McanPending(mcan)'
+    returns: '(DL_MCAN_IIDX)sil_result'
+    needs: [mcan, mcan_constants, nvic]
+    probe:
+      says: a new frame in FIFO 0 routed to line 1 is pending on line 1, nothing once its flag is cleared, and on line 0 when it is routed there
+      locals: ['SimCanFrame sil_frame', 'uint32_t sil_line1', 'uint32_t sil_none']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'CANFD0->sil_ie = DL_MCAN_INTERRUPT_RF0N',
+              'CANFD0->sil_ils = DL_MCAN_INTR_MASK_ALL', 'CANFD0->sil_ile = 3U', 'CANFD0->sil_imask = DL_MCAN_MSP_INTERRUPT_LINE0 | DL_MCAN_MSP_INTERRUPT_LINE1',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U', 'sil_frame.dlc = 1U', '(void)SimCan_Deliver(0U, &sil_frame)',
+              'sil_line1 = (uint32_t)DL_MCAN_getPendingInterrupt(CANFD0)', 'SimCan_FlagsClear(0U, SIM_CAN_FLAG_RX_FIFO0)',
+              'sil_none = (uint32_t)DL_MCAN_getPendingInterrupt(CANFD0)', 'CANFD0->sil_ils = 0U', '(void)SimCan_Deliver(0U, &sil_frame)']
+      expect: '(sil_line1 == (uint32_t)DL_MCAN_IIDX_LINE1) && (sil_none == 0U) && (DL_MCAN_getPendingInterrupt(CANFD0) == DL_MCAN_IIDX_LINE0)'
+  - name: DL_MCAN_getIntrStatus
+    prototype: 'uint32_t DL_MCAN_getIntrStatus(const MCAN_Regs *mcan)'
+    kind: translate
+    op: can_flags
+    note: 'the flags of what happened since they were cleared, whatever IE says: RF0N and RF1N for a new frame in FIFO 0 and 1, TC for a transmission of a buffer whose bit of TXBTIE is set; no error flag is ever set'
+    requires: ['mcan != NULL']
+    error: '0U'
+    controller: 'mcan->sil_controller'
+    returns: '((((sil_flags & SIM_CAN_FLAG_RX_FIFO0) != 0U) ? DL_MCAN_INTERRUPT_RF0N : 0U) | (((sil_flags & SIM_CAN_FLAG_RX_FIFO1) != 0U) ? DL_MCAN_INTERRUPT_RF1N : 0U) | (((sil_tx_done & mcan->sil_txbtie) != 0U) ? DL_MCAN_INTERRUPT_TC : 0U))'
+    needs: [mcan, mcan_constants]
+    probe:
+      says: a new frame in FIFO 0 sets RF0N; a frame that went out sets TC only once the bit of its buffer in TXBTIE is set
+      locals: ['SimCanFrame sil_frame', 'uint32_t sil_rx', 'uint32_t sil_tc_off']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.id = 0x030U', 'sil_frame.dlc = 1U', '(void)SimCan_Deliver(0U, &sil_frame)', 'sil_rx = DL_MCAN_getIntrStatus(CANFD0)',
+              '(void)SimCan_Send(0U, &sil_frame)', 'SimCan_BusTick(0U, 1)', 'sil_tc_off = DL_MCAN_getIntrStatus(CANFD0) & DL_MCAN_INTERRUPT_TC',
+              'CANFD0->sil_txbtie = 1U']
+      expect: '(sil_rx == DL_MCAN_INTERRUPT_RF0N) && (sil_tc_off == 0U) && (DL_MCAN_getIntrStatus(CANFD0) == (DL_MCAN_INTERRUPT_RF0N | DL_MCAN_INTERRUPT_TC))'
+  - name: DL_MCAN_clearIntrStatus
+    prototype: 'void DL_MCAN_clearIntrStatus(MCAN_Regs *mcan, uint32_t intrMask, DL_MCAN_INTR_SRC_MCAN eoi)'
+    kind: translate
+    op: can_flags_clear
+    note: clears the flags of the mask (the end of the interrupt of the line changes nothing more)
+    requires: ['mcan != NULL']
+    controller: 'mcan->sil_controller'
+    mask: '((((intrMask & DL_MCAN_INTERRUPT_RF0N) != 0U) ? SIM_CAN_FLAG_RX_FIFO0 : 0U) | (((intrMask & DL_MCAN_INTERRUPT_RF1N) != 0U) ? SIM_CAN_FLAG_RX_FIFO1 : 0U) | (((intrMask & DL_MCAN_INTERRUPT_TC) != 0U) ? SIM_CAN_FLAG_TX_DONE : 0U))'
+    needs: [mcan, mcan_constants]
+    probe:
+      says: clearing RF0N clears the flag of a new frame in FIFO 0 and leaves that of a transmission
+      locals: ['SimCanFrame sil_frame']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.id = 0x030U', 'sil_frame.dlc = 1U', '(void)SimCan_Deliver(0U, &sil_frame)', '(void)SimCan_Send(0U, &sil_frame)',
+              'SimCan_BusTick(0U, 1)', 'DL_MCAN_clearIntrStatus(CANFD0, DL_MCAN_INTERRUPT_RF0N, DL_MCAN_INTR_SRC_MCAN_LINE_1)']
+      expect: 'SimCan_Flags(0U) == SIM_CAN_FLAG_TX_DONE'
+  - name: DL_MCAN_getProtocolStatus
+    prototype: 'void DL_MCAN_getProtocolStatus(const MCAN_Regs *mcan, DL_MCAN_ProtocolStatus *protStatus)'
+    kind: translate
+    op: can_status
+    note: 'the last error code is 0 after a frame went over the bus, 3 (ACK) while no node acknowledges, 7 (no change) once read; error counters, the warning and passive states and bus-off are not modelled'
+    requires: ['mcan != NULL', 'protStatus != NULL']
+    controller: 'mcan->sil_controller'
+    sets: ['protStatus->lastErrCode = (sil_error == SIM_CAN_ERROR_ACK) ? (uint32_t)DL_MCAN_ERR_CODE_ACK_ERROR : ((sil_error == SIM_CAN_ERROR_NONE) ? (uint32_t)DL_MCAN_ERR_CODE_NO_ERROR : (uint32_t)DL_MCAN_ERR_CODE_NO_CHANGE)',
+           'protStatus->act = 1U', 'protStatus->errPassive = 0U', 'protStatus->warningStatus = 0U',
+           'protStatus->busOffStatus = (sil_bus_off != 0) ? 1U : 0U', 'protStatus->dlec = (uint32_t)DL_MCAN_ERR_CODE_NO_CHANGE',
+           'protStatus->resi = 0U', 'protStatus->rbrs = 0U', 'protStatus->rfdf = 0U', 'protStatus->pxe = 0U', 'protStatus->tdcv = 0U']
+    needs: [mcan, mcan_constants, mcan_types]
+    probe:
+      says: a frame no node acknowledges gives the last error code ACK, then no change when read again
+      locals: ['SimCanFrame sil_frame', 'DL_MCAN_ProtocolStatus sil_first', 'DL_MCAN_ProtocolStatus sil_second']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.dlc = 1U', '(void)SimCan_Send(0U, &sil_frame)', 'SimCan_BusTick(0U, 0)', 'DL_MCAN_getProtocolStatus(CANFD0, &sil_first)',
+              'DL_MCAN_getProtocolStatus(CANFD0, &sil_second)']
+      expect: '(sil_first.lastErrCode == (uint32_t)DL_MCAN_ERR_CODE_ACK_ERROR) && (sil_first.busOffStatus == 0U) && (sil_second.lastErrCode == (uint32_t)DL_MCAN_ERR_CODE_NO_CHANGE)'
+  - name: DL_MCAN_getTxFIFOQueStatus
+    prototype: 'void DL_MCAN_getTxFIFOQueStatus(const MCAN_Regs *mcan, DL_MCAN_TxFIFOStatus *fifoStatus)'
+    kind: translate
+    op: can_tx_free
+    note: the free elements of the transmit FIFO, the element the next frame goes to (put index) and that of the oldest waiting frame
+    requires: ['mcan != NULL', 'fifoStatus != NULL']
+    controller: 'mcan->sil_controller'
+    sets: ['fifoStatus->freeLvl = sil_count', 'fifoStatus->getIdx = sil_get', 'fifoStatus->putIdx = sil_put',
+           'fifoStatus->fifoFull = (sil_count == 0U) ? 1U : 0U']
+    needs: [mcan, mcan_types]
+    probe:
+      says: with one frame waiting in a transmit FIFO of 3, two elements are free, the next frame goes to element 1 and the oldest is in element 0
+      locals: ['SimCanFrame sil_frame', 'DL_MCAN_TxFIFOStatus sil_status']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.dlc = 1U', '(void)SimCan_Send(0U, &sil_frame)', 'memset(&sil_status, 0, sizeof(sil_status))',
+              'DL_MCAN_getTxFIFOQueStatus(CANFD0, &sil_status)']
+      expect: '(sil_status.freeLvl == 2U) && (sil_status.putIdx == 1U) && (sil_status.getIdx == 0U) && (sil_status.fifoFull == 0U)'
+  - name: DL_MCAN_writeMsgRam
+    prototype: 'void DL_MCAN_writeMsgRam(MCAN_Regs *mcan, uint32_t memType, uint32_t bufNum, const DL_MCAN_TxBufElement *elem)'
+    kind: translate
+    op: can_stage
+    note: 'writes a classic frame of at most 8 bytes into a transmit element without asking for it: for the FIFO the element of the put index, as DriverLib (bufNum is not read), else bufNum; a frame in the FD format is not written'
+    requires: ['mcan != NULL', 'elem != NULL', 'elem->fdf == 0U', 'elem->dlc <= 8U']
+    controller: 'mcan->sil_controller'
+    buffer: '(memType == (uint32_t)DL_MCAN_MEM_TYPE_FIFO) ? sil_put : bufNum'
+    id: '(elem->xtd != 0U) ? elem->id : ((elem->id >> 18) & 0x7FFU)'
+    extended: '(elem->xtd != 0U)'
+    remote: '(elem->rtr != 0U)'
+    dlc: 'elem->dlc'
+    data: 'elem->data'
+    needs: [mcan, mcan_constants, mcan_types]
+    probe:
+      says: a frame 0x123 written for the FIFO goes into the element of the put index (not bufNum 2) and waits for no bus until it is asked for; then it goes out with its bytes
+      locals: ['DL_MCAN_TxBufElement sil_elem', 'uint32_t sil_pending']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_elem, 0, sizeof(sil_elem))',
+              'sil_elem.id = 0x123UL << 18', 'sil_elem.dlc = 2U', 'sil_elem.data[0] = 0x11U', 'sil_elem.data[1] = 0x22U',
+              'DL_MCAN_writeMsgRam(CANFD0, DL_MCAN_MEM_TYPE_FIFO, 2U, &sil_elem)', 'sil_pending = SimCan_TxPending(0U)',
+              '(void)SimCan_Commit(0U, 0U)', 'SimCan_BusTick(0U, 1)']
+      expect: '(sil_pending == 0U) && (SimCan_LogEntries() == 1U) && (SimCan_LogId(0U) == 0x123U) && (SimCan_LogDlc(0U) == 2U) && (SimCan_LogByte(0U, 1U) == 0x22U)'
+  - name: DL_MCAN_TXBufAddReq
+    prototype: 'int32_t DL_MCAN_TXBufAddReq(MCAN_Regs *mcan, uint32_t bufNum)'
+    kind: translate
+    op: can_commit
+    note: 'asks for the transmission of the element of the put index of the transmit FIFO: the frames go out in the order they were asked for. Another element, or a FIFO that is full, sends nothing; the result is that of DriverLib, 0 for every element below 32, which does not say whether the request was taken'
+    requires: ['mcan != NULL', 'bufNum < 32U']
+    error: '-1'
+    controller: 'mcan->sil_controller'
+    buffer: 'bufNum'
+    returns: '0'
+    needs: [mcan]
+    probe:
+      says: the element of the put index waits once asked for, a request for another element sends nothing, element 32 is refused, and the two frames go out in the order they were asked for
+      locals: ['SimCanFrame sil_frame', 'int32_t sil_first', 'int32_t sil_wrong', 'int32_t sil_second', 'int32_t sil_beyond',
+               'uint32_t sil_pending', 'uint32_t sil_after_wrong']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.id = 0x200U', 'sil_frame.dlc = 1U', '(void)SimCan_Stage(0U, 0U, &sil_frame)', 'sil_first = DL_MCAN_TXBufAddReq(CANFD0, 0U)',
+              'sil_pending = SimCan_TxPending(0U)', 'sil_wrong = DL_MCAN_TXBufAddReq(CANFD0, 2U)', 'sil_after_wrong = SimCan_TxPending(0U)',
+              'sil_beyond = DL_MCAN_TXBufAddReq(CANFD0, 32U)', 'sil_frame.id = 0x100U', '(void)SimCan_Stage(0U, 1U, &sil_frame)',
+              'sil_second = DL_MCAN_TXBufAddReq(CANFD0, 1U)', 'SimCan_BusTick(0U, 1)']
+      expect: '(sil_first == 0) && (sil_pending == 1U) && (sil_wrong == 0) && (sil_after_wrong == 1U) && (sil_beyond == -1) && (sil_second == 0) && (SimCan_LogEntries() == 2U) && (SimCan_LogId(0U) == 0x200U) && (SimCan_LogId(1U) == 0x100U)'
+  - name: DL_MCAN_getRxFIFOStatus
+    prototype: 'void DL_MCAN_getRxFIFOStatus(const MCAN_Regs *mcan, DL_MCAN_RxFIFOStatus *fifoStatus)'
+    kind: translate
+    op: can_rx_level
+    note: 'the frames of the FIFO named in num, the element of the oldest (get index) and of the next (put index); no frame is counted as lost'
+    requires: ['mcan != NULL', 'fifoStatus != NULL', 'fifoStatus->num < 2U']
+    controller: 'mcan->sil_controller'
+    fifo: 'fifoStatus->num'
+    sets: ['fifoStatus->fillLvl = sil_count', 'fifoStatus->getIdx = sil_get', 'fifoStatus->putIdx = sil_put',
+           'fifoStatus->fifoFull = (sil_count >= ((fifoStatus->num == 0U) ? mcan->sil_rx_fifo0 : mcan->sil_rx_fifo1)) ? 1U : 0U',
+           'fifoStatus->msgLost = 0U']
+    needs: [mcan, mcan_types]
+    probe:
+      says: two frames in FIFO 0 of 3 fill two elements from element 0 on, and the next one goes to element 2
+      locals: ['SimCanFrame sil_frame', 'DL_MCAN_RxFIFOStatus sil_status']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'CANFD0->sil_rx_fifo0 = 3U',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U', 'sil_frame.dlc = 1U', '(void)SimCan_Deliver(0U, &sil_frame)',
+              '(void)SimCan_Deliver(0U, &sil_frame)', 'memset(&sil_status, 0, sizeof(sil_status))', 'sil_status.num = 0U',
+              'DL_MCAN_getRxFIFOStatus(CANFD0, &sil_status)']
+      expect: '(sil_status.fillLvl == 2U) && (sil_status.getIdx == 0U) && (sil_status.putIdx == 2U) && (sil_status.fifoFull == 0U)'
+  - name: DL_MCAN_readMsgRam
+    prototype: 'void DL_MCAN_readMsgRam(const MCAN_Regs *mcan, uint32_t memType, uint32_t bufNum, uint32_t fifoNum, DL_MCAN_RxBufElement *elem)'
+    kind: translate
+    op: can_peek
+    note: 'reads the oldest frame of a receive FIFO without taking it out (DL_MCAN_writeRxFIFOAck does); the identifier as the M_CAN keeps it. Dedicated receive buffers are not modelled; from an empty FIFO the element stays as it was'
+    requires: ['mcan != NULL', 'elem != NULL', 'memType == (uint32_t)DL_MCAN_MEM_TYPE_FIFO', 'fifoNum < 2U']
+    controller: 'mcan->sil_controller'
+    fifo: 'fifoNum'
+    data: 'elem->data'
+    sets: ['elem->id = (sil_frame.extended != 0) ? sil_frame.id : (sil_frame.id << 18)', 'elem->rtr = (sil_frame.remote != 0) ? 1U : 0U',
+           'elem->xtd = (sil_frame.extended != 0) ? 1U : 0U', 'elem->esi = 0U', 'elem->rxts = 0U', 'elem->dlc = sil_frame.dlc',
+           'elem->brs = 0U', 'elem->fdf = 0U', 'elem->fidx = (sil_frame.filter == SIM_CAN_NO_FILTER) ? 0U : sil_frame.filter',
+           'elem->anmf = (sil_frame.filter == SIM_CAN_NO_FILTER) ? 1U : 0U']
+    needs: [mcan, mcan_constants, mcan_types]
+    probe:
+      says: the oldest frame 0x030 of FIFO 0 is read with its identifier in bits 28 to 18, its length and its bytes, and stays in the FIFO
+      locals: ['SimCanFrame sil_frame', 'DL_MCAN_RxBufElement sil_elem']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.id = 0x030U', 'sil_frame.dlc = 2U', 'sil_frame.data[0] = 0x11U', 'sil_frame.data[1] = 0x22U',
+              '(void)SimCan_Deliver(0U, &sil_frame)', 'memset(&sil_elem, 0, sizeof(sil_elem))',
+              'DL_MCAN_readMsgRam(CANFD0, DL_MCAN_MEM_TYPE_FIFO, 0U, DL_MCAN_RX_FIFO_NUM_0, &sil_elem)']
+      expect: '(sil_elem.id == (0x030UL << 18)) && (sil_elem.xtd == 0U) && (sil_elem.dlc == 2U) && (sil_elem.data[1] == 0x22U) && (sil_elem.anmf == 1U) && (SimCan_RxLevel(0U, 0U) == 1U)'
+  - name: DL_MCAN_writeRxFIFOAck
+    prototype: 'int32_t DL_MCAN_writeRxFIFOAck(MCAN_Regs *mcan, uint32_t fifoNum, uint32_t idx)'
+    kind: translate
+    op: can_ack
+    note: 'takes out the frames of the FIFO from the oldest up to the element idx (the acknowledge of the M_CAN); an element that holds no frame takes nothing out. The result is that of DriverLib: -1 for a FIFO other than 0 and 1 or an index above the size of the FIFO, else 0'
+    requires: ['mcan != NULL', 'fifoNum < 2U', 'idx <= ((fifoNum == 0U) ? mcan->sil_rx_fifo0 : mcan->sil_rx_fifo1)']
+    error: '-1'
+    controller: 'mcan->sil_controller'
+    fifo: 'fifoNum'
+    index: 'idx'
+    returns: '0'
+    needs: [mcan]
+    probe:
+      says: the acknowledge of the oldest of two frames takes it out, that of an element without a frame takes nothing out, and an index above the size of the FIFO is refused
+      locals: ['SimCanFrame sil_frame', 'int32_t sil_first', 'int32_t sil_empty', 'int32_t sil_beyond']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'CANFD0->sil_rx_fifo0 = 3U',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U', 'sil_frame.dlc = 1U', '(void)SimCan_Deliver(0U, &sil_frame)',
+              '(void)SimCan_Deliver(0U, &sil_frame)', 'sil_first = DL_MCAN_writeRxFIFOAck(CANFD0, 0U, SimCan_RxGetIndex(0U, 0U))',
+              'sil_empty = DL_MCAN_writeRxFIFOAck(CANFD0, 0U, 2U)', 'sil_beyond = DL_MCAN_writeRxFIFOAck(CANFD0, 0U, 4U)']
+      expect: '(sil_first == 0) && (sil_empty == 0) && (sil_beyond == -1) && (SimCan_RxLevel(0U, 0U) == 1U) && (SimCan_RxGetIndex(0U, 0U) == 1U)'
+  - name: DL_MCAN_saveConfiguration
+    prototype: 'bool DL_MCAN_saveConfiguration(const MCAN_Regs *mcan, DL_MCAN_backupConfig *ptr)'
+    kind: constant
+    note: the simulated module keeps its state over a low-power mode, so only the flag of the copy is set
+    requires: ['ptr != NULL']
+    error: 'false'
+    sets: ['ptr->backupRdy = true']
+    returns: 'true'
+    needs: [mcan, mcan_types]
+    probe:
+      says: a saved configuration says it is ready
+      locals: ['DL_MCAN_backupConfig sil_backup']
+      steps: ['memset(&sil_backup, 0, sizeof(sil_backup))']
+      expect: '(DL_MCAN_saveConfiguration(CANFD0, &sil_backup) == true) && (sil_backup.backupRdy == true)'
+  - name: DL_MCAN_restoreConfiguration
+    prototype: 'bool DL_MCAN_restoreConfiguration(MCAN_Regs *mcan, DL_MCAN_backupConfig *ptr)'
+    kind: constant
+    note: true only for a copy that was saved; the simulated module keeps its state, so nothing is written back
+    requires: ['ptr != NULL']
+    error: 'false'
+    returns: 'ptr->backupRdy'
+    needs: [mcan, mcan_types]
+    probe:
+      says: a copy that was not saved is not restored
+      locals: ['DL_MCAN_backupConfig sil_backup']
+      steps: ['memset(&sil_backup, 0, sizeof(sil_backup))']
+      expect: 'DL_MCAN_restoreConfiguration(CANFD0, &sil_backup) == false'

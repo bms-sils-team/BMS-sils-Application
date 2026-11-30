@@ -49,6 +49,29 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
     펌웨어 자체의 상태 워드와 펌웨어가 읽은 뒤 가공한 값은 가져오지 않습니다.
   - 승인 전 탐침이 "이 펌웨어가 어느 레지스터를 몇 번 읽었고 값이 어땠는지"를 기록합니다. 판정용 출력은 바뀌지
     않습니다. 자세한 것은 아래 "The values the firmware has".
+- **워크스페이스 통째로(2026-11-30)**: 제조사 도구의 워크스페이스를 그대로 줘도 됩니다(STM32CubeIDE 프로젝트와
+  `Drivers`, ModusToolbox 응용과 BSP·`mtb_shared`, MSPM0 SDK 예제 배치). 제조사 라이브러리는 API 헤더 이름과
+  `#include`만으로 찾아 빼고, 펌웨어 자신의 파일만 빌드·해시·전송·복사합니다. 도구가 프로젝트마다 생성한 설정
+  헤더(`ti_msp_dl_config.h` 등)는 펌웨어 쪽에 남깁니다. ② 화면의 "Not copied"에 뺀 폴더가 맨 앞에 나옵니다. 자세한
+  것은 아래 "A whole workspace".
+- **Infineon PDL의 CAN FD(2026-12-01)**: PSoC 4의 CAN FD 블록을 PDL(`cy_canfd`)로 쓰는 펌웨어도 표로 초안을 씁니다.
+  - `Cy_CANFD_Init`처럼 한 번에 여러 일을 하는 함수는 표의 헬퍼가 PDL 소스와 같은 순서로 합니다(콜백 보관, 버퍼·FIFO·
+    필터 설정, 수신 인터럽트 켬, 시작). 펌웨어가 등록하고 켠 인터럽트 처리기(`Cy_SysInt_Init`, `NVIC_EnableIRQ`)가
+    프레임이 올 때 불리고, 그 안의 `Cy_CANFD_IrqHandler`가 FIFO의 프레임을 수신 콜백으로 넘깁니다.
+  - 펌웨어가 이름으로 쓰는 레지스터(IE, IR, `CANFD_TXBTIE`)는 대역 구조체의 칸입니다. 예: `CANFD_TXBTIE`를 0으로 쓰면
+    송신 완료 콜백이 오지 않습니다(실제와 같음).
+  - `sim_can`에 펌웨어가 고르는 송신 버퍼를 더했습니다(`SimCan_SendAt`, `SimCan_TxPending`). 한 틱에 기다리던 프레임은
+    ID가 낮은 것부터 나갑니다(M_CAN의 전용 버퍼). 기존 함수의 동작은 그대로입니다.
+  - 오류 카운터·bus-off·오류 인터럽트는 ST 표와 같이 모델하지 않습니다. 자세한 것은 아래 "CAN and serial ports".
+- **TI MSPM0 DriverLib(2026-12-01)**: MSPM0의 DriverLib로 쓴 펌웨어도 표(`mspm0_driverlib`)로 초안을 씁니다.
+  - DriverLib의 I2C는 한 번의 전송을 여러 호출로 나눕니다(FIFO에 넣기, 구간 시작, 상태 보기, 받은 바이트 꺼내기). 새 부품
+    `sim_i2c`가 그 걸음을 바이트 단위로 받고, 구간이 바이트를 다 가지면 그 순간 가상 게이지에 닿습니다(FIFO 8바이트).
+  - CAN은 `sim_can`에 걸음을 더했습니다(써 두기·요청, 보기·확인, 일어난 일 플래그). 송신은 Tx FIFO의 put 순서대로
+    나갑니다. 기존 함수의 동작은 그대로입니다.
+  - 펌웨어의 인터럽트 처리기(`GROUP1_IRQHandler`, SysConfig가 `MCAN0_INST_IRQHandler`로 이름 붙인 CANFD0 처리기,
+    `SysTick_Handler`)는 펌웨어가 정의했을 때만 불립니다. 1 ms 틱의 주기는 SysConfig 헤더의 `CPUCLK_FREQ`로 계산하고,
+    없으면 표의 기본값을 쓰고 초안에 그렇게 적습니다.
+  - 전용 송신 버퍼, 필터 요소, 비트 타이밍, 오류 상태는 모델하지 않습니다. 자세한 것은 아래 "I2C step by step".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -446,6 +469,58 @@ closed loop builds the sources of a descriptor with the rule only when the adapt
 vouches for them (`bms_core.adapter_ai.warn_only_folder`: a drafted file among the sources lies in the adapter
 folder of a work folder whose record names the firmware folder). The MATLAB engine compiles the same sources with
 its own settings, as it always did.
+
+## A whole workspace (2026-11-30)
+
+A person can give the workspace of a vendor's tools as it is, as a folder or a zip: an STM32CubeIDE project with its
+`Drivers`, a ModusToolbox application with its BSP and `mtb_shared`, a project of the MSPM0 SDK next to the part of
+the SDK it builds against. The vendor's library in it is what an adapter stands in for, so the platform leaves it
+out (`bms_core.dut_build.vendor_library`). Its only knowledge of a vendor is the names of the headers of each library
+(`VENDOR_LIBRARIES`, the table that the scan by name of page ② uses as well); the rest is read from the `#include`
+lines:
+
+1. A library is there when the workspace holds two API headers of it with different names (`stm32g0xx_hal.h` and
+   `stm32g0xx_hal_gpio.h`, `cyhal.h` and `cyhal_gpio.h`, `driverlib.h` and `dl_gpio.h` ...). One header with such a
+   name may be the firmware's own, a fake for a build on a PC for example.
+2. The firmware's side starts in the folders of the `.c` files that define `main` (or `hal_entry`). The headers they
+   include, the headers those include, and the sources that pair with or include such a header join it round by round.
+   A source pairs with the header of its name in the nearest folder.
+3. The library's side starts at the API headers of the libraries that are there, outside the folders of `main`, and
+   follows their `#include` lines. It never enters the folders of `main`, a header that pairs with a source there and
+   lies near it (`Core/Inc/main.h`), a header that such a source includes by a name that is no API name, nor a header
+   that a vendor's tool generates or a project writes for itself (`ti_msp_dl_config.h` of SysConfig, `hal_data.h` of
+   Renesas FSP, `definitions.h` of Microchip Harmony, `FreeRTOSConfig.h`). Those hold the project's pins, clocks,
+   driver instances and settings: they name their library on page ② but stay with the firmware wherever the tool put
+   them (Code Composer Studio writes `ti_msp_dl_config.h` to `Debug`). A source that pairs with a library header, or
+   that pairs with none, lies next to library headers and includes only them, is a source of the library.
+4. The largest folders that hold a file of the library and none of the firmware's side are left out whole; a folder
+   with both stays as it is.
+5. A file outside the folders of `main` with the name and the bytes of a file in them is a copy that a build made
+   (the makefile of the MSPM0 SDK generates the configuration into `gcc/` next to the project's own copy). It goes
+   too, or every function in it would be defined twice.
+6. Nothing is left out without `main`, for firmware that defines `bms_dut_step_v2`, or when no source of the library
+   is among the files of step 4.
+
+An `#include` is resolved as a compiler finds it: next to the including file, else by the end of its path, else by
+the file name alone, and of several candidates the nearest one.
+
+Every listing of a firmware folder applies the rule: `describe_folder` (the descriptor, the hashes an approval keeps,
+what a draft of a model sends), `firmware_texts` (the drafts from the tables, and the scan with clang, whose include
+path then holds only the firmware's folders) and the intake of page ②. A listing reads up to 20,000 files and looks
+for the library in up to 256 MB of C text; `firmware_texts` refuses a folder over either limit rather than give a
+part of it. Page ② takes a zip of up to 64 MB, reads a zip or a folder within those limits and copies the firmware's
+files only; the caps of a copy (2,000 files, 16 MB) count those, and a refusal says whether a library was found. What
+was left out is in the list "Not copied" of page ②, one row per folder and before the other rows, and in the keys
+`vendor_library` and `vendor_library_folders` of `describe_folder`; `adapter-draft` prints one line. A folder of
+firmware alone is listed as before, and its notes are those it had: the notes of the rule come only with files left
+out. An adapter drafted before 2026-11-30 from a folder that holds a vendor library listed those files too; such an
+adapter is drafted again (none of the work folders of this PC, checked on 2026-11-30).
+
+Checked on 2026-11-30 with the single-pack firmware given as three workspaces, outside the repository (STM32G0B1 in
+STM32CubeIDE, PSoC 4100S Max in ModusToolbox, MSPM0G3507 with the MSPM0 SDK): 73 of 90, 2,303 of 2,313 and 309 of 322
+C files were left out, and what stays is the firmware's own files, byte for byte, in 0.2 to 2 s. The tests of this
+repository show on made-up trees that a draft from the tables of a workspace is the draft of the firmware alone, file
+for file.
 
 ## Notes of the requester
 
@@ -1003,7 +1078,8 @@ compared 21 approved adapters: each draft of a model had its own bus framing, pi
 What the draft holds, and where it comes from:
 
 - **Stand-ins of the vendor library** (`bms_core/adapter_rules.py`): the platform tables
-  `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL) and `cyhal.yaml` (Infineon cyhal, ModusToolbox) hold the
+  `dut/adapter_tables/stm32_hal.yaml` (STM32Cube HAL), `cyhal.yaml` (Infineon cyhal, ModusToolbox) and, since
+  2026-12-01, `mspm0_driverlib.yaml` (TI MSPM0 DriverLib) hold the
   platform's own minimal declarations, written from the public APIs, and one row per vendor function. A row says
   what its stand-in does in a small vocabulary: `constant` (a fixed result and fixed members of an argument),
   `translate` (`pin_write`, `pin_read`, `pin_toggle`, `pin_config`, `bus_read`, `bus_write`, `tick_ms`, and since
@@ -1030,7 +1106,8 @@ What the draft holds, and where it comes from:
 - **Platform parts**: `virtual_gauge` (the gauge IC: protections, FET pins, registers), `sim_mcu` (pins, the
   time of the MCU, timers, pin edges, a halt) and `gauge_smbus` (the bytes of the bus to the gauge, with a log of
   the commands and a tap of the last read of SafetyStatus and, since 2026-11-28, of the measurement registers);
-  since 2026-11-28 `sim_can` and `sim_serial` for firmware that uses a CAN controller or sends on a serial port.
+  since 2026-11-28 `sim_can` and `sim_serial` for firmware that uses a CAN controller or sends on a serial port;
+  since 2026-12-01 `sim_i2c` for firmware whose I2C calls are the steps of a transfer.
 
 One call of `bms_dut_step_v2` is one control period: the commands of the period and the charger; a latched supply
 that MCU_Wake gives back; the virtual gauge; a supply that is a level (without MCU_Wake: NOT MCU_Power_off); after a
@@ -1105,7 +1182,7 @@ model.
 
 | part | what it is |
 |---|---|
-| `sim_can` | up to 4 CAN controllers; each with the transmit buffers and the depths of its two receive FIFOs that the stand-in of the vendor's set-up gives, the global rule of each kind of identifier (FIFO 0, FIFO 1 or reject; remote frames rejected or not), 32 filters of each kind (range, dual or mask; the first that matches decides), the notifications of a new frame in FIFO 0 or 1 and of sent buffers, and a log. A frame waits in its buffer until the bus moves on (`SimCan_BusTick`): with an acknowledge every waiting frame is sent and logged, without one none is and the last error is ACK. The frames of the board go through the filters into a FIFO (`SimCan_Deliver`); a frame for a full FIFO is dropped and counted. The events reach the firmware's callbacks through a handler of the adapter, run as firmware code. Error counters and bus-off are not modelled |
+| `sim_can` | up to 4 CAN controllers; each with the transmit buffers and the depths of its two receive FIFOs that the stand-in of the vendor's set-up gives, the global rule of each kind of identifier (FIFO 0, FIFO 1 or reject; remote frames rejected or not), 32 filters of each kind (range, dual or mask; the first that matches decides), the notifications of a new frame in FIFO 0 or 1 and of sent buffers, and a log. A frame waits in its buffer until the bus moves on (`SimCan_BusTick`): with an acknowledge every waiting frame is sent and logged, without one none is and the last error is ACK. A stand-in may instead put a frame into a transmit buffer it chooses (`SimCan_SendAt`, the dedicated buffers of an M_CAN, refused while that buffer waits): such frames go out in the order of arbitration (the lower identifier first, a standard frame before an extended one with the same base, a data frame before a remote one), and `SimCan_TxPending` gives the mask of the waiting buffers; a controller takes frames one way at a time (2026-12-01). The frames of the board go through the filters into a FIFO (`SimCan_Deliver`); a frame for a full FIFO is dropped and counted. The events reach the firmware's callbacks through a handler of the adapter, run as firmware code. Error counters and bus-off are not modelled |
 | `sim_serial` | up to 8 serial ports, by a key the stand-in chooses (the USART instance of an STM32, the transmit pin of cyhal): per port the writes, the bytes, the time of the last write and its last 32 bytes. Nothing is received |
 
 The log of `sim_can` keeps, per controller, direction (sent by the firmware, or sent by the board) and identifier,
@@ -1135,16 +1212,38 @@ periods in which frames waited without an acknowledge. A reset of the MCU clears
   and never complete. Sending with `_IT` or `_DMA` needs a completion callback and has no row.
 - Infineon cyhal, UART: `cyhal_uart_init` (the transmit pin is the port's key), `set_baud` (the rate asked for is
   the rate given), `write` and `putc` send, `read` gives 0 bytes, `getc` times out, `free`.
+- Infineon PDL, CAN FD (2026-12-01; rows of the table `cyhal` with `headers: ['^cy_pdl\.h$']`, written from the
+  source of mtb-pdl-cat2 2.23.0, `cy_canfd.c`): channel 0 of `CANFD0` is controller 0 of `sim_can`, with classic
+  frames of at most 8 bytes. `Cy_CANFD_Init` and `Cy_CANFD_IrqHandler` are bundles, done by the helper `pdl_canfd`
+  of the table as the PDL does them: the init keeps the callbacks in the context, sets up the transmit buffers, the
+  depths of the FIFOs, the global rule and the filters, enables the receive interrupts and the transmission
+  interrupt of every used buffer and starts the controller; the handler takes one cause per call (every frame of
+  FIFO 0 to the receive callback, else of FIFO 1, else a completed transmission to the transmit callback). An event
+  of `sim_can` sets its flag in the stand-in of IR (a completed transmission only for a buffer whose bit of TXBTIE
+  is set) and, while a flag of IR is enabled in IE, calls the handler the firmware registered for interrupt line 0
+  (`Cy_SysInt_Init`) and switched on (`NVIC_EnableIRQ`). The registers the firmware reaches by name (IE, IR,
+  `CANFD_TXBTIE`) are fields of the stand-in `CANFD_Type`; `Cy_CANFD_SetInterruptMask`, `GetInterruptMask` and
+  `ClearInterrupt` set and read them. `Cy_CANFD_UpdateAndTransmitMsgBuffer` puts the frame into the buffer the
+  firmware chooses and is refused while that buffer waits, `Cy_CANFD_GetTxBufferStatus` says PENDING while it waits
+  (else IDLE: a transmission that occurred is not told apart), `Cy_CANFD_GetLastError` gives the last error code in
+  the place of the PSR (0, 3 for ACK, 7 once read). Dedicated receive buffers and a filter to one, the bit timing,
+  error counters, bus-off and the error callback are not modelled; no error flag is ever set.
 - The operations of the vocabulary: `can_init`, `can_filter_global`, `can_filter`, `can_notify_on`,
-  `can_notify_off`, `can_start`, `can_stop`, `can_send`, `can_tx_free`, `can_rx_level`, `can_receive`, `can_status`,
-  `serial_write`, `serial_put`. A row still only moves arguments; the calls of `SimCan_` and `SimSerial_` are written
+  `can_notify_off`, `can_start`, `can_stop`, `can_send`, `can_tx_free`, `can_tx_pending`, `can_rx_level`,
+  `can_receive`, `can_status`, `can_call`, `serial_write`, `serial_put`. Since 2026-12-01 `can_send` takes a
+  `buffer` (the transmit buffer the firmware chooses), `can_status` may give a value (`returns`) instead of a
+  status, `can_tx_pending` gives the mask of the waiting buffers (`sil_pending`), and `can_call` is a `call` of a
+  helper of the table that drives a CAN controller (the draft then holds `sim_can`); a `call` or `can_call` may
+  return what its helper gave (`sil_result`), and one of a function that returns a value must say what it returns.
+  A row may name its slot of page 2 (`slot`) when it is not the slot of its operation. A row still only moves arguments; the calls of `SimCan_` and `SimSerial_` are written
   by the platform (`FORBIDDEN_WORDS`), and a draft without CAN or serial rows is byte for byte what it was before.
 - Page 2 has five more slots of the MCU library: `Virtual_can_config`, `Virtual_can_send`, `Virtual_can_receive`,
   `Virtual_can_event` and `Virtual_serial_write`, one row each with the firmware's functions in it, where it calls
   them and what the slot does ("not used by this firmware" when it has none).
 - The entry of `can_events` also says how the firmware names the controllers (`controllers: '^FDCAN([1-3])$'`, the
-  group counting them from 1). Page 2 names the controllers of the CAN lines and of the frames with it; nothing that
-  is built uses it.
+  group counting them from 1, or from `count_from`: `CANFD0` of the PDL is controller 0). Page 2 names the
+  controllers of the CAN lines and of the frames with it; nothing that is built uses it. A call of `can_events` may
+  be a helper of the table (`SilCy_CanEvent` of the PDL); page 2 lists only functions of the firmware there.
 
 **The frames of the board** are lines of the board logic. One frame a line, with an identifier, 1 to 8 bytes (each
 0 to 255, or a condition that gives 0 or 1) and when it is sent:
@@ -1222,6 +1321,46 @@ six rows and the others folded; then the serial ports and the notes.
   - Every closed loop (REGEN, CHARGER and SHUTDOWN of the firmware of the lead, LOWBAT of the single-pack version,
     OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
     equal byte for byte to those of the model adapter.
+
+### I2C step by step, and TI MSPM0 DriverLib (2026-12-01)
+
+Firmware on TI DriverLib for the MSPM0 gets its draft from the tables (stage 3 of the plan of 2026-11-30). DriverLib
+does in several calls what the HAL of ST does in one: a read of the gauge is "put the command into the transmit
+FIFO, start a write of one byte without STOP, wait, start a read with a repeated START, take the bytes", and a
+frame is "write it into the element of the put index, then ask for that element". The platform takes such steps
+with one controller per bus, whatever the vendor:
+
+| part | what it is |
+|---|---|
+| `sim_i2c` (new) | up to 4 I2C controllers byte by byte: a transmit FIFO of the depth the stand-in gives, phases with or without START and STOP, the received bytes, a status (busy, the bus held, not acknowledged at the address or at a byte). A phase ends the moment it has its bytes: a write reaches `GaugeSmbus_Write`, one command byte without STOP is kept for the read after a repeated START (`GaugeSmbus_Read`), a STOP alone releases the bus. A write longer than the FIFO waits busy for the bytes the firmware puts while it runs |
+| `sim_can` (added) | the steps of an M_CAN: `SimCan_Stage` and `SimCan_Commit` (a frame written into the element of the put index of the transmit FIFO, then asked for: the frames go out in the order they were asked for), `SimCan_Peek` and `SimCan_Ack` (the oldest frame of a receive FIFO read without taking it out, then acknowledged up to a slot), the put and get indexes, and the flags of what happened since they were cleared (a frame in FIFO 0 or 1, a frame that went out with its buffers), whatever the notifications. The functions of before are unchanged |
+
+The vocabulary of the tables gained `i2c_put`, `i2c_start`, `i2c_get`, `i2c_rx_level`, `i2c_status`, `i2c_flush`
+and `can_stage`, `can_commit`, `can_peek`, `can_ack`, `can_flags`, `can_flags_clear`; `can_tx_free` and
+`can_rx_level` may set the members of a status (`sets`, with `sil_put` and `sil_get`), `pin_read` gives the mask of
+the pins read that are high (`sil_levels`), and a row of a function that returns nothing needs no result. An entry
+of `pin_events` or `can_events` may name a call `before` of a helper of the table: it runs first for every event
+(the flag of the pin, the lines of the module) and gives 0 when the MCU would call nothing. `timer_start` may name
+a `handler` of the firmware (an interrupt vector such as `SysTick_Handler`) in place of a trampoline; a function
+the firmware names through a macro of its headers counts as defined (SysConfig: `#define MCAN0_INST_IRQHandler
+CANFD0_IRQHandler`). A table may read a whole number from a macro of the firmware's files (`defines`, here
+`CPUCLK_FREQ`): the stand-ins see it as `SIL_DEFINE_<name>`, and without it they take the default of the table and
+the draft says so. The scan of the firmware takes an unknown name that begins a declaration (`Name var;`) for a
+type, so that a local of a type such as `DL_MCAN_TxBufElement` is not a red name.
+
+The table `mspm0_driverlib` was written from the public API of MSPM0 SDK 2.11.00.07 and checked against its
+DriverLib sources (`dl_i2c.c`, `dl_mcan.c`) and the device header of the MSPM0G350x. Its rows: the GPIO of ports
+A and B (`setPins`, `clearPins`, `togglePins`, `readPins`, `enableOutput`; the polarity of a pin, its interrupt
+and its flag, `DL_GPIO_getPendingInterrupt` and `DL_Interrupt_getPendingGroup` for the vector `GROUP1_IRQHandler`);
+the I2C controller (FIFOs of 8 bytes); the MCAN as SysConfig sets it up (the message RAM and the global filter take
+effect when the module leaves its initialization mode; `DL_MCAN_getOpMode` and `DL_MCAN_isMemInitDone` answer at
+once, so the waits of the generated set-up end); the SysTick of a millisecond at the CPU clock of the firmware;
+the clock, power and pin set-up functions without effect. `ti_msp_dl_config.c` stays in the firmware's build.
+The stand-ins of the headers SysConfig includes are deeper than two folders (`ti/devices/msp/msp.h`,
+`ti/driverlib/m0p/dl_core.h`): a drafted header may be, when the firmware includes it by that path.
+Not modelled: dedicated transmit buffers (the controller does not start with them), filter elements, dedicated
+receive buffers, the bit timing, the error flags and counters, a phase without START that goes on with bytes, and
+a device on the bus other than the gauge.
 
 ### The frame table (2026-11-28)
 
@@ -1546,3 +1685,10 @@ that were approved. A new draft has them.
   has moved on never ends inside one period.
 - `SilFw_ResetStatics` sets the variables of the main file again at a restart of the MCU. The variables of the other
   files of the firmware keep their values: their own start-up functions set them, as on the drafts of a model.
+- A whole workspace (2026-11-30): when the library of a name is there, a header of the firmware outside the folders of
+  `main` with an API name of it (`task.h`, `queue.h` and `timers.h` of FreeRTOS, `r_filter.h` next to Renesas FSP)
+  starts the library's side and its folder is left out; the list "Not copied" and `vendor_library` show it with the
+  reason. A library whose headers have no name in the table (a USB class driver, a file system, a network stack)
+  stays with the firmware when its files are reached from the firmware's side. A source of a library that includes a
+  header of the firmware (a template a vendor ships) joins the firmware's side, and the folders above it stay. A
+  listing that stops at 20,000 files, or holds more than 256 MB of C text, leaves nothing out.

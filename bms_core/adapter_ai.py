@@ -205,6 +205,20 @@ PLATFORM_PARTS = {
             "stand-ins of the CAN functions of the vendor library instead of keeping FIFOs of your own. It reads no "
             "frame's content and decides nothing about the pack."),
     },
+    "sim_i2c": {
+        "kind": "bus",
+        "needs": "gauge_smbus",
+        "title": "the I2C controllers of the simulated MCU, byte by byte",
+        "files": ("dut/parts/sim_i2c/sim_i2c.h", "dut/parts/sim_i2c/sim_i2c.c"),
+        "about": (
+            "The I2C side of the MCU of an adapter for a vendor library whose I2C calls are the steps of a transfer "
+            "(2026-12-01): SimI2c_TxPut puts bytes into the transmit FIFO (at most its depth), SimI2c_Start begins a "
+            "phase (an address, a direction, a length, START and STOP), SimI2c_Status says busy, held or not "
+            "acknowledged, SimI2c_RxLevel and SimI2c_RxGet give the received bytes. A phase reaches the virtual gauge "
+            "through \"gauge_smbus\" the moment it has its bytes; a command written without a STOP is kept for the "
+            "read after a repeated START. Use it in the stand-ins of such steps instead of keeping FIFOs of your own. "
+            "It reads no byte's meaning and decides nothing about the pack."),
+    },
     "sim_serial": {
         "kind": "bus",
         "title": "the serial ports of the simulated MCU",
@@ -455,7 +469,7 @@ Rules for the adapter (an answer that breaks one is not accepted):
      "mapping.configuration" and list in "open_questions" that the thresholds and delays of the run do not reach
      it. A channel the firmware has no protection for reports count 0 and tripped 0 and is listed there too.
    Without such an IC in the firmware, name neither of the two.
-   Four more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu", "sim_can" and
+   Five more parts are for the MCU side. They may be named with one of the two above, and "sim_mcu", "sim_can" and
    "sim_serial" also alone:
    - "sim_mcu": pins, the time of the MCU, periodic timers, the edges of pins and a halt (its header below). A
      stand-in of a GPIO, tick, delay, timer or interrupt function of the vendor library calls it instead of keeping
@@ -464,6 +478,10 @@ Rules for the adapter (an answer that breaks one is not accepted):
    - "gauge_smbus", only with "virtual_gauge": the bytes of an SMBus transfer to the virtual gauge, with words,
      blocks, ManufacturerBlockAccess 0x44 and the PEC (its header below). A stand-in of an I2C memory transfer
      calls GaugeSmbus_Read or GaugeSmbus_Write instead of framing the bytes itself;
+   - "sim_i2c", only with "gauge_smbus": the I2C controllers of the MCU byte by byte (its header below), for a
+     vendor library whose I2C calls are the steps of a transfer: a stand-in of a step (put bytes into the FIFO,
+     start a phase, read the status, take a received byte) calls it, and a phase reaches the virtual gauge
+     through "gauge_smbus";
    - "sim_can": the CAN controllers of the MCU, with transmit buffers, receive FIFOs, filters, notifications, a bus
      that acknowledges or not, the frames the board sends and a log (its header below). A stand-in of a CAN function
      of the vendor library calls it instead of keeping FIFOs of its own; the adapter runs SimCan_DeliverEvents
@@ -1146,6 +1164,10 @@ def backend_by_name(name: str, *, model: Optional[str] = None):
 
 # ---------------------------------------------------------------------------------------------- checking a draft
 _PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*){0,2}")
+#: a header deeper than two folders is taken when the firmware includes it by that path: the stand-in of a vendor
+#: header such as ti/devices/msp/msp.h, which SysConfig of TI includes (2026-12-01)
+_HEADER_PATH_RE = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]*(/[A-Za-z0-9_][A-Za-z0-9_.\-]*){0,6}")
+_INCLUDED_RE = re.compile(r'(?m)^[ \t]*#[ \t]*include[ \t]*[<"]([^>"\n]+)[>"]')
 _FORBIDDEN = (
     (re.compile(r"#\s*pragma|__pragma|_Pragma"), "a #pragma (rule 7)"),
     (re.compile(r"\b(system|popen|_popen|fopen|freopen|CreateFile\w*|CreateProcess\w*|WinExec|ShellExecute\w*|socket|connect|"
@@ -1218,11 +1240,15 @@ def check_draft(draft: dict, firmware_files: Sequence[dict]) -> Optional[str]:
     if clash:
         return (f"The platform part {part_names[clash[0]]!r} cannot be built with this firmware: the firmware has a file named "
                 f"{clash[0]} too. Name no platform part.")
+    included = {m.group(1).strip() for f in firmware_files for m in _INCLUDED_RE.finditer(str(f.get("text") or ""))}
     seen = set()
     for f in files:
         path = f["path"]
-        if not _PATH_RE.fullmatch(path) or ".." in path or not path.lower().endswith((".c", ".h")):
-            return f"The path {path!r} is not accepted: relative, forward slashes, at most two folders, letters, digits, '_', '-', '.', ending in .c or .h (rule 9)."
+        named = path.lower().endswith(".h") and path in included and _HEADER_PATH_RE.fullmatch(path) is not None
+        if not (_PATH_RE.fullmatch(path) or named) or ".." in path or not path.lower().endswith((".c", ".h")):
+            return (f"The path {path!r} is not accepted: relative, forward slashes, at most two folders (deeper only "
+                    "for a header the firmware includes by that path), letters, digits, '_', '-', '.', ending in .c "
+                    "or .h (rule 9).")
         if path.lower() in seen:
             return f"The path {path!r} is given twice."
         seen.add(path.lower())

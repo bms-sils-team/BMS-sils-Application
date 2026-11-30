@@ -56,6 +56,12 @@ _MEMBER = re.compile(r"member reference base type '(?:(?:const|volatile) )*(\w+)
 _MEMBER_AT = re.compile(r"\s*(?:->|\.)\s*(\w+)")
 #: an undeclared name that is a type by its form: a placeholder typedef, not an enumerator
 _TYPE_LIKE = re.compile(r"(TypeDef|_t|_Type|_Regs)$")
+#: what follows an undeclared name that begins a declaration (``Name var;``, ``Name *p = x;``, ``Name a[4];``):
+#: in C only a type can stand there (2026-12-01)
+_DECLARES = rb"\s*(?:\*\s*)*[A-Za-z_]\w*\s*(?:;|=(?!=)|\[|,)"
+#: what may stand before such a name in its line: nothing, the end of a statement or of a block, or the opening of
+#: a for statement, then storage classes and qualifiers
+_DECLARATION_START = rb"(?:^|[{};]|\bfor\s*\()\s*(?:(?:static|const|volatile|extern|register|auto)\s+)*$"
 
 
 class SurfaceError(Exception):
@@ -97,6 +103,23 @@ def left_out(files: Mapping[str, str]) -> list:
     return out
 
 
+def _declares(m, name: str, lines: dict) -> bool:
+    """Whether the undeclared name of a diagnostic begins a declaration in its line (2026-12-01): a type the
+    compiler took for an identifier, as for a local of a vendor type whose name has no suffix of a type
+    (``DL_MCAN_TxBufElement tx_msg;`` of TI DriverLib). The column of clang counts bytes."""
+    path = Path(m.group("file"))
+    if path not in lines:
+        try:
+            lines[path] = path.read_bytes().splitlines()
+        except OSError:
+            lines[path] = []
+    k, col = int(m.group("line")) - 1, int(m.group("col")) - 1
+    text = lines[path][k] if 0 <= k < len(lines[path]) else b""
+    if re.search(_DECLARATION_START, text[:col]) is None:
+        return False
+    return re.match(re.escape(name.encode("ascii", "replace")) + _DECLARES, text[col:]) is not None
+
+
 def _clang_version(clang: Path) -> str:
     try:
         p = subprocess.run([str(clang), "--version"], capture_output=True, text=True, timeout=60)
@@ -135,9 +158,11 @@ def _write_stubs(stubs: Path, headers: set, types: set, idents: set) -> None:
         p.write_text(text, encoding="ascii", newline="\n")
 
 
-def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 120.0) -> dict:
-    """The names the .c files ``files`` (relative to ``root``) use and do not declare. Every folder of ``root`` that
-    holds a .h file is on the include path. Returns::
+def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 120.0,
+                  headers: Optional[Sequence[str]] = None) -> dict:
+    """The names the .c files ``files`` (relative to ``root``) use and do not declare. The folders of ``headers``
+    (relative paths) are on the include path; without ``headers``, every folder of ``root`` that holds a .h file.
+    Returns::
 
         {"tool": "clang", "clang": <version line>, "files": [...], "missing_headers": [...],
          "functions":   [{"name", "calls", "where": ["path:line", ...]}],
@@ -158,7 +183,8 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
     for s in sources:
         if not s.is_file():
             raise SurfaceError(f"{s} is not a file")
-    include_dirs = sorted({p.parent for p in root.rglob("*.h")})
+    include_dirs = (sorted({(root / h).parent for h in headers}) if headers is not None
+                    else sorted({p.parent for p in root.rglob("*.h")}))
     started = time.monotonic()
     version = _clang_version(Path(clang))
     headers: set = set()
@@ -179,6 +205,7 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
             entry["where"].append(place)
 
     rounds = 0
+    lines: dict = {}
     with tempfile.TemporaryDirectory(prefix="bms_surface_") as tmp:
         stubs = Path(tmp)
         phase = "types"
@@ -202,7 +229,7 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
                     continue
                 t = _TYPE.search(msg)
                 i = _IDENT.search(msg)
-                if t or (i and _TYPE_LIKE.search(i.group(1))):
+                if t or (i and (_TYPE_LIKE.search(i.group(1)) or _declares(m, i.group(1), lines))):
                     name = (t or i).group(1)
                     if name not in known_types:            # counted in the round that first names it
                         new += name not in found["type"]
@@ -258,9 +285,13 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
 
 def scan_copy(root, files: Mapping[str, str], *, clang=None, timeout_s: float = 120.0) -> dict:
     """:func:`left_out` and :func:`library_needs` for a firmware copy: the files that stay in the build and the file
-    of the entry function are parsed. Returns {"left_out": [...], "entry": {...} | None, "needs": {...}}."""
+    of the entry function are parsed, with the folders of the headers of ``files`` on the include path (a vendor
+    library that ``files`` leaves out, as bms_core.dut_build.firmware_texts does for a workspace, is not found there).
+    Returns {"left_out": [...], "entry": {...} | None, "needs": {...}}."""
     out = left_out(files)
     entry = entry_file(files)
     dropped = {o["path"] for o in out} - ({entry["path"]} if entry else set())
     parsed = [p for p in sorted(files) if p.lower().endswith(".c") and p not in dropped]
-    return {"left_out": out, "entry": entry, "needs": library_needs(root, parsed, clang=clang, timeout_s=timeout_s)}
+    headers = [p for p in files if p.lower().endswith(".h")]
+    return {"left_out": out, "entry": entry,
+            "needs": library_needs(root, parsed, clang=clang, timeout_s=timeout_s, headers=headers)}

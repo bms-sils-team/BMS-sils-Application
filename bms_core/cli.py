@@ -1097,6 +1097,23 @@ def _print_probes(probes: dict) -> None:
             print(f"    note: {n}")
 
 
+def _workspace_line(folder: Path) -> dict:
+    """bms_core.dut_build.describe_folder of the firmware folder of a draft, after one line about the vendor library
+    that a whole workspace brings and that the draft leaves out (2026-11-30)."""
+    from bms_core.dut_build import describe_folder
+    d = describe_folder(folder)
+    left = d.get("vendor_library") or []
+    if left:
+        copies = sum(1 for f in left if f["why"].startswith("a copy of "))
+        rows = d.get("vendor_library_folders") or []
+        shown = ", ".join(r["path"] for r in rows[:3]) + (", ..." if len(rows) > 3 else "")
+        what = (f"{len(left) - copies} file(s) of its vendor library" if copies < len(left) else "") + \
+            (" and " if 0 < copies < len(left) else "") + (f"{copies} build cop{'y' if copies == 1 else 'ies'}" if copies else "")
+        print(f"  a whole workspace: {what} left out ({shown}); the draft uses the {len(d['files'])} file(s) of the "
+              "firmware", flush=True)
+    return d
+
+
 def cmd_adapter_draft(args) -> int:
     """Draft a host adapter for firmware that does not build on the PC as it is (bms_core/adapter_ai.py). The .c and .h
     files of the folder are sent to the backend, so the command does not start without --send-sources; the backend
@@ -1133,12 +1150,13 @@ def cmd_adapter_draft(args) -> int:
         toolchain = getattr(args, "toolchain", None) or "msvc"
         print(f"adapter draft for {folder} -> {work}: written on this PC from the platform's tables, nothing is sent",
               flush=True)
+        described = _workspace_line(folder)
         flags = args.flags.split() if args.flags else None
         if flags is None:
             # as for a draft of a model: files saved as UTF-8 with characters outside ASCII need /utf-8, and the
             # generated files include headers of the firmware
-            from bms_core.dut_build import describe_folder, utf8_source_flags
-            flags = utf8_source_flags([f["path"] for f in describe_folder(folder)["files"]])
+            from bms_core.dut_build import utf8_source_flags
+            flags = utf8_source_flags([f["path"] for f in described["files"]])
             if flags is not None:
                 print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
                       flush=True)
@@ -1190,11 +1208,12 @@ def cmd_adapter_draft(args) -> int:
                   "every request of this draft (the text of a page and an image of it are counted)", flush=True)
         if toolchain != "msvc":
             print(f"  every build of this adapter is made with {toolchain} (the bundled clang of llvm-mingw)", flush=True)
+        described = _workspace_line(folder)
         flags = args.flags.split() if args.flags else None
         if flags is None:
             # files saved as UTF-8 with characters outside ASCII need /utf-8 on a Windows with another code page
-            from bms_core.dut_build import describe_folder, utf8_source_flags
-            flags = utf8_source_flags([f["path"] for f in describe_folder(folder)["files"]])
+            from bms_core.dut_build import utf8_source_flags
+            flags = utf8_source_flags([f["path"] for f in described["files"]])
             if flags is not None:
                 print(f"  the sources are saved as UTF-8 with characters outside ASCII: every build uses {' '.join(flags)}",
                       flush=True)

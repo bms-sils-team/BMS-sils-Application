@@ -11,10 +11,15 @@
  *              depths of its receive FIFOs 0 and 1, and clears its filters and notifications; SimCan_Start lets it take
  *              part in the bus and keeps the handle the stand-ins give (an opaque pointer handed back with each event).
  * Transmit     SimCan_Send puts a frame into the next transmit buffer (the buffers work as a FIFO) and returns that
- *              buffer's index, or -1 when every buffer waits or the controller is not started. A frame waits until the
- *              bus moves on: SimCan_BusTick with an acknowledging bus sends every waiting frame in the order it was put
- *              (each is logged), frees its buffer and, for the buffers whose transmit notification is on, records one
- *              transmit-done event with their mask; without an acknowledge no frame is sent and the last error is ACK.
+ *              buffer's index, or -1 when every buffer waits or the controller is not started. SimCan_SendAt puts it
+ *              into the buffer the stand-in chooses (the dedicated buffers of an M_CAN), or -1 while that buffer
+ *              waits; SimCan_TxPending gives the mask of the waiting buffers. A controller takes frames one way at a
+ *              time (SimCan_Send refuses while a chosen buffer waits, SimCan_SendAt while a frame of the FIFO waits).
+ *              A frame waits until the bus moves on: SimCan_BusTick with an acknowledging bus sends every waiting
+ *              frame (those of the FIFO in the order they were put, those of chosen buffers in the order of
+ *              arbitration: the lower identifier first), logs each, frees its buffer and, for the buffers whose
+ *              transmit notification is on, records one transmit-done event with their mask; without an
+ *              acknowledge no frame is sent and the last error is ACK.
  * Receive      SimCan_Deliver (the board side) takes a frame through the filters of the controller: the standard or the
  *              extended filters in the order of their index, the first one that matches decides (a FIFO or reject),
  *              and a frame no filter matches follows the global rule of its kind. A frame for a full FIFO is dropped.
@@ -24,6 +29,19 @@
  *              1, transmit done), to the handler of the adapter, which calls the callback of the firmware. An event the
  *              handler causes waits for the next delivery. The adapter runs the delivery as firmware code (SimMcu_Run of
  *              the part "sim_mcu"), so that a halt in a callback returns to the platform.
+ * Steps        (2026-12-01) For a library that writes a frame and asks for its transmission apart, and reads a
+ *              received frame and takes it out apart (the message RAM of an M_CAN: TI DriverLib). SimCan_Stage
+ *              writes a frame into a transmit buffer without asking for it (refused while that buffer waits);
+ *              SimCan_Commit asks for the transmission of the frame in a buffer, which must be the put index of
+ *              the transmit FIFO (SimCan_TxPutIndex): the frames go out in the order they were asked for, as those
+ *              of SimCan_Send; SimCan_TxGetIndex is the buffer of the oldest waiting frame. SimCan_Peek gives the
+ *              oldest frame of a receive FIFO without taking it out, SimCan_RxGetIndex and SimCan_RxPutIndex
+ *              the slots of the oldest frame and of the next one, and SimCan_Ack takes out the frames from the
+ *              oldest up to the one in a slot (the acknowledge of an M_CAN).
+ * Flags        (2026-12-01) What happened on a controller since it was set up or its flags were cleared, whatever
+ *              its notifications: SIM_CAN_FLAG_RX_FIFO0 and SIM_CAN_FLAG_RX_FIFO1 (a frame went into that FIFO)
+ *              and SIM_CAN_FLAG_TX_DONE (a frame of the controller went out; SimCan_FlagsTxBuffers gives their
+ *              buffers). SimCan_FlagsClear clears the flags of a mask, SIM_CAN_FLAG_TX_DONE with its buffers.
  * Status       The last error code of a controller: NONE after a frame went out, ACK after a bus tick without an
  *              acknowledge, NO_CHANGE once it has been read (SimCan_ReadLastError), as the protocol status of an FDCAN
  *              controller. Error counters and the bus-off state are not modelled: SimCan_BusOff is always 0.
@@ -71,6 +89,11 @@
 #define SIM_CAN_EVENT_RX_FIFO0      0U
 #define SIM_CAN_EVENT_RX_FIFO1      1U
 #define SIM_CAN_EVENT_TX_DONE       2U
+
+/* what happened on a controller (SimCan_Flags, 2026-12-01) */
+#define SIM_CAN_FLAG_RX_FIFO0       1U
+#define SIM_CAN_FLAG_RX_FIFO1       2U
+#define SIM_CAN_FLAG_TX_DONE        4U
 
 /* last error codes */
 #define SIM_CAN_ERROR_NONE          0U
@@ -122,8 +145,12 @@ int SimCan_Started(uint32_t controller);
 
 /* the firmware's side, from the stand-ins */
 int SimCan_Send(uint32_t controller, const SimCanFrame *frame);
+/* the buffer given, or -1 (2026-12-01) */
+int SimCan_SendAt(uint32_t controller, uint32_t buffer, const SimCanFrame *frame);
 uint32_t SimCan_TxFree(uint32_t controller);
 uint32_t SimCan_TxWaiting(uint32_t controller);
+/* the mask of the buffers whose frame waits for the bus */
+uint32_t SimCan_TxPending(uint32_t controller);
 uint32_t SimCan_RxLevel(uint32_t controller, uint32_t fifo);
 /* 1 with the oldest frame of the FIFO in *frame (taken out), 0 for an empty FIFO */
 int SimCan_Receive(uint32_t controller, uint32_t fifo, SimCanFrame *frame);
@@ -131,6 +158,23 @@ uint32_t SimCan_LastError(uint32_t controller);
 /* the last error code, which reads as NO_CHANGE afterwards */
 uint32_t SimCan_ReadLastError(uint32_t controller);
 int SimCan_BusOff(uint32_t controller);
+/* the steps of an M_CAN (2026-12-01, "Steps" and "Flags" above) */
+uint32_t SimCan_TxPutIndex(uint32_t controller);
+uint32_t SimCan_TxGetIndex(uint32_t controller);
+/* 0, or -1 for a buffer that waits or does not exist */
+int SimCan_Stage(uint32_t controller, uint32_t buffer, const SimCanFrame *frame);
+/* the buffer, or -1 when it is not the put index of the transmit FIFO, every buffer waits, a chosen buffer waits or
+   the controller is not started */
+int SimCan_Commit(uint32_t controller, uint32_t buffer);
+uint32_t SimCan_RxGetIndex(uint32_t controller, uint32_t fifo);
+uint32_t SimCan_RxPutIndex(uint32_t controller, uint32_t fifo);
+/* 1 with the oldest frame of the FIFO in *frame (not taken out), 0 for an empty FIFO */
+int SimCan_Peek(uint32_t controller, uint32_t fifo, SimCanFrame *frame);
+/* the frames taken out, 0 when the slot holds no frame */
+uint32_t SimCan_Ack(uint32_t controller, uint32_t fifo, uint32_t slot);
+uint32_t SimCan_Flags(uint32_t controller);
+uint32_t SimCan_FlagsTxBuffers(uint32_t controller);
+void SimCan_FlagsClear(uint32_t controller, uint32_t mask);
 
 /* the board's side, from the adapter */
 void SimCan_BusTick(uint32_t controller, int acknowledged);

@@ -25,6 +25,16 @@ pin_events:                   # what an edge of a pin calls: the callback the fi
     argument: 'port, pin, edge'
     helper: pin_callbacks
 
+can_events:                   # what an event of a CAN controller (platform part sim_can) calls: the helper of the
+                              # PDL's CAN FD block, which sets the flag of IR and calls the handler the firmware
+                              # registered. CANFD0 is controller 0 (count_from 0).
+  - header: '^cy_pdl\.h$'
+    controllers: '^CANFD([0-9])$'
+    count_from: 0
+    rx_fifo0: 'SilCy_CanEvent(handle, 0U, flags)'
+    rx_fifo1: 'SilCy_CanEvent(handle, 1U, flags)'
+    tx_done: 'SilCy_CanEvent(handle, 2U, flags)'
+
 declarations:
   - id: base
     always: true
@@ -146,6 +156,210 @@ declarations:
       #define CY_ASSERT(x) do { if (!(x)) { SimMcu_Halt(); } } while (0)
       #define CY_UNUSED_PARAMETER(x) ((void)(x))
       void SimMcu_Halt(void);
+  # ------------------------------------------------------------------ the CAN FD block of the PDL (cy_canfd)
+  # (2026-12-01) Channel 0 of CANFD0 is the controller 0 of the platform part sim_can. The registers the firmware writes by name are fields of the stand-in CANFD_Type: the interrupt enable
+  # (IE), the interrupt flags (IR) and the transmission interrupt enable of the transmit buffers (TXBTIE, written
+  # through the macro CANFD_TXBTIE). What the PDL does in one function (read from its source, mtb-pdl-cat2 2.23.0,
+  # cy_canfd.c) the helper pdl_canfd does:
+  #   Cy_CANFD_Init        the callbacks into the context; the controller set up (transmit buffers, the depths of the
+  #                        FIFOs, the global rule, the filters) and started; IE = the receive interrupts; TXBTIE = every
+  #                        used transmit buffer
+  #   Cy_CANFD_IrqHandler  one cause per call, as the PDL: a new frame in FIFO 0 (every frame of it to the receive
+  #                        callback), else in FIFO 1, else a completed transmission (to the transmit callback)
+  #   an event of sim_can  sets its flag in IR (a completed transmission only for a buffer whose TXBTIE bit is set) and
+  #                        calls the handler registered for interrupt line 0 while a flag of IR is enabled in IE
+  # Errors of the bus are not modelled (no error counters, no bus-off, no error event), as in the table stm32_hal: no
+  # error flag is ever set, so the error callback is never called.
+  - id: sysint
+    provides: [IRQn_Type, canfd_interrupts0_0_IRQn, canfd_interrupts0_1_IRQn, cy_israddress, cy_stc_sysint_t,
+               cy_en_sysint_status_t, CY_SYSINT_SUCCESS, CY_SYSINT_BAD_PARAM]
+    needs: [base]
+    text: |
+      /* the interrupt lines 0 and 1 of the CAN FD block; the platform keeps the handler of each and whether it is on */
+      typedef enum { canfd_interrupts0_0_IRQn = 24, canfd_interrupts0_1_IRQn = 25 } IRQn_Type;
+      typedef void (*cy_israddress)(void);
+      typedef struct { IRQn_Type intrSrc; uint32_t intrPriority; } cy_stc_sysint_t;
+      typedef enum { CY_SYSINT_SUCCESS = 0, CY_SYSINT_BAD_PARAM = 1 } cy_en_sysint_status_t;
+      extern cy_israddress SilCy_Isr[2];
+      extern int SilCy_IsrOn[2];
+  - id: canfd_block
+    provides: [CANFD_Type, CANFD0, CANFD_TXBTIE, CANFD_MRAM_SIZE, CY_CAN0MRAM_BASE, cy_en_canfd_status_t, CY_CANFD_SUCCESS,
+               CY_CANFD_BAD_PARAM, CY_CANFD_ERROR_TIMEOUT, CY_CANFD_RX_FIFO_0_NEW_MESSAGE, CY_CANFD_RX_FIFO_1_NEW_MESSAGE,
+               CY_CANFD_TRANSMISSION_COMPLETE, CY_CANFD_RX_BUFFER_NEW_MESSAGE, CY_CANFD_ERROR_PASSIVE,
+               CY_CANFD_WARNING_STATUS, CY_CANFD_BUS_OFF_STATUS, CY_CANFD_PROTOCOL_ERROR_ARB_PHASE,
+               CY_CANFD_PROTOCOL_ERROR_DATA_PHASE, CY_CANFD_PSR_LEC_POS, CY_CANFD_PSR_LEC_MASK, CY_CANFD_PSR_BO,
+               CY_CANFD_RX_FIFO0, CY_CANFD_RX_FIFO1]
+    needs: [base]
+    text: |
+      /* the CAN FD block with its channel 0 (the controller 0 of the platform part sim_can): the registers the firmware
+         reaches by name */
+      typedef struct {
+          uint32_t sil_ie;             /* interrupt enable (IE) */
+          uint32_t sil_ir;             /* interrupt flags (IR) */
+          uint32_t sil_txbtie;         /* transmission interrupt enable of the transmit buffers (TXBTIE) */
+      } CANFD_Type;
+      extern CANFD_Type SilCy_Canfd0;
+      #define CANFD0 (&SilCy_Canfd0)
+      #define CANFD_TXBTIE(base, chan) ((base)->sil_txbtie)
+      #define CANFD_MRAM_SIZE 4U
+      #define CY_CAN0MRAM_BASE 0x40420000UL
+      typedef enum { CY_CANFD_SUCCESS = 0, CY_CANFD_BAD_PARAM = 1, CY_CANFD_ERROR_TIMEOUT = 2 } cy_en_canfd_status_t;
+      /* the flags of IR and IE (the bits of the M_CAN) */
+      #define CY_CANFD_RX_FIFO_0_NEW_MESSAGE     (1UL << 0)
+      #define CY_CANFD_RX_FIFO_1_NEW_MESSAGE     (1UL << 4)
+      #define CY_CANFD_TRANSMISSION_COMPLETE     (1UL << 9)
+      #define CY_CANFD_RX_BUFFER_NEW_MESSAGE     (1UL << 19)
+      #define CY_CANFD_ERROR_PASSIVE             (1UL << 23)
+      #define CY_CANFD_WARNING_STATUS            (1UL << 24)
+      #define CY_CANFD_BUS_OFF_STATUS            (1UL << 25)
+      #define CY_CANFD_PROTOCOL_ERROR_ARB_PHASE  (1UL << 27)
+      #define CY_CANFD_PROTOCOL_ERROR_DATA_PHASE (1UL << 28)
+      /* the protocol status register: the last error code (bits 0 to 2) and bus-off (bit 7) */
+      #define CY_CANFD_PSR_LEC_POS               0U
+      #define CY_CANFD_PSR_LEC_MASK              0x7UL
+      #define CY_CANFD_PSR_BO                    (1UL << 7)
+      #define CY_CANFD_RX_FIFO0                  0U
+      #define CY_CANFD_RX_FIFO1                  1U
+  - id: canfd_lec
+    provides: [cy_en_canfd_LEC_t, CY_CANFD_LEC_NO_ERROR, CY_CANFD_LEC_STUFF_ERROR, CY_CANFD_LEC_FORM_ERROR,
+               CY_CANFD_LEC_ACK_ERROR, CY_CANFD_LEC_BIT1_ERROR, CY_CANFD_LEC_BIT0_ERROR, CY_CANFD_LEC_CRC_ERROR,
+               CY_CANFD_LEC_NO_CHANGE]
+    text: |
+      /* the last error code of the protocol status (Cy_CANFD_GetLastError) */
+      typedef enum {
+          CY_CANFD_LEC_NO_ERROR = 0, CY_CANFD_LEC_STUFF_ERROR = 1, CY_CANFD_LEC_FORM_ERROR = 2, CY_CANFD_LEC_ACK_ERROR = 3,
+          CY_CANFD_LEC_BIT1_ERROR = 4, CY_CANFD_LEC_BIT0_ERROR = 5, CY_CANFD_LEC_CRC_ERROR = 6, CY_CANFD_LEC_NO_CHANGE = 7
+      } cy_en_canfd_LEC_t;
+  - id: canfd_frames
+    provides: [cy_en_canfd_rtr_t, CY_CANFD_RTR_DATA_FRAME, CY_CANFD_RTR_REMOTE_FRAME, cy_en_canfd_xtd_t,
+               CY_CANFD_XTD_STANDARD_ID, CY_CANFD_XTD_EXTENDED_ID, cy_en_canfd_esi_t, CY_CANFD_ESI_ERROR_ACTIVE,
+               CY_CANFD_ESI_ERROR_PASSIVE, cy_en_canfd_fdf_t, CY_CANFD_FDF_STANDARD_FRAME, CY_CANFD_FDF_CAN_FD_FRAME,
+               cy_en_canfd_anmf_t, CY_CANFD_ANMF_MATCH_FILTER, CY_CANFD_ANMF_NOT_MATCH_FILTER, cy_stc_canfd_t0_t,
+               cy_stc_canfd_t1_t, cy_stc_canfd_r0_t, cy_stc_canfd_r1_t, cy_stc_canfd_tx_buffer_t, cy_stc_canfd_rx_buffer_t,
+               cy_en_canfd_tx_buffer_status_t, CY_CANFD_TX_BUFFER_IDLE, CY_CANFD_TX_BUFFER_PENDING,
+               CY_CANFD_TX_BUFFER_TRANSMIT_OCCURRED, CY_CANFD_TX_BUFFER_CANCEL_REQUESTED, CY_CANFD_TX_BUFFER_CANCEL_FINISHED]
+    needs: [base]
+    text: |
+      typedef enum { CY_CANFD_RTR_DATA_FRAME = 0, CY_CANFD_RTR_REMOTE_FRAME = 1 } cy_en_canfd_rtr_t;
+      typedef enum { CY_CANFD_XTD_STANDARD_ID = 0, CY_CANFD_XTD_EXTENDED_ID = 1 } cy_en_canfd_xtd_t;
+      typedef enum { CY_CANFD_ESI_ERROR_ACTIVE = 0, CY_CANFD_ESI_ERROR_PASSIVE = 1 } cy_en_canfd_esi_t;
+      typedef enum { CY_CANFD_FDF_STANDARD_FRAME = 0, CY_CANFD_FDF_CAN_FD_FRAME = 1 } cy_en_canfd_fdf_t;
+      typedef enum { CY_CANFD_ANMF_MATCH_FILTER = 0, CY_CANFD_ANMF_NOT_MATCH_FILTER = 1 } cy_en_canfd_anmf_t;
+      /* the identifier of a frame: 11 bits of a standard one, 29 of an extended one, as the PDL gives it */
+      typedef struct { uint32_t id; cy_en_canfd_rtr_t rtr; cy_en_canfd_xtd_t xtd; cy_en_canfd_esi_t esi; } cy_stc_canfd_t0_t;
+      typedef struct { uint32_t dlc; bool brs; cy_en_canfd_fdf_t fdf; bool efc; uint32_t mm; } cy_stc_canfd_t1_t;
+      typedef struct { uint32_t id; cy_en_canfd_rtr_t rtr; cy_en_canfd_xtd_t xtd; cy_en_canfd_esi_t esi; } cy_stc_canfd_r0_t;
+      typedef struct {
+          uint32_t rxts; uint32_t dlc; bool brs; cy_en_canfd_fdf_t fdf; uint32_t fidx; cy_en_canfd_anmf_t anmf;
+      } cy_stc_canfd_r1_t;
+      typedef struct { cy_stc_canfd_t0_t *t0_f; cy_stc_canfd_t1_t *t1_f; uint32_t *data_area_f; } cy_stc_canfd_tx_buffer_t;
+      typedef struct { cy_stc_canfd_r0_t *r0_f; cy_stc_canfd_r1_t *r1_f; uint32_t *data_area_f; } cy_stc_canfd_rx_buffer_t;
+      typedef enum {
+          CY_CANFD_TX_BUFFER_IDLE = 0, CY_CANFD_TX_BUFFER_PENDING = 1, CY_CANFD_TX_BUFFER_TRANSMIT_OCCURRED = 2,
+          CY_CANFD_TX_BUFFER_CANCEL_REQUESTED = 3, CY_CANFD_TX_BUFFER_CANCEL_FINISHED = 4
+      } cy_en_canfd_tx_buffer_status_t;
+  - id: canfd_config
+    provides: [cy_canfd_tx_msg_func_ptr_t, cy_canfd_rx_msg_func_ptr_t, cy_canfd_error_func_ptr_t, cy_stc_canfd_bitrate_t,
+               cy_stc_canfd_transceiver_delay_compensation_t, cy_en_canfd_buffer_data_size_t, CY_CANFD_BUFFER_DATA_SIZE_8,
+               CY_CANFD_BUFFER_DATA_SIZE_12, CY_CANFD_BUFFER_DATA_SIZE_16, CY_CANFD_BUFFER_DATA_SIZE_20,
+               CY_CANFD_BUFFER_DATA_SIZE_24, CY_CANFD_BUFFER_DATA_SIZE_32, CY_CANFD_BUFFER_DATA_SIZE_48,
+               CY_CANFD_BUFFER_DATA_SIZE_64, cy_en_canfd_fifo_mode_t, CY_CANFD_FIFO_MODE_BLOCKING,
+               CY_CANFD_FIFO_MODE_OVERWRITE, cy_en_canfd_fifo_config_t, cy_en_accept_non_matching_frames_t,
+               CY_CANFD_ACCEPT_IN_RXFIFO_0, CY_CANFD_ACCEPT_IN_RXFIFO_1, CY_CANFD_REJECT_NON_MATCHING,
+               cy_stc_canfd_global_filter_config_t, cy_en_canfd_sfec_t, CY_CANFD_SFEC_DISABLE, CY_CANFD_SFEC_STORE_RX_FIFO_0,
+               CY_CANFD_SFEC_STORE_RX_FIFO_1, CY_CANFD_SFEC_REJECT_ID, CY_CANFD_SFEC_SET_PRIORITY,
+               CY_CANFD_SFEC_SET_PRIORITY_STORE_FIFO_0, CY_CANFD_SFEC_SET_PRIORITY_STORE_FIFO_1, CY_CANFD_SFEC_STORE_RX_BUFFER,
+               cy_en_canfd_sft_t, CY_CANFD_SFT_RANGE_SFID1_SFID2, CY_CANFD_SFT_DUAL_ID, CY_CANFD_SFT_CLASSIC_FILTER,
+               CY_CANFD_SFT_DISABLED, cy_stc_id_filter_t, cy_stc_canfd_sid_filter_config_t, cy_en_canfd_efec_t,
+               CY_CANFD_EFEC_DISABLE, CY_CANFD_EFEC_STORE_RX_FIFO_0, CY_CANFD_EFEC_STORE_RX_FIFO_1, CY_CANFD_EFEC_REJECT_ID,
+               CY_CANFD_EFEC_SET_PRIORITY, CY_CANFD_EFEC_SET_PRIORITY_STORE_FIFO_0, CY_CANFD_EFEC_SET_PRIORITY_STORE_FIFO_1,
+               CY_CANFD_EFEC_STORE_RX_BUFFER, cy_en_canfd_eft_t, CY_CANFD_EFT_RANGE_EFID1_EFID2, CY_CANFD_EFT_DUAL_ID,
+               CY_CANFD_EFT_CLASSIC_FILTER, CY_CANFD_EFT_RANGE_EFID1_EFID2_NO_MSK, cy_stc_canfd_f0_t, cy_stc_canfd_f1_t,
+               cy_stc_extid_filter_t, cy_stc_canfd_extid_filter_config_t, cy_stc_canfd_config_t,
+               cy_stc_canfd_interrupt_handling_t, cy_stc_canfd_context_t]
+    needs: [base, canfd_frames]
+    text: |
+      typedef void (*cy_canfd_tx_msg_func_ptr_t)(void);
+      typedef void (*cy_canfd_rx_msg_func_ptr_t)(bool rxFIFOMsg, uint8_t msgBufOrRxFIFONum, cy_stc_canfd_rx_buffer_t *basemsg);
+      typedef void (*cy_canfd_error_func_ptr_t)(uint32_t errorMask);
+      typedef struct { uint16_t prescaler; uint8_t timeSegment1; uint8_t timeSegment2; uint8_t syncJumpWidth; } cy_stc_canfd_bitrate_t;
+      typedef struct { bool tdcEnabled; uint8_t tdcOffset; uint8_t tdcFilterWindow; } cy_stc_canfd_transceiver_delay_compensation_t;
+      typedef enum {
+          CY_CANFD_BUFFER_DATA_SIZE_8 = 0, CY_CANFD_BUFFER_DATA_SIZE_12 = 1, CY_CANFD_BUFFER_DATA_SIZE_16 = 2,
+          CY_CANFD_BUFFER_DATA_SIZE_20 = 3, CY_CANFD_BUFFER_DATA_SIZE_24 = 4, CY_CANFD_BUFFER_DATA_SIZE_32 = 5,
+          CY_CANFD_BUFFER_DATA_SIZE_48 = 6, CY_CANFD_BUFFER_DATA_SIZE_64 = 7
+      } cy_en_canfd_buffer_data_size_t;
+      typedef enum { CY_CANFD_FIFO_MODE_BLOCKING = 0, CY_CANFD_FIFO_MODE_OVERWRITE = 1 } cy_en_canfd_fifo_mode_t;
+      typedef struct {
+          cy_en_canfd_fifo_mode_t mode; uint8_t watermark; uint8_t numberOfFIFOElements; bool topPointerLogicEnabled;
+      } cy_en_canfd_fifo_config_t;
+      typedef enum {
+          CY_CANFD_ACCEPT_IN_RXFIFO_0 = 0, CY_CANFD_ACCEPT_IN_RXFIFO_1 = 1, CY_CANFD_REJECT_NON_MATCHING = 2
+      } cy_en_accept_non_matching_frames_t;
+      typedef struct {
+          cy_en_accept_non_matching_frames_t nonMatchingFramesStandard;
+          cy_en_accept_non_matching_frames_t nonMatchingFramesExtended;
+          bool rejectRemoteFramesStandard;
+          bool rejectRemoteFramesExtended;
+      } cy_stc_canfd_global_filter_config_t;
+      typedef enum {
+          CY_CANFD_SFEC_DISABLE = 0, CY_CANFD_SFEC_STORE_RX_FIFO_0 = 1, CY_CANFD_SFEC_STORE_RX_FIFO_1 = 2,
+          CY_CANFD_SFEC_REJECT_ID = 3, CY_CANFD_SFEC_SET_PRIORITY = 4, CY_CANFD_SFEC_SET_PRIORITY_STORE_FIFO_0 = 5,
+          CY_CANFD_SFEC_SET_PRIORITY_STORE_FIFO_1 = 6, CY_CANFD_SFEC_STORE_RX_BUFFER = 7
+      } cy_en_canfd_sfec_t;
+      typedef enum {
+          CY_CANFD_SFT_RANGE_SFID1_SFID2 = 0, CY_CANFD_SFT_DUAL_ID = 1, CY_CANFD_SFT_CLASSIC_FILTER = 2,
+          CY_CANFD_SFT_DISABLED = 3
+      } cy_en_canfd_sft_t;
+      typedef struct { uint32_t sfid2; uint32_t sfid1; cy_en_canfd_sfec_t sfec; cy_en_canfd_sft_t sft; } cy_stc_id_filter_t;
+      typedef struct { uint8_t numberOfSIDFilters; const cy_stc_id_filter_t *sidFilter; } cy_stc_canfd_sid_filter_config_t;
+      typedef enum {
+          CY_CANFD_EFEC_DISABLE = 0, CY_CANFD_EFEC_STORE_RX_FIFO_0 = 1, CY_CANFD_EFEC_STORE_RX_FIFO_1 = 2,
+          CY_CANFD_EFEC_REJECT_ID = 3, CY_CANFD_EFEC_SET_PRIORITY = 4, CY_CANFD_EFEC_SET_PRIORITY_STORE_FIFO_0 = 5,
+          CY_CANFD_EFEC_SET_PRIORITY_STORE_FIFO_1 = 6, CY_CANFD_EFEC_STORE_RX_BUFFER = 7
+      } cy_en_canfd_efec_t;
+      typedef enum {
+          CY_CANFD_EFT_RANGE_EFID1_EFID2 = 0, CY_CANFD_EFT_DUAL_ID = 1, CY_CANFD_EFT_CLASSIC_FILTER = 2,
+          CY_CANFD_EFT_RANGE_EFID1_EFID2_NO_MSK = 3
+      } cy_en_canfd_eft_t;
+      typedef struct { uint32_t efid1; cy_en_canfd_efec_t efec; } cy_stc_canfd_f0_t;
+      typedef struct { uint32_t efid2; cy_en_canfd_eft_t eft; } cy_stc_canfd_f1_t;
+      typedef struct { const cy_stc_canfd_f0_t *f0_f; const cy_stc_canfd_f1_t *f1_f; } cy_stc_extid_filter_t;
+      typedef struct {
+          uint8_t numberOfEXTIDFilters; const cy_stc_extid_filter_t *extidFilter; uint32_t extIDANDMask;
+      } cy_stc_canfd_extid_filter_config_t;
+      typedef struct {
+          cy_canfd_tx_msg_func_ptr_t txCallback;
+          cy_canfd_rx_msg_func_ptr_t rxCallback;
+          cy_canfd_error_func_ptr_t errorCallback;
+          bool canFDMode;
+          const cy_stc_canfd_bitrate_t *bitrate;
+          const cy_stc_canfd_bitrate_t *fastBitrate;
+          const cy_stc_canfd_transceiver_delay_compensation_t *tdcConfig;
+          const cy_stc_canfd_sid_filter_config_t *sidFilterConfig;
+          const cy_stc_canfd_extid_filter_config_t *extidFilterConfig;
+          const cy_stc_canfd_global_filter_config_t *globalFilterConfig;
+          cy_en_canfd_buffer_data_size_t rxBufferDataSize;
+          cy_en_canfd_buffer_data_size_t rxFIFO1DataSize;
+          cy_en_canfd_buffer_data_size_t rxFIFO0DataSize;
+          cy_en_canfd_buffer_data_size_t txBufferDataSize;
+          const cy_en_canfd_fifo_config_t *rxFIFO0Config;
+          const cy_en_canfd_fifo_config_t *rxFIFO1Config;
+          uint8_t noOfRxBuffers;
+          uint8_t noOfTxBuffers;
+          uint32_t messageRAMaddress;
+          uint32_t messageRAMsize;
+      } cy_stc_canfd_config_t;
+      typedef struct {
+          cy_canfd_tx_msg_func_ptr_t canFDTxInterruptFunction;
+          cy_canfd_rx_msg_func_ptr_t canFDRxInterruptFunction;
+          cy_canfd_error_func_ptr_t canFDErrorInterruptFunction;
+      } cy_stc_canfd_interrupt_handling_t;
+      typedef struct {
+          cy_stc_canfd_interrupt_handling_t canFDInterruptHandling;
+          uint32_t messageRAMaddress;
+          uint32_t messageRAMsize;
+      } cy_stc_canfd_context_t;
 
 helpers:                      # platform code of sil_stubs.c, written when a function of "for" is used
   - id: pin_callbacks
@@ -191,6 +405,185 @@ helpers:                      # platform code of sil_stubs.c, written when a fun
           cyhal_timer_t *obj = (cyhal_timer_t *)argument;
           if ((obj != NULL) && (obj->sil_callback != NULL) && ((obj->sil_events & event) != 0U)) {
               obj->sil_callback(obj->sil_argument, (cyhal_timer_event_t)event);
+          }
+      }
+  - id: sysint_storage
+    for: [sysint]
+    start: SilCy_ClearIsr();
+    text: |
+      cy_israddress SilCy_Isr[2];
+      int SilCy_IsrOn[2];
+
+      static void SilCy_ClearIsr(void)
+      {
+          SilCy_Isr[0] = NULL;
+          SilCy_Isr[1] = NULL;
+          SilCy_IsrOn[0] = 0;
+          SilCy_IsrOn[1] = 0;
+      }
+  - id: canfd_storage
+    for: [canfd_block]
+    start: SilCy_ResetCanfd0();
+    text: |
+      CANFD_Type SilCy_Canfd0;
+
+      static void SilCy_ResetCanfd0(void)
+      {
+          SilCy_Canfd0.sil_ie = 0U;
+          SilCy_Canfd0.sil_ir = 0U;
+          SilCy_Canfd0.sil_txbtie = 0U;
+      }
+  - id: pdl_canfd
+    for: [Cy_CANFD_Init, Cy_CANFD_IrqHandler, Cy_CANFD_UpdateAndTransmitMsgBuffer, Cy_CANFD_GetTxBufferStatus,
+          Cy_CANFD_GetLastError]
+    text: |
+      /* where the PDL sends a frame: a global rule (0 FIFO 0, 1 FIFO 1, 2 reject) or the element configuration of a
+         standard or an extended filter (the same values); SIM_CAN_FILTER_OFF + 1 for one that is not modelled (a
+         priority without a store, a dedicated receive buffer) */
+      static uint32_t SilCy_To(uint32_t pdl, int global)
+      {
+          if (global != 0) {
+              return (pdl == 0U) ? SIM_CAN_TO_FIFO0 : ((pdl == 1U) ? SIM_CAN_TO_FIFO1 : SIM_CAN_REJECT);
+          }
+          switch (pdl) {
+          case 0U: return SIM_CAN_FILTER_OFF;
+          case 1U: case 5U: return SIM_CAN_TO_FIFO0;
+          case 2U: case 6U: return SIM_CAN_TO_FIFO1;
+          case 3U: return SIM_CAN_REJECT;
+          default: return SIM_CAN_FILTER_OFF + 1U;
+          }
+      }
+
+      static uint32_t SilCy_FilterType(uint32_t pdl)
+      {
+          return (pdl == 1U) ? SIM_CAN_FILTER_DUAL : ((pdl == 2U) ? SIM_CAN_FILTER_MASK : SIM_CAN_FILTER_RANGE);
+      }
+
+      static uint32_t SilCy_CanfdInit(CANFD_Type *base, uint32_t chan, const cy_stc_canfd_config_t *config,
+                                      cy_stc_canfd_context_t *context)
+      {
+          const cy_stc_canfd_sid_filter_config_t *sid;
+          const cy_stc_canfd_extid_filter_config_t *ext;
+          uint32_t i;
+          uint32_t to;
+          if ((base == NULL) || (chan != 0U) || (config == NULL) || (context == NULL) || (config->bitrate == NULL) ||
+              (config->globalFilterConfig == NULL) || (config->rxFIFO0Config == NULL) || (config->rxFIFO1Config == NULL) ||
+              (config->sidFilterConfig == NULL) || (config->extidFilterConfig == NULL) || (config->noOfRxBuffers != 0U)) {
+              return (uint32_t)CY_CANFD_BAD_PARAM;
+          }
+          sid = config->sidFilterConfig;
+          ext = config->extidFilterConfig;
+          context->canFDInterruptHandling.canFDTxInterruptFunction = config->txCallback;
+          context->canFDInterruptHandling.canFDRxInterruptFunction = config->rxCallback;
+          context->canFDInterruptHandling.canFDErrorInterruptFunction = config->errorCallback;
+          context->messageRAMaddress = config->messageRAMaddress;
+          context->messageRAMsize = config->messageRAMsize;
+          if ((SimCan_Configure(0U, config->noOfTxBuffers, config->rxFIFO0Config->numberOfFIFOElements,
+                                config->rxFIFO1Config->numberOfFIFOElements) != 0) ||
+              (SimCan_SetGlobalFilter(0U, SilCy_To((uint32_t)config->globalFilterConfig->nonMatchingFramesStandard, 1),
+                                      SilCy_To((uint32_t)config->globalFilterConfig->nonMatchingFramesExtended, 1),
+                                      config->globalFilterConfig->rejectRemoteFramesStandard ? 1 : 0,
+                                      config->globalFilterConfig->rejectRemoteFramesExtended ? 1 : 0) != 0)) {
+              return (uint32_t)CY_CANFD_BAD_PARAM;
+          }
+          for (i = 0U; i < sid->numberOfSIDFilters; ++i) {
+              to = (sid->sidFilter[i].sft == CY_CANFD_SFT_DISABLED) ? SIM_CAN_FILTER_OFF :
+                   SilCy_To((uint32_t)sid->sidFilter[i].sfec, 0);
+              if ((to > SIM_CAN_FILTER_OFF) ||
+                  (SimCan_SetFilter(0U, 0, i, SilCy_FilterType((uint32_t)sid->sidFilter[i].sft), sid->sidFilter[i].sfid1,
+                                    sid->sidFilter[i].sfid2, to) != 0)) {
+                  return (uint32_t)CY_CANFD_BAD_PARAM;
+              }
+          }
+          for (i = 0U; i < ext->numberOfEXTIDFilters; ++i) {
+              if ((ext->extidFilter[i].f0_f == NULL) || (ext->extidFilter[i].f1_f == NULL)) {
+                  return (uint32_t)CY_CANFD_BAD_PARAM;
+              }
+              to = SilCy_To((uint32_t)ext->extidFilter[i].f0_f->efec, 0);
+              if ((to > SIM_CAN_FILTER_OFF) ||
+                  (SimCan_SetFilter(0U, 1, i, SilCy_FilterType((uint32_t)ext->extidFilter[i].f1_f->eft),
+                                    ext->extidFilter[i].f0_f->efid1, ext->extidFilter[i].f1_f->efid2, to) != 0)) {
+                  return (uint32_t)CY_CANFD_BAD_PARAM;
+              }
+          }
+          base->sil_ie = CY_CANFD_RX_FIFO_0_NEW_MESSAGE | CY_CANFD_RX_FIFO_1_NEW_MESSAGE | CY_CANFD_RX_BUFFER_NEW_MESSAGE;
+          base->sil_txbtie = (config->noOfTxBuffers >= 32U) ? 0xFFFFFFFFUL : ((1UL << config->noOfTxBuffers) - 1UL);
+          base->sil_ir = 0U;
+          (void)SimCan_NotifyOn(0U, SIM_CAN_NOTIFY_RX_FIFO0 | SIM_CAN_NOTIFY_RX_FIFO1 | SIM_CAN_NOTIFY_TX_DONE,
+                                0xFFFFFFFFUL);
+          return (SimCan_Start(0U, base) == 0) ? (uint32_t)CY_CANFD_SUCCESS : (uint32_t)CY_CANFD_BAD_PARAM;
+      }
+
+      /* an event of controller 0: its flag in IR, then the handler of interrupt line 0 (the PDL's Init routes every
+         interrupt there) while a flag of IR is enabled in IE, at most 8 times (a handler that clears nothing would
+         otherwise run for ever) */
+      static void SilCy_CanEvent(void *handle, uint32_t kind, uint32_t flags)
+      {
+          CANFD_Type *base = (CANFD_Type *)handle;
+          uint32_t k;
+          if (kind == 0U) {
+              base->sil_ir |= CY_CANFD_RX_FIFO_0_NEW_MESSAGE;
+          } else if (kind == 1U) {
+              base->sil_ir |= CY_CANFD_RX_FIFO_1_NEW_MESSAGE;
+          } else if ((flags & base->sil_txbtie) != 0U) {
+              base->sil_ir |= CY_CANFD_TRANSMISSION_COMPLETE;
+          }
+          for (k = 0U; (k < 8U) && ((base->sil_ir & base->sil_ie) != 0U) && (SilCy_IsrOn[0] != 0) &&
+                       (SilCy_Isr[0] != NULL); ++k) {
+              SilCy_Isr[0]();
+          }
+      }
+
+      /* Cy_CANFD_IrqHandler: one cause per call, in the order of the PDL */
+      static void SilCy_CanfdIrq(CANFD_Type *base, uint32_t chan, const cy_stc_canfd_context_t *context)
+      {
+          cy_stc_canfd_r0_t r0;
+          cy_stc_canfd_r1_t r1;
+          uint32_t words[16];
+          cy_stc_canfd_rx_buffer_t message;
+          SimCanFrame frame;
+          uint32_t fifo;
+          uint32_t i;
+          if ((base == NULL) || (chan != 0U) || (context == NULL)) {
+              return;
+          }
+          if ((base->sil_ir & CY_CANFD_RX_FIFO_0_NEW_MESSAGE) != 0U) {
+              fifo = 0U;
+          } else if ((base->sil_ir & CY_CANFD_RX_FIFO_1_NEW_MESSAGE) != 0U) {
+              fifo = 1U;
+          } else {
+              if ((base->sil_ir & CY_CANFD_TRANSMISSION_COMPLETE) != 0U) {
+                  base->sil_ir &= ~CY_CANFD_TRANSMISSION_COMPLETE;
+                  if (context->canFDInterruptHandling.canFDTxInterruptFunction != NULL) {
+                      context->canFDInterruptHandling.canFDTxInterruptFunction();
+                  }
+              }
+              return;
+          }
+          base->sil_ir &= ~((fifo == 0U) ? CY_CANFD_RX_FIFO_0_NEW_MESSAGE : CY_CANFD_RX_FIFO_1_NEW_MESSAGE);
+          message.r0_f = &r0;
+          message.r1_f = &r1;
+          message.data_area_f = words;
+          while (SimCan_Receive(0U, fifo, &frame) != 0) {
+              for (i = 0U; i < 16U; ++i) {
+                  words[i] = 0U;
+              }
+              for (i = 0U; (i < frame.dlc) && (i < 8U); ++i) {
+                  words[i / 4U] |= (uint32_t)frame.data[i] << (8U * (i % 4U));
+              }
+              r0.id = frame.id;
+              r0.rtr = (frame.remote != 0) ? CY_CANFD_RTR_REMOTE_FRAME : CY_CANFD_RTR_DATA_FRAME;
+              r0.xtd = (frame.extended != 0) ? CY_CANFD_XTD_EXTENDED_ID : CY_CANFD_XTD_STANDARD_ID;
+              r0.esi = CY_CANFD_ESI_ERROR_ACTIVE;
+              r1.rxts = 0U;
+              r1.dlc = frame.dlc;
+              r1.brs = false;
+              r1.fdf = CY_CANFD_FDF_STANDARD_FRAME;
+              r1.fidx = (frame.filter == SIM_CAN_NO_FILTER) ? 0U : frame.filter;
+              r1.anmf = (frame.filter == SIM_CAN_NO_FILTER) ? CY_CANFD_ANMF_NOT_MATCH_FILTER : CY_CANFD_ANMF_MATCH_FILTER;
+              if (context->canFDInterruptHandling.canFDRxInterruptFunction != NULL) {
+                  context->canFDInterruptHandling.canFDRxInterruptFunction(true, (uint8_t)fifo, &message);
+              }
           }
       }
 
@@ -506,3 +899,227 @@ functions:
     requires: ['obj != NULL']
     sets: ['obj->sil_open = 0U']
     needs: [uart]
+  # ------------------------------------------------------------------ CAN FD of the PDL (cy_canfd, 2026-12-01)
+  - name: Cy_CANFD_Init
+    prototype: 'cy_en_canfd_status_t Cy_CANFD_Init(CANFD_Type *base, uint32_t chan, const cy_stc_canfd_config_t *config, cy_stc_canfd_context_t *context)'
+    kind: callback
+    op: can_call
+    headers: ['^cy_pdl\.h$']
+    note: 'classic frames on channel 0; the bit timing is not modelled; dedicated receive buffers, and a filter to one or one that only sets a priority, are refused'
+    call: 'SilCy_CanfdInit(base, chan, config, context)'
+    returns: '(cy_en_canfd_status_t)sil_result'
+    needs: [sysint, canfd_block, canfd_frames, canfd_config]
+    probe:
+      says: CANFD0 set up with 3 transmit buffers, FIFOs of 3, a mask filter of 0x120/0x7F0 to FIFO 1 and the rest of the standard frames to FIFO 0 is started with 3 free buffers, keeps the receive callback, takes 0x123 into FIFO 1 and 0x030 into FIFO 0, rejects an extended frame, and has its receive interrupts and the transmission interrupt of the 3 buffers on
+      helpers: |
+        static void sil_probe_canfd_init_rx(bool fifo, uint8_t number, cy_stc_canfd_rx_buffer_t *message)
+        {
+            (void)fifo;
+            (void)number;
+            (void)message;
+        }
+      locals: ['cy_stc_canfd_config_t sil_cfg', 'cy_stc_canfd_context_t sil_ctx', 'cy_stc_canfd_bitrate_t sil_rate',
+               'cy_stc_canfd_sid_filter_config_t sil_sid', 'cy_stc_id_filter_t sil_filter', 'cy_stc_canfd_extid_filter_config_t sil_ext',
+               'cy_stc_canfd_global_filter_config_t sil_global', 'cy_en_canfd_fifo_config_t sil_fifo0',
+               'cy_en_canfd_fifo_config_t sil_fifo1', 'SimCanFrame sil_match', 'SimCanFrame sil_other', 'SimCanFrame sil_ext_frame',
+               'cy_en_canfd_status_t sil_status']
+      steps: ['memset(&sil_cfg, 0, sizeof(sil_cfg))', 'memset(&sil_ctx, 0, sizeof(sil_ctx))', 'memset(&sil_rate, 0, sizeof(sil_rate))',
+              'memset(&sil_sid, 0, sizeof(sil_sid))', 'memset(&sil_filter, 0, sizeof(sil_filter))', 'memset(&sil_ext, 0, sizeof(sil_ext))',
+              'memset(&sil_global, 0, sizeof(sil_global))', 'memset(&sil_fifo0, 0, sizeof(sil_fifo0))', 'memset(&sil_fifo1, 0, sizeof(sil_fifo1))',
+              'sil_filter.sfid1 = 0x120U', 'sil_filter.sfid2 = 0x7F0U', 'sil_filter.sfec = CY_CANFD_SFEC_STORE_RX_FIFO_1',
+              'sil_filter.sft = CY_CANFD_SFT_CLASSIC_FILTER', 'sil_sid.numberOfSIDFilters = 1U', 'sil_sid.sidFilter = &sil_filter',
+              'sil_fifo0.numberOfFIFOElements = 3U', 'sil_fifo1.numberOfFIFOElements = 3U',
+              'sil_global.nonMatchingFramesStandard = CY_CANFD_ACCEPT_IN_RXFIFO_0',
+              'sil_global.nonMatchingFramesExtended = CY_CANFD_REJECT_NON_MATCHING', 'sil_cfg.rxCallback = sil_probe_canfd_init_rx',
+              'sil_cfg.bitrate = &sil_rate', 'sil_cfg.sidFilterConfig = &sil_sid', 'sil_cfg.extidFilterConfig = &sil_ext',
+              'sil_cfg.globalFilterConfig = &sil_global', 'sil_cfg.rxFIFO0Config = &sil_fifo0', 'sil_cfg.rxFIFO1Config = &sil_fifo1',
+              'sil_cfg.noOfTxBuffers = 3U', 'sil_status = Cy_CANFD_Init(CANFD0, 0U, &sil_cfg, &sil_ctx)',
+              'memset(&sil_match, 0, sizeof(sil_match))', 'sil_match.id = 0x123U', 'sil_match.dlc = 1U',
+              'memset(&sil_other, 0, sizeof(sil_other))', 'sil_other.id = 0x030U', 'sil_other.dlc = 1U',
+              'memset(&sil_ext_frame, 0, sizeof(sil_ext_frame))', 'sil_ext_frame.id = 0x18FF50E5U', 'sil_ext_frame.extended = 1',
+              'sil_ext_frame.dlc = 1U']
+      expect: '(sil_status == CY_CANFD_SUCCESS) && (SimCan_Started(0U) == 1) && (SimCan_TxFree(0U) == 3U) && (sil_ctx.canFDInterruptHandling.canFDRxInterruptFunction == sil_probe_canfd_init_rx) && (SimCan_Deliver(0U, &sil_match) == SIM_CAN_DELIVERED) && (SimCan_Deliver(0U, &sil_other) == SIM_CAN_DELIVERED) && (SimCan_Deliver(0U, &sil_ext_frame) == SIM_CAN_REJECTED) && (SimCan_RxLevel(0U, 1U) == 1U) && (SimCan_RxLevel(0U, 0U) == 1U) && ((CANFD0->sil_ie & CY_CANFD_RX_FIFO_0_NEW_MESSAGE) != 0U) && (CANFD_TXBTIE(CANFD0, 0U) == 7U)'
+  - name: Cy_CANFD_IrqHandler
+    prototype: 'void Cy_CANFD_IrqHandler(CANFD_Type *base, uint32_t chan, cy_stc_canfd_context_t const *context)'
+    kind: callback
+    op: can_call
+    headers: ['^cy_pdl\.h$']
+    note: 'the interrupt handler of the PDL: the frames of FIFO 0 (else FIFO 1) to the receive callback, else a completed transmission to the transmit callback; no error flag is ever set'
+    call: 'SilCy_CanfdIrq(base, chan, context)'
+    slot: Virtual_can_event
+    needs: [sysint, canfd_block, canfd_frames, canfd_config]
+    probe:
+      says: a frame in FIFO 0 calls the handler registered and enabled for line 0 once; through Cy_CANFD_IrqHandler it reaches the receive callback with its identifier, its length and its bytes and the flag is cleared; a completed transmission raises no flag while TXBTIE is 0 and calls the transmit callback once it is set
+      helpers: |
+        static uint32_t s_sil_probe_canfd_seen;
+        static uint32_t s_sil_probe_canfd_isr;
+        static uint32_t s_sil_probe_canfd_tx;
+        static cy_stc_canfd_context_t s_sil_probe_canfd_ctx;
+        static void sil_probe_canfd_rx(bool fifo, uint8_t number, cy_stc_canfd_rx_buffer_t *message)
+        {
+            (void)fifo;
+            (void)number;
+            s_sil_probe_canfd_seen = (message->r0_f->id << 16) | (message->r1_f->dlc << 8) | ((message->data_area_f[0] >> 8) & 0xFFU);
+        }
+        static void sil_probe_canfd_tx(void)
+        {
+            s_sil_probe_canfd_tx++;
+        }
+        static void sil_probe_canfd_isr(void)
+        {
+            s_sil_probe_canfd_isr++;
+            Cy_CANFD_IrqHandler(CANFD0, 0U, &s_sil_probe_canfd_ctx);
+        }
+      locals: ['SimCanFrame sil_frame', 'uint32_t sil_tc_off', 'uint32_t sil_tx_off']
+      steps: ['s_sil_probe_canfd_seen = 0U', 's_sil_probe_canfd_isr = 0U', 's_sil_probe_canfd_tx = 0U',
+              'memset(&s_sil_probe_canfd_ctx, 0, sizeof(s_sil_probe_canfd_ctx))',
+              's_sil_probe_canfd_ctx.canFDInterruptHandling.canFDRxInterruptFunction = sil_probe_canfd_rx',
+              's_sil_probe_canfd_ctx.canFDInterruptHandling.canFDTxInterruptFunction = sil_probe_canfd_tx',
+              '(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_NotifyOn(0U, SIM_CAN_NOTIFY_RX_FIFO0 | SIM_CAN_NOTIFY_TX_DONE, 0xFFFFFFFFUL)',
+              '(void)SimCan_Start(0U, CANFD0)', 'CANFD0->sil_ie = CY_CANFD_RX_FIFO_0_NEW_MESSAGE | CY_CANFD_TRANSMISSION_COMPLETE',
+              'CANFD0->sil_txbtie = 0U', 'SilCy_Isr[0] = sil_probe_canfd_isr', 'SilCy_IsrOn[0] = 1',
+              'memset(&sil_frame, 0, sizeof(sil_frame))', 'sil_frame.id = 0x030U', 'sil_frame.dlc = 2U', 'sil_frame.data[0] = 0x11U',
+              'sil_frame.data[1] = 0x22U', '(void)SimCan_Deliver(0U, &sil_frame)', '(void)SimCan_DeliverEvents()',
+              '(void)SimCan_SendAt(0U, 0U, &sil_frame)', 'SimCan_BusTick(0U, 1)', '(void)SimCan_DeliverEvents()',
+              'sil_tc_off = CANFD0->sil_ir & CY_CANFD_TRANSMISSION_COMPLETE', 'sil_tx_off = s_sil_probe_canfd_tx',
+              'CANFD0->sil_txbtie = 1U', '(void)SimCan_SendAt(0U, 0U, &sil_frame)', 'SimCan_BusTick(0U, 1)', '(void)SimCan_DeliverEvents()']
+      expect: '(s_sil_probe_canfd_seen == ((0x030UL << 16) | (2UL << 8) | 0x22UL)) && (sil_tc_off == 0U) && (sil_tx_off == 0U) && (s_sil_probe_canfd_tx == 1U) && (s_sil_probe_canfd_isr == 2U) && (CANFD0->sil_ir == 0U) && (SimCan_RxLevel(0U, 0U) == 0U)'
+  - name: Cy_CANFD_SetInterruptMask
+    prototype: 'void Cy_CANFD_SetInterruptMask(CANFD_Type *base, uint32_t chan, uint32_t interrupt)'
+    kind: constant
+    headers: ['^cy_pdl\.h$']
+    note: 'the interrupts of IR that call the handler of line 0'
+    slot: Virtual_can_event
+    requires: ['base != NULL', 'chan == 0U']
+    sets: ['base->sil_ie = interrupt']
+    needs: [canfd_block]
+    probe:
+      says: the interrupts enabled are those last set
+      steps: ['Cy_CANFD_SetInterruptMask(CANFD0, 0U, CY_CANFD_RX_FIFO_0_NEW_MESSAGE | CY_CANFD_TRANSMISSION_COMPLETE)']
+      expect: 'CANFD0->sil_ie == (CY_CANFD_RX_FIFO_0_NEW_MESSAGE | CY_CANFD_TRANSMISSION_COMPLETE)'
+  - name: Cy_CANFD_GetInterruptMask
+    prototype: 'uint32_t Cy_CANFD_GetInterruptMask(CANFD_Type const *base, uint32_t chan)'
+    kind: constant
+    headers: ['^cy_pdl\.h$']
+    requires: ['base != NULL', 'chan == 0U']
+    error: '0U'
+    returns: 'base->sil_ie'
+    needs: [canfd_block]
+    probe:
+      says: the interrupts enabled read back
+      steps: ['CANFD0->sil_ie = CY_CANFD_RX_FIFO_1_NEW_MESSAGE']
+      expect: 'Cy_CANFD_GetInterruptMask(CANFD0, 0U) == CY_CANFD_RX_FIFO_1_NEW_MESSAGE'
+  - name: Cy_CANFD_ClearInterrupt
+    prototype: 'void Cy_CANFD_ClearInterrupt(CANFD_Type *base, uint32_t chan, uint32_t status)'
+    kind: constant
+    headers: ['^cy_pdl\.h$']
+    note: 'clears flags of IR (the handler of the PDL clears those it handles itself)'
+    slot: Virtual_can_event
+    requires: ['base != NULL', 'chan == 0U']
+    sets: ['base->sil_ir = base->sil_ir & ~status']
+    needs: [canfd_block]
+    probe:
+      says: clearing one flag leaves the others
+      steps: ['CANFD0->sil_ir = CY_CANFD_RX_FIFO_0_NEW_MESSAGE | CY_CANFD_TRANSMISSION_COMPLETE',
+              'Cy_CANFD_ClearInterrupt(CANFD0, 0U, CY_CANFD_TRANSMISSION_COMPLETE)']
+      expect: 'CANFD0->sil_ir == CY_CANFD_RX_FIFO_0_NEW_MESSAGE'
+  - name: Cy_CANFD_GetLastError
+    prototype: 'uint32_t Cy_CANFD_GetLastError(CANFD_Type const *base, uint32_t chan)'
+    kind: translate
+    op: can_status
+    headers: ['^cy_pdl\.h$']
+    note: 'the protocol status register: the last error code (0 after a frame went over the bus, 3 ACK while no node acknowledges, 7 no change once read); bus-off is not modelled'
+    requires: ['base != NULL', 'chan == 0U']
+    error: '0x7UL'
+    controller: '0U'
+    returns: '((((sil_error == SIM_CAN_ERROR_ACK) ? 3UL : ((sil_error == SIM_CAN_ERROR_NONE) ? 0UL : 7UL)) << CY_CANFD_PSR_LEC_POS) | ((sil_bus_off != 0) ? CY_CANFD_PSR_BO : 0UL))'
+    needs: [sysint, canfd_block, canfd_frames, canfd_config]
+    probe:
+      says: a frame no node acknowledges gives the last error code 3 (ACK), and 7 (no change) when read again
+      locals: ['SimCanFrame sil_frame', 'uint32_t sil_first', 'uint32_t sil_second']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.dlc = 1U', '(void)SimCan_Send(0U, &sil_frame)', 'SimCan_BusTick(0U, 0)',
+              'sil_first = Cy_CANFD_GetLastError(CANFD0, 0U)', 'sil_second = Cy_CANFD_GetLastError(CANFD0, 0U)']
+      expect: '(((sil_first & CY_CANFD_PSR_LEC_MASK) >> CY_CANFD_PSR_LEC_POS) == 3U) && ((sil_first & CY_CANFD_PSR_BO) == 0U) && (((sil_second & CY_CANFD_PSR_LEC_MASK) >> CY_CANFD_PSR_LEC_POS) == 7U)'
+  - name: Cy_CANFD_GetTxBufferStatus
+    prototype: 'cy_en_canfd_tx_buffer_status_t Cy_CANFD_GetTxBufferStatus(CANFD_Type const *base, uint32_t chan, uint8_t index)'
+    kind: translate
+    op: can_tx_pending
+    headers: ['^cy_pdl\.h$']
+    note: 'PENDING while the frame of the buffer waits for the bus, else IDLE (a transmission that occurred is not told apart)'
+    requires: ['base != NULL', 'chan == 0U', 'index < 32U']
+    error: CY_CANFD_TX_BUFFER_IDLE
+    controller: '0U'
+    returns: '(((sil_pending >> index) & 1UL) != 0UL) ? CY_CANFD_TX_BUFFER_PENDING : CY_CANFD_TX_BUFFER_IDLE'
+    needs: [sysint, canfd_block, canfd_frames, canfd_config]
+    probe:
+      says: a frame put into buffer 1 makes buffer 1 pending and buffer 0 idle
+      locals: ['SimCanFrame sil_frame']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_frame, 0, sizeof(sil_frame))',
+              'sil_frame.dlc = 1U', '(void)SimCan_SendAt(0U, 1U, &sil_frame)']
+      expect: '(Cy_CANFD_GetTxBufferStatus(CANFD0, 0U, 1U) == CY_CANFD_TX_BUFFER_PENDING) && (Cy_CANFD_GetTxBufferStatus(CANFD0, 0U, 0U) == CY_CANFD_TX_BUFFER_IDLE)'
+  - name: Cy_CANFD_UpdateAndTransmitMsgBuffer
+    prototype: 'cy_en_canfd_status_t Cy_CANFD_UpdateAndTransmitMsgBuffer(CANFD_Type *base, uint32_t chan, const cy_stc_canfd_tx_buffer_t *txBuffer, uint8_t index, cy_stc_canfd_context_t const *context)'
+    kind: translate
+    op: can_send
+    headers: ['^cy_pdl\.h$']
+    note: 'classic frames of at most 8 bytes into the transmit buffer the firmware chooses; refused for a buffer whose frame still waits, as the PDL does; a frame in the FD format is refused'
+    requires: ['base != NULL', 'chan == 0U', 'context != NULL', 'txBuffer != NULL', 'txBuffer->t0_f != NULL',
+               'txBuffer->t1_f != NULL', 'txBuffer->data_area_f != NULL',
+               'txBuffer->t1_f->fdf == CY_CANFD_FDF_STANDARD_FRAME', 'txBuffer->t1_f->dlc <= 8U']
+    controller: '0U'
+    buffer: 'index'
+    id: 'txBuffer->t0_f->id'
+    extended: '(txBuffer->t0_f->xtd == CY_CANFD_XTD_EXTENDED_ID)'
+    remote: '(txBuffer->t0_f->rtr == CY_CANFD_RTR_REMOTE_FRAME)'
+    dlc: 'txBuffer->t1_f->dlc'
+    data: '(const uint8_t *)txBuffer->data_area_f'
+    ok: CY_CANFD_SUCCESS
+    error: CY_CANFD_BAD_PARAM
+    needs: [sysint, canfd_block, canfd_frames, canfd_config]
+    probe:
+      says: frames put into buffers 2 and 0 go out in the order of their identifiers when the bus acknowledges, and a buffer that waits is refused
+      locals: ['cy_stc_canfd_context_t sil_ctx', 'cy_stc_canfd_t0_t sil_t0', 'cy_stc_canfd_t1_t sil_t1', 'cy_stc_canfd_tx_buffer_t sil_buffer',
+               'uint32_t sil_words[2]', 'cy_en_canfd_status_t sil_first', 'cy_en_canfd_status_t sil_again', 'cy_en_canfd_status_t sil_second']
+      steps: ['(void)SimCan_Configure(0U, 3U, 3U, 0U)', '(void)SimCan_Start(0U, CANFD0)', 'memset(&sil_ctx, 0, sizeof(sil_ctx))',
+              'memset(&sil_t0, 0, sizeof(sil_t0))', 'memset(&sil_t1, 0, sizeof(sil_t1))', 'sil_buffer.t0_f = &sil_t0',
+              'sil_buffer.t1_f = &sil_t1', 'sil_buffer.data_area_f = sil_words', 'sil_words[0] = 0x44332211UL', 'sil_words[1] = 0x88776655UL',
+              'sil_t0.id = 0x200U', 'sil_t1.dlc = 8U', 'sil_first = Cy_CANFD_UpdateAndTransmitMsgBuffer(CANFD0, 0U, &sil_buffer, 2U, &sil_ctx)',
+              'sil_again = Cy_CANFD_UpdateAndTransmitMsgBuffer(CANFD0, 0U, &sil_buffer, 2U, &sil_ctx)',
+              'sil_t0.id = 0x100U', 'sil_t1.dlc = 1U', 'sil_second = Cy_CANFD_UpdateAndTransmitMsgBuffer(CANFD0, 0U, &sil_buffer, 0U, &sil_ctx)',
+              'SimCan_BusTick(0U, 1)']
+      expect: '(sil_first == CY_CANFD_SUCCESS) && (sil_again == CY_CANFD_BAD_PARAM) && (sil_second == CY_CANFD_SUCCESS) && (SimCan_LogEntries() == 2U) && (SimCan_LogId(0U) == 0x100U) && (SimCan_LogId(1U) == 0x200U) && (SimCan_LogDlc(1U) == 8U) && (SimCan_LogByte(1U, 7U) == 0x88U) && (SimCan_TxPending(0U) == 0U)'
+  - name: Cy_SysInt_Init
+    prototype: 'cy_en_sysint_status_t Cy_SysInt_Init(const cy_stc_sysint_t *config, cy_israddress userIsr)'
+    kind: constant
+    headers: ['^cy_pdl\.h$']
+    note: 'keeps the handler of an interrupt line of the CAN FD block (the line calls it while it is enabled); refused only without a configuration, as the PDL; the stand-ins declare no other interrupt'
+    slot: Virtual_can_event
+    requires: ['config != NULL',
+               '(config->intrSrc == canfd_interrupts0_0_IRQn) || (config->intrSrc == canfd_interrupts0_1_IRQn)']
+    error: CY_SYSINT_BAD_PARAM
+    sets: ['SilCy_Isr[config->intrSrc - canfd_interrupts0_0_IRQn] = userIsr']
+    returns: CY_SYSINT_SUCCESS
+    needs: [sysint]
+    probe:
+      says: the handler given for line 0 is kept, line 1 keeps none, and a missing configuration is refused
+      helpers: |
+        static void sil_probe_sysint_isr(void)
+        {
+        }
+      locals: ['cy_stc_sysint_t sil_cfg']
+      steps: ['sil_cfg.intrSrc = canfd_interrupts0_0_IRQn', 'sil_cfg.intrPriority = 3U']
+      expect: '(Cy_SysInt_Init(&sil_cfg, sil_probe_sysint_isr) == CY_SYSINT_SUCCESS) && (SilCy_Isr[0] == sil_probe_sysint_isr) && (SilCy_Isr[1] == NULL) && (Cy_SysInt_Init(NULL, sil_probe_sysint_isr) == CY_SYSINT_BAD_PARAM)'
+  - name: NVIC_EnableIRQ
+    prototype: 'void NVIC_EnableIRQ(IRQn_Type IRQn)'
+    kind: constant
+    headers: ['^cy_pdl\.h$']
+    note: 'switches on the handler of an interrupt line of the CAN FD block'
+    slot: Virtual_can_event
+    requires: ['(IRQn == canfd_interrupts0_0_IRQn) || (IRQn == canfd_interrupts0_1_IRQn)']
+    sets: ['SilCy_IsrOn[IRQn - canfd_interrupts0_0_IRQn] = 1']
+    needs: [sysint]
+    probe:
+      says: line 0 is enabled and line 1 not
+      steps: ['NVIC_EnableIRQ(canfd_interrupts0_0_IRQn)']
+      expect: '(SilCy_IsrOn[0] == 1) && (SilCy_IsrOn[1] == 0)'
