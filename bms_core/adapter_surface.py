@@ -135,9 +135,11 @@ def _write_stubs(stubs: Path, headers: set, types: set, idents: set) -> None:
         p.write_text(text, encoding="ascii", newline="\n")
 
 
-def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 120.0) -> dict:
-    """The names the .c files ``files`` (relative to ``root``) use and do not declare. Every folder of ``root`` that
-    holds a .h file is on the include path. Returns::
+def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 120.0,
+                  headers: Optional[Sequence[str]] = None) -> dict:
+    """The names the .c files ``files`` (relative to ``root``) use and do not declare. The folders of ``headers``
+    (relative paths) are on the include path; without ``headers``, every folder of ``root`` that holds a .h file.
+    Returns::
 
         {"tool": "clang", "clang": <version line>, "files": [...], "missing_headers": [...],
          "functions":   [{"name", "calls", "where": ["path:line", ...]}],
@@ -158,7 +160,8 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
     for s in sources:
         if not s.is_file():
             raise SurfaceError(f"{s} is not a file")
-    include_dirs = sorted({p.parent for p in root.rglob("*.h")})
+    include_dirs = (sorted({(root / h).parent for h in headers}) if headers is not None
+                    else sorted({p.parent for p in root.rglob("*.h")}))
     started = time.monotonic()
     version = _clang_version(Path(clang))
     headers: set = set()
@@ -258,9 +261,13 @@ def library_needs(root, files: Sequence[str], *, clang=None, timeout_s: float = 
 
 def scan_copy(root, files: Mapping[str, str], *, clang=None, timeout_s: float = 120.0) -> dict:
     """:func:`left_out` and :func:`library_needs` for a firmware copy: the files that stay in the build and the file
-    of the entry function are parsed. Returns {"left_out": [...], "entry": {...} | None, "needs": {...}}."""
+    of the entry function are parsed, with the folders of the headers of ``files`` on the include path (a vendor
+    library that ``files`` leaves out, as bms_core.dut_build.firmware_texts does for a workspace, is not found there).
+    Returns {"left_out": [...], "entry": {...} | None, "needs": {...}}."""
     out = left_out(files)
     entry = entry_file(files)
     dropped = {o["path"] for o in out} - ({entry["path"]} if entry else set())
     parsed = [p for p in sorted(files) if p.lower().endswith(".c") and p not in dropped]
-    return {"left_out": out, "entry": entry, "needs": library_needs(root, parsed, clang=clang, timeout_s=timeout_s)}
+    headers = [p for p in files if p.lower().endswith(".h")]
+    return {"left_out": out, "entry": entry,
+            "needs": library_needs(root, parsed, clang=clang, timeout_s=timeout_s, headers=headers)}

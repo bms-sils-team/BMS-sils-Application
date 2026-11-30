@@ -16,13 +16,17 @@ Two things, both plain work on text: the sources of a copy and what a person typ
 Nothing here is sent anywhere and nothing here judges: the scan is an aid for the person who fills the form and reads
 a draft, and the lines of the form reach a draft only as notes of the requester, which lift no rule of the request.
 
-Independence: this module imports nothing of the platform.
+Independence: this module imports one name of the platform, the table of vendor libraries of bms_core.dut_build
+(the same module of the contract; since 2026-11-30, so that the scan and the intake of a whole workspace know the same
+libraries), and nothing else.
 """
 
 from __future__ import annotations
 
 import re
 from typing import Mapping, Optional, Sequence
+
+from bms_core.dut_build import VENDOR_LIBRARIES
 
 #: the operations of a host MCU adapter, in the order a page shows them; the last two are no operation
 OPERATIONS = ("Bus read", "Bus write", "Pin write", "Pin read", "Time", "Delay", "SPI transfer", "Analog read",
@@ -57,22 +61,10 @@ _RULES = (
 )
 _RULES = tuple((op, why, re.compile(rx)) for op, why, rx in _RULES)
 
-#: vendor libraries by the headers that name them (a header the copy itself holds is not counted)
-_LIBRARIES = (
-    ("STM32 HAL", r"(?i)^stm32\w*_hal(_\w+)?\.h$|^stm32\w+xx\.h$"),
-    ("STM32 LL", r"(?i)^stm32\w*_ll_\w+\.h$"),
-    ("Infineon HAL (cyhal)", r"(?i)^cyhal(_\w+)?\.h$|^cybsp(_\w+)?\.h$"),
-    ("Infineon PDL", r"(?i)^cy_pdl\.h$|^cy_(gpio|scb\w*|sysclk|syslib|sysint|syspm|tcpwm\w*|sar\w*|canfd|device\w*)\.h$"),
-    ("Renesas FSP", r"(?i)^hal_data\.h$|^bsp_api\.h$|^common_data\.h$|^r_\w+\.h$"),
-    ("NXP MCUXpresso SDK", r"(?i)^fsl_\w+\.h$"),
-    ("TI DriverLib", r"(?i)^driverlib\.h$|^ti_msp_dl_config\.h$"),
-    ("Microchip (Harmony or MCC)", r"(?i)^definitions\.h$|^mcc\.h$|^plib_\w+\.h$"),
-    ("Zephyr", r"(?i)^zephyr\.h$"),
-    ("FreeRTOS", r"(?i)^freertos\.h$|^task\.h$|^queue\.h$|^semphr\.h$|^timers\.h$"),
-    ("CMSIS-RTOS", r"(?i)^cmsis_os2?\.h$"),
-    ("CMSIS core", r"(?i)^core_cm\w+\.h$|^cmsis_(compiler|gcc|version)\.h$"),
-)
-_LIBRARIES = tuple((name, re.compile(rx)) for name, rx in _LIBRARIES)
+#: vendor libraries by the headers that name them (a header the copy itself holds is not counted): the headers of
+#: their API and those their tools generate for a project, from the one table of the platform (2026-11-30)
+_LIBRARIES = tuple((name, re.compile(api + ("|" + generated if generated else ""), re.I))
+                   for name, api, generated in VENDOR_LIBRARIES)
 
 _C_HEADERS = frozenset(
     "assert.h complex.h ctype.h errno.h fenv.h float.h inttypes.h iso646.h limits.h locale.h math.h setjmp.h signal.h "

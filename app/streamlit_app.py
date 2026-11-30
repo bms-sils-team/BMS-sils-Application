@@ -223,10 +223,11 @@ INTERFACE_DIR = "dut/interface"
 # team firmware intake (page 2)
 FW_DIR = UI_DIR / "fw"
 FW_EXTENSIONS = (".c", ".h")
-FW_MAX_TOTAL_BYTES = 16 * 1024 * 1024        # .c and .h together, uncompressed
-FW_MAX_FILES = 2000
+FW_MAX_TOTAL_BYTES = 16 * 1024 * 1024        # .c and .h together, uncompressed: the files that are copied
+FW_MAX_FILES = 2000                           # the files that are copied
 FW_MAX_ZIP_BYTES = 64 * 1024 * 1024
 FW_MAX_ENTRIES = 20000                        # folder entries scanned / zip members listed
+FW_MAX_READ_BYTES = 256 * 1024 * 1024         # .c and .h read to find the vendor library of a whole workspace (2026-11-30)
 # build status of bms_core.dut_build.build_dut -> reason code of the runs of such a DUT
 DUT_REASON = {"build_failed": "DUT_BUILD_FAILED", "toolchain_missing": "DUT_BUILD_FAILED", "interface_failed": "DUT_INTERFACE"}
 # where a host MCU adapter is drafted (bms_core.adapter_ai.backend_by_name)
@@ -1622,10 +1623,32 @@ def _cap_text() -> str:
     return f"at most {FW_MAX_FILES} .c/.h files and {FW_MAX_TOTAL_BYTES // 2 ** 20} MB"
 
 
+def _without_vendor_library(files: dict[str, bytes], skipped: list[dict], kind: str) -> tuple[dict[str, bytes], list[dict]]:
+    """The .c/.h files that are copied and the entries that are not, once the vendor library that a whole workspace
+    brings is left out (bms_core.dut_build.vendor_library, 2026-11-30): its folders come first in the list of what is
+    not copied, one row each. The caps of a copy (FW_MAX_FILES, FW_MAX_TOTAL_BYTES) count the files that are copied."""
+    from bms_core.dut_build import vendor_library
+    found = vendor_library({p: b.decode("utf-8", errors="replace") for p, b in files.items()})
+    kept = {p: b for p, b in files.items() if p not in found["files"]}
+    rows = []
+    for r in found["folders"]:
+        if "vendor library" in r["why"]:
+            rows.append({"path": r["path"], "why": f"{r['why']}, {r['files']} file(s)", "files": r["files"]})
+        else:
+            rows.append({"path": r["path"], "why": r["why"]})
+    if len(kept) > FW_MAX_FILES or sum(len(b) for b in kept.values()) > FW_MAX_TOTAL_BYTES:
+        after = (f" after {len(found['files'])} file(s) of a vendor library were left out" if found["files"] else
+                 " (no header of a known vendor library was found in it, so nothing was left out as one)")
+        raise FirmwareRejected(f"the {kind} holds more C sources and headers than the cap ({_cap_text()}){after}: give the "
+                               "folder of the firmware's own files")
+    return kept, rows + skipped
+
+
 def _zip_files(data: bytes) -> tuple[dict[str, bytes], list[dict]]:
     """.c/.h members of an uploaded zip {relative path: bytes} and the members left out [{path, why}]. The whole zip is
     refused for an absolute path, '..', a drive letter, a symbolic link, an encrypted or unreadable member, names that clash
-    on Windows, or more than the caps."""
+    on Windows, or more than the caps. A whole workspace is read up to FW_MAX_READ_BYTES of C sources and headers, and
+    its vendor library is left out before the caps of a copy are counted (_without_vendor_library)."""
     if len(data) > FW_MAX_ZIP_BYTES:
         raise FirmwareRejected(f"the zip is larger than {FW_MAX_ZIP_BYTES // 2 ** 20} MB")
     try:
@@ -1667,10 +1690,11 @@ def _zip_files(data: bytes) -> tuple[dict[str, bytes], list[dict]]:
         if unsafe:
             more = f" and {len(unsafe) - 10} more" if len(unsafe) > 10 else ""
             raise FirmwareRejected("the zip was refused as a whole because of " + "; ".join(unsafe[:10]) + more)
-        if len(accepted) > FW_MAX_FILES or sum(i.file_size for _, i in accepted) > FW_MAX_TOTAL_BYTES:
-            raise FirmwareRejected(f"the zip holds more C sources and headers than the cap ({_cap_text()})")
+        if sum(i.file_size for _, i in accepted) > FW_MAX_READ_BYTES:
+            raise FirmwareRejected(f"the zip holds more C sources and headers than can be read "
+                                   f"({FW_MAX_READ_BYTES // 2 ** 20} MB)")
         files: dict[str, bytes] = {}
-        budget = FW_MAX_TOTAL_BYTES
+        budget = FW_MAX_READ_BYTES
         for rel, info in accepted:
             try:
                 with zf.open(info) as fh:
@@ -1678,15 +1702,17 @@ def _zip_files(data: bytes) -> tuple[dict[str, bytes], list[dict]]:
             except (zipfile.BadZipFile, RuntimeError, NotImplementedError, OSError, EOFError, zlib.error) as e:
                 raise FirmwareRejected(f"{rel} cannot be read from the zip ({e})") from None
             if len(blob) > budget:
-                raise FirmwareRejected(f"the zip expands to more than the cap ({_cap_text()})")
+                raise FirmwareRejected(f"the zip expands to more C sources and headers than can be read "
+                                       f"({FW_MAX_READ_BYTES // 2 ** 20} MB)")
             budget -= len(blob)
             files[rel] = blob
-    return files, skipped
+    return _without_vendor_library(files, skipped, "zip")
 
 
 def _folder_files(text: str) -> tuple[dict[str, bytes], list[dict]]:
     """.c/.h files under a folder {relative path: bytes} and the entries left out [{path, why}]; links and junctions are
-    not followed, hidden folders not searched."""
+    not followed, hidden folders not searched. A whole workspace is read up to FW_MAX_READ_BYTES of C sources and
+    headers, and its vendor library is left out before the caps of a copy are counted (_without_vendor_library)."""
     raw = text.strip().strip('"').strip("'").strip()
     if not raw:
         raise FirmwareRejected("enter the folder of the firmware sources")
@@ -1697,7 +1723,7 @@ def _folder_files(text: str) -> tuple[dict[str, bytes], list[dict]]:
         raise FirmwareRejected(f"not a folder: {folder}")
     files: dict[str, bytes] = {}
     skipped: list[dict] = []
-    budget, seen = FW_MAX_TOTAL_BYTES, 0
+    budget, seen = FW_MAX_READ_BYTES, 0
     stack = [(folder, "")]
     while stack:
         here, prefix = stack.pop()
@@ -1728,15 +1754,14 @@ def _folder_files(text: str) -> tuple[dict[str, bytes], list[dict]]:
             if not e.is_file(follow_symlinks=False):
                 skipped.append({"path": rel, "why": "not a regular file"})
                 continue
-            if len(files) >= FW_MAX_FILES:
-                raise FirmwareRejected(f"the folder holds more C sources and headers than the cap ({_cap_text()})")
             with open(e.path, "rb") as fh:
                 blob = fh.read(budget + 1)
             if len(blob) > budget:
-                raise FirmwareRejected(f"the C sources and headers of the folder exceed the cap ({_cap_text()})")
+                raise FirmwareRejected(f"the folder holds more C sources and headers than can be read "
+                                       f"({FW_MAX_READ_BYTES // 2 ** 20} MB)")
             budget -= len(blob)
             files[rel] = blob
-    return files, skipped
+    return _without_vendor_library(files, skipped, "folder")
 
 
 def _copy_intact(folder: Path, content: str, listing: list[dict]) -> bool:
@@ -1850,8 +1875,12 @@ def _attach_firmware(read, origin: dict) -> None:
         info["build"] = prev.get("build")           # same content, same copy folder: the last build still belongs to it
     info["proposal"] = _proposal(Path(info["src"]))
     st.session_state.team_fw = info
+    library_rows = [r for r in info["skipped"] if r.get("files")]
+    library_files = sum(r["files"] for r in library_rows)
+    others = info["n_skipped"] - len(library_rows)
     st.success(f"Copied {len(info['files'])} file(s) to {_rel(info['folder'])}/src"
-               + (f"; {info['n_skipped']} entr{'y' if info['n_skipped'] == 1 else 'ies'} not copied" if info["n_skipped"] else ""))
+               + (f"; {library_files} file(s) of a vendor library left out" if library_files else "")
+               + (f"; {others} entr{'y' if others == 1 else 'ies'} not copied" if others else ""))
 
 
 def _source_flags(fw: dict) -> list | None:
@@ -2693,7 +2722,7 @@ def _team_firmware() -> None:
         st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
         if fw["n_skipped"]:
             with st.expander(f"Not copied ({fw['n_skipped']})"):
-                st.dataframe(pd.DataFrame(fw["skipped"]), hide_index=True, width="stretch")
+                st.dataframe(pd.DataFrame(fw["skipped"], columns=["path", "why"]), hide_index=True, width="stretch")
         if prop.get("error"):
             st.warning(f"No descriptor proposal: {prop['error']}")
         else:

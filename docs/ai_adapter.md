@@ -49,6 +49,11 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
     펌웨어 자체의 상태 워드와 펌웨어가 읽은 뒤 가공한 값은 가져오지 않습니다.
   - 승인 전 탐침이 "이 펌웨어가 어느 레지스터를 몇 번 읽었고 값이 어땠는지"를 기록합니다. 판정용 출력은 바뀌지
     않습니다. 자세한 것은 아래 "The values the firmware has".
+- **워크스페이스 통째로(2026-11-30)**: 제조사 도구의 워크스페이스를 그대로 줘도 됩니다(STM32CubeIDE 프로젝트와
+  `Drivers`, ModusToolbox 응용과 BSP·`mtb_shared`, MSPM0 SDK 예제 배치). 제조사 라이브러리는 API 헤더 이름과
+  `#include`만으로 찾아 빼고, 펌웨어 자신의 파일만 빌드·해시·전송·복사합니다. 도구가 프로젝트마다 생성한 설정
+  헤더(`ti_msp_dl_config.h` 등)는 펌웨어 쪽에 남깁니다. ② 화면의 "Not copied"에 뺀 폴더가 맨 앞에 나옵니다. 자세한
+  것은 아래 "A whole workspace".
 - **무엇인가**: MCU용으로 쓴 펌웨어는 PC에서 그대로 빌드되지 않는 경우가 많습니다. 제조사 라이브러리 헤더(STM32 HAL,
   CMSIS, RTOS)를 포함하거나, 계약 함수 `bms_dut_step_v2`가 없거나, 측정값을 드라이버에서 읽기 때문입니다. 어댑터는 그
   틈을 메우는 파일입니다: 제조사 헤더를 대신하는 헤더, 그리고 계약 함수에서 펌웨어의 함수를 부르는 C 파일 하나.
@@ -446,6 +451,50 @@ closed loop builds the sources of a descriptor with the rule only when the adapt
 vouches for them (`bms_core.adapter_ai.warn_only_folder`: a drafted file among the sources lies in the adapter
 folder of a work folder whose record names the firmware folder). The MATLAB engine compiles the same sources with
 its own settings, as it always did.
+
+## A whole workspace (2026-11-30)
+
+A person can give the workspace of a vendor's tools as it is, as a folder or a zip: an STM32CubeIDE project with its
+`Drivers`, a ModusToolbox application with its BSP and `mtb_shared`, a project of the MSPM0 SDK next to the part of
+the SDK it builds against. The vendor's library in it is what an adapter stands in for, so the platform leaves it
+out (`bms_core.dut_build.vendor_library`). Its only knowledge of a vendor is the names of the API headers of each
+library (`VENDOR_LIBRARIES`, the table that the scan by name of page ② uses as well); the rest is read from the
+`#include` lines:
+
+1. The firmware's side starts in the folders of the `.c` files that define `main` (or `hal_entry`). The headers they
+   include, and the sources that pair with or include those headers, join it round by round.
+2. The library's side starts at the headers that have the name of an API header (`stm32g0xx_hal.h`, `cyhal.h`,
+   `driverlib.h` ...) outside those folders, and follows their `#include` lines. It never enters the folders of
+   `main`, nor a header that pairs with a source there and lies near it (`Core/Inc/main.h`). A source that pairs with
+   a library header, or includes only library headers, is a source of the library.
+3. The largest folders that hold a file of the library and none of the firmware's side are left out whole; a folder
+   with both stays as it is.
+4. A file outside the folders of `main` with the name and the bytes of a file in them is a copy that a build made
+   (the makefile of the MSPM0 SDK generates the configuration into `gcc/` next to the project's own copy). It goes
+   too, or every function in it would be defined twice.
+5. Nothing is left out without `main`, for firmware that defines `bms_dut_step_v2`, or when no source of the library
+   is among the files of step 3.
+
+An `#include` is resolved as a compiler finds it: next to the including file, else by the end of its path, else by
+the file name alone, and of several candidates the nearest one. A header that a vendor's tool generates for one
+project (`ti_msp_dl_config.h` of SysConfig, `hal_data.h` of Renesas FSP, `definitions.h` of Microchip Harmony) holds
+the project's pins, clocks and driver instances: it names its library on page ② but starts nothing, and it stays with
+the firmware wherever the tool put it (Code Composer Studio writes it to `Debug`).
+
+Every listing of a firmware folder applies the rule: `describe_folder` (the descriptor, the hashes an approval keeps,
+what a draft of a model sends), `firmware_texts` (the drafts from the tables, and the scan with clang, whose include
+path then holds only the firmware's folders) and the intake of page ②. A listing reads up to 20,000 files and looks
+for the library in up to 256 MB of C text. Page ② reads a zip or a folder within those limits and copies the
+firmware's files only; the caps of a copy (2,000 files, 16 MB) count those. What was left out is in the list "Not
+copied" of page ②, one row per folder and before the other rows, and in the keys `vendor_library` and
+`vendor_library_folders` of `describe_folder`; `adapter-draft` prints one line. A folder of firmware alone is listed
+as before.
+
+Checked on 2026-11-30 with the single-pack firmware given as three workspaces, outside the repository (STM32G0B1 in
+STM32CubeIDE, PSoC 4100S Max in ModusToolbox, MSPM0G3507 with the MSPM0 SDK): 73 of 90, 2,303 of 2,313 and 309 of 322
+C files were left out, and what stays is the firmware's own files, byte for byte, in 0.2 to 2 s. The tests of this
+repository show on made-up trees that a draft from the tables of a workspace is the draft of the firmware alone, file
+for file.
 
 ## Notes of the requester
 
@@ -1546,3 +1595,8 @@ that were approved. A new draft has them.
   has moved on never ends inside one period.
 - `SilFw_ResetStatics` sets the variables of the main file again at a restart of the MCU. The variables of the other
   files of the firmware keep their values: their own start-up functions set them, as on the drafts of a model.
+- A whole workspace (2026-11-30): a header of the firmware outside the folders of `main` that has the name of an API
+  header of a library (`task.h`, `queue.h` and `timers.h` of FreeRTOS are common names) starts the library's side, and
+  its folder is left out; the list "Not copied" and `vendor_library` show it with the reason. A source of a library
+  that includes a header of the firmware (a template a vendor ships) joins the firmware's side, and the folders above
+  it stay. A listing that stops at 20,000 files, or holds more than 256 MB of C text, leaves nothing out.

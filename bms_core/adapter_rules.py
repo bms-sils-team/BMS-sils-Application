@@ -1554,10 +1554,12 @@ SERIAL_LOG_EXPORTS = ("SimSerial_LogChannels", "SimSerial_LogKey", "SimSerial_Lo
 
 
 def firmware_texts(root) -> dict:
-    """{relative path: text} of the .c and .h files of a firmware folder (bytes that are not UTF-8 replaced)."""
-    root = Path(root)
-    return {p.relative_to(root).as_posix(): p.read_text(encoding="utf-8", errors="replace")
-            for p in sorted(root.rglob("*")) if p.is_file() and p.suffix.lower() in (".c", ".h")}
+    """{relative path: text} of the .c and .h files of a firmware folder (bytes that are not UTF-8 replaced): the files
+    a build of it uses (bms_core.dut_build.firmware_texts). Since 2026-11-30 a vendor library that a whole workspace
+    brings is not among them, as it is not among the files of bms_core.dut_build.describe_folder, and hidden folders
+    are not searched."""
+    from bms_core import dut_build
+    return dut_build.firmware_texts(root)
 
 
 #: the slots of page 2 that the functions of the MCU library fill, in the order of the page ("Simulation slots")
