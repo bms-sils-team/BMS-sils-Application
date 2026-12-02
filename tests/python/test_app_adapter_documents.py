@@ -247,10 +247,15 @@ def test_the_settings_a_draft_read_are_the_dut_configuration_only_after_the_appr
     before = list(at.session_state["dut_params"]["thresholds"])
     assert before[0] == 4.2
 
-    # page ③ before the approval: the section is there, nothing can be used
+    # page ③ before the approval: the settings are there, nothing can be used. Since 2026-12-02 they are a part of the
+    # page behind a fold, between the gauge settings and the responses (a heading before)
     at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
     assert not at.exception, at.exception
-    assert "Settings of another gauge IC (read by the adapter draft)" in _texts(at.subheader)
+    parts = [e for e in at.expander if (e.key or "").startswith("fold_part_req_")]
+    assert [e.key for e in parts] == ["fold_part_req_set", "fold_part_req_dut", "fold_part_req_gauge", "fold_part_req_drafted",
+                                      "fold_part_req_responses"]
+    assert parts[3].label == "**Settings of another gauge IC** :gray[18 slot(s) read by the adapter draft]"
+    assert parts[3].proto.expanded and "Read by the draft of the adapter of page ②" in _texts(at.caption)
     assert "They can be used here once a person has compared them with the export and approved the adapter." in _texts(at.caption)
     assert not [b for b in at.button if b.key == "gauge_draft_use"]
 
@@ -278,5 +283,7 @@ def test_the_settings_a_draft_read_are_the_dut_configuration_only_after_the_appr
     assert "gauge_file" not in params and "edited_in_ui" in params
     assert "These settings are the DUT configuration in use." in _texts(at.info)
     assert at.button(key="gauge_draft_use").disabled
+    assert next(e for e in at.expander if e.key == "fold_part_req_dut").label == \
+        "**DUT configuration** :gray[from the settings an adapter draft read]"       # the head of the part says where they come from
     saved = json.loads((ui / "dut_params_ui.json").read_text(encoding="utf-8"))
     assert saved["thresholds"] == DRAFTED_THRESHOLDS and saved["gauge_draft"]["approved_by"] == "Kim Lead"

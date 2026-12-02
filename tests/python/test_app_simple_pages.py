@@ -383,10 +383,13 @@ def test_pages_2_and_3_say_their_paragraphs_in_the_help_of_a_heading(ui_dir):
     # what a person must find before a folder is attached stays in the open (tests/python/test_app_first_screen.py)
     assert "Attach its folder above; the page then fills the simulation slots" in _texts(at.caption)
     _page(at, "③ Requirements & thresholds")
-    helps = {h.value: h.help for h in at.subheader}
-    assert "This is DUT data: the oracle never reads it." in helps["DUT configuration (thresholds and delays handed to the firmware)"]
-    assert "The file is read by code; no model is involved." in helps["Gauge IC settings (.gg.csv)"]
-    assert "CHK-PACK-RESPONSE judges each answer" in helps["Responses of the pack (commands and pack conditions)"]
+    # since 2026-12-02 the sections of page ③ are parts behind folds, and a fold has no help of its own: the paragraph
+    # of a part is the help of the first line inside it
+    helps = {c.value: c.help for c in at.caption if c.help}
+    assert "This is DUT data: the oracle never reads it." in helps["Thresholds and delays handed to the firmware"]
+    assert "The file is read by code; no model is involved." in helps["The data flash export of the gauge IC"]
+    responses = helps["What the pack does after a command from outside or at a condition of its own"]
+    assert "CHK-PACK-RESPONSE judges each answer" in responses
     assert "The requirement set says when a protection trips" not in _texts(at.caption)
     # and why the safety profile is not in the list (tests/python/test_app_reqset_list.py)
     assert "are not listed: they run as the tier-2 pass of the safety flow" in _texts(at.caption)

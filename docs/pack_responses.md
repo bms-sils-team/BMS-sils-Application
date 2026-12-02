@@ -75,8 +75,10 @@ YAML reads an unquoted `on` / `off` as true / false; both forms mean the state.
 
 ## Where rules are declared
 
-- **App**: page ③, the last section, "Responses of the pack (commands and pack conditions)". The rules are kept with
-  the pack and go to every Tier A suite and closed-loop run of page ⑤; they can be downloaded as a file.
+- **App**: page ③, the last part, "Responses of the pack" (behind a fold that starts open; its head says how many
+  rules the pack has). The rules are kept with the pack and go to every Tier A suite and closed-loop run of page ⑤;
+  they can be downloaded as a file. A rule needs a name of its own: a second rule with a name the pack already has is
+  not added, and the page says so and what to do (another name, or remove the rule of that name first).
 - **Command line**: `--responses FILE` of `run`, `suite`, `run-b` and `suite-b` (a YAML or JSON list of rules, or a map
   with the key `responses`). `dut/responses/gauge_host_smbus_example.yaml` is the file of the shipped gauge + host
   example.

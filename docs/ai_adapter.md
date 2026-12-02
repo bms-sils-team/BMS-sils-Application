@@ -609,8 +609,8 @@ that say how it is read, and the draft lists what it read in `mapping.gauge_sett
   value is the one of the export is what the person who approves compares, row by row.
 
 After the approval the entries can be used: `adapter-settings <work dir> --reqset <set.yaml>` writes the DUT
-configuration (`dut_params_gauge.json`, the `--dut-params` of the runs), and page ③ shows the section "Settings of
-another gauge IC (read by the adapter draft)" with "Use these settings as the DUT configuration". Code does that
+configuration (`dut_params_gauge.json`, the `--dut-params` of the runs), and page ③ shows the part "Settings of
+another gauge IC" with "Use these settings as the DUT configuration". Code does that
 step, not a model (`bms_core.gauge_gg.drafted_settings`): it puts the approved values into their slots, turns
 seconds into ticks, keeps the value derived from the requirement set for a slot without an entry, says which
 settings contradict themselves, and lists the slots that differ from the requirement set before any run. Before
@@ -754,7 +754,13 @@ keeps its name, pages, size and SHA-256 with the kind `pdf_pages`, and `<work>/d
 
 ## Use
 
-On page ② of the app, with "team firmware" chosen, the page has four numbered parts (since 2026-11-24):
+On page ② of the app, with "team firmware" chosen, the page has four numbered parts (since 2026-11-24). Each part
+stands behind a fold (since 2026-12-02): its head is the dark bar with the number and the name of the part, and at
+the right of the bar one line says where the part stands (the structure that is chosen, how many library functions
+were sorted, how many fields of the form are filled, whether there is a draft, an approval or a build). A click on
+the bar folds the part away or opens it again; a part that is done can be folded, so that the page shows what is
+still to do. The parts start open, and a part stays as it was left for the session, also after a look at another
+page. Folded or open, everything in a part is there and counts as before.
 
 1. **Structure**: one of "Gauge IC + Host MCU" (the IC measures, protects and switches the FETs; the MCU reads it and
    sends commands) and "AFE + Host MCU" (the IC measures; the MCU protects and switches the FETs). Nothing is chosen

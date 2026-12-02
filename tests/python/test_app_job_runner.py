@@ -6,6 +6,12 @@ submit() started no new one. Now the worker gives up its place (``self.thread = 
 it found no job: a submit lands either before that look, and the worker runs the job, or after it, and submit starts
 a new worker.
 
+Clearing the list (asked for by the lead on 2026-12-02): the rows of ended runs stayed on page ⑤ until the app was
+closed, also after the page was loaded again, because the runner lives in the app and not in a browser tab.
+``clear_finished`` takes the jobs that have ended out of the list the page shows, and only those: a job that runs or
+waits stays in the list. It removes no job: page ⑥ finds the job of a run of this session in the runner (the
+scenario, the DUT and the requirement set a trial of another recovery level needs).
+
 The class is taken out of app/streamlit_app.py by its syntax tree and run with stand-ins for the requirement loader,
 the run-folder allocator and the Tier B runner, so these tests need no Streamlit session and start no MATLAB.
 """
@@ -165,3 +171,37 @@ def test_a_queued_job_can_be_cancelled_before_it_starts(tmp_path):
     assert _wait_until(lambda: running["status"] == "DONE"), running["status"]
     assert _wait_until(lambda: runner.thread is None or not runner.thread.is_alive())
     assert [c["scenario"] for c in recorder.calls] == ["SCN-RUNNING"]
+
+
+def test_clearing_takes_the_ended_jobs_out_of_the_list_and_keeps_every_job(tmp_path):
+    recorder = _Recorder()
+    started, hold = threading.Event(), threading.Event()
+    plain = recorder.run_tier_b
+
+    def slow(spec, rs, dut_desc, dut_params, *, out_dir, cancel):
+        if spec.id == "SCN-RUNNING":
+            started.set()
+            hold.wait(WAIT_S)
+        return plain(spec, rs, dut_desc, dut_params, out_dir=out_dir, cancel=cancel)
+
+    recorder.run_tier_b = slow                        # before the runner is made: it takes the function as it is then
+    runner = _job_runner(recorder)
+    ended = [_submit(runner, f"SCN-{k}", tmp_path) for k in range(2)]
+    assert _wait_until(lambda: all(j["status"] == "DONE" for j in ended)), [j["status"] for j in ended]
+    running = _submit(runner, "SCN-RUNNING", tmp_path)
+    assert started.wait(WAIT_S)
+    waiting = _submit(runner, "SCN-WAITING", tmp_path)
+    cancelled = _submit(runner, "SCN-CANCELLED", tmp_path)
+    runner.cancel(cancelled["id"])
+    every = ended + [running, waiting, cancelled]
+
+    assert runner.clear_finished() == 3               # the two that ran and the one that was cancelled
+    assert runner.jobs == every                       # no job is removed: page ⑥ finds the job of a run of this session
+    assert [bool(j.get("cleared")) for j in every] == [True, True, False, False, True]
+    assert runner.clear_finished() == 0               # nothing has ended since
+    assert ended[0]["out_dir"] is not None and ended[0]["record"]["results"]["verdict"] == "PASS"   # what page ⑥ reads of a job
+
+    hold.set()
+    assert _wait_until(lambda: running["status"] == "DONE" and waiting["status"] == "DONE"), (running["status"], waiting["status"])
+    assert [c["scenario"] for c in recorder.calls] == ["SCN-0", "SCN-1", "SCN-RUNNING", "SCN-WAITING"]   # clearing stops no job
+    assert runner.clear_finished() == 2 and all(j.get("cleared") for j in every)

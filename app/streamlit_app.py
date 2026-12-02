@@ -328,6 +328,17 @@ class JobRunner:
                     if j["status"] == "QUEUED":
                         j["status"] = "CANCELLED"
 
+    def clear_finished(self) -> int:
+        """Takes the jobs that have ended out of the list page ⑤ shows (asked for by the lead on 2026-12-02: the rows of
+        earlier runs stayed until the app was closed, also after the page was loaded again). The jobs themselves stay:
+        page ⑥ needs the scenario, the DUT and the requirement set of a run of this session for a trial of another
+        recovery level. Returns how many rows went."""
+        with self.lock:
+            gone = [j for j in self.jobs if j["status"] not in ("QUEUED", "RUNNING") and not j.get("cleared")]
+            for j in gone:
+                j["cleared"] = True
+        return len(gone)
+
     def stop(self, job_id: str) -> None:
         """Ends a running job in pieces at the end of its piece (the run is kept and judged up to there); a queued job
         in pieces is taken out of the queue. A job that does not run in pieces is left alone: cancel() is for it."""
@@ -485,7 +496,7 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_",      # buttons
-              "ft_ask_", "scn_remove_",
+              "ft_ask_", "scn_remove_", "jobs_clear",
               "fold_")                                                                                          # folds of a page
 KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
                  "run_board_ma")
@@ -1865,7 +1876,8 @@ def _proposal(src: Path) -> dict:
             "include_dirs": [r for r in (_src_rel(p) for p in desc.get("include_dirs") or []) if r]}
 
 
-def _attach_firmware(read, origin: dict) -> None:
+def _attach_firmware(read, origin: dict) -> str | None:
+    """Copy the sources ``read`` gives and say what was copied; returns that sentence (None when nothing was copied)."""
     allowed, why = _host_actions()
     if not allowed:                     # the page offers no intake to such a browser; this guards the action itself too
         st.error(f"Not copied: {why}.")
@@ -1884,9 +1896,11 @@ def _attach_firmware(read, origin: dict) -> None:
     library_rows = [r for r in info["skipped"] if r.get("files")]
     library_files = sum(r["files"] for r in library_rows)
     others = info["n_skipped"] - len(library_rows)
-    st.success(f"Copied {len(info['files'])} file(s) to {_rel(info['folder'])}/src"
-               + (f"; {library_files} file(s) of a vendor library left out" if library_files else "")
-               + (f"; {others} entr{'y' if others == 1 else 'ies'} not copied" if others else ""))
+    said = (f"Copied {len(info['files'])} file(s) to {_rel(info['folder'])}/src"
+            + (f"; {library_files} file(s) of a vendor library left out" if library_files else "")
+            + (f"; {others} entr{'y' if others == 1 else 'ies'} not copied" if others else ""))
+    st.success(said)
+    return said
 
 
 def _source_flags(fw: dict) -> list | None:
@@ -2122,6 +2136,57 @@ def _stale_folds(folds: list) -> None:
     what is set, the page runs once more."""
     if any(line() != shown for line, shown in folds):
         st.rerun()
+
+
+PARTS_OPEN = "parts_open"           # session entry: {key of a part of pages ② and ③: whether its fold is open}
+#: The parts of pages ② and ③ keep the dark bar they had before they could be folded (2026-12-02): it is the head of
+#: their fold, and of theirs only. A fold inside a part looks like every other fold of the app. The rules name the
+#: class Streamlit gives an element with a key ("st-key-<key>") and the elements of a fold; in a browser that does not
+#: take them, a part is a fold with the usual head.
+PART_STYLE = """<style>
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary {
+  background: #16202E; color: #FFFFFF; border-radius: 3px; padding: 7px 14px; }
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary:hover,
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary:hover svg { color: #FFFFFF; fill: #FFFFFF; }
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary > span,
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary > span > div,
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary [data-testid="stMarkdownContainer"] {
+  flex: 1 1 auto; width: 100%; }
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary [data-testid="stMarkdownContainer"] p {
+  display: flex; justify-content: space-between; align-items: baseline; gap: 16px; width: 100%; }
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary strong {
+  letter-spacing: 0.08em; text-transform: uppercase; }
+[class*="st-key-fold_part_"] > [data-testid="stExpander"] > details > summary .stMarkdownColoredText {
+  color: rgba(255, 255, 255, 0.85) !important; font-size: 0.85rem; text-align: right; }
+</style>"""
+
+
+def _part_style() -> None:
+    """The look of the heads of the parts (PART_STYLE), once per run of a page that has parts. A piece of HTML that
+    holds nothing but a style takes no room on the page."""
+    st.html(PART_STYLE)
+
+
+def _part_line(line: str) -> str:
+    """A line for the head of a part, as plain text on one line: a name that a person typed or that a file carries
+    (who approved, a gauge export) must not end the grey text of the head, start a piece of code or a formula in it,
+    or make a word of it bold."""
+    plain = " ".join(str(line or "").split()).replace("[", "(").replace("]", ")").replace("`", "'")
+    return re.sub(r"([\\*_~$])", r"\\\1", plain)
+
+
+def _part(title: str, line: str, key: str, *, opened: bool = True):
+    """One part of page ② or ③ behind a fold (asked for by the lead on 2026-12-02: a part that is done is folded away,
+    so that the page shows what is still to do). The head is the dark bar of the part, with one line that says where
+    the part stands. Unlike the other folds of the app (_fold), a part stays as the person left it for the whole
+    session, also after a look at another page: Streamlit forgets the state of a fold that a run did not draw, so it
+    is kept in the session (PARTS_OPEN) and handed to the fold when it is drawn again. Everything inside is created
+    and runs as before, open or closed. The keys start with "fold_part_": the mechanism that keeps the values of
+    widgets leaves the folds alone (KEPT_NEVER)."""
+    kept = st.session_state.setdefault(PARTS_OPEN, {})
+    box = st.expander(_fold_label(title, _part_line(line)), expanded=bool(kept.get(key, opened)), key=key, on_change="rerun")
+    kept[key] = bool(box.open)
+    return box
 
 
 def _soc_start(p: dict) -> None:
@@ -2461,22 +2526,34 @@ FW_SORT_SHOWN = 8          # library functions that no name rule placed: so many
 FW_NAMES_SHOWN = 6         # function names a row of the table of part 2 shows before it says "and n more"
 
 
-def _section_bar(number: str) -> None:
-    """The bar that opens one of the four parts of the team firmware page. Its text is fixed text of this file: nothing
-    a person typed and nothing of a file goes into it."""
+#: where the four parts stand before anything is chosen or attached (the heads of their folds say it)
+FW_STATES_START = {"1": "choose one of the two", "2": "attach the firmware", "3": "waits for the firmware",
+                   "4": "waits for the firmware"}
+FW_ATTACH_SAID = "fw_attach_said"   # session entry: what a copy said in a run after which the page ran once more
+
+
+def _fw_part(number: str, shown: dict):
+    """One of the four parts of the team firmware page behind its fold (_part): the head is the bar of the part with
+    where the part stands (``shown``, the states of the run before: the head is drawn before the part runs), and the
+    first line inside says what the part is about. Its text is fixed text of this file and the state of the part."""
     title, said = next((t, s) for n, t, s in FW_SECTIONS if n == number)
-    st.markdown('<div style="background:#16202E;color:#FFFFFF;padding:8px 14px;margin:10px 0 8px;border-radius:3px;'
-                'display:flex;justify-content:space-between;align-items:baseline;gap:16px">'
-                f'<span style="font-weight:700;letter-spacing:0.08em">{number} · {title.upper()}</span>'
-                f'<span style="font-size:0.85rem;opacity:0.85">{said}</span></div>', unsafe_allow_html=True)
+    box = _part(f"{number} · {title}", shown.get(number, ""), f"fold_part_fw_{number}")
+    box.caption(said[0].upper() + said[1:] + ".")
+    return box
 
 
-def _fw_steps(slots, states: dict) -> None:
-    """The line of the four parts at the top of the team firmware page, each with where it stands."""
-    for slot, (number, title, _said) in zip(slots, FW_SECTIONS):
-        with slot:
-            st.markdown(f"**{number} · {title}**")
-            st.caption(states.get(number, ""))
+def _fw_parts_said(form: dict, states: dict, shown: dict, attach_said) -> None:
+    """At the end of the team firmware page. The head of a part is drawn before the part runs, so it says where the
+    part stood in the run before. When a head no longer says where its part stands, the page runs once more, and what
+    a copy said in this run is kept for that run. Once more and no further: heads that still differ in that run wait
+    for the next run a person causes, so that a head can never keep the page running."""
+    again = form.pop("heads_again", False)
+    form["states"] = dict(states)
+    if states != shown and not again:
+        form["heads_again"] = True
+        if attach_said:
+            st.session_state[FW_ATTACH_SAID] = attach_said
+        st.rerun()
 
 
 def _fw_scan(fw: dict) -> dict:
@@ -2643,21 +2720,24 @@ def _team_firmware() -> None:
     from bms_core import adapter_intake as intake
     # what a person chose and typed in parts 1 to 3: kept for the session, so that it is still there after another page
     form = st.session_state.setdefault("fw_form", {"structure": None, "answers": {}, "ic_protections": {}, "sorted": {}})
-    steps = [c.container(border=True) for c in st.columns(len(FW_SECTIONS))]     # filled at the end, when every part is known
-    states = {"1": "choose one of the two", "2": "attach the firmware", "3": "waits for the firmware",
-              "4": "waits for the firmware"}
-    _section_bar("1")
+    states = dict(FW_STATES_START)
+    shown = {**FW_STATES_START, **(form.get("states") or {})}       # what the heads say: the states of the run before
+    flash = st.session_state.pop(FW_ATTACH_SAID, None)
+    attach_said = None
+    _part_style()
     keys = list(intake.STRUCTURES)
-    structure = st.radio("Structure of the pack electronics (one of the two)", keys,
-                         index=keys.index(form["structure"]) if form.get("structure") in keys else None,
-                         format_func=lambda k: intake.STRUCTURES[k][0], captions=[intake.STRUCTURES[k][1] for k in keys],
-                         horizontal=True, key="fw_structure")
+    with _fw_part("1", shown):
+        structure = st.radio("Structure of the pack electronics (one of the two)", keys,
+                             index=keys.index(form["structure"]) if form.get("structure") in keys else None,
+                             format_func=lambda k: intake.STRUCTURES[k][0], captions=[intake.STRUCTURES[k][1] for k in keys],
+                             horizontal=True, key="fw_structure")
     form["structure"] = structure
     if structure:
         states["1"] = intake.STRUCTURES[structure][0]
     col_mcu, col_ic = st.columns(2)
     with col_mcu:
-        _section_bar("2")
+        part_mcu = _fw_part("2", shown)
+    with part_mcu:
         kind = st.radio("Where are the sources?", ["folder on this PC", "zip upload"], horizontal=True, key="fw_kind")
         # What a copy says goes into a place of its own that is always there: a message that comes and goes would move
         # everything after it, and the browser then opens the first tab again instead of the one the person was on.
@@ -2666,7 +2746,10 @@ def _team_firmware() -> None:
             copy_now = st.button("Copy the .c and .h files of this folder", disabled=not path.strip())
             with st.container():
                 if copy_now:
-                    _attach_firmware(lambda: _folder_files(path), {"kind": "folder", "path": path.strip().strip('"')})
+                    attach_said = _attach_firmware(lambda: _folder_files(path),
+                                                   {"kind": "folder", "path": path.strip().strip('"')})
+                elif flash:
+                    st.success(flash)
         else:
             up = st.file_uploader("Zip of the firmware folder", type=["zip"], key="fw_zip")
             made_from = (st.session_state.team_fw or {}).get("origin") or {}
@@ -2675,32 +2758,36 @@ def _team_firmware() -> None:
             with st.container():
                 if copy_now and up is not None:
                     data = up.getvalue()
-                    _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
-                                                                "sha256": hashlib.sha256(data).hexdigest()})
+                    attach_said = _attach_firmware(lambda: _zip_files(data), {"kind": "zip", "name": up.name,
+                                                                              "sha256": hashlib.sha256(data).hexdigest()})
+                elif flash:
+                    st.success(flash)
     fw = st.session_state.team_fw
     if fw is None:
         with col_ic:
-            _section_bar("3")
+            part_ic = _fw_part("3", shown)
+        with part_ic:
             st.caption("Attach the firmware in part 2 first. This part then asks what the firmware and the IC say to each "
                        "other and takes the documents of the IC.")
-        _section_bar("4")
-        st.info("No team firmware attached yet.")
-        # what the page offers once a folder is attached, so that it can be found before one is
-        st.subheader("Host MCU adapter")
-        st.caption("For firmware written for a microcontroller, which does not build on this PC as it is: it includes "
-                   f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
-                   "Attach its folder above; the page then fills the simulation slots and offers the draft of an adapter, "
-                   "from the platform's tables or by a language model, its mapping and the approval (docs/ai_adapter.md).")
-        _fw_steps(steps, states)
+        with _fw_part("4", shown):
+            st.info("No team firmware attached yet.")
+            # what the page offers once a folder is attached, so that it can be found before one is
+            st.subheader("Host MCU adapter")
+            st.caption("For firmware written for a microcontroller, which does not build on this PC as it is: it includes "
+                       f"headers of the MCU vendor's library, has no function named `{ENTRY}`, or reads a gauge IC over SMBus. "
+                       "Attach its folder above; the page then fills the simulation slots and offers the draft of an adapter, "
+                       "from the platform's tables or by a language model, its mapping and the approval (docs/ai_adapter.md).")
+        _fw_parts_said(form, states, shown, attach_said)
         return
     sha12 = fw["content_sha256"][:12]
     origin = fw.get("origin") or {}
-    with col_mcu:
+    with part_mcu:
         st.markdown(f"**Copy** `{_rel(fw['folder'])}` · content SHA-256 `{sha12}...` · from {origin.get('kind', '?')} "
                     f"`{origin.get('name') or origin.get('path') or ''}`")
         sorted_by_hand, states["2"] = _mcu_panel(fw, form)
     with col_ic:
-        _section_bar("3")
+        part_ic = _fw_part("3", shown)
+    with part_ic:
         ic_place = st.container()           # the form now; the notes, the documents and what a draft read of the IC later
         with ic_place:
             answers, ic_protections, states["3"] = _ic_form(form, structure)
@@ -2717,74 +2804,75 @@ def _team_firmware() -> None:
         + [str(n) for n in raw.get("notes") or [] if "MCU headers" in str(n)]
     plain_ok = (fw.get("build") or {}).get("status") == "ok" and not (fw.get("build") or {}).get("adapter")
     adapter_first = bool(why_adapter) and not plain_ok
-    _section_bar("4")
-    if adapter_first:
-        st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
-                "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
-    labels = ["Host MCU adapter", "Build as it is", "Copied files"] if adapter_first else \
-        ["Build as it is", "Host MCU adapter", "Copied files"]
-    tabs = dict(zip(labels, st.tabs(labels)))
-    with tabs["Copied files"]:
-        st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
-        if fw["n_skipped"]:
-            with st.expander(f"Not copied ({fw['n_skipped']})"):
-                st.dataframe(pd.DataFrame(fw["skipped"], columns=["path", "why"]), hide_index=True, width="stretch")
-        if prop.get("error"):
-            st.warning(f"No descriptor proposal: {prop['error']}")
-        else:
-            st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
-                        "folder; the name is the one the build and the runs use)")
-            st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
-                     "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
-            ed = prop.get("entry_defined")
-            if ed is not None:
-                st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
-                           "definition, not a declaration, a comment or a string). The interface status is the build result "
-                           "in the tab \"Build as it is\".")
-            for note in raw.get("notes") or []:
-                st.caption(f"Note: {note}")
-    with tabs["Build as it is"]:
-        sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
-        include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
-                                      default=def_inc, key=f"fw_includes_{sha12}")
-        desc = _team_descriptor(fw, sources, include_dirs)
-        with st.expander("Descriptor of this selection"):
-            st.code(json.dumps(desc, indent=2), language="json")
-        if desc.get("flags"):
-            st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). "
-                       f"Every build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads "
-                       "the files as UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and "
-                       "the build fails.")
-        st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
-                   f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
-                   "editing your sources, copy them again (above), then build.")
-        clang = APP_TOOLCHAIN == "clang"
-        if st.button("Build for Tier A with the bundled clang (llvm-mingw)" if clang else "Build for Tier A (MSVC)",
-                     type="primary", disabled=not sources):
-            with st.spinner("building with clang..." if clang else "building with MSVC..."):
-                fw["build"] = _build_team(desc, fw)
-                fw["build"]["origin_note"] = _origin_changes(fw)
-        b = fw.get("build")
-        if b is None:
-            st.info("Not built yet: runs of this firmware cannot start before it is built.")
-        else:
-            if b.get("adapter"):
-                st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (tab \"Host MCU "
-                        "adapter\"), not the selection above. Build for Tier A again to go back to the firmware alone.")
-                used = b.get("gauge_flash")
-                if used:
-                    st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
-                            f"value(s) from the file, {used['from_header']} of the gauge's header.")
-                if fw.get("gauge_flash_error"):
-                    st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
-            elif b["descriptor"] != desc:
-                st.warning("The selection above differs from the last build, which the runs use: build again to use the "
-                           "selection.")
-            if b.get("origin_note"):
-                st.warning(b["origin_note"])
-            _show_build(b)
-    with tabs["Host MCU adapter"]:
-        _adapter_section(fw, ic=ic_place, form_lines=form_lines)
+    part_build = _fw_part("4", shown)
+    with part_build:
+        if adapter_first:
+            st.info(f"This copy does not look like firmware that builds on a PC as it is ({'; '.join(why_adapter)}). The tab "
+                    "\"Host MCU adapter\" drafts what is missing: stand-in headers and a bridge to the contract entry.")
+        labels = ["Host MCU adapter", "Build as it is", "Copied files"] if adapter_first else \
+            ["Build as it is", "Host MCU adapter", "Copied files"]
+        tabs = dict(zip(labels, st.tabs(labels)))
+        with tabs["Copied files"]:
+            st.dataframe(pd.DataFrame(fw["files"]), hide_index=True, width="stretch")
+            if fw["n_skipped"]:
+                with st.expander(f"Not copied ({fw['n_skipped']})"):
+                    st.dataframe(pd.DataFrame(fw["skipped"], columns=["path", "why"]), hide_index=True, width="stretch")
+            if prop.get("error"):
+                st.warning(f"No descriptor proposal: {prop['error']}")
+            else:
+                st.markdown("**Proposed descriptor** (bms_core.dut_build.describe_folder on the copy, paths relative to its src "
+                            "folder; the name is the one the build and the runs use)")
+                st.json({"name": _team_descriptor(fw, [], [])["name"], "entry": raw.get("entry", ENTRY),
+                         "sources": prop.get("sources", []), "include_dirs": prop.get("include_dirs", [])}, expanded=True)
+                ed = prop.get("entry_defined")
+                if ed is not None:
+                    st.caption(f"Pre-check of the source text: `{ENTRY}` is {'defined' if ed else 'NOT defined'} in the sources (a "
+                               "definition, not a declaration, a comment or a string). The interface status is the build result "
+                               "in the tab \"Build as it is\".")
+                for note in raw.get("notes") or []:
+                    st.caption(f"Note: {note}")
+        with tabs["Build as it is"]:
+            sources = st.multiselect("Sources to compile", c_files, default=def_src, key=f"fw_sources_{sha12}")
+            include_dirs = st.multiselect("Include folders (searched in this order, then the platform's dut/interface)", h_dirs,
+                                          default=def_inc, key=f"fw_includes_{sha12}")
+            desc = _team_descriptor(fw, sources, include_dirs)
+            with st.expander("Descriptor of this selection"):
+                st.code(json.dumps(desc, indent=2), language="json")
+            if desc.get("flags"):
+                st.caption("These files are saved as UTF-8 and hold characters outside ASCII (comments in Korean, for example). "
+                           f"Every build of this copy uses the compiler flags `{' '.join(desc['flags'])}`, so the compiler reads "
+                           "the files as UTF-8; without /utf-8 a Windows with another code page reports C4819 for such a file and "
+                           "the build fails.")
+            st.caption(f"The build compiles the copy {_rel(fw['folder'])}/src, made at {fw.get('attached_local') or 'attach time'} "
+                       f"from {origin.get('kind', '?')} `{origin.get('name') or origin.get('path') or ''}`, not your folder: after "
+                       "editing your sources, copy them again (above), then build.")
+            clang = APP_TOOLCHAIN == "clang"
+            if st.button("Build for Tier A with the bundled clang (llvm-mingw)" if clang else "Build for Tier A (MSVC)",
+                         type="primary", disabled=not sources):
+                with st.spinner("building with clang..." if clang else "building with MSVC..."):
+                    fw["build"] = _build_team(desc, fw)
+                    fw["build"]["origin_note"] = _origin_changes(fw)
+            b = fw.get("build")
+            if b is None:
+                st.info("Not built yet: runs of this firmware cannot start before it is built.")
+            else:
+                if b.get("adapter"):
+                    st.info(f"The runs use the build with the adapter approved by {b['adapter']['approved_by']} (tab \"Host MCU "
+                            "adapter\"), not the selection above. Build for Tier A again to go back to the firmware alone.")
+                    used = b.get("gauge_flash")
+                    if used:
+                        st.info(f"Its virtual gauge is built with the data flash of {used['file']} (page ③): {used['from_file']} "
+                                f"value(s) from the file, {used['from_header']} of the gauge's header.")
+                    if fw.get("gauge_flash_error"):
+                        st.warning(f"The data flash of the gauge export of page ③ is not in this build: {fw['gauge_flash_error']}.")
+                elif b["descriptor"] != desc:
+                    st.warning("The selection above differs from the last build, which the runs use: build again to use the "
+                               "selection.")
+                if b.get("origin_note"):
+                    st.warning(b["origin_note"])
+                _show_build(b)
+        with tabs["Host MCU adapter"]:
+            _adapter_section(fw, ic=ic_place, form_lines=form_lines)
     record = (fw.get("adapter") or {}).get("record") or {}
     build = fw.get("build") or {}
     if str(_adapter_work(fw)) in st.session_state.get("adapter_drafts", {}):
@@ -2800,7 +2888,7 @@ def _team_firmware() -> None:
         states["4"] = "built as it is"
     else:
         states["4"] = "no draft and no build yet"
-    _fw_steps(steps, states)
+    _fw_parts_said(form, states, shown, attach_said)
 
 
 def _adapter_work(fw: dict) -> Path:
@@ -4669,10 +4757,82 @@ def _reqset_label(path: Path, held: dict | None) -> str:
     return f"{what} · {name}" if what else name
 
 
+def _req_set_line() -> str:
+    """The requirement set in use, in one line: for the head of its part of page ③."""
+    try:
+        rs = _reqset()
+        return f"{rs.id} · {rs.summary()['count']} requirements"
+    except Exception:  # noqa: BLE001 - a set that cannot be read says so inside its part
+        return ""
+
+
+def _req_dut_line() -> str:
+    """Where the DUT configuration comes from, in one line: for the head of its part of page ③."""
+    params = _dut_params()
+    gauge = (params or {}).get("gauge_file") or {}
+    if gauge:
+        return f"from the gauge file {gauge.get('file')}"
+    if (params or {}).get("gauge_draft"):
+        return "from the settings an adapter draft read"
+    return _params_caption(params).removeprefix("DUT config: ")
+
+
+def _req_gauge_line() -> str:
+    """The gauge export in use, in one line: for the head of its part of page ③."""
+    used = st.session_state.get("gauge_flash")
+    return f"in use: {used['name']}" if used else "no file in use"
+
+
+def _req_responses_line() -> str:
+    """The response rules of the pack, in one line: for the head of their part of page ③."""
+    n = len(_response_rules(st.session_state.pack))
+    return f"{n} rule{'' if n == 1 else 's'}" if n else "no rule"
+
+
+def _req_drafted_line() -> str:
+    """The gauge settings an adapter draft read, in one line: for the head of their part of page ③."""
+    found = _gauge_draft_found()
+    return f"{len(found[2])} slot(s) read by the adapter draft" if found else ""
+
+
 def page_requirements() -> None:
+    """Page ③: the requirement set, the DUT configuration, the settings of a gauge IC and the response rules of the
+    pack, each a part behind its fold (_part; asked for by the lead on 2026-12-02). The head of a part says what is
+    in use in it. Before, the page had a line of links to its sections, which were headings one under the other."""
     st.header("③ Requirements & DUT thresholds")
-    st.markdown("On this page: the requirement set · [DUT configuration](#dut-configuration) · "
-                "[Gauge IC settings (.gg.csv)](#gauge-ic-settings) · [Responses of the pack](#responses-of-the-pack)")
+    _part_style()
+    folds: list = []                    # (the function that gives the line of a part, the line its head shows)
+
+    def part(title: str, line, key: str):
+        shown = line()
+        folds.append((line, shown))
+        return _part(title, shown, key)
+
+    part_set = part("Requirement set", _req_set_line, "fold_part_req_set")
+    part_dut = part("DUT configuration", _req_dut_line, "fold_part_req_dut")
+    part_gauge = part("Gauge IC settings (.gg.csv)", _req_gauge_line, "fold_part_req_gauge")
+    # the settings of another gauge IC are a part only when an adapter draft read some and a DUT configuration is there
+    drafted = _gauge_draft_found() if _dut_params() is not None else None
+    part_drafted = part("Settings of another gauge IC", _req_drafted_line, "fold_part_req_drafted") if drafted else None
+    part_responses = part("Responses of the pack", _req_responses_line, "fold_part_req_responses")
+    with part_set:
+        _requirement_set_part()
+    rs = _reqset()
+    params = _dut_params()
+    with part_dut:
+        _dut_configuration_part(rs, params)
+    with part_gauge:
+        _gauge_file_section(rs, params)
+    if part_drafted is not None and params is not None:
+        with part_drafted:
+            _gauge_draft_section(rs, params, drafted)
+    with part_responses:
+        _responses_section()
+    _stale_folds(folds)
+
+
+def _requirement_set_part() -> None:
+    """Page ③, its first part: the choice of the requirement set and its requirements."""
     files = _selectable_reqsets()
     held = _session_levels()
     if held:
@@ -4696,19 +4856,22 @@ def page_requirements() -> None:
     st.caption(f"{rs.id} v{rs.version} · sha256 {rs.sha256[:12]} · {summ['count']} requirements · status {summ['by_status']}")
     st.dataframe(pd.DataFrame(ctx["rows"])[["id", "title", "channel", "kind", "spec", "status"]], width="stretch", hide_index=True)
 
-    st.subheader("DUT configuration (thresholds and delays handed to the firmware)", anchor="dut-configuration",
-                 help="Recommended values are derived from the requirement set at the pack temperature and Np, and derived "
-                      "again whenever Np, the temperature or the requirement set changes (edited values too: they belong to "
-                      "the conditions they were edited for). This is DUT data: the oracle never reads it. If you change a "
-                      "value away from the requirement, the oracle will (correctly) report the mismatch as FAIL.")
-    params = _dut_params()
+
+DUT_SAVED_SAID = "dut_params_saved_said"        # session entry: what "Save as DUT configuration" said (the page ran once more)
+
+
+def _dut_configuration_part(rs, params) -> None:
+    """Page ③, its second part: the thresholds and delays handed to the firmware."""
+    st.caption("Thresholds and delays handed to the firmware",
+               help="Recommended values are derived from the requirement set at the pack temperature and Np, and derived "
+                    "again whenever Np, the temperature or the requirement set changes (edited values too: they belong to "
+                    "the conditions they were edited for). This is DUT data: the oracle never reads it. If you change a "
+                    "value away from the requirement, the oracle will (correctly) report the mismatch as FAIL.")
     note = st.session_state.dut_params_note
     if params is None:
         # no configuration from the requirement set: the settings file of a gauge IC can still supply one, because a
         # gauge has its settings whatever the set covers (since 2026-11-27)
         st.warning(_blocked_text(rs, _requirement_gaps(rs, st.session_state.pack)))
-        _gauge_file_section(rs, None)
-        _responses_section()
         return
     if note:
         st.info(note)
@@ -4735,14 +4898,18 @@ def page_requirements() -> None:
         params = {**params, "thresholds": thr, "delays": dly, "edited_in_ui": datetime.now().isoformat(timespec="seconds")}
         st.session_state.dut_params = params
         (UI_DIR / "dut_params_ui.json").write_text(json.dumps(params, indent=2), encoding="utf-8")
-        st.success(f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from {params.get('derived_from', {}).get('reqset', '?')})")
+        # the head of the part says "edited" from the next run on: the page runs once more, and says this there
+        st.session_state[DUT_SAVED_SAID] = (f"saved {_rel(UI_DIR / 'dut_params_ui.json')}  (derived from "
+                                            f"{params.get('derived_from', {}).get('reqset', '?')})")
+        st.rerun()
     c3.download_button("Download dut_params.json", json.dumps(params, indent=2), file_name="dut_params.json")
-    _gauge_file_section(rs, params)
-    _gauge_draft_section(rs, params)
-    _responses_section()
+    saved = st.session_state.pop(DUT_SAVED_SAID, None)
+    if saved:
+        st.success(saved)
 
 
 RESPONSE_TRIGGERS = {"command": "a command from outside", "condition": "a condition of the pack (threshold and time)"}
+RESPONSE_ADDED_SAID = "response_added_said"     # session entry: what "Add rule" said (the page ran once more)
 RESPONSE_STATES = ("not part of the rule", "off", "on")
 
 
@@ -4752,15 +4919,15 @@ def _responses_section() -> None:
     to the next, so a person declares it here: when this happens, these FETs are in this state within this time. The
     rules are kept with the pack of page ① and go to every run of the app. The last section of the page: adding or
     removing a rule moves nothing below it."""
-    st.subheader("Responses of the pack (commands and pack conditions)", anchor="responses-of-the-pack",
-                 help="The requirement set says when a protection trips. What the pack does after a command from outside (a "
-                      "shutdown request, a charger) or at a condition of its own (below a voltage for a time, as a gauge IC "
-                      "shuts down) is different for every gauge IC and firmware, so it is declared here as rules: when this "
-                      "happens, these FETs are in this state within this time. A rule is written for what the pack shows "
-                      "from outside; the thresholds and times of a chip are the numbers of its rules, and a chip with two "
-                      "stages gets two rules. With a rule, the run is judged after the command too, and CHK-PACK-RESPONSE "
-                      "judges each answer. Without one, a run is judged up to its first command and recorded after it, as "
-                      "before.")
+    st.caption("What the pack does after a command from outside or at a condition of its own",
+               help="The requirement set says when a protection trips. What the pack does after a command from outside (a "
+                    "shutdown request, a charger) or at a condition of its own (below a voltage for a time, as a gauge IC "
+                    "shuts down) is different for every gauge IC and firmware, so it is declared here as rules: when this "
+                    "happens, these FETs are in this state within this time. A rule is written for what the pack shows "
+                    "from outside; the thresholds and times of a chip are the numbers of its rules, and a chip with two "
+                    "stages gets two rules. With a rule, the run is judged after the command too, and CHK-PACK-RESPONSE "
+                    "judges each answer. Without one, a run is judged up to its first command and recorded after it, as "
+                    "before.")
     pack = st.session_state.pack
     rules = _response_rules(pack)
     c1, c2 = st.columns([2, 3])
@@ -4785,6 +4952,7 @@ def _responses_section() -> None:
                        help="From its answer on only the FETs are judged: a pack that is shut down does not watch its "
                             "cells. Both FETs must then be off.")
     with st.container():                    # always there: a message under the button moves nothing below it
+        added = st.session_state.pop(RESPONSE_ADDED_SAID, None)
         if st.button("Add rule", key="response_add", disabled=len(rules) >= RESPONSE_MAX_RULES):
             when = ({"command": command, "value": float(value)} if is_command
                     else {"signal": signal, "operator": operator, "threshold": float(threshold), "for_s": float(hold)})
@@ -4792,15 +4960,23 @@ def _responses_section() -> None:
                     if state in ("on", "off")}
             if down:
                 then["shut_down"] = True
-            try:
-                checked = response_rules(rules + [{"id": rule_id.strip(), "when": when, "then": then, "within_s": float(within)}],
-                                         commands=tuple(LOAD_COMMANDS))
-            except ValueError as e:
-                st.error(f"Rule not added: {e}.")
+            if rule_id.strip() in {r["id"] for r in rules}:
+                # said in the words of the page: the check below names the place in the list ("responses[1].id ... is used twice")
+                st.error(f"Rule not added: this pack has a rule named `{rule_id.strip()}` already (in the list below). Give "
+                         "the new rule another name, or remove that rule first.")
             else:
-                pack["responses"] = checked
-                st.success(f"Added: {_response_text(checked[-1])}")
-                rules = checked
+                try:
+                    checked = response_rules(rules + [{"id": rule_id.strip(), "when": when, "then": then,
+                                                       "within_s": float(within)}], commands=tuple(LOAD_COMMANDS))
+                except ValueError as e:
+                    st.error(f"Rule not added: {e}.")
+                else:
+                    pack["responses"] = checked
+                    # the head of the part counts the rules from the next run on: the page runs once more, and says this there
+                    st.session_state[RESPONSE_ADDED_SAID] = f"Added: {_response_text(checked[-1])}"
+                    st.rerun()
+        elif added:
+            st.success(added)
     if not rules:
         st.caption("No rule: a run is judged up to its first command from outside and recorded after it.")
         return
@@ -4937,11 +5113,11 @@ def _gauge_file_section(rs, params: dict) -> None:
     virtual gauge. A section of its own, always shown: a pack with a gauge IC starts here. ``params`` is None for a
     pack the requirement set gives no DUT configuration for (another parallel count, for example): the file can then
     supply the configuration, the channels without a requirement included."""
-    st.subheader("Gauge IC settings (.gg.csv)", anchor="gauge-ic-settings",
-                 help="For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
-                      "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
-                      "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build "
-                      "of page ②. The file is read by code; no model is involved.")
+    st.caption("The data flash export of the gauge IC",
+               help="For a pack with a gauge IC and a host MCU. The data flash export of the gauge sets two things: the "
+                    "thresholds and delays of the table above, and the rest of the data flash (flags, charge termination, "
+                    "permanent failures, shutdown times, cell count, capacity) in the virtual gauge of an adapter build "
+                    "of page ②. The file is read by code; no model is involved.")
     with st.expander("What is read from the file"):
         st.caption("For a pack with a gauge IC and a host MCU (dut/examples/gauge_host_smbus): the DUT configuration plays "
                    "the part of the data flash of the virtual gauge. The file is read by code, no model is involved, and "
@@ -5065,23 +5241,30 @@ def _gauge_draft_settings(rs, entries: list, origin: dict) -> dict:
         return {"settings": None, "differences": [], "base": None, "error": str(e)}
 
 
-def _gauge_draft_section(rs, params: dict) -> None:
-    """Page ③: the thresholds and delays that the draft of the adapter of page ② read from the settings export of a
-    gauge IC (rule 14 of its request), as the DUT configuration. For a gauge IC the reader of .gg.csv files has no
-    table for. Shown only when the adapter of the attached copy lists such settings; usable once a person approved it."""
+def _gauge_draft_found() -> tuple | None:
+    """(work folder, adapter record, entries) of the gauge settings that the adapter draft of the attached copy read
+    (rule 14 of its request), or None: no copy, no adapter record, or a record that lists no such settings."""
     fw = st.session_state.team_fw
     if not fw:
-        return
+        return None
     try:
         from bms_core import adapter_ai as aa
         work = _adapter_work(fw)
         record = aa.read_record(work)
     except Exception:  # noqa: BLE001 - no adapter record of this copy: nothing to show
-        return
+        return None
     entries = ((record.get("draft") or {}).get("mapping") or {}).get("gauge_settings") or []
-    if not entries:
-        return
-    st.subheader("Settings of another gauge IC (read by the adapter draft)", anchor="gauge-ic-settings-draft")
+    return (work, record, entries) if entries else None
+
+
+def _gauge_draft_section(rs, params: dict, found: tuple) -> None:
+    """Page ③: the thresholds and delays that the draft of the adapter of page ② read from the settings export of a
+    gauge IC (rule 14 of its request), as the DUT configuration. For a gauge IC the reader of .gg.csv files has no
+    table for. A part of the page only when the adapter of the attached copy lists such settings (``found``:
+    _gauge_draft_found); usable once a person approved it."""
+    from bms_core import adapter_ai as aa
+    work, record, entries = found
+    st.caption("Read by the draft of the adapter of page ②")
     approval = record.get("approval") or {}
     if record.get("status") != "approved" or not approval.get("approved"):
         st.caption(f"The draft of the adapter of page ② lists {len(entries)} slot(s) it read from the settings export of the "
@@ -6233,11 +6416,13 @@ def page_run() -> None:
     @st.fragment(run_every=2)
     def _jobs():
         runner = get_runner()
-        if not runner.jobs:
-            st.caption("no closed-loop jobs yet")
+        listed = [j for j in runner.jobs if not j.get("cleared")]
+        if not listed:
+            st.caption("no closed-loop jobs yet" if not runner.jobs else
+                       "no closed-loop jobs in this list (the runs before are on page ⑥)")
             return
         rows = []
-        for j in runner.jobs:
+        for j in listed:
             res = (j["record"] or {}).get("results") or {}
             v = res.get("verdict", "")
             reasons = sorted({str(c.get("reason_code")) for c in res.get("checks") or []
@@ -6247,13 +6432,18 @@ def page_run() -> None:
         st.dataframe(pd.DataFrame(rows), hide_index=True, width="stretch")
         from bms_core.dut_build import closed_loop_note_where
         notes = {_internal_state_note((((j["record"] or {}).get("dut") or {}).get("host_build") or {}).get("record"),
-                                      closed_loop_note_where(j["record"])) for j in runner.jobs}
+                                      closed_loop_note_where(j["record"])) for j in listed}
         for note in sorted(n for n in notes if n):
             st.warning(note)
         active = [j for j in runner.jobs if j["status"] in ("QUEUED", "RUNNING")]
         if active and st.button("Cancel active jobs"):
             for j in active:
                 runner.cancel(j["id"])
+        ended = sum(1 for j in listed if j["status"] not in ("QUEUED", "RUNNING"))
+        if ended and st.button(f"Clear the {ended} finished job{'' if ended == 1 else 's'} from this list", key="jobs_clear",
+                               help="The rows go from this list only. The runs stay on page ⑥ and in the runs folder."):
+            runner.clear_finished()
+            st.rerun()
 
     _jobs()
     _live_panel()

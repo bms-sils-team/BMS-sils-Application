@@ -14,7 +14,10 @@ Expectations:
   means with Live off); the DUT is not built. One scenario of a fixed length on a DUT that can run gets no note;
 * "Take out" takes that scenario out of the selection and nothing else, and the queue then runs what is left;
 * a scenario of the examples can be taken out too, and page ④ shows it as not chosen afterwards;
-* without a closed-loop scenario the list says that none is selected.
+* without a closed-loop scenario the list says that none is selected;
+* the jobs that have ended can be cleared from the list of the jobs under the button (asked for by the lead on
+  2026-12-02: their rows stayed until the app was closed, also after the page was loaded again). The selection is not
+  touched, and the next run is then listed alone.
 
 No test starts MATLAB: closed-loop runs end in a list (the recorder of tests/python/test_app_live.py).
 """
@@ -31,6 +34,7 @@ from test_app_live import ADD, QUEUE, ROOT, _add_load, _button, _page, _start, _
 
 TEAM = "team firmware (your C sources and headers)"
 HEAD = "**What the queue will run**"
+CLEAR = "Clear the "                                    # "Clear the n finished job(s) from this list"
 
 
 def _list(at) -> str:
@@ -132,3 +136,43 @@ def test_a_dut_that_is_not_built_is_named_as_such(ui_dir, recorder):
     assert "- The DUT is not built: no team firmware is attached: attach and build it on page ②." in said
     assert _button(at, QUEUE).disabled
     assert not _texts(at.exception)
+
+
+def _jobs(at):
+    """The table of the jobs of page ⑤ (None when the page shows none)."""
+    return next((d.value for d in at.dataframe if list(d.value.columns)[:2] == ["job", "status"]), None)
+
+
+def _when_no_job_runs(at):
+    """The page again, until no job of its list waits or runs. The runner is one for the whole process: a job that a
+    test before this one left running holds the worker until that job ends."""
+    def ended() -> bool:
+        at.run()
+        table = _jobs(at)
+        return table is None or not set(table["status"]) & {"QUEUED", "RUNNING"}
+    _wait(ended, 120.0)
+    assert not at.exception, at.exception
+    return at
+
+
+def test_the_ended_jobs_can_be_cleared_from_the_list_and_the_next_run_is_listed_alone(ui_dir, recorder):
+    at = _two_loads()
+    at.button(key="run_take_out_SCN-LOAD-FIRST-01").click().run()
+    at.checkbox(key="run_live").uncheck().run()             # one call of the engine, which the recorder ends at once
+    _button(at, QUEUE).click().run()
+    _wait(lambda: len(recorder) == 1 and recorder[0].get("returned") is True)
+    at = _when_no_job_runs(at)
+    assert list(_jobs(at)["job"])[-1].startswith("SCN-LOAD-SECOND-01@") and list(_jobs(at)["status"])[-1] == "DONE"
+    clear = next(b for b in at.button if b.label.startswith(CLEAR))     # how many it names depends on the tests before this one
+    assert clear.label.endswith(" from this list") and clear.key == "jobs_clear"
+    clear.click().run()
+    assert not at.exception, at.exception
+    assert _jobs(at) is None and not [b for b in at.button if b.label.startswith(CLEAR)]
+    assert "no closed-loop jobs in this list (the runs before are on page ⑥)" in _texts(at.caption)
+    assert [s.id for s in at.session_state["selected_specs"]] == ["SCN-LOAD-SECOND-01"]      # the selection is not touched
+
+    _button(at, QUEUE).click().run()                        # the next run is listed alone
+    _wait(lambda: len(recorder) == 2 and recorder[1].get("returned") is True)
+    at = _when_no_job_runs(at)
+    assert [job.split("@")[0] for job in _jobs(at)["job"]] == ["SCN-LOAD-SECOND-01"]
+    assert [b.label for b in at.button if b.label.startswith(CLEAR)] == ["Clear the 1 finished job from this list"]
