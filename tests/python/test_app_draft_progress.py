@@ -14,8 +14,8 @@ run with. The tests of this file set BMS_SILS_DRAFT_WAIT=0, which is what a brow
 Expectations:
 
 * a click starts the draft and the page comes back at once: the step in words, "attempt 1 of 3", both times, the
-  steps before, no percentage, the button greyed, nothing of a draft or an approval, and the line of the four parts
-  says that a draft is being made;
+  steps before, no percentage, the button greyed, nothing of a draft or an approval, and the head of part 4 of the
+  page says that a draft is being made (the line of the four parts said it until 2026-12-02);
 * no second draft of the copy can be started, in this session or in another one of the server, another page can be
   opened while the draft runs, and the tab shows the draft again afterwards;
 * when the draft has ended the page shows what it showed before this change: the draft, its mapping and the approval;
@@ -37,7 +37,7 @@ st_testing = pytest.importorskip("streamlit.testing.v1")
 AppTest = st_testing.AppTest
 
 from bms_core import adapter_ai as aa  # noqa: E402
-from test_app_adapter import (HAL_HEADER, Canned, _attached, _button, _draft, _sha12, _team_folder, _texts,  # noqa: E402,F401
+from test_app_adapter import (HAL_HEADER, Canned, _attached, _button, _draft, _heads, _sha12, _team_folder, _texts,  # noqa: E402,F401
                               msvc, ui)
 
 NOT_C = "#ifndef X_H\n#define X_H\nthis is not C\n#endif\n"
@@ -127,7 +127,7 @@ def test_a_running_draft_shows_its_step_and_the_time_and_the_page_is_free(tmp_pa
     assert _button(at, "Draft an adapter").disabled
     assert not [b for b in at.button if b.label.startswith("Approve and build")]
     assert "A draft built" not in _texts(at.success) and not _texts(at.error)
-    assert "a draft is being made" in _texts(at.caption) + _texts(at.markdown)
+    assert _heads(at)["4 · Check and build"] == "a draft is being made"
 
     other = _attached(tmp_path, folder)                     # another session with the same copy finds the draft
     assert _job(other) is job and "Now: attempt 1 of 3: asking canned (none) (for " in _texts(other.info)
@@ -149,7 +149,7 @@ def test_a_running_draft_shows_its_step_and_the_time_and_the_page_is_free(tmp_pa
     assert "a stand-in header replaces it" in _texts(at.markdown)
     assert _button(at, "Approve and build with the adapter").disabled          # no name yet
     assert at.session_state["adapter_drafts"] == {}
-    assert "a draft built: read it, then approve it" in _texts(at.caption) + _texts(at.markdown)
+    assert _heads(at)["4 · Check and build"] == "a draft built: read it, then approve it"
 
 
 def test_a_draft_that_needs_two_attempts_names_the_first_one_with_its_reason(tmp_path, ui, msvc, held):

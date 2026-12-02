@@ -9,8 +9,12 @@ end of page ③. Expectations:
 * with team firmware chosen and nothing attached, the adapter section is named with what it is for;
 * an attached copy has three tabs. A copy that will not build as it is (a vendor header, no entry) gets the tab of
   the adapter first and one sentence that says why; a copy with the entry gets the build first;
-* page ③ shows the gauge section with its own heading, reachable from a line at the top of the page, with the file
-  inputs open;
+* page ③ shows the gauge settings as a part of its own, open, with the file inputs. Since 2026-12-02 (asked for by
+  the lead) the sections of page ③ are parts behind folds whose heads say what is in use: the requirement set, the
+  DUT configuration, the gauge settings and the responses of the pack. Before, they were headings one under the
+  other, with a line of links to them at the top of the page; that line is gone;
+* a part of page ③ that was folded is still folded after another page, and what a button of a part says is on the
+  page also when the page runs once more for the heads;
 * the side bar names the gauge settings file that is in use;
 * a gauge settings file that was put to use is kept on this PC and offered again in a later session, the last one
   first; the test file of the example, which is always there, is not kept.
@@ -26,7 +30,8 @@ import pytest
 st_testing = pytest.importorskip("streamlit.testing.v1")
 AppTest = st_testing.AppTest
 
-from test_app_adapter import TEAM, _attached, _button, _team_folder, _texts, ui  # noqa: E402,F401
+from test_app_adapter import (TEAM, _attached, _button, _fold_part, _heads, _part_is_open, _team_folder,  # noqa: E402,F401
+                              _texts, ui)
 from test_app_gauge import EXAMPLE, _page3, _upload, ui_dir  # noqa: E402,F401
 from test_app_gauge_flash import EXPORT, USE  # noqa: E402
 
@@ -106,11 +111,18 @@ def test_a_copy_without_the_entry_says_so(tmp_path, ui):
 
 
 # ------------------------------------------------------------------------------------------- page ③
-def test_page_3_shows_the_gauge_section_with_its_inputs_open(ui_dir):
+PARTS_3 = {"Requirement set": "fold_part_req_set", "DUT configuration": "fold_part_req_dut",
+           "Gauge IC settings (.gg.csv)": "fold_part_req_gauge", "Responses of the pack": "fold_part_req_responses"}
+
+
+def test_page_3_shows_the_gauge_part_open_with_its_inputs(ui_dir):
     at = _page3()
-    assert "Gauge IC settings (.gg.csv)" in _texts(at.subheader)
-    assert "[Gauge IC settings (.gg.csv)](#gauge-ic-settings)" in _texts(at.markdown)
-    assert "[DUT configuration](#dut-configuration)" in _texts(at.markdown)
+    assert _heads(at) == {"Requirement set": "REQSET-M50T-3S4P-V0 · 16 requirements",
+                          "DUT configuration": "recommended for Np 4 at 25 °C",
+                          "Gauge IC settings (.gg.csv)": "no file in use", "Responses of the pack": "no rule"}
+    assert list(_heads(at)) == list(PARTS_3) and all(_part_is_open(at, key) for key in PARTS_3.values())
+    assert not [m for m in at.markdown if str(m.value).startswith("On this page")]   # the heads are the way through the page
+    assert not [h for h in at.subheader if str(h.value).startswith(tuple(PARTS_3))]  # a part has its head, no heading besides
     assert at.checkbox(key="gauge_example").value is False and "No file chosen." in _texts(at.caption)
     assert not [e for e in at.expander if e.label.startswith("Settings of a gauge IC")]
     assert [e for e in at.expander if e.label == "What is read from the file"]
@@ -119,6 +131,30 @@ def test_page_3_shows_the_gauge_section_with_its_inputs_open(ui_dir):
     _button(at, USE).click().run()
     assert not at.exception, at.exception
     assert "**Gauge settings:** m50t_3s4p_test.gg.csv" in _texts(at.sidebar.markdown)
+    heads = _heads(at)                                                               # in the same step as the button
+    assert heads["Gauge IC settings (.gg.csv)"] == "in use: m50t_3s4p_test.gg.csv"
+    assert heads["DUT configuration"] == "from the gauge file m50t_3s4p_test.gg.csv"
+
+
+def test_a_folded_part_of_page_3_stays_folded_and_a_button_of_a_part_still_says_what_it_did(ui_dir):
+    at = _page3()
+    _fold_part(at, "fold_part_req_set")
+    _fold_part(at, "fold_part_req_responses")
+    assert not at.exception, at.exception
+    assert [_part_is_open(at, key) for key in PARTS_3.values()] == [False, True, True, False]
+    assert at.selectbox(key="reqset_select").value == "REQSET-M50T-3S4P-V0.yaml"      # folded, a part is drawn as before
+    at.sidebar.radio[0].set_value("① Pack & cell").run()
+    at.sidebar.radio[0].set_value("③ Requirements & thresholds").run()
+    assert not at.exception, at.exception
+    assert [_part_is_open(at, key) for key in PARTS_3.values()] == [False, True, True, False]
+    # saving changes what the head of the part says, so the page runs once more: what the button said is still there
+    _button(at, "Save as DUT configuration").click().run()
+    assert not at.exception, at.exception
+    assert "saved " in _texts(at.success) and "dut_params_ui.json" in _texts(at.success)
+    assert (ui_dir / "dut_params_ui.json").is_file()
+    assert _heads(at)["DUT configuration"].startswith("edited in UI (")
+    at.checkbox(key="gauge_example").check().run()                    # a later step: the sentence is not said again
+    assert "saved " not in _texts(at.success)
 
 
 def test_a_gauge_file_that_was_used_is_offered_again_in_a_later_session(ui_dir):

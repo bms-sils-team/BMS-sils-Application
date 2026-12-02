@@ -10,6 +10,10 @@ Expectations:
   no key for rules, so a run that is queued without a change is the run it was;
 * the form adds a rule for a command or for a condition of the pack (signal, threshold, time), checked by the same
   code that judges with it; a rule that is not one is refused with the reason and adds nothing;
+* a second rule with a name the pack already has is refused in the words of the page (since 2026-12-02, asked for by
+  the lead: until then the page showed the sentence of the check, which names the place in the list);
+* the rules are a part of page ③ behind a fold (since 2026-12-02); its head says how many rules the pack has, in the
+  same step in which one is added, and what "Add rule" said is still on the page then;
 * the rules go to the pack section of every queued closed-loop run and to the conditions of every Tier A suite, and
   page ⑤ says how many there are;
 * a rule can be removed, and without rules the pack section is the first one again.
@@ -38,10 +42,16 @@ def _button(at, label: str):
     return next(b for b in at.button if b.label == label)
 
 
+def _part(at):
+    """The part of page ③ that holds the rules: its fold, whose label is its head."""
+    return next(e for e in at.expander if e.key == "fold_part_req_responses")
+
+
 def test_a_pack_has_no_rule_at_first_and_its_runs_are_the_ones_they_were(ui_dir, recorder):
     at = _start()
     _page(at, PAGE)
-    assert "Responses of the pack (commands and pack conditions)" in _texts(at.subheader)
+    assert _part(at).label == "**Responses of the pack** :gray[no rule]" and _part(at).proto.expanded
+    assert "What the pack does after a command from outside or at a condition of its own" in _texts(at.caption)
     assert "No rule: a run is judged up to its first command from outside" in _texts(at.caption)
     assert at.text_input(key="response_id").value == "shutdown-request" and at.radio(key="response_kind").value == "command"
     assert at.selectbox(key="response_command").value == "shutdown_request" and not at.selectbox(key="response_command").disabled
@@ -60,19 +70,26 @@ def test_a_rule_for_a_command_goes_to_every_closed_loop_run(ui_dir, recorder):
     assert "Added: shutdown-request: when shutdown_request = 1, then charge FET off, discharge FET off within 2 s; the pack shuts down" \
         in _texts(at.success)
     assert "Rules of this pack (1)" in _texts(at.markdown)
+    assert _part(at).label == "**Responses of the pack** :gray[1 rule]"         # the head counts it in the same step
     pack = _queued_pack(at, recorder)
     assert pack["responses"] == [SHUTDOWN]
     assert "1 response rule of page ③" in _texts(at.caption)                    # page ⑤ names the pack it uses
 
-    # the same name again: refused, nothing is added
+    # the same name again: refused in the words of the page, nothing is added
     _page(at, PAGE)
+    assert "Added:" not in _texts(at.success)                                   # said in the step of the button only
     _button(at, "Add rule").click().run()
-    assert "Rule not added" in _texts(at.error) and "'shutdown-request' is used twice" in _texts(at.error)
+    said = _texts(at.error)
+    assert "Rule not added: this pack has a rule named `shutdown-request` already (in the list below)." in said
+    assert "Give the new rule another name, or remove that rule first." in said
+    assert "responses[" not in said and "used twice" not in said                # not the sentence of the check
     assert at.session_state["pack"]["responses"] == [SHUTDOWN]
+    assert _part(at).label == "**Responses of the pack** :gray[1 rule]"
 
     # removed: the pack section is the first one again
     _button(at, "Remove").click().run()
     assert at.session_state["pack"]["responses"] == []
+    assert _part(at).label == "**Responses of the pack** :gray[no rule]"
     again = _queued_pack(at, recorder)
     assert "responses" not in again and again == {k: v for k, v in pack.items() if k != "responses"}
 
@@ -105,6 +122,7 @@ def test_a_rule_for_a_condition_of_the_pack_has_a_threshold_and_a_time(ui_dir, r
     at.checkbox(key="response_shut_down").uncheck().run()
     _button(at, "Add rule").click().run()
     assert [r["id"] for r in at.session_state["pack"]["responses"]] == ["low-voltage", "charger"]
+    assert _part(at).label == "**Responses of the pack** :gray[2 rules]"
     assert at.session_state["pack"]["responses"][1]["then"] == {"charge_enable": "on"}
     assert [r["id"] for r in _queued_pack(at, recorder)["responses"]] == ["low-voltage", "charger"]
 

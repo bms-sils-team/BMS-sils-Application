@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import copy
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -88,6 +89,29 @@ def _texts(elements) -> str:
 
 def _button(at, prefix: str):
     return next(b for b in at.button if b.label.startswith(prefix))
+
+
+def _heads(at) -> dict:
+    """The parts of a page that stand behind a fold with a head (app/streamlit_app.py, _part), in the order of the
+    page: {name of the part: the line its head shows}. The name is the one the label holds; the page draws it in
+    capitals. A character the page escaped for the head is given back as it was typed."""
+    out = {}
+    for e in at.expander:
+        m = re.fullmatch(r"\*\*(.+?)\*\*(?: :gray\[(.*)\])?", str(e.label))
+        if m and str(e.key or "").startswith("fold_part_"):
+            out[m.group(1)] = re.sub(r"\\(.)", r"\1", m.group(2) or "")
+    return out
+
+
+def _fold_part(at, key: str, opened: bool = False):
+    """What a click on the head of a part does: the fold with this key is closed (or opened) and the page runs."""
+    at.session_state[key] = opened
+    return at.run()
+
+
+def _part_is_open(at, key: str) -> bool:
+    """Whether the fold of a part is drawn open."""
+    return bool(next(e for e in at.expander if e.key == key).proto.expanded)
 
 
 def _team_folder(base: Path) -> Path:

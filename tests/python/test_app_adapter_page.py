@@ -5,10 +5,14 @@ now has four numbered parts: 1 Structure, 2 Host MCU and 3 IC side by side, 4 Ch
 holds the scan and the lines of the form (tests/python/test_adapter_intake.py); this file is about the page. No test
 calls a model: where a draft is made, the backend is a canned answer.
 
+Since 2026-12-02 (asked for by the lead, after a first use of the standalone bundle) each part stands behind a fold
+whose head says where the part stands, so that a part that is done can be folded away. Before, a row of four boxes
+above the parts said where each stood, and the parts could not be folded; the boxes are gone.
+
 Expectations:
 
-* with team firmware chosen and nothing attached, the four parts are named, the line of the parts says where each
-  stands, and the structure is one choice of two that starts with none chosen;
+* with team firmware chosen and nothing attached, the four parts are named, the head of each part says where it
+  stands, every part is open, and the structure is one choice of two that starts with none chosen;
 * an attached copy gets, in part 2, the vendor library its headers name, when it runs, and the table of the library
   functions it calls, sorted by name and said to be a scan by name; a function no rule places can be sorted by hand;
 * part 3 asks nothing before a structure is chosen; with one it shows the cells in series of page ① and the fields of
@@ -16,7 +20,11 @@ Expectations:
 * what was chosen, typed and sorted by hand goes into the request as lines of the notes, in front of what the person
   typed below the form, and the page shows those lines before the draft is asked for; a draft without any of it is
   asked as before (tests/python/test_app_adapter.py holds that);
-* the choice and the answers are still there after another page was opened.
+* the choice and the answers are still there after another page was opened;
+* a part that was folded is still folded after another page and the others are still open; what a folded part holds
+  is there and counts as before;
+* what a copy said is on the page in the step that made the copy, also though the page runs once more for the heads,
+  and not in a later step.
 """
 
 from __future__ import annotations
@@ -30,11 +38,13 @@ AppTest = st_testing.AppTest
 
 from bms_core import adapter_ai as aa  # noqa: E402
 from test_adapter_intake import ST_GAUGE, ST_HEADER, ST_MAIN  # noqa: E402
-from test_app_adapter import TEAM, Canned, _attached, _button, _draft, _sha12, _texts, msvc, ui  # noqa: E402,F401
+from test_app_adapter import (TEAM, Canned, _attached, _button, _draft, _fold_part, _heads, _part_is_open,  # noqa: E402,F401
+                              _sha12, _texts, msvc, ui)
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "streamlit_app.py"
-BARS = ("1 · STRUCTURE", "2 · HOST MCU", "3 · IC", "4 · CHECK AND BUILD")
+PARTS = ("1 · Structure", "2 · Host MCU", "3 · IC", "4 · Check and build")       # the page draws the names in capitals
+PART_KEYS = tuple(f"fold_part_fw_{number}" for number in "1234")
 GAUGE_LINE = "structure: Gauge IC + Host MCU (the IC measures, protects and switches the FETs; the MCU reads it and sends commands)"
 
 
@@ -49,17 +59,6 @@ def _mcu_folder(base: Path) -> Path:
     return root
 
 
-def _steps(at) -> dict:
-    """The line of the four parts: {title: what stands under it}."""
-    marks = [str(m.value) for m in at.markdown]
-    said = [str(c.value) for c in at.caption]
-    out = {}
-    for title in ("1 · Structure", "2 · Host MCU", "3 · IC", "4 · Check and build"):
-        assert f"**{title}**" in marks, title
-        out[title] = said
-    return out
-
-
 def test_team_firmware_names_its_four_parts_before_a_folder_is_attached(ui):
     at = AppTest.from_file(str(APP), default_timeout=120)
     at.session_state["dut_choice"] = "native v2 example (dut/examples/protection_v2)"   # the example these tests run; a new session starts with team firmware
@@ -67,15 +66,19 @@ def test_team_firmware_names_its_four_parts_before_a_folder_is_attached(ui):
     at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
     at.radio(key="dut_radio").set_value(TEAM).run()
     assert not at.exception, at.exception
-    shown = _texts(at.markdown)
-    for bar in BARS:
-        assert bar in shown, bar
-    said = _steps(at)["1 · Structure"]
-    assert {"choose one of the two", "attach the firmware", "waits for the firmware"} <= set(said)
+    assert _heads(at) == dict(zip(PARTS, ("choose one of the two", "attach the firmware", "waits for the firmware",
+                                          "waits for the firmware")))
+    assert all(_part_is_open(at, key) for key in PART_KEYS)                         # nothing is folded at first
+    said = _texts(at.caption)
+    for about in ("Which electronics the firmware runs in.", "What your firmware asks of the MCU library.",
+                  "What your firmware and the gauge IC or AFE say to each other.",
+                  "The draft of the adapter, your approval and the builds."):
+        assert about in said, about                                                 # the first line inside each part
+    assert not [m for m in at.markdown if str(m.value) in {f"**{part}**" for part in PARTS}]    # the row of boxes is gone
     structure = at.radio(key="fw_structure")
     assert structure.value is None and list(structure.options) == ["Gauge IC + Host MCU", "AFE + Host MCU"]
     assert structure.label == "Structure of the pack electronics (one of the two)"
-    assert "Attach the firmware in part 2 first." in _texts(at.caption)
+    assert "Attach the firmware in part 2 first." in said
     assert "No team firmware attached yet." in _texts(at.info)
     assert not [t for t in at.text_input if (t.key or "").startswith("fw_form_")]
 
@@ -104,15 +107,16 @@ def test_an_attached_copy_gets_the_library_the_schedule_and_the_table_of_a_scan_
     assert "The draft of the adapter does not use this table; it reads the sources itself." in said
     assert "provided by the compiler of this PC (C library): `memset`." in said
     assert [e for e in at.expander if e.label == "Every function of the table with its places (18)"]
-    steps = _steps(at)["2 · Host MCU"]
-    assert "16 library function(s) sorted by name, 2 not sorted" in steps and "choose the structure first" in steps
-    assert "no draft and no build yet" in steps
-    # a function no rule placed can be sorted by hand; the choice is counted in the line of the parts
+    heads = _heads(at)
+    assert list(heads) == list(PARTS)
+    assert heads["2 · Host MCU"] == "16 library function(s) sorted by name, 2 not sorted"
+    assert heads["3 · IC"] == "choose the structure first" and heads["4 · Check and build"] == "no draft and no build yet"
+    # a function no rule placed can be sorted by hand; the choice is counted in the head of the part
     pick = at.selectbox(key=f"fw_sort_{_sha12(at)}_BSP_Board_Rev")
     assert pick.value == "not sorted" and "No effect" in list(pick.options) and "Not sorted" not in list(pick.options)
     pick.set_value("No effect").run()
     assert not at.exception, at.exception
-    assert "16 library function(s) sorted by name, 1 not sorted" in _steps(at)["2 · Host MCU"]
+    assert _heads(at)["2 · Host MCU"] == "16 library function(s) sorted by name, 1 not sorted"
 
 
 def test_the_form_of_the_ic_asks_nothing_before_a_structure_is_chosen_and_then_the_fields_of_that_structure(tmp_path, ui):
@@ -128,10 +132,10 @@ def test_the_form_of_the_ic_asks_nothing_before_a_structure_is_chosen_and_then_t
     assert keys == ["fw_form_bus_address", "fw_form_chg_state", "fw_form_dsg_state", "fw_form_all_off", "fw_form_all_off_then"]
     assert at.text_input(key="fw_form_chg_state").label == "CHG FET state: where the firmware reads it (command and bit)"
     assert at.multiselect(key="fw_form_protections_gauge").value == ["COV", "CUV", "OCC", "OCD", "OT", "UT"]
-    steps = _steps(at)["3 · IC"]
-    assert "Gauge IC + Host MCU" in steps and "0 of 5 fields filled" in steps
+    heads = _heads(at)
+    assert heads["1 · Structure"] == "Gauge IC + Host MCU" and heads["3 · IC"] == "0 of 5 fields filled"
     at.text_input(key="fw_form_bus_address").set_value("0x0B").run()
-    assert "1 of 5 fields filled" in _steps(at)["3 · IC"]
+    assert _heads(at)["3 · IC"] == "1 of 5 fields filled"
 
     at.radio(key="fw_structure").set_value("afe").run()
     assert not at.exception, at.exception
@@ -140,7 +144,8 @@ def test_the_form_of_the_ic_asks_nothing_before_a_structure_is_chosen_and_then_t
                     "fw_form_all_off", "fw_form_all_off_then"]
     assert at.multiselect(key="fw_form_protections_afe").value == []                 # an AFE leaves the protections to the firmware
     assert at.text_input(key="fw_form_bus_address").value == "0x0B"                   # what was typed stays
-    assert "1 of 7 fields filled" in _steps(at)["3 · IC"]
+    heads = _heads(at)
+    assert heads["1 · Structure"] == "AFE + Host MCU" and heads["3 · IC"] == "1 of 7 fields filled"
 
 
 def test_the_form_goes_into_the_request_as_lines_of_the_notes_in_front_of_what_was_typed(tmp_path, ui, msvc, monkeypatch):
@@ -170,7 +175,7 @@ def test_the_form_goes_into_the_request_as_lines_of_the_notes_in_front_of_what_w
     record = at.session_state["team_fw"]["adapter"]["record"]
     assert record["status"] == "draft_built" and record["requester_notes"]["text"] == expected
     assert f"----- BEGIN requester_notes.txt -----\n{expected}\n----- END requester_notes.txt -----" in backend.prompts[0]
-    assert "a draft built: read it, then approve it" in _steps(at)["4 · Check and build"]
+    assert _heads(at)["4 · Check and build"] == "a draft built: read it, then approve it"
 
 
 def test_the_choice_and_the_answers_are_still_there_after_another_page(tmp_path, ui):
@@ -187,4 +192,41 @@ def test_the_choice_and_the_answers_are_still_there_after_another_page(tmp_path,
     assert at.text_input(key="fw_form_dsg_state").value == "command 0x54, bit 1"
     assert at.multiselect(key="fw_form_protections_gauge").value == ["COV", "CUV", "OCC", "OCD"]
     assert at.selectbox(key=f"fw_sort_{_sha12(at)}_HAL_IncTick").value == "Time"
-    assert "1 of 5 fields filled" in _steps(at)["3 · IC"]
+    assert _heads(at)["3 · IC"] == "1 of 5 fields filled"
+
+
+def test_a_folded_part_stays_folded_after_another_page_and_counts_as_before(tmp_path, ui):
+    at = _attached(tmp_path, _mcu_folder(tmp_path))
+    at.radio(key="fw_structure").set_value("gauge").run()
+    at.text_input(key="fw_form_bus_address").set_value("0x0B").run()
+    assert all(_part_is_open(at, key) for key in PART_KEYS)
+    _fold_part(at, "fold_part_fw_1")
+    _fold_part(at, "fold_part_fw_3")
+    assert not at.exception, at.exception
+    assert [_part_is_open(at, key) for key in PART_KEYS] == [False, True, False, True]
+    # folded, a part is drawn and counted as before: its inputs hold their values, its head says where it stands, and
+    # the lines of the form still go to the request
+    form_lines = "What the draft is asked with from parts 1 to 3 (5 line(s) of the form)"
+    assert at.radio(key="fw_structure").value == "gauge" and at.text_input(key="fw_form_bus_address").value == "0x0B"
+    assert _heads(at)["1 · Structure"] == "Gauge IC + Host MCU" and _heads(at)["3 · IC"] == "1 of 5 fields filled"
+    assert [e for e in at.expander if e.label == form_lines]
+
+    at.sidebar.radio[0].set_value("① Pack & cell").run()
+    assert not [e for e in at.expander if (e.key or "").startswith("fold_part_fw_")]      # another page: the parts are not drawn
+    at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
+    assert not at.exception, at.exception
+    assert [_part_is_open(at, key) for key in PART_KEYS] == [False, True, False, True]
+    assert at.text_input(key="fw_form_bus_address").value == "0x0B" and [e for e in at.expander if e.label == form_lines]
+
+    _fold_part(at, "fold_part_fw_1", opened=True)                    # opened again by its head
+    assert [_part_is_open(at, key) for key in PART_KEYS] == [True, True, False, True]
+
+
+def test_what_a_copy_said_is_on_the_page_in_the_step_of_the_copy_only(tmp_path, ui):
+    at = _attached(tmp_path, _mcu_folder(tmp_path))
+    # the copy changed where three parts stand, so the page ran once more for their heads: the sentence is still there
+    assert "Copied 3 file(s)" in _texts(at.success)
+    assert _heads(at)["2 · Host MCU"] == "16 library function(s) sorted by name, 2 not sorted"
+    at.radio(key="fw_structure").set_value("gauge").run()
+    assert not at.exception, at.exception
+    assert "Copied 3 file(s)" not in _texts(at.success)

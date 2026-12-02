@@ -56,7 +56,7 @@ build").
 - **시험용 파일**: `dut/data_flash/m50t_3s4p_test.gg.csv`. 같은 형식으로 **새로 쓴** 파일이며
   장치에서 내보낸 것이 아닙니다. 값은 3S4P M50T 시연 팩의 설정(`dut/dut_params_v2.json`)이고, 매핑하면 그 설정과 칸마다
   같습니다.
-- **쓰는 법**: 앱 ③ 페이지의 "Gauge IC settings (.gg.csv)" 구역(페이지 맨 위의 링크로 바로 갑니다. 접혀 있지 않습니다)에서
+- **쓰는 법**: 앱 ③ 페이지의 "Gauge IC settings (.gg.csv)" 칸(검은 띠를 눌러 접고 펴는 칸이며 처음에는 펼쳐져 있습니다)에서
   파일을 올리거나 시험용 파일을 고른 뒤 "Use these settings as the DUT configuration". 같은 버튼이 DUT 설정과 빌드의
   데이터 플래시를 함께 적용합니다. 이렇게 쓴 파일은 이 PC의 `runs/ui/gauge_files`에 사본으로 남아(최근 8개), 다음부터는
   파일을 다시 찾지 않고 "Or a file that was used on this PC before" 목록에서 고를 수 있습니다. 다른 파일을 올리면 그
@@ -256,8 +256,9 @@ py -3.12 -P -m bms_core adapter-gauge <work dir of an approved adapter> <file.gg
 The first line runs the shipped example in the closed loop with the data flash of the file. The second builds an
 approved adapter with it and prints the DLL for Tier A and the descriptor for the closed loop.
 
-On page ③ of the app: go to "Gauge IC settings (.gg.csv)" (a link at the top of the page leads there; the section
-is not folded), upload the export or tick the test file of the example, read the two tables and the notes, and press
+On page ③ of the app: go to the part "Gauge IC settings (.gg.csv)" (a part of the page behind a fold that starts
+open; its head names the file in use), upload the export or tick the test file of the example, read the two tables
+and the notes, and press
 "Use these settings as the DUT configuration". A file that was put to use this way is kept as a copy in
 `runs/ui/gauge_files` on this PC (the last 8, the last one first) and offered under "Or a file that was used on this
 PC before", so a later session needs no file at hand; another upload takes its place as the file in use. The folder
@@ -312,7 +313,7 @@ two steps ([`ai_adapter.md`](ai_adapter.md), "Reference documents and other gaug
 |---|---|---|
 | who reads the file | code, by a table of parameter names | a language model, from the attached documents |
 | who checks the reading | tests of the table | the person who approves the adapter, row by row |
-| where | page ③ "Gauge IC settings (.gg.csv)", `gauge-config` | page ③ "Settings of another gauge IC (read by the adapter draft)", `adapter-settings <work dir> --reqset <set.yaml>` |
+| where | page ③ "Gauge IC settings (.gg.csv)", `gauge-config` | page ③ "Settings of another gauge IC", `adapter-settings <work dir> --reqset <set.yaml>` |
 | when it can be used | always | after the approval of the adapter |
 | the rest of the data flash (flags, shutdown times, cell count) | sets the virtual gauge of a build | not used |
 
