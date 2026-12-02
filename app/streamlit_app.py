@@ -2530,14 +2530,36 @@ FW_NAMES_SHOWN = 6         # function names a row of the table of part 2 shows b
 FW_STATES_START = {"1": "choose one of the two", "2": "attach the firmware", "3": "waits for the firmware",
                    "4": "waits for the firmware"}
 FW_ATTACH_SAID = "fw_attach_said"   # session entry: what a copy said in a run after which the page ran once more
+#: Part 3 of a copy that the platform's tables take (2026-12-02; the lead asked whether the part means anything then).
+#: The draft from the tables reads nothing of part 3: its form, its notes and its documents go to a draft by a
+#: language model only. For such a copy the head of the part says so, the first line inside says why, and the part
+#: starts folded. It is a fold of its own, so that it starts as this state of the page asks whatever the fold of the
+#: other state was left as.
+FW_IC_FOR_A_MODEL = "for a draft by a language model only"
+FW_IC_NOT_READ = ("The draft from the platform's tables (part 4) does not read this part: the virtual gauge of the "
+                  "platform answers your firmware's own bus calls as they are. Fill it for a draft by a language model: a "
+                  "gauge IC of another family, or an AFE.")
+FW_IC_TABLES_KEY = "fold_part_fw_3_tables"
 
 
-def _fw_part(number: str, shown: dict):
+def _tables_take(fw: dict) -> bool:
+    """Whether the platform's tables take the copy as far as its MCU library goes: a table stands in for the vendor
+    headers of the copy, the copy has the start-up and the loop that a draft from the tables runs, and every library
+    function it calls has a row (_slot_analysis, made once per copy; the simulation slots of part 4 show it). The
+    draft from the tables then needs the board logic of part 4 and nothing of part 3."""
+    with st.spinner("reading the copy with the bundled clang..."):
+        analysis = _slot_analysis(fw)
+    return bool(analysis.get("sdk")) and bool(analysis.get("entry")) and not analysis.get("red")
+
+
+def _fw_part(number: str, shown: dict, *, key: str = "", opened: bool = True):
     """One of the four parts of the team firmware page behind its fold (_part): the head is the bar of the part with
     where the part stands (``shown``, the states of the run before: the head is drawn before the part runs), and the
-    first line inside says what the part is about. Its text is fixed text of this file and the state of the part."""
+    first line inside says what the part is about. Its text is fixed text of this file and the state of the part.
+    ``key`` and ``opened`` give the part a fold of its own for a state of the page in which it starts otherwise
+    (FW_IC_TABLES_KEY)."""
     title, said = next((t, s) for n, t, s in FW_SECTIONS if n == number)
-    box = _part(f"{number} · {title}", shown.get(number, ""), f"fold_part_fw_{number}")
+    box = _part(f"{number} · {title}", shown.get(number, ""), key or f"fold_part_fw_{number}", opened=opened)
     box.caption(said[0].upper() + said[1:] + ".")
     return box
 
@@ -2786,11 +2808,23 @@ def _team_firmware() -> None:
                     f"`{origin.get('name') or origin.get('path') or ''}`")
         sorted_by_hand, states["2"] = _mcu_panel(fw, form)
     with col_ic:
-        part_ic = _fw_part("3", shown)
+        # A copy the platform's tables take is drafted without part 3. (Not with an AFE: the tables have no part for
+        # one, its draft is a language model's, and part 3 is as it was.) The part then starts folded, or open when a
+        # field of its form is filled already, and its head and its first line say what it is for.
+        for_a_model = structure != "afe" and _tables_take(fw)
+        answered = sum(1 for key, (_line, by) in intake.FORM_FIELDS.items()
+                       if structure in by and str((form.get("answers") or {}).get(key, "")).strip())
+        part_ic = (_fw_part("3", shown, key=FW_IC_TABLES_KEY, opened=answered > 0) if for_a_model
+                   else _fw_part("3", shown))
     with part_ic:
+        if for_a_model:
+            st.caption(FW_IC_NOT_READ)
         ic_place = st.container()           # the form now; the notes, the documents and what a draft read of the IC later
         with ic_place:
             answers, ic_protections, states["3"] = _ic_form(form, structure)
+    if for_a_model:
+        filled = sum(1 for value in answers.values() if str(value).strip())
+        states["3"] = (f"{states['3']} · " if filled else "") + FW_IC_FOR_A_MODEL
     form_lines = intake.form_notes(structure, answers, series_cells=int(st.session_state.pack["ns"]) if structure else None,
                                    ic_protections=ic_protections, sorted_by_hand=sorted_by_hand)
     prop = fw.get("proposal") or {}

@@ -12,6 +12,13 @@ The CAN part (2026-11-28, the sample the lead approved that day): the made-up FD
 test_adapter_can_serial fills the slots of the CAN controllers one row each, the board logic asks for its CAN lines
 and checks them as it does the other slots, and the probes of its draft show the frames of the bus. Firmware without
 CAN gets the same slots empty and no CAN part.
+
+Part 3 of the page for a copy the tables take (2026-12-02, asked for by the lead: the draft from the tables reads
+nothing of part 3, and the grey examples of its empty fields looked like values read from the firmware): the part
+starts folded, its head says "for a draft by a language model only" and its first line says why. A field that is
+filled is still counted in the head. A copy with a name the tables lack has part 3 as it was, until a row of the
+team fills the name; if a field of the form is filled by then, the part stays open. With an AFE chosen as the
+structure, part 3 is as it was: the tables have no part for an AFE.
 """
 
 from __future__ import annotations
@@ -25,7 +32,7 @@ AppTest = st_testing.AppTest
 
 from bms_core import dut_build_clang as dbc  # noqa: E402
 from test_adapter_board import FIRMWARE  # noqa: E402
-from test_app_adapter import APP, TEAM, _button, _texts, msvc, ui  # noqa: E402,F401
+from test_app_adapter import APP, TEAM, _button, _fold_part, _heads, _part_is_open, _texts, msvc, ui  # noqa: E402,F401
 
 pytestmark = pytest.mark.skipif(dbc.find_clang() is None, reason="the clang compiler of llvm-mingw is absent")
 APP_C = FIRMWARE["Core/Src/app.c"]
@@ -342,3 +349,73 @@ def test_a_body_a_model_wrote_counts_only_once_a_person_marked_it_right(tmp_path
     assert not at.exception, at.exception
     assert ":red[`HAL_GPIO_WritePin_Ex`]" not in _texts(at.markdown)
     assert "team row, marked right" in _texts(at.markdown)
+
+
+# ------------------------------------------------------------------------------- part 3 of a copy the tables take
+IC = "3 · IC"
+FOR_A_MODEL = "for a draft by a language model only"
+NOT_READ = "The draft from the platform's tables (part 4) does not read this part"
+
+
+def _ic_part(at):
+    """The fold of part 3 as the page draws it: one of its two folds, by the state of the page."""
+    (part,) = [e for e in at.expander if (e.key or "").startswith("fold_part_fw_3")]
+    return part
+
+
+def test_part_3_of_a_copy_the_tables_take_starts_folded_and_says_what_it_is_for(tmp_path, ui, msvc):
+    at = _attached(tmp_path)
+    assert ":green[none]" in _texts(at.markdown)                    # every name of the copy has a row of the tables
+    part = _ic_part(at)
+    assert part.key == "fold_part_fw_3_tables" and not part.proto.expanded
+    assert _heads(at)[IC] == FOR_A_MODEL and NOT_READ in _texts(at.caption)
+    assert all(_part_is_open(at, f"fold_part_fw_{n}") for n in "124")       # the other parts start open, as before
+    # folded, the part is drawn as before: with a structure it has its form, and nothing of the form is filled
+    at.radio(key="fw_structure").set_value("gauge").run()
+    assert not at.exception, at.exception
+    assert at.text_input(key="fw_form_bus_address").value == "" and _heads(at)[IC] == FOR_A_MODEL
+    assert not _ic_part(at).proto.expanded
+
+    # opened by its head, it stays open after another page, and a filled field is counted in the head
+    _fold_part(at, "fold_part_fw_3_tables", opened=True)
+    at.text_input(key="fw_form_bus_address").set_value("0x0B").run()
+    assert not at.exception, at.exception
+    assert _heads(at)[IC] == "1 of 5 fields filled · " + FOR_A_MODEL
+    at.sidebar.radio[0].set_value("① Pack & cell").run()
+    at.sidebar.radio[0].set_value("② Firmware (DUT)").run()
+    assert not at.exception, at.exception
+    assert _ic_part(at).key == "fold_part_fw_3_tables" and _ic_part(at).proto.expanded
+    assert at.text_input(key="fw_form_bus_address").value == "0x0B"
+
+    # an AFE is not drafted from the tables: its part 3 is the one it was
+    at.radio(key="fw_structure").set_value("afe").run()
+    assert not at.exception, at.exception
+    assert _ic_part(at).key == "fold_part_fw_3" and _ic_part(at).proto.expanded
+    assert _heads(at)[IC] == "1 of 7 fields filled" and NOT_READ not in _texts(at.caption)
+
+
+def test_part_3_is_as_it_was_while_a_name_has_no_row_and_stays_open_when_its_form_is_in_use(tmp_path, ui, msvc):
+    files = dict(FIRMWARE, **{"Core/Src/app.c": APP_C.replace(
+        "void App_RequestShutdown(void)\n{\n",
+        "void App_RequestShutdown(void)\n{\n    HAL_GPIO_WritePin_Ex(LED_GPIO_Port, LED_Pin, GPIO_PIN_RESET);\n")})
+    at = _attached(tmp_path, files)
+    assert ":red[`HAL_GPIO_WritePin_Ex`]" in _texts(at.markdown)
+    # a name the tables lack: no draft from the tables yet, and part 3 is the part it was
+    assert _ic_part(at).key == "fold_part_fw_3" and _ic_part(at).proto.expanded
+    assert _heads(at)[IC] == "choose the structure first" and NOT_READ not in _texts(at.caption)
+    at.radio(key="fw_structure").set_value("gauge").run()
+    at.text_input(key="fw_form_chg_state").set_value("command 0x54, bit 2").run()
+    assert _heads(at)[IC] == "1 of 5 fields filled"
+
+    # a row of the team fills the name: the tables take the copy now. The form is in use, so the part does not fold
+    s = _sha12(at)
+    at.text_input(key=f"redby_{s}").set_value("tester of the made-up firmware")
+    at.text_input(key=f"redproto_{s}_HAL_GPIO_WritePin_Ex").set_value(
+        "void HAL_GPIO_WritePin_Ex(GPIO_TypeDef *port, uint16_t mask, GPIO_PinState state)")
+    at.selectbox(key=f"redkind_{s}_HAL_GPIO_WritePin_Ex").set_value("writes a pin").run()
+    _button(at, "Keep this row in the team table").click().run()
+    assert not at.exception, at.exception
+    assert ":red[`HAL_GPIO_WritePin_Ex`]" not in _texts(at.markdown)
+    assert _ic_part(at).key == "fold_part_fw_3_tables" and _ic_part(at).proto.expanded
+    assert _heads(at)[IC] == "1 of 5 fields filled · " + FOR_A_MODEL and NOT_READ in _texts(at.caption)
+    assert at.text_input(key="fw_form_chg_state").value == "command 0x54, bit 2"
