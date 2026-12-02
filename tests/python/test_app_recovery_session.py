@@ -72,6 +72,9 @@ def _queue_and_wait(at, calls: list, count: int) -> Path:
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Start").click().run()
     _wait(calls, count)
+    back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+    if back:
+        back[0].click().run()
     run = calls[count - 1]["out_dir"]
     deadline, done = time.time() + 60, False
     while not done and time.time() < deadline:

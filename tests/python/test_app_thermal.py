@@ -89,6 +89,9 @@ def _queued_spec(at, calls):
     while len(calls) == before and time.time() < deadline:
         time.sleep(0.1)
     assert len(calls) == before + 1
+    back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+    if back:
+        back[0].click().run()
     return calls[-1]
 
 

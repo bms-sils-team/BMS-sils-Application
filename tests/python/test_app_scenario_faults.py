@@ -112,6 +112,9 @@ def queued(tmp_path, monkeypatch):
         while len(calls) < 2 and time.time() < deadline:
             time.sleep(0.1)
         assert sorted(s.id for s in calls) == [WITHOUT, WITH_FAULT], calls
+        back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+        if back:
+            back[0].click().run()
         return {s.id: s for s in calls}
 
     return queue

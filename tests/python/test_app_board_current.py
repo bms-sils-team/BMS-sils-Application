@@ -19,7 +19,7 @@ import json
 
 from bms_core.adapters.live import CHANGE_REQUEST, LIVE_CSV
 from test_app_live import ADD, _button, _page, _start, _svg_pictures, _texts, _wait, ui_dir  # noqa: F401
-from test_app_source_panel import MATLAB, PYTHON, _answer, _queued, _table, _widget, held  # noqa: F401
+from test_app_source_panel import MATLAB, PYTHON, _answer, _queued, _settings_again, _table, _widget, held  # noqa: F401
 
 REFUSED_THERE = "The MATLAB engine does not draw it and refuses such a run"
 
@@ -35,6 +35,7 @@ def test_the_board_current_of_page_5_goes_into_the_pack_of_the_queued_run(ui_dir
     next(b for b in at.button if b.label == "Stop").click().run()
     _wait(lambda: call.get("returned") is True)
     _wait(lambda: "Live: SCN-LOAD-CONSTANT-01" not in _texts(at.run().subheader), 30)
+    _settings_again(at)
     at.number_input(key="run_board_ma").set_value(40.0).run()
     assert not at.exception, at.exception
     assert "The board draws 40 mA from the cells while the firmware holds its supply." in _texts(at.caption)

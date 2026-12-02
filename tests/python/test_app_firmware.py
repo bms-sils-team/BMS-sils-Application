@@ -436,6 +436,9 @@ def test_tier_b_runs_get_the_team_descriptor(tmp_path, ui, msvc, monkeypatch):
     # a copy edited after it was made no longer holds the content it is named after: no run of either tier
     team_c = src / "Core" / "Src" / "team_bms_protect.c"
     team_c.write_text(team_c.read_text(encoding="utf-8") + "\n/* edited in place */\n", encoding="utf-8")
+    back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+    if back:
+        back[0].click().run()
     at.run()
     assert "changed: Core/Src/team_bms_protect.c since it was made (DUT_RECORD_MISMATCH)" in _texts(at.warning)
     assert next(x for x in at.button if x.label == "Start").disabled
