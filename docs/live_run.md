@@ -30,6 +30,12 @@ argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b
 - **Stop을 누를 때까지 실행(⑤ 화면)**: "Live"를 켜면(기본값) 시뮬레이션을 구간 단위로 이어 돌립니다. 실행 중에 회로
   그림과 전압·전류 곡선이 갱신되고, Stop을 누르면 그 구간의 끝에서 실행이 끝나며 그때까지가 기록되고 판정됩니다.
   "Stop까지 실행"을 고른 시나리오는 최대 시간(기본 60분)까지 돕니다. 속도는 최대, 실시간, 10배 중에서 고릅니다.
+- **⑤ 화면의 두 보기(2026-12-03 추가)**: 설정과 실시간 그림이 한 화면에 이어져 있어 스크롤해야 했던 것을 나눴습니다.
+  Live로 Start를 누르면 실행 화면이 열립니다. 위 띠에 실행 이름, 경과 시간과 진행 막대, "← Run settings", Stop이 있고,
+  그 아래 왼쪽에 회로 그림과 결함 스위치, 오른쪽에 전원 바꾸기·보드 전류·연결 저항 칸과 변경 표, 맨 아래에 곡선이
+  있습니다. 긴 설명은 "How this view works" 접힘에 모았습니다. 설정 화면은 진행 중인 Live 실행이 있으면 맨 위에 한 줄과
+  "Live view →" 버튼을 보여 줍니다. 실행이 끝나면 판정과 실행 폴더를 보여 주고, 자세한 결과는 ⑥에 있다고 알려 줍니다. Live를 끈
+  실행은 설정 화면에 그대로 있습니다. 페이지를 새로 불러오면 설정 화면부터 열립니다.
 - **실행 중에 전원 바꾸기(⑤ 화면, 2026-11-24 추가)**: Python 엔진으로 Live 실행 중이면 그림 오른쪽 칸에서 팩에 전류를
   요구하는 것을 **부하 / 충전기(CC-CV) / 연결 없음**으로 바꿀 수 있습니다. 엔진은 지금 돌고 있는 구간이 끝날 때 요청을
   읽고 다음 틱부터 적용합니다(구간 길이: 최대 속도 2 s, 실시간 0.5 s, 10배 2 s). 팩·게이지·펌웨어의 상태는 그대로
@@ -202,6 +208,25 @@ With "Live" on (the default) a queued closed-loop run is simulated in pieces:
 - The speed is "as fast as this PC simulates" (pieces of 2 s), real time or 10 times real time
   (`pace`, simulated seconds per second of the clock).
 - Cancel is something else: it ends the MATLAB process, and the run is then INCONCLUSIVE (CANCELLED) without logs.
+
+### Two views of page ⑤ (2026-12-03)
+
+Asked for by the lead: the settings and the live picture were one page to scroll. Page ⑤ has two views now.
+
+- **The settings**: what the queue will run, Start, the folds "Body diodes and regeneration" and "Engine and speed",
+  the instant check without the pack, and the list of the jobs. While a run in pieces waits or runs, a line at the top
+  names it and the button "Live view →" opens its live view.
+- **The live view**, which Start of runs in pieces opens: a bar with the run, the simulated time against the longest
+  time with a bar of progress, "← Run settings" and Stop; under it the live picture with the strip of fault switches,
+  and at its right what the firmware did about a switch, the panels of the source, the board current and the
+  connection resistance, and the table of the changes of the run; the curves side by side under both. The longer
+  sentences of the view (when a change is taken, how the run is saved, what the switches mean, what the curves show)
+  stand in the fold "How this view works" at the bottom. Every input, button and table is the one it was, with its key.
+- After the run the live view says how it ended (its verdict, its scenario and its run folder) and that its picture,
+  its checks and its record are on page ⑥; "← Run settings" leads back to the settings.
+- A run in one piece (Live off) stays on the settings. The view is the session's and the jobs are the app's: a page
+  loaded again opens the settings, with the line and the button to the live view of a run that goes on.
+- The left panel folds with Streamlit's own mark at its top, which gives the live view the whole width of the screen.
 
 `live.csv` holds, per tick: what the firmware saw and did (`max_group_voltage_v`, `min_group_voltage_v`,
 `pack_current_a`, `temperature_c`, `charge_enable`, `discharge_enable`, `fault_mask`), the plant at the tick

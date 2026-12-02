@@ -63,6 +63,14 @@ def _button(at, label: str):
     return next(b for b in at.button if b.label == label)
 
 
+def _settings_again(at) -> None:
+    """Start of runs in pieces opens the live view of page ⑤ (2026-12-03); its button brings the settings back."""
+    back = [b for b in at.button if b.label == "← Run settings"]
+    if back:
+        back[0].click().run()
+        assert not at.exception, at.exception
+
+
 @pytest.fixture
 def ui_dir(tmp_path, monkeypatch):
     d = tmp_path / "ui"
@@ -289,10 +297,12 @@ def test_the_speed_reaches_the_run_and_without_live_the_run_is_one_call(ui_dir, 
     _button(at, QUEUE).click().run()
     _wait(lambda: len(recorder) == 1)
     assert recorder[0]["kw"]["live"] == {"chunk_s": 0.5, "pace": 1.0} and recorder[0]["kw"]["timeout_s"] == int(3600 * 1.2 + 900)
+    _settings_again(at)
     at.selectbox(key="run_speed").set_value("10 times real time").run()
     _button(at, QUEUE).click().run()
     _wait(lambda: len(recorder) == 2)
     assert recorder[1]["kw"]["live"] == {"chunk_s": 2.0, "pace": 10.0} and recorder[1]["kw"]["timeout_s"] == 1332
+    _settings_again(at)
     at.checkbox(key="run_live").uncheck().run()
     assert at.selectbox(key="run_speed").disabled
     _button(at, QUEUE).click().run()

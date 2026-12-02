@@ -478,6 +478,9 @@ def test_jobs_table_shows_the_engine_error(ui_dir, monkeypatch, tmp_path):
     at = _with_scenarios("SCN-COV-CL-301")
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Start").click().run()
+    back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+    if back:
+        back[0].click().run()
     deadline, row = time.time() + 60, None
     while row is None and time.time() < deadline:
         time.sleep(0.2)

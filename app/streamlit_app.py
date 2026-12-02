@@ -496,7 +496,7 @@ KEPT_NEVER = ("pack_layout_file", "pack_thermal_network_file", "fw_zip", "adapte
               "gauge_flash_stop", "gauge_use", "gauge_draft_use", "load_add", "live_stop_", "run_take_out_",
               "charge_add", "source_apply_", "recovery_trial_run_", "recovery_keep_", "source_board_apply_",
               "switch_", "adapter_use_approved_", "adapter_rules_", "redkeep_", "redask_", "reddeclkeep_",      # buttons
-              "ft_ask_", "scn_remove_", "jobs_clear",
+              "ft_ask_", "scn_remove_", "jobs_clear", "runview_",
               "fold_")                                                                                          # folds of a page
 KEPT_BY_MODEL = ("pack_", "dut_radio", "dut_example", "fw_structure", "fw_form_", "fw_sort_", "reqset_select", "picture_",
                  "run_board_ma")
@@ -2167,6 +2167,134 @@ def _part_style() -> None:
     st.html(PART_STYLE)
 
 
+#: The look of the whole app (asked for by the lead on 2026-12-03, after the sample of that day): the rules of IBM's
+#: Carbon Design System (Apache 2.0) on the parts Streamlit draws, with the colours of app/.streamlit/config.toml. Taken
+#: from Carbon: grey layers and blue for what can be operated, two steps of headings, fields with a line under them,
+#: folds as the lines of an accordion, notifications with a coloured edge, square corners, and in the left panel large
+#: lines of which the selected one stands on grey with a blue bar. The rules name the test ids and the "st-key-<key>"
+#: classes Streamlit gives its parts; a part a rule does not reach looks as Streamlit draws it. Every size is in rem, so
+#: the switch "Large text" (LARGE_STYLE) scales all of it. Nothing of what a page holds or does depends on this.
+APP_STYLE = """<style>
+:root { --bms-blue: #0f62fe; --bms-blue-hover: #0050e6; --bms-blue-10: #edf5ff; --bms-gray-10: #f4f4f4;
+        --bms-gray-20: #e0e0e0; --bms-gray-30: #c6c6c6; --bms-gray-50: #8d8d8d; --bms-gray-70: #525252;
+        --bms-gray-100: #161616; --bms-red: #da1e28; --bms-red-hover: #b81921; }
+[data-testid="stAppDeployButton"] { display: none; }
+[data-testid="stMainBlockContainer"] { padding-top: 4rem; }       /* the bar at the top of the page is 3.75rem high */
+
+/* headings: the page title, and the sections of a page with a line above them */
+[data-testid="stMain"] h2 { font-size: 2.25rem !important; font-weight: 600 !important; color: var(--bms-gray-100); }
+[data-testid="stMain"] h3 { font-size: 1.45rem !important; font-weight: 600 !important; color: var(--bms-gray-100);
+  border-top: 1px solid var(--bms-gray-20); padding-top: 1.25rem !important; margin-top: 0.25rem; }
+[data-testid="stMain"] [data-testid="stWidgetLabel"] p { color: var(--bms-gray-70); }
+
+/* fields: grey, with a line under them and a blue frame while they are in use */
+[data-testid="stNumberInputContainer"], [data-testid="stTextInputRootElement"], [data-testid="stTextAreaRootElement"],
+[data-testid="stSelectbox"] [data-baseweb="select"] > div, [data-testid="stMultiSelect"] [data-baseweb="select"] > div {
+  background: var(--bms-gray-10) !important; border: none !important; border-bottom: 1px solid var(--bms-gray-50) !important;
+  border-radius: 0 !important; }
+[data-testid="stNumberInputContainer"]:focus-within, [data-testid="stTextInputRootElement"]:focus-within,
+[data-testid="stTextAreaRootElement"]:focus-within, [data-testid="stSelectbox"] [data-baseweb="select"] > div:focus-within,
+[data-testid="stMultiSelect"] [data-baseweb="select"] > div:focus-within { outline: 2px solid var(--bms-blue); outline-offset: -2px; }
+[data-testid="stNumberInputContainer"] input, [data-testid="stNumberInputContainer"] button,
+[data-testid="stTextInputRootElement"] > div, [data-testid="stTextInputRootElement"] input { background: transparent !important; }
+
+/* buttons: blue, square; one that cannot be pressed is grey */
+[data-testid="stBaseButton-secondary"] { border-color: var(--bms-blue) !important; color: var(--bms-blue) !important; background: #ffffff; }
+[data-testid="stBaseButton-secondary"]:hover:not(:disabled) { background: var(--bms-blue) !important; color: #ffffff !important; }
+[data-testid="stBaseButton-secondary"]:hover:not(:disabled) p { color: #ffffff !important; }
+[data-testid="stBaseButton-primary"]:hover:not(:disabled) { background: var(--bms-blue-hover) !important; border-color: var(--bms-blue-hover) !important; }
+[data-testid="stBaseButton-primary"]:disabled, [data-testid="stBaseButton-secondary"]:disabled {
+  background: var(--bms-gray-30) !important; border-color: var(--bms-gray-30) !important; color: #6f6f6f !important; }
+[data-testid="stBaseButton-primary"]:disabled p, [data-testid="stBaseButton-secondary"]:disabled p { color: #6f6f6f !important; }
+
+/* folds: the lines of an accordion */
+[data-testid="stMain"] [data-testid="stExpander"] > details { border: none !important; border-top: 1px solid var(--bms-gray-20) !important;
+  border-radius: 0 !important; background: transparent !important; }
+[data-testid="stMain"] [data-testid="stExpander"] > details > summary { min-height: 3rem; border-radius: 0 !important; }
+
+/* notifications: a coloured edge at the left */
+[data-testid="stAlertContainer"] { border-radius: 0 !important; border-left: 0.25rem solid var(--bms-blue); }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentWarning"]) { border-left-color: #f1c21b; background: #fcf4d6 !important; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentError"]) { border-left-color: var(--bms-red); background: #fff1f1 !important; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentSuccess"]) { border-left-color: #24a148; background: #defbe6 !important; }
+[data-testid="stAlertContainer"]:has([data-testid="stAlertContentInfo"]) { background: var(--bms-blue-10) !important; }
+[data-testid="stAlertContainer"] p { color: var(--bms-gray-100) !important; }
+
+/* the left panel: a little wider, large lines, the page shown on grey with a blue bar */
+[data-testid="stSidebar"] { border-right: 1px solid var(--bms-gray-20); }
+[data-testid="stSidebar"][data-collapsed="false"] { width: 21rem !important; }
+[data-testid="stSidebar"] h1 { font-size: 1.6rem !important; font-weight: 600 !important; }
+[data-testid="stSidebar"] [data-testid="stRadio"], [data-testid="stSidebar"] [data-testid="stRadioGroup"],
+[data-testid="stSidebar"] [data-testid="stRadioGroup"] > div { width: 100% !important; gap: 0 !important; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] { display: flex; align-items: center; min-height: 2.9rem; width: 100% !important;
+  margin: 0 !important; padding: 0 0.5rem 0 0.75rem !important; border-left: 0.25rem solid transparent; box-sizing: border-box; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] > div > div:first-child:not([data-testid]) { display: none !important; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"] p { font-size: 1.15rem; font-weight: 500; color: var(--bms-gray-70);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"]:hover { background: #e8e8e8; }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] { background: var(--bms-gray-20); border-left-color: var(--bms-blue); }
+[data-testid="stSidebar"] [data-testid="stRadioOption"][data-selected="true"] p { color: var(--bms-gray-100); font-weight: 700; }
+[data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p > strong:first-child { display: block; font-size: 0.8rem;
+  font-weight: 600; color: var(--bms-gray-70); }
+
+/* page 1: the four settings of the pack as tiles with a large value, and the line under them as a tag */
+.st-key-pack_ns, .st-key-pack_np, .st-key-pack_temperature, .st-key-pack_soc_base {
+  background: var(--bms-gray-10); border-top: 0.25rem solid var(--bms-blue); padding: 0.875rem 1rem 1.125rem; }
+.st-key-pack_ns [data-testid="stWidgetLabel"], .st-key-pack_np [data-testid="stWidgetLabel"],
+.st-key-pack_temperature [data-testid="stWidgetLabel"], .st-key-pack_soc_base [data-testid="stWidgetLabel"] {
+  height: 3.2rem; min-height: 0; margin-bottom: 0.5rem; align-items: flex-start; }
+.st-key-pack_ns [data-testid="stWidgetLabel"] p, .st-key-pack_np [data-testid="stWidgetLabel"] p,
+.st-key-pack_temperature [data-testid="stWidgetLabel"] p, .st-key-pack_soc_base [data-testid="stWidgetLabel"] p {
+  font-size: 1rem; line-height: 1.45; font-weight: 600; color: var(--bms-gray-100); }
+.st-key-pack_ns [data-testid="stNumberInputContainer"], .st-key-pack_np [data-testid="stNumberInputContainer"],
+.st-key-pack_temperature [data-testid="stNumberInputContainer"], .st-key-pack_soc_base [data-testid="stNumberInputContainer"] {
+  background: #ffffff !important; height: 4rem !important; }
+.st-key-pack_ns input, .st-key-pack_np input, .st-key-pack_temperature input, .st-key-pack_soc_base input {
+  font-size: 2.3rem !important; font-weight: 600 !important; color: var(--bms-gray-100); height: 4rem !important;
+  padding: 0 0 0 0.75rem !important; }
+.st-key-pack_ns button, .st-key-pack_np button, .st-key-pack_temperature button, .st-key-pack_soc_base button {
+  height: 4rem !important; width: 2rem !important; min-width: 2rem !important; padding: 0 !important; }
+.st-key-pack_line [data-testid="stCaptionContainer"] p { display: inline-block; background: var(--bms-gray-20);
+  color: var(--bms-gray-100); border-radius: 999px; padding: 0.3rem 1rem; font-size: 0.95rem; font-weight: 500; }
+[data-testid="stHorizontalBlock"]:has(.st-key-pack_seed) [data-testid="stWidgetLabel"] { height: 3rem; min-height: 0;
+  align-items: flex-end; }
+
+/* page 5, the live view: its bar, Stop in red, and the buttons of the fault switches on one line at the foot of the strip */
+.st-key-live_bar h3 { border-top: none; padding-top: 0 !important; margin-top: 0; }
+[class*="st-key-live_stop_"] button:not(:disabled) { background: var(--bms-red) !important; border-color: var(--bms-red) !important; }
+[class*="st-key-live_stop_"] button:hover:not(:disabled) { background: var(--bms-red-hover) !important; border-color: var(--bms-red-hover) !important; }
+.st-key-live_strip [data-testid="stHorizontalBlock"] { align-items: stretch !important; }
+.st-key-live_strip [data-testid="stColumn"] > [data-testid="stVerticalBlock"] { height: 100%; }
+.st-key-live_strip [data-testid="stColumn"] [data-testid="stElementContainer"]:last-child { margin-top: auto; }
+</style>"""
+
+#: The switch "Large text" under the menu of the left panel (asked for by the lead on 2026-12-03: the text of the app is
+#: too small for a room). Every size of the app is in rem, and so is every size of APP_STYLE: a larger root font scales
+#: the text, the fields, the distances and the left panel together. The charts, the tables and the circuit picture keep
+#: their own sizes (the picture fills its width). ``?text=large`` in the address keeps the switch on over a reload.
+LARGE_STYLE = "<style>html { font-size: 22px !important; }</style>"
+LARGE_KEY = "ui_large_text"         # session entry and key of the switch (written as a text where the switch is drawn)
+LARGE_PARAM = "text"                # the query parameter that keeps it: ?text=large
+
+
+def _large_text_switch() -> bool:
+    """The switch "Large text" in the left panel, under the menu of the pages; whether it is on. It starts as the address
+    says (``?text=large``) and writes itself into the address, so a reload of the page keeps it."""
+    s = st.session_state
+    if LARGE_KEY not in s:
+        s[LARGE_KEY] = st.query_params.get(LARGE_PARAM) == "large"
+    on = bool(st.sidebar.toggle("Large text", key="ui_large_text",
+                                help="For a room: the text, the fields and the left panel get larger, on every page."))
+    try:
+        if on and st.query_params.get(LARGE_PARAM) != "large":
+            st.query_params[LARGE_PARAM] = "large"
+        elif not on and LARGE_PARAM in st.query_params:
+            del st.query_params[LARGE_PARAM]
+    except Exception:  # noqa: BLE001 - the address is a convenience: the switch works without it
+        pass
+    return on
+
+
 def _part_line(line: str) -> str:
     """A line for the head of a part, as plain text on one line: a name that a person typed or that a file carries
     (who approved, a gauge export) must not end the grey text of the head, start a piece of code or a formula in it,
@@ -2314,8 +2442,8 @@ def page_pack() -> None:
                        "SOC bin with its per-cell C-rate in that bin's range; outside it only the plant-dependent outcome "
                        "bounds become INCONCLUSIVE, trip verdicts are not gated." + ship_txt)
             _hysteresis_input(p, stage_plant)
-    s_top.caption(f"{int(p['ns'])}S{int(p['np'])}P · LG M50T cell model, stage {p['cell_stage']} · "
-                  f"{stage_plant.capacity_ah:.2f} Ah per cell")
+    s_top.container(key="pack_line").caption(f"{int(p['ns'])}S{int(p['np'])}P · LG M50T cell model, stage {p['cell_stage']} · "
+                                             f"{stage_plant.capacity_ah:.2f} Ah per cell")
 
     with s_cells:
         st.subheader("Differences between the cells")
@@ -6334,13 +6462,20 @@ def _engine_line() -> str:
 
 
 def page_run() -> None:
-    """Page ⑤. Above: what the queue will run, the button that starts it, and behind folds what a run is checked for
-    besides its requirements (the body diodes and a load that regenerates: a fold of page ① until 2026-11-29, here
-    since, where the run is started) and the engine, the speed and the board current. Below, as it was: the jobs, and
-    the live run with its picture, its switches and its panel. The
-    instant check without the pack (Tier A) stands behind a fold of its own, which is there when scenarios of it are
-    selected (the sample the lead approved on 2026-11-29; before, the page had a column for each)."""
+    """Page ⑤ in two views (asked for by the lead on 2026-12-03: the settings and the live picture were one long page to
+    scroll). The settings: what the queue will run, the button that starts it, and behind folds what a run is checked
+    for besides its requirements (the body diodes and a load that regenerates: a fold of page ① until 2026-11-29, here
+    since, where the run is started) and the engine, the speed and the board current; below, the jobs. The instant
+    check without the pack (Tier A) stands behind a fold of its own, which is there when scenarios of it are selected
+    (the sample the lead approved on 2026-11-29; before, the page had a column for each). Start opens the live view of
+    the runs it queued in pieces (_live_panel): the picture, the switches, the source and the curves on one screen, with
+    a way back to the settings (_run_page_view says which view is shown)."""
+    runner = get_runner()
+    if _run_page_view(runner) == "live":
+        _live_panel()
+        return
     st.header("⑤ Run")
+    _live_link()
     rs = _reqset()
     params = _dut_params()
     dut = _active_dut()
@@ -6427,9 +6562,12 @@ def page_run() -> None:
         pace = LOAD_SPEEDS[speed]
         live = {"chunk_s": 2.0 if pace <= 0 else min(2.0, max(0.5, 0.25 * pace)), "pace": pace} if live_on else None
         chosen = {"adapter": "python", "toolchain": toolchain} if engine == "python" else None
-        for s in tier_b:
-            runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs", live=live,
-                          engine=chosen)
+        queued = [runner.submit(_closed_loop_spec(s), st.session_state.reqset_path, dut["desc"], params, ROOT / "runs",
+                                live=live, engine=chosen) for s in tier_b]
+        if live:                        # runs in pieces are watched: the page shows their live view
+            st.session_state[RUN_VIEW] = "live"
+            st.session_state[RUN_STARTED] = [j["id"] for j in queued]
+            st.rerun()
         s_said.success(f"{len(tier_b)} job(s) queued")
     if tier_a or st.session_state.suite_results:
         with s_tier_a, _fold("Instant requirement check (Tier A)", f"{len(tier_a)} scenario(s) selected", "fold_run_tier_a"):
@@ -6478,10 +6616,47 @@ def page_run() -> None:
                                help="The rows go from this list only. The runs stay on page ⑥ and in the runs folder."):
             runner.clear_finished()
             st.rerun()
+        _source_panel_absent(runner)    # a job in one piece has no live view: why its source cannot be changed
 
     _jobs()
-    _live_panel()
     _stale_folds(folds)
+
+
+# ----------------------------------------------------------------------------- page 5: the settings and the live view
+RUN_VIEW = "run_view"           # session entry: "live" or "settings", the view of page ⑤ a person chose (Start, the buttons)
+RUN_STARTED = "run_started"     # session entry: the ids of the jobs the last Start of this session queued in pieces
+RUN_BACK = "← Run settings"
+
+
+def _live_jobs(runner: JobRunner) -> list:
+    """The jobs in pieces that wait in the queue or run, in the order of the queue."""
+    return [j for j in runner.jobs if j.get("live") and j["status"] in ("QUEUED", "RUNNING")]
+
+
+def _run_page_view(runner: JobRunner) -> str:
+    """Which view page ⑤ shows: the live view after a Start of runs in pieces of this session or its button "Live view",
+    else the settings. A new session (a page loaded again) opens the settings, which name a run in pieces that goes on
+    and have the button to its live view (_live_link): the jobs are the app's, the view is the session's."""
+    return "live" if st.session_state.get(RUN_VIEW) == "live" else "settings"
+
+
+def _show_view(view: str) -> None:
+    st.session_state[RUN_VIEW] = view
+
+
+@st.fragment(run_every=2)
+def _live_link() -> None:
+    """Page ⑤, the settings: while a job in pieces waits or runs, one line that says so and the button to its live
+    view."""
+    going = _live_jobs(get_runner())
+    if not going:
+        return
+    job = next((j for j in going if j["status"] == "RUNNING"), going[0])
+    c_said, c_go = st.columns([5, 1], vertical_alignment="center")
+    c_said.info(f"{job['spec'].id} " + ("runs: its live view shows it." if job["status"] == "RUNNING" else
+                                         "waits in the queue: its live view shows it when it runs."))
+    if c_go.button("Live view →", key="runview_live", type="primary", width="stretch", on_click=_show_view, args=("live",)):
+        st.rerun()
 
 
 def _cell_capacity_ah(pack: dict) -> float | None:
@@ -6540,16 +6715,21 @@ def _live_domain(frame: pd.DataFrame, min_span: float) -> list[float]:
     return [mid - half, mid + half]
 
 
-def _live_chart(name: str, frame: pd.DataFrame):
-    """One chart of the live panel: its curves over time, the y axis on the range of its values (_live_domain)."""
+def _live_chart(name: str, frame: pd.DataFrame, height: int = 180):
+    """One chart of the live panel: its curves over time, the y axis on the range of its values (_live_domain).
+    ``height`` is that of the whole chart (Streamlit fits the plot, the axes and the legend into it), so the labels have
+    a size of their own: with the text of the page (and the switch "Large text") they took the height of the plot
+    (seen on 2026-12-03)."""
     import altair as alt
 
     long = frame.rename(columns={"t [s]": "t"}).melt(id_vars="t", var_name="curve", value_name="value")
     domain = _live_domain(frame, LIVE_MIN_SPAN.get(name, 0.0))
-    return (alt.Chart(long, height=180).mark_line(clip=True)
+    return (alt.Chart(long, height=height).mark_line(clip=True)
             .encode(x=alt.X("t:Q", title="t [s]", scale=alt.Scale(zero=False, nice=False)),
                     y=alt.Y("value:Q", title=None, scale=alt.Scale(domain=domain, zero=False, nice=False)),
-                    color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="bottom", columns=3))))
+                    color=alt.Color("curve:N", title=None, legend=alt.Legend(orient="top", direction="horizontal")))
+            .configure_axis(labelFontSize=12, titleFontSize=12)
+            .configure_legend(labelFontSize=12, symbolSize=60))
 
 
 # what the three typed values of the picture hold before a person types one: nothing is shown for a zero
@@ -6560,17 +6740,19 @@ WIRE_HELP = ("Between the pack and its terminals: the wire and its connectors. T
              "terminals as the pack voltage plus current times this resistance; the run itself does not change.")
 
 
-def _connection_resistance(where: str) -> None:
+def _connection_resistance(where: str, notes=None) -> None:
     """Page ⑤, next to the live picture: the resistance of the connection between the pack and its terminals, in the
     open so that it can be changed while the run goes on (the lead asked for it on 2026-11-29). It is the wire
     resistance of the typed values of the picture (_picture_values), with the same key and the same kept value: the
-    picture shows the drop and the voltage at the terminals, and nothing of the run changes."""
+    picture shows the drop and the voltage at the terminals, and nothing of the run changes. ``notes``: where its
+    sentence goes (the notes of the live view), else under the field."""
     kept = st.session_state.setdefault("picture_values", dict(PICTURE_VALUES))
     with st.container(border=True):
         kept["wire_mohm"] = st.number_input("Connection resistance [mΩ]", 0.0, 1000.0, float(kept["wire_mohm"]), step=0.5,
                                             key=f"picture_{where}_wire_mohm", help=WIRE_HELP)
-        st.caption("The picture shows the drop and the voltage at the terminals. The run, its logs and its verdict do not "
-                   "change: the pack model has no wire.")
+        (st if notes is None else notes).caption(
+            "Connection resistance: the picture shows the drop and the voltage at the terminals. The run, its logs and its "
+            "verdict do not change: the pack model has no wire.")
 
 
 def _picture_values(where: str, wire_input: bool = True) -> dict:
@@ -6730,13 +6912,14 @@ def _switch_states(job: dict) -> dict:
     return states
 
 
-def _fault_switches(runner: JobRunner, job: dict) -> None:
+def _fault_switches(runner: JobRunner, job: dict, notes=None) -> None:
     """Page ⑤, right under the live picture of a run in pieces of the Python engine: five fault switches, each with its
     state and a button that switches it (decision of the lead of 2026-11-24: on or off, nothing to type). A switch is
     a change of the run like a change of its source: the engine applies it from the next tick it reaches, answers with
     that tick, and the run is recorded as the scenario that holds it (bms_core.scenarios.with_changes). A command
     switch of a firmware without the command entry, and COM BUS LOST of a DUT without the bus fault entry, are shown
-    switched off with the sentence that says why."""
+    switched off with the sentence that says why. ``notes``: where the sentences about all of them go (the notes of the
+    live view), else under the strip."""
     from bms_core.scenarios import BUS_SWITCH, STRIP_SWITCHES, SWITCHES
 
     jid = job["id"]
@@ -6749,7 +6932,7 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
     has_ic = dut_ic(_job_dut(job)) is not None          # False while the job file is not there: the engine answers then
     chunk = float((job.get("live") or {}).get("chunk_s") or 0.0)
     ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
-    with st.container(border=True):
+    with st.container(border=True, key="live_strip"):
         st.markdown(f"**{SWITCH_STRIP_TITLE}** · it takes effect at the next tick the engine reaches (at most {chunk:g} s)")
         for col, (name, label) in zip(st.columns(len(STRIP_SWITCHES)), STRIP_SWITCHES.items()):
             command = SWITCHES[name][1] if name in SWITCHES else None
@@ -6770,9 +6953,10 @@ def _fault_switches(runner: JobRunner, job: dict) -> None:
                              type="primary" if since is not None else "secondary", disabled=not ready or no_entry, width="stretch"):
                     if runner.change(jid, {"switch": {"name": name, "on": since is None}}) is None:
                         st.error("Not asked for: the run has ended.")
-        st.caption(SWITCH_NOTE)
-        if has_ic:
-            st.caption(SWITCH_NO_NAN_NOTE)
+    said = st.container() if notes is None else notes
+    said.caption(SWITCH_NOTE)
+    if has_ic:
+        said.caption(SWITCH_NO_NAN_NOTE)
 
 
 def _job_ts_s(job: dict) -> float:
@@ -6904,10 +7088,20 @@ def _source_fields(job: dict, kind: str) -> dict:
     return source
 
 
-def _source_panel(runner: JobRunner, job: dict) -> None:
+def _change_ready(job: dict) -> bool:
+    """Whether a running job in pieces takes a change now: it has its run folder, no change it was asked for waits for
+    the engine, and Stop is not asked for."""
+    answers = _change_answers(job)
+    waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
+    return job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
+
+
+def _source_panel(runner: JobRunner, job: dict, notes=None) -> None:
     """Page ⑤, next to the live picture of a run in pieces of the Python engine: what asks the pack for current from the
     next tick the engine reaches (a load, a charger, nothing). The engine applies a change between two pieces and keeps
-    every state; the run is then recorded as the scenario that holds the changes (bms_core.tier_b.run_tier_b)."""
+    every state; the run is then recorded as the scenario that holds the changes (bms_core.tier_b.run_tier_b).
+    ``notes``: where the sentences about when a change is taken go (the notes of the live view), else under the panel.
+    The board current has a panel of its own (_board_current_panel)."""
     from bms_core.scenarios import source_change
 
     jid = job["id"]
@@ -6916,10 +7110,7 @@ def _source_panel(runner: JobRunner, job: dict) -> None:
         kind = SOURCE_KINDS[st.radio("The source from the next tick on", list(SOURCE_KINDS), key=f"source_kind_{jid}",
                                      horizontal=True, label_visibility="collapsed")]
         raw = _source_fields(job, kind)
-        answers = _change_answers(job)
-        waiting = [c for c in job.get("changes") or [] if c["seq"] not in answers]
-        ready = job.get("out_dir") is not None and not waiting and not job["stop"].is_set()
-        if st.button(SOURCE_APPLY, type="primary", key=f"source_apply_{jid}", disabled=not ready, width="stretch"):
+        if st.button(SOURCE_APPLY, type="primary", key=f"source_apply_{jid}", disabled=not _change_ready(job), width="stretch"):
             try:
                 seq = runner.change(jid, {"source": source_change(raw)})
             except ValueError as e:
@@ -6927,22 +7118,31 @@ def _source_panel(runner: JobRunner, job: dict) -> None:
             else:
                 if seq is None:
                     st.error("Not asked for: the run has ended.")
-        st.caption(_source_hint(job.get("live") or {}))
-        st.divider()
+    said = st.container() if notes is None else notes
+    said.caption(_source_hint(job.get("live") or {}))
+    said.caption(SOURCE_ENGINE_NOTE)
+
+
+def _board_current_panel(runner: JobRunner, job: dict) -> None:
+    """Page ⑤, next to the live picture of a run in pieces of the Python engine: what the board of the pack draws, from
+    the next tick the engine reaches (a part of the panel of the source until 2026-12-03)."""
+    jid = job["id"]
+    with st.container(border=True):
         ma = st.number_input("Board current [mA]", 0.0, 5000.0, float(round(_board_now_ma(job), 6)), step=5.0,
                              key=f"source_board_ma_{jid}",
                              help="What the board of the pack draws from the cells while the firmware holds its supply; it "
                                   "does not pass the FETs. Applied from the next tick the engine reaches.")
-        if st.button("Set the board current", key=f"source_board_apply_{jid}", disabled=not ready, width="stretch"):
+        if st.button("Set the board current", key=f"source_board_apply_{jid}", disabled=not _change_ready(job),
+                     width="stretch"):
             if runner.change(jid, {"board_current_a": round(float(ma) / 1000.0, 9)}) is None:
                 st.error("Not asked for: the run has ended.")
-        st.caption(SOURCE_ENGINE_NOTE)
 
 
-def _source_changes_table(job: dict) -> None:
+def _source_changes_table(job: dict, notes=None) -> None:
     """Page ⑤, under the live picture: the source of the scenario and every change a person made while this run went
     on, with the tick time from which the engine applied it. A request the engine has not answered yet is in the table
-    as one that waits; one it refused shows its reason and is no row."""
+    as one that waits; one it refused shows its reason and is no row. ``notes``: where the sentences about how the run
+    is saved go (the notes of the live view), else under the table."""
     asked = job.get("changes") or []
     answers = _change_answers(job)
     rows = [{"t [s]": "0.0", "source": _scenario_source_text(job["spec"]), "set by": "scenario"}]
@@ -6964,8 +7164,9 @@ def _source_changes_table(job: dict) -> None:
     last = answers.get(asked[-1]["seq"]) if asked else None
     if last is not None and not last.get("accepted"):
         st.error(f"Not applied, and nothing was changed: {last.get('reason')}.")
-    st.caption(SOURCE_SAVED_NOTE)
-    st.caption(SWITCH_SAVED_NOTE)
+    said = st.container() if notes is None else notes
+    said.caption(SOURCE_SAVED_NOTE)
+    said.caption(SWITCH_SAVED_NOTE)
 
 
 REACTION_TITLE = "What the firmware did about it"
@@ -7037,27 +7238,36 @@ def _diode_caption(view: dict | None) -> None:
         st.caption(said)
 
 
-def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None = None) -> None:
-    """Page ⑤: the live picture with the table of the changes of the run under it and, at their right, the panel that
-    changes the source. Both are for a run in pieces of the Python engine; a run of the MATLAB engine gets the picture
-    over the whole width and the sentence that says why it has no panel. ``view`` is the view the picture was drawn
-    from, for the sentence about a body diode that is not declared."""
-    if (job.get("engine_kw") or {}).get("adapter") != "python":
+def _picture_and_source_panel(runner: JobRunner, job: dict, picture: str, view: dict | None, notes) -> None:
+    """Page ⑤, the live view (2026-12-03): at the left the live picture with the strip of fault switches under it; at the
+    right what the firmware did about a switch, the panels that change the source, the board current and the connection
+    resistance, and the table of the changes of the run; under both, the curves side by side. The panels are for a run
+    in pieces of the Python engine; a run of the MATLAB engine gets the sentence that says why it has none. ``view`` is
+    the view the picture was drawn from; ``notes`` is the fold of the view that holds the longer sentences."""
+    python = (job.get("engine_kw") or {}).get("adapter") == "python"
+    left, right = st.columns([3, 2], gap="medium")
+    with left:                          # first: a switch asked for in this run of the page is in the table at once
         st.image(picture, width="stretch")
         _diode_caption(view)
+        if python:
+            _fault_switches(runner, job, notes)
+    with right:
         _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
-        st.caption(SOURCE_NOT_MATLAB)
-        return
-    left, right = st.columns([5, 2])
-    with right:                                   # first: a change asked for in this run of the page is in the table at once
-        _reaction_panel(view, _switch_windows_now(job), job["spec"].pack or {})
-        _source_panel(runner, job)
-        _connection_resistance("live")
-    with left:
-        st.image(picture, width="stretch")
-        _diode_caption(view)
-        _fault_switches(runner, job)
-        _source_changes_table(job)
+        if python:
+            _source_panel(runner, job, notes)
+            c_board, c_wire = st.columns(2, gap="small")
+            with c_board:
+                _board_current_panel(runner, job)
+            with c_wire:
+                _connection_resistance("live", notes)
+            _source_changes_table(job, notes)
+        else:
+            st.caption(SOURCE_NOT_MATLAB)
+    frames = list(_live_frames(view).items())
+    for col, (name, frame) in zip(st.columns(len(frames)), frames):
+        col.altair_chart(_live_chart(name, frame, height=LIVE_CHART_HEIGHT), width="stretch")
+
+
 
 
 def _changes_by_hand_caption(rec: dict) -> None:
@@ -7070,16 +7280,27 @@ def _changes_by_hand_caption(rec: dict) -> None:
                    "scenario that holds these changes: job.json in the run folder gives these logs again in one piece.")
 
 
+LIVE_CHART_HEIGHT = 280             # the whole chart of a curve of the live view: plot, axis and legend
+LIVE_NOTE = ("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
+             "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
+             "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
+             "log it. The status board under the circuit marks what is set: the protection lamps hold their last valid "
+             "state while the firmware gives no valid data (NO DATA), and the lamps the firmware reports about itself "
+             "(shut down, sleep, MCU off, fault pin) get their values when the run has ended.")
+
+
 @st.fragment(run_every=1)
 def _live_panel() -> None:
-    """Page ⑤: the closed loop of the job that runs in pieces, as it is now, with Stop. It draws what the engine has
-    written to live.csv; the verdict comes from the logs when the run has ended, as for every run."""
+    """Page ⑤, the live view (a view of its own since 2026-12-03, which Start opens): the closed loop of the job that
+    runs in pieces, as it is now, with Stop and the way back to the settings. It draws what the engine has written to
+    live.csv; the verdict comes from the logs when the run has ended, as for every run. The longer sentences of the view
+    stand in one fold under it. With no job in pieces running, it says what comes next or how the runs ended
+    (_live_ended)."""
     runner = get_runner()
     job = next((j for j in runner.jobs if j["status"] == "RUNNING" and j.get("live")), None)
     if job is None:
-        _source_panel_absent(runner)
+        _live_ended(runner)
         return
-    st.subheader(f"Live: {job['spec'].id}")
     out_dir = job.get("out_dir")
     rows = None
     if out_dir is not None:
@@ -7089,34 +7310,86 @@ def _live_panel() -> None:
     pack, stimulus = now.pack or {}, now.stimulus or {}
     view = live_view(rows, pack, _cell_capacity_ah(pack), request=stimulus.get("request"), commands=stimulus.get("commands") or {},
                      charger=stimulus.get("charger"), bus_lost=stimulus.get("bus_lost"), dut=_job_dut(job))
+    python = (job.get("engine_kw") or {}).get("adapter") == "python"
     stopping = job["stop"].is_set()
-    c1, c2 = st.columns([1, 3])
-    if c1.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping,
-                 help="Ends the run at the end of the piece it is in. What ran until then is recorded and judged."):
-        runner.stop(job["id"])
-        stopping = True
     limit = float((job["spec"].stimulus or {}).get("stop_time_s") or 0.0)
+    with st.container(key="live_bar"):
+        c_title, c_back, c_stop = st.columns([6, 2, 1], vertical_alignment="center")
+        if c_stop.button("Stop", type="primary", key=f"live_stop_{job['id']}", disabled=stopping, width="stretch",
+                         help="Ends the run at the end of the piece it is in. What ran until then is recorded and judged."):
+            runner.stop(job["id"])
+            stopping = True
+        if c_back.button(RUN_BACK, key="runview_back", width="stretch", on_click=_show_view, args=("settings",),
+                         help="The settings of page ⑤. The run goes on; the button above them brings this view back."):
+            st.rerun()
+        with c_title:
+            st.subheader(f"Live: {job['spec'].id}")
+            if view is None:
+                st.caption(("The Python engine is starting: the first values come within seconds (the first run of new "
+                            "firmware builds its DLL first)." if python else
+                            "MATLAB is starting and building the model: the first values come when the simulation runs "
+                            "(about a minute; the first run of new firmware takes longer).")
+                           + (" Stop is asked for." if stopping else ""))
+            else:
+                t_now = float(state_at(view, -1)["t_s"])
+                st.caption(f"{t_now:.1f} s of at most {limit:g} s simulated"
+                           + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
+                if limit > 0:
+                    st.progress(min(1.0, max(0.0, t_now / limit)))
     if view is None:
-        c2.caption("MATLAB is starting and building the model: the first values come when the simulation runs "
-                   "(about a minute; the first run of new firmware takes longer)." + (" Stop is asked for." if stopping else ""))
         return
     state = state_at(view, -1)
-    c2.caption(f"{state['t_s']:.1f} s of at most {limit:g} s simulated"
-               + (" · Stop is asked for: the run ends at the end of this piece" if stopping else ""))
-    # a run in pieces of the Python engine has the panel at the right of its picture, with the connection resistance in it
-    typed = _picture_values("live", wire_input=(job.get("engine_kw") or {}).get("adapter") != "python")
-    _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P", note="running", **typed), view)
-    frames = list(_live_frames(view).items())
-    for k in range(0, len(frames), 2):
-        cols = st.columns(2)
-        for col, (name, frame) in zip(cols, frames[k:k + 2]):
-            col.altair_chart(_live_chart(name, frame), width="stretch")
-    st.caption("The picture and the curves (the last 600 ticks) show what the engine wrote so far: group voltages, pack "
-               "current, the state of charge of each group, and with a heat model the hottest and the coldest cell and the "
-               "temperature the firmware gets. The state of charge is counted from the pack current; the plant does not "
-               "log it. The status board under the circuit marks what is set: the protection lamps hold their last valid "
-               "state while the firmware gives no valid data (NO DATA), and the lamps the firmware reports about itself "
-               "(shut down, sleep, MCU off, fault pin) get their values when the run has ended.")
+    body = st.container()
+    with st.container():                # under the view: the typed values of the picture and the longer sentences
+        typed = _picture_values("live", wire_input=not python)
+        notes = st.expander("How this view works", key="fold_live_notes")
+    with body:
+        _picture_and_source_panel(runner, job, circuit_svg(state, title=f"{job['spec'].id} · {state['ns']}S{state['np']}P",
+                                                           note="running", **typed), view, notes)
+    notes.caption(LIVE_NOTE)
+
+
+def _job_end_line(job: dict) -> str:
+    """One run of the live view after it ended: its verdict, its scenario and its run folder."""
+    verdict = str((((job.get("record") or {}).get("results") or {}).get("verdict")) or "")
+    if job["status"] == "DONE":
+        head = BADGE.get(verdict, verdict) or "no verdict"
+    elif job["status"] == "CANCELLED":
+        head = "cancelled"
+    elif job["status"] == "FAILED":
+        head = "FAILED"
+    else:
+        head = job["status"].lower()
+    run = job["out_dir"].name if job.get("out_dir") else "no run folder"
+    error = f" · {_job_error(job)}" if job["status"] == "FAILED" else ""
+    return f"#### {head} · {job['spec'].id}\n{run}{error}"
+
+
+def _live_ended(runner: JobRunner) -> None:
+    """Page ⑤, the live view while no job in pieces runs: the next job of the queue while it waits, else how the runs of
+    the last Start of this session ended (or the last run in pieces, for a view opened without a Start of this session),
+    with the way back to the settings and where their results are."""
+    started = st.session_state.get(RUN_STARTED) or []
+    mine = [j for j in runner.jobs if j["id"] in started] or [j for j in runner.jobs if j.get("live")][-1:]
+    waiting = next((j for j in runner.jobs if j.get("live") and j["status"] == "QUEUED"), None)
+    ended = [j for j in mine if j["status"] not in ("QUEUED", "RUNNING")]
+    with st.container(key="live_bar"):
+        c_title, c_back = st.columns([7, 2], vertical_alignment="center")
+        if c_back.button(RUN_BACK, key="runview_back", width="stretch", on_click=_show_view, args=("settings",)):
+            st.rerun()
+        with c_title:
+            if waiting is not None:
+                st.subheader(f"Next: {waiting['spec'].id}")
+                st.caption("It waits for the engine; its live picture comes when it runs.")
+            elif ended:
+                st.subheader("The live run has ended" if len(ended) == 1 else "The live runs have ended")
+            else:
+                st.subheader("No live run")
+                st.caption("Start the runs on the settings of this page: a run with the choice \"Live\" opens this view.")
+    for job in ended:
+        st.markdown(_job_end_line(job))
+    if ended:
+        st.caption("Each run is judged from its logs; its picture, its checks and its record are on page ⑥ Results.")
 
 
 @st.cache_data(show_spinner=False)
@@ -7823,10 +8096,13 @@ def _sidebar_network() -> None:
 
 # ----------------------------------------------------------------------------- main
 _init_state()
+st.html(APP_STYLE)                      # the look of every page; a piece of HTML that holds only a style takes no room
 st.sidebar.title("🔋 BMS SILS")
 st.sidebar.caption("requirement-based SIL verification of BMS protection software")
 _sidebar_network()
 page = st.sidebar.radio("Page", PAGES, label_visibility="collapsed")
+if _large_text_switch():
+    st.html(LARGE_STYLE)
 st.sidebar.markdown("---")
 summary = st.sidebar.container()        # filled after the page, so it shows what the page changed in this run
 _hand_back_settings(page)               # before the page draws anything ("the settings of one cycle are kept", above)

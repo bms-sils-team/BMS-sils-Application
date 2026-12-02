@@ -15,14 +15,16 @@ gatherUsageStats = false
 [theme]
 # White pages with blue for what can be operated or needs attention (decision of the team lead, 2026-11-16). Without
 # this section the app follows the light or dark setting of the browser, so the same page looked different on two PCs.
+# Since 2026-12-03 the colours and the square corners are those of IBM's Carbon Design System (blue 60, grey 10, grey
+# 20, grey 100), as the lead chose from a sample; the rest of that look is APP_STYLE in app/streamlit_app.py.
 base = "light"
-primaryColor = "#0B4EA2"
+primaryColor = "#0F62FE"
 backgroundColor = "#FFFFFF"
-secondaryBackgroundColor = "#EAF2FB"
-textColor = "#16202E"
-borderColor = "#B7C9E2"
+secondaryBackgroundColor = "#F4F4F4"
+textColor = "#161616"
+borderColor = "#E0E0E0"
 showWidgetBorder = true
-baseRadius = "small"
+baseRadius = "none"
 
 [global]
 # The app keeps what was typed on a page while another page is shown (app/streamlit_app.py, "the settings of one cycle

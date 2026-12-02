@@ -155,6 +155,9 @@ def _first_run(writer) -> tuple:
     _page(at, "⑤ Run")
     next(b for b in at.button if b.label == "Start").click().run()
     _wait(writer, 1)
+    back = [b for b in at.button if b.label == "← Run settings"]       # Start opens the live view of page ⑤ (2026-12-03)
+    if back:
+        back[0].click().run()
     run = writer[0]["out_dir"]
     deadline, done = time.time() + 60, False         # the job is done when the runner has taken the record
     while not done and time.time() < deadline:

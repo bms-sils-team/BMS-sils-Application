@@ -78,9 +78,19 @@ def held(tmp_path, monkeypatch):
     release.set()
 
 
+def _settings_again(at) -> None:
+    """Page ⑤ shows the live view after a Start of runs in pieces, also after they ended (since 2026-12-03, asked for
+    by the lead); its button "← Run settings" brings the settings back."""
+    back = [b for b in at.button if b.label == "← Run settings"]
+    if back:
+        back[0].click().run()
+        assert not at.exception, at.exception
+
+
 def _queued(at, held, *, engine: str = PYTHON, live: bool = True, speed: str | None = None) -> dict:
     """Page ⑤ with the selection queued; the call of the stand-in engine once it has started."""
     _page(at, "⑤ Run")
+    _settings_again(at)
     held.hold()
     at.radio(key="run_engine").set_value(engine).run()
     if at.checkbox(key="run_live").value is not live:

@@ -20,7 +20,7 @@ import shutil
 from bms_core.adapters.live import LIVE_CSV
 from bms_core.report.circuit import DIODE_ADVICE, HAZARD, WARN
 from test_app_live import ADD, APP, RECORDED, AppTest, _button, _page, _start, _svg_pictures, _texts, _wait, ui_dir  # noqa: F401
-from test_app_source_panel import MATLAB, _queued, held  # noqa: F401
+from test_app_source_panel import MATLAB, _queued, _settings_again, held  # noqa: F401
 
 DIODE_ROWS = ("0.2,3.898,3.798,-25,25,0,1,1,3.798,3.848,3.898,-25,-25\n"      # the charge FET goes off: this current flowed before
               "0.3,3.897,3.797,-25,25,0,1,1,3.797,3.847,3.897,-25,-25\n"      # and from here on it passes the body diode
@@ -50,6 +50,7 @@ def test_a_live_run_says_where_to_declare_the_diode_and_stops_saying_it_once_it_
     # the same run with the diode declared in the fold of page ⑤ (on page ① until 2026-11-29): 25 W against the 2.5 W
     # of the fold, and nothing to say
     _page(at, "⑤ Run")
+    _settings_again(at)
     at.radio(key="pack_fet_arrangement").set_value("In series, back to back: one path with both FETs (their body diodes are checked)").run()
     call = _queued(at, held, engine=MATLAB)
     with (call["out_dir"] / LIVE_CSV).open("a", encoding="utf-8") as fh:
