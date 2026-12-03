@@ -31,6 +31,7 @@ from bms_core.oracle.recovery_advice import advice_of_run
 from bms_core.requirements import load_requirement_set, oracle_view
 from test_recovery_advice import _dut, _inputs, _plant, _two_stretches
 from test_recovery_run import _write_run
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 ROOT = Path(__file__).resolve().parents[2]
 M50T = ROOT / "requirements" / "REQSET-M50T-3S4P-V0.yaml"
@@ -181,6 +182,7 @@ def test_page_6_shows_the_block_under_the_body_diodes_of_a_run_over_its_limit(tm
     at.run()
     at.sidebar.radio[0].set_value("⑥ Results").run()
     at.text_input(key="results_path").set_value(str(over)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     said = "\n".join(str(m.value) for m in at.markdown)
     assert "Body diodes in this run" in "\n".join(str(s.value) for s in at.subheader)
@@ -196,6 +198,7 @@ def test_page_6_shows_the_block_under_the_body_diodes_of_a_run_over_its_limit(tm
     assert "**COV did not recover in this run**" in said               # the card the state points at
     assert not (over / "recovery_advice.json").exists()                # opening a folder writes nothing into it
     at.text_input(key="results_path").set_value(str(within)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     said = "\n".join(str(m.value) for m in at.markdown)
     assert "body diode of the charge FET: 17 s in all" in said and "What can be changed" not in said

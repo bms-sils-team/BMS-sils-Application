@@ -879,7 +879,25 @@ def _run_context(run_dir: Path, rs_ctx: Optional[dict], dut_notes=None) -> Optio
             "envelope": _run_envelope(rec), "designed_outcome_met": rec.get("results", {}).get("designed_outcome_met"),
             "reqset": rec.get("reqset", {}), "plot": plot_run(run_dir, rec, rs_ctx), "path": str(run_dir),
             "coverage": coverage_rows(eng.get("coverage")), "coverage_html": _coverage_html(run_dir, eng.get("coverage")),
-            "recovery": _run_recovery(run_dir) if rec.get("tier") == "B" else None}
+            "recovery": _run_recovery(run_dir) if rec.get("tier") == "B" else None,
+            **_run_summary(run_dir, rec)}
+
+
+def _run_summary(run_dir: Path, rec: dict) -> dict:
+    """The verdict summary of a closed-loop run (bms_core.report.verdict_summary, 2026-12-03) for the report: its band
+    and cards as HTML that the module escaped, and its row of the table of runs on the first page. Nothing for a run
+    of tier A, or when it cannot be worked out (the report of that run does not change)."""
+    if rec.get("tier") != "B":
+        return {"summary_html": None, "summary_row": None}
+    from markupsafe import Markup
+    from bms_core.report.verdict_summary import report_row, summary_html, summary_of_folder
+    try:
+        summary = summary_of_folder(run_dir, rec)
+    except Exception:  # noqa: BLE001 - an old or foreign folder: the run is reported as before
+        summary = None
+    if summary is None:
+        return {"summary_html": None, "summary_row": None}
+    return {"summary_html": Markup(summary_html(summary, where="report")), "summary_row": report_row(summary)}
 
 
 def _coverage_html(run_dir: Path, cov) -> str:
@@ -1432,6 +1450,13 @@ def _coverage_union_llvm(path: Path, runs: list) -> Optional[dict]:
 
 
 # ----------------------------------------------------------------------------- entry point
+def _summary_css():
+    """The style of the verdict summaries, once in the head of the report (a text of the platform, not escaped)."""
+    from markupsafe import Markup
+    from bms_core.report.verdict_summary import SUMMARY_CSS
+    return Markup(SUMMARY_CSS)
+
+
 def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path] = (), kill_matrix: Optional[Path] = None,
                  reqset: Optional[Path] = None, title: str = "BMS SILS verification report",
                  standards_map: Optional[Path] = None, direction_doc: Optional[Path] = None,
@@ -1473,6 +1498,7 @@ def build_report(*, out: Path, suites: Iterable[Path] = (), runs: Iterable[Path]
         "standards": standards,
         "coverage_union": cov_union, "identification": ident, "plant_validity": pv, "pc_label": POSITIVE_CONTROL_LABEL,
         "coverage_union_llvm": cov_union_llvm,
+        "summary_css": _summary_css(), "summary_rows": [r["summary_row"] for r in run_ctx if r.get("summary_row")],
     }
     env = Environment(loader=FileSystemLoader(str(TEMPLATE_DIR)), autoescape=select_autoescape(["html", "j2"]))
     html = env.get_template("report.html.j2").render(**ctx)

@@ -28,6 +28,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 st_testing = pytest.importorskip("streamlit.testing.v1")
 AppTest = st_testing.AppTest
@@ -206,6 +207,7 @@ def test_page_6_and_the_report_tell_the_charge_the_open_charge_fet_refused(tmp_p
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     assert "Charge the open charge FET refused" in _texts(at.subheader)
     said = _texts(at.markdown)
