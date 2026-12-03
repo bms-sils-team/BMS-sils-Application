@@ -21,6 +21,7 @@ from bms_core.adapters.live import LIVE_CSV
 from bms_core.report.circuit import DIODE_ADVICE, HAZARD, WARN
 from test_app_live import ADD, APP, RECORDED, AppTest, _button, _page, _start, _svg_pictures, _texts, _wait, ui_dir  # noqa: F401
 from test_app_source_panel import MATLAB, _queued, _settings_again, held  # noqa: F401
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 DIODE_ROWS = ("0.2,3.898,3.798,-25,25,0,1,1,3.798,3.848,3.898,-25,-25\n"      # the charge FET goes off: this current flowed before
               "0.3,3.897,3.797,-25,25,0,1,1,3.797,3.847,3.897,-25,-25\n"      # and from here on it passes the body diode
@@ -106,6 +107,7 @@ def test_the_results_page_says_it_for_a_finished_run_without_a_declared_diode(ui
     _page(at, "⑥ Results")
     plain = _finished_run(tmp_path / "RUN-20261110-0001", diode_current=True, pack={})
     at.text_input(key="results_path").set_value(str(plain)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     assert "The closed loop at one moment" in _texts(at.subheader) and _texts(at.caption).count(DIODE_ADVICE) == 1
     at.slider(key=f"circuit_t_{plain.name}").set_value(5.0).run()               # tick 50: the diode has carried 5 A for 3.0 s
@@ -116,11 +118,13 @@ def test_the_results_page_says_it_for_a_finished_run_without_a_declared_diode(ui
     declared = _finished_run(tmp_path / "RUN-20261110-0002", diode_current=True,
                              pack={"body_diode": {"forward_voltage_v": 1.0, "max_power_w": 2.5, "for_s": 0.0}})
     at.text_input(key="results_path").set_value(str(declared)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     at.slider(key=f"circuit_t_{declared.name}").set_value(5.0).run()
     assert not at.exception, at.exception
     assert ">FAIL at 2.1 s<" in _svg_pictures(at)[0] and ">5.0 W &gt; limit 2.5 W<" in _svg_pictures(at)[0]
     assert DIODE_ADVICE not in _texts(at.caption)
     quiet = _finished_run(tmp_path / "RUN-20261110-0003", diode_current=False, pack={})
     at.text_input(key="results_path").set_value(str(quiet)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     assert DIODE_ADVICE not in _texts(at.caption) and "! body diode" not in _svg_pictures(at)[0]

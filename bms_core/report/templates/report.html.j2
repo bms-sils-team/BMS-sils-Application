@@ -28,6 +28,9 @@
   .disclaimer { border-left:4px solid var(--inc); background:#fff8e6; padding:8px 12px; margin:10px 0; font-size:.9rem; }
   ul.limits li { margin:4px 0; }
   @media (max-width: 640px) { body { padding:16px 12px; } table { font-size:.78rem; } }
+  .tile.vs-t { border-top:5px solid #525252; } .tile.vs-t.PASSt { border-top-color:#24a148; } .tile.vs-t.FAILt { border-top-color:#da1e28; } .tile.vs-t.INCt { border-top-color:#f1c21b; }
+  .vs { margin:10px 0 14px; }
+  {{ summary_css }}
 </style>
 </head>
 <body>
@@ -43,6 +46,24 @@
   {% if kill %}<div class="tile"><div class="n">{{ kill.killed }}/{{ kill.mutants }}</div><div class="l">mutants killed</div></div>{% endif %}
 </div>
 <div class="disclaimer">{{ standards.disclaimer }}</div>
+
+{% if summary_rows %}
+<h2>Closed-loop runs at a glance</h2>
+<div class="summary">
+  <div class="tile vs-t"><div class="n">{{ summary_rows|length }}</div><div class="l">실행</div></div>
+  <div class="tile vs-t PASSt"><div class="n">{{ summary_rows|selectattr('verdict', 'equalto', 'PASS')|list|length }}</div><div class="l">PASS</div></div>
+  <div class="tile vs-t FAILt"><div class="n">{{ summary_rows|selectattr('verdict', 'equalto', 'FAIL')|list|length }}</div><div class="l">FAIL</div></div>
+  <div class="tile vs-t INCt"><div class="n">{{ summary_rows|selectattr('verdict', 'equalto', 'INCONCLUSIVE')|list|length }}</div><div class="l">INCONCLUSIVE</div></div>
+</div>
+<table>
+<tr><th>실행</th><th>판정</th><th>① 바디 다이오드 (시간 · 전력 · 발열)</th><th>② 트립 뒤 회복</th><th>③ 트립 뒤 차단</th><th>④ 결함 대응</th><th>모델 구간</th></tr>
+{% for s in summary_rows %}
+<tr><td><code>{{ s.run_id }}</code><br><span class="muted">{{ s.scenario }}</span></td><td><span class="badge {{ s.verdict }}">{{ s.verdict }}</span></td>
+<td>{{ s.diode }}</td><td>{{ s.recovery }}</td><td>{{ s.reaction }}</td><td>{{ s.fault }}</td><td>{{ s.model }}</td></tr>
+{% endfor %}
+</table>
+<div class="muted">From the verdict summary of each closed-loop run, which section 4 shows on top of the run: the verdicts are those of its checks; the recovery level and the fault response are information, not verdicts.</div>
+{% endif %}
 
 {% if reqset %}
 <h2>1. Requirement set (oracle source)</h2>
@@ -187,6 +208,7 @@
 {% if r.engine.hyst_ignored %}<div class="muted"><strong>initial hysteresis state ignored:</strong> the job sets pack.initial_hysteresis_state, but cell stage {{ r.engine.cell_stage }} has no hysteresis model, so it has no effect on the plant (engine flag pack_initial_hysteresis_state_ignored).</div>{% endif %}
 {% if r.engine.warnings %}<div class="muted">engine warnings ({{ r.engine.warnings|length }}, run information, not verdicts):<ul>{% for w in r.engine.warnings %}<li>{{ w }}</li>{% endfor %}</ul></div>{% endif %}
 {% if r.coverage %}<div class="muted">coverage of the DUT source (this run): {% for c in r.coverage %}<code>{{ c.file }}</code> {% if c.tool == 'llvm' %}line {{ c.line }}, region {{ c.region }}, branch {{ c.branch }}, MC/DC {{ c.mcdc }}, function {{ c.function }} (LLVM source-based coverage){% else %}statement {{ c.statement }}, decision {{ c.decision }}, condition {{ c.condition }}, MC/DC {{ c.mcdc }}{% endif %}{% endfor %}{% if r.coverage_html %} · <code>{{ r.coverage_html }}</code>{% endif %}</div>{% endif %}
+{% if r.summary_html %}{{ r.summary_html }}{% endif %}
 {% if r.plot %}<img class="plot" alt="signals of {{ r.scenario.id }}" src="data:image/png;base64,{{ r.plot }}">{% endif %}
 <table>
 <tr><th>check</th><th>requirement</th><th>verdict</th><th>reason</th><th>expected</th><th>measured</th></tr>

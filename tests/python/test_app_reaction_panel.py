@@ -21,6 +21,7 @@ from bms_core.adapters.live import LIVE_CSV
 from test_app_diode_caption import _finished_run
 from test_app_live import ADD, APP, AppTest, _button, _page, _start, _texts, _wait, ui_dir  # noqa: F401
 from test_app_source_panel import _answer, _queued, _widget, held  # noqa: F401
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 TITLE = "**What the firmware did about it**"
 ASKED = ("Asked for: REQ-FS-INPUT-01 (Invalid input, configuration or state forces a fail-safe tick); REQ-FS-AFTER-01 (Behaviour "
@@ -73,6 +74,7 @@ def test_the_panel_says_what_the_log_shows_after_a_switch_went_on(ui_dir, held, 
     page.run()
     _page(page, "⑥ Results")
     page.text_input(key="results_path").set_value(str(run)).run()
+    _details(page)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not page.exception, page.exception
     assert TITLE in _texts(page.markdown)
     assert "**NaN on the smallest group voltage from 2.0 s**, while the pack gave 5.0 A" in _texts(page.markdown)

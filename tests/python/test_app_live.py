@@ -49,6 +49,18 @@ def _page(at, page: str):
     return at
 
 
+DETAILS = "Checks, picture and record"      # page ⑥ folds what stands under the verdict summary of a run (2026-12-03)
+
+
+def _details(at):
+    """Page ⑥: unfold what stands under the verdict summary of a closed-loop run (its switch starts folded)."""
+    fold = [t for t in at.toggle if t.label == DETAILS]
+    if fold and not fold[0].value:
+        fold[0].set_value(True).run()
+        assert not at.exception, at.exception
+    return at
+
+
 def _svg_pictures(at) -> list[str]:
     """The SVG pictures of the page as text (st.image hands an SVG to the browser as a data URL)."""
     out = []
@@ -324,6 +336,7 @@ def test_the_results_page_draws_a_finished_closed_loop_run_at_a_moment(ui_dir, r
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     assert "The closed loop at one moment" in _texts(at.subheader)
     slider = at.slider(key=f"circuit_t_{run.name}")
@@ -383,6 +396,7 @@ def test_the_typed_circuit_values_of_the_results_page_show_in_the_picture_and_ch
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     assert "Circuit values of the picture (typed, not simulated)" in [e.label for e in at.expander]
     keys = ("picture_result_wire_mohm", "picture_result_pchg_ohm", "picture_result_pdsg_ohm")

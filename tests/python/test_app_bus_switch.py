@@ -24,6 +24,7 @@ from bms_core.report.reaction import BUS_LOST_NOTE
 from test_app_diode_caption import _finished_run
 from test_app_live import ADD, APP, AppTest, _button, _page, _start, _texts, _wait, ui_dir  # noqa: F401
 from test_app_source_panel import _answer, _queued, _table, _widget, held  # noqa: F401
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 ROOT = Path(__file__).resolve().parents[2]
 SMBUS = ROOT / "dut" / "dut_gauge_host_smbus_example.json"
@@ -118,6 +119,7 @@ def test_the_bus_switch_is_offered_for_a_dut_with_the_virtual_gauge_and_the_pane
     page.run()
     _page(page, "⑥ Results")
     page.text_input(key="results_path").set_value(str(run)).run()
+    _details(page)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not page.exception, page.exception
     assert TITLE in _texts(page.markdown) and "**COM BUS LOST from 2.0 s**, while the pack gave 5.0 A" in _texts(page.markdown)
     assert ASKED + " The verdict is that of the judged run: the table of its checks." in _texts(page.caption)

@@ -39,6 +39,7 @@ from bms_core.requirements import oracle_view  # noqa: E402
 from bms_core.scenarios import ScenarioSpec  # noqa: E402
 from test_recovery_advice import _dut, _inputs  # noqa: E402
 from test_recovery_run import _write_run  # noqa: E402
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 ROOT = Path(__file__).resolve().parents[2]
 APP = ROOT / "app" / "streamlit_app.py"
@@ -137,6 +138,7 @@ def _wait(calls: list, count: int) -> None:
 def _open(at, run: Path):
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception, at.exception
     return at
 

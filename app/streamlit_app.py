@@ -7908,8 +7908,44 @@ def _show_recovery(run_dir: Path, rec: dict) -> None:
             st.write(line)
 
 
+DETAILS_FOLD = "Checks, picture and record"
+
+
+@st.cache_data(show_spinner=False, max_entries=32)
+def _summary_of(run_dir: str, stamp: float) -> dict | None:
+    """The verdict summary of a closed-loop run folder (bms_core.report.verdict_summary) with the recovery advice of
+    the run (worked out for a folder written before its file existed, as the cards of page ⑥ below do); ``stamp`` is
+    the time its record was written, so a folder written again is read again."""
+    from bms_core import recovery
+    from bms_core.report.verdict_summary import summary_of_folder
+    rec = json.loads((Path(run_dir) / "run_record.json").read_text(encoding="utf-8-sig"))
+    advice = recovery.advice_of_folder(run_dir, rec) if rec.get("tier") == "B" else None
+    return summary_of_folder(run_dir, rec, advice=advice)
+
+
+def _verdict_summary(run_dir: Path, rec: dict) -> bool:
+    """Page ⑥, on top of a closed-loop run (2026-12-03, from the sample the lead chose): the band with the verdict and
+    the four cards of what this app judges, then the switch that unfolds the checks, the picture and the record. The
+    switch starts folded and keeps its state like the other settings of a session (key ``results_details``). A run
+    without a summary shows everything, without the switch. True when what follows is shown."""
+    from bms_core.report.verdict_summary import summary_html
+    try:
+        stamp = (run_dir / "run_record.json").stat().st_mtime
+        summary = _summary_of(str(run_dir), stamp)
+    except Exception as e:  # noqa: BLE001 - a folder of another tool: the page shows the run as it did before
+        summary = None
+        st.caption(f"No verdict summary for this run ({type(e).__name__}).")
+    if summary is None:
+        return True
+    st.html(summary_html(summary))
+    return bool(st.toggle(DETAILS_FOLD, key="results_details",
+                          help="The verdict line, the picture of the closed loop at one moment, the curves of the whole run, "
+                               "the table of every check, the recovery advice with its trial of another level, and the record."))
+
+
 def _show_run() -> None:
-    """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance."""
+    """One closed-loop or single run of runs/ (or a run folder given by path): verdict, plot, checks, provenance. A
+    closed-loop run starts with its verdict summary (_verdict_summary); the rest is folded under it."""
     runs = _run_dirs()
     allowed, not_here = _host_actions()
     if allowed:
@@ -7931,6 +7967,8 @@ def _show_run() -> None:
         pick = st.selectbox("Run", names)
         run_dir = runs[names.index(pick)]
     rec = json.loads((run_dir / "run_record.json").read_text(encoding="utf-8-sig"))
+    if rec.get("tier") == "B" and not _verdict_summary(run_dir, rec):
+        return                                    # the summary is on top; what follows is folded until it is asked for
     v = rec["results"]["verdict"]
     st.subheader(f"{BADGE.get(v, v)}  {rec['scenario']['id']}  (tier {rec['tier']})")
     basis = [str(b) for b in rec["results"].get("basis", [])]

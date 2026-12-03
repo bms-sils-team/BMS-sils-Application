@@ -12,6 +12,7 @@ import time
 from pathlib import Path
 
 import pytest
+from test_app_live import _details  # noqa: E402  page ⑥ folds under its verdict summary
 
 st_testing = pytest.importorskip("streamlit.testing.v1")
 AppTest = st_testing.AppTest
@@ -352,6 +353,7 @@ def test_results_page_and_report_show_the_derived_soc(tmp_path, ui_dir, figures)
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception
     assert "SCN-SOC-PANEL" in _texts(at.subheader)
     assert "derived from the logged pack current" in _texts(at.caption)
@@ -535,6 +537,7 @@ def test_results_page_shortens_a_long_basis(tmp_path, ui_dir):
     at.run()
     _page(at, "⑥ Results")
     at.text_input(key="results_path").set_value(str(run)).run()
+    _details(at)                       # page ⑥ folds what stands under the verdict summary (2026-12-03)
     assert not at.exception
     cap = next(str(c.value) for c in at.caption if str(c.value).startswith("verifies"))
     assert "basis assumed, S3: validity map EMPTY, no SOC bin is validated. (full text below)" in cap
