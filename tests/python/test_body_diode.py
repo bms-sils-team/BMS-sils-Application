@@ -11,6 +11,8 @@ What these tests hold:
 * the current is that of the plant log, and without one the pack current the DUT got, and the reason says which;
 * a job carries the limit of its scenario and a job without it keeps the form it had; a closed-loop run that declares
   the limit gets the check after every other check, and a run that declares none is judged as before;
+* a run that gave its DUT a command from outside the pack is judged on the whole run, the ticks after the command
+  included, while its requirements are judged on the part before it (decided by the lead on 2026-12-05);
 * the check registry and the job schema know the check and the key.
 """
 
@@ -299,6 +301,60 @@ def test_a_closed_loop_run_that_declares_the_limit_gets_the_check_after_every_ot
     within = _recorded_run(tmp_path / "within", rs, limit={"forward_voltage_v": 1.0, "max_power_w": 10.0}, discharge_a=8.0)
     verdict, checks, _ = judge_tier_b_full(within, rs, tmp_path / "within")
     assert (checks[-1].check_id, checks[-1].verdict) == ("CHK-BODY-DIODE", PASS) and "not exceeded" in checks[-1].reason
+
+
+def give_command(folder: Path, tick: int, name: str = "charger_present") -> None:
+    """commands.csv of a run folder in which the DUT was given the command ``name`` (default 0) with the value 1 from
+    ``tick`` on, written as the engine writes it for a DUT with the command entry (CRLF). The other commands are left
+    out of the file, so they count as kept at their defaults."""
+    times = [line.split(",")[0] for line in (folder / "signals.csv").read_text(encoding="utf-8").splitlines()[1:]]
+    rows = [f"{t},{1.0 if k >= tick else 0.0}" for k, t in enumerate(times)]
+    (folder / "commands.csv").write_text("\r\n".join([f"t,cmd_{name}", *rows]) + "\r\n", encoding="utf-8", newline="")
+
+
+#: what the reason of a check judged over the whole run ends with, for a command from outside the pack at a tick
+WHOLE_RUN = ("; judged over the whole run: the command from outside the pack at tick {} ends only the part the "
+             "requirements are judged on")
+
+
+def test_a_command_from_outside_the_pack_does_not_end_the_part_the_check_judges(rs, tmp_path):
+    """Decided by the lead on 2026-12-05. The DUT is told at tick 55 that a charger is connected, so the requirements
+    are judged on the ticks before it; the body diode of the charge FET carries 8 A from 6.0 s on, after the command.
+    Until then the check got the part before the command too and was PASS while the numbers of the run, counted over
+    the whole run, had the limit exceeded. It reads the whole run now, and the reasons say so."""
+    alone = _recorded_run(tmp_path / "alone", rs, limit=LIMIT, discharge_a=8.0)
+    reference = judge_tier_b_full(alone, rs, tmp_path / "alone")[1][-1]           # the same run without the command
+    told = _recorded_run(tmp_path / "told", rs, limit=LIMIT, discharge_a=8.0)
+    give_command(tmp_path / "told", 55)
+    verdict, checks, _ = judge_tier_b_full(told, rs, tmp_path / "told")
+    last = checks[-1]
+    assert (last.check_id, last.verdict, last.reason_code) == ("CHK-BODY-DIODE", FAIL, "BODY_DIODE_OVER_LIMIT") and verdict == FAIL
+    assert last.measured == reference.measured and last.measured["by_fet"]["charge"]["first_over_tick"] == 60
+    assert last.reason == reference.reason + WHOLE_RUN.format(55)
+
+    # the requirements are judged on the part before the command, as in a run that declares no limit
+    plain = _recorded_run(tmp_path / "plain", rs, limit=None, discharge_a=8.0)
+    give_command(tmp_path / "plain", 55)
+    plain_checks = judge_tier_b_full(plain, rs, tmp_path / "plain")[1]
+    assert "CHK-BODY-DIODE" not in [c.check_id for c in plain_checks]
+    response = next(c for c in plain_checks if c.check_id == "CHK-COMMAND-RESPONSE")
+    assert (response.verdict, response.reason_code) == (INCONCLUSIVE, "REQ_UNDEFINED")
+    assert response.reason.startswith("from tick 55 on") and response.reason.endswith("recorded, not judged")
+    told_response = next(c for c in checks if c.check_id == "CHK-COMMAND-RESPONSE")
+    assert told_response.reason == response.reason + "; CHK-BODY-DIODE judges the whole run, these ticks included"
+    assert ([c.to_dict() for c in checks[:-1] if c.check_id != "CHK-COMMAND-RESPONSE"]
+            == [c.to_dict() for c in plain_checks if c.check_id != "CHK-COMMAND-RESPONSE"])
+
+    # a command in the first tick leaves the requirements no tick; the check still judges the whole run
+    first = _recorded_run(tmp_path / "first", rs, limit=LIMIT, discharge_a=8.0)
+    give_command(tmp_path / "first", 0)
+    verdict, checks, _ = judge_tier_b_full(first, rs, tmp_path / "first")
+    assert "CHK-COMMAND-RESPONSE" in [c.check_id for c in checks]
+    assert (checks[-1].check_id, checks[-1].verdict) == ("CHK-BODY-DIODE", FAIL) and verdict == FAIL
+    assert checks[-1].measured == reference.measured and checks[-1].reason == reference.reason + WHOLE_RUN.format(0)
+
+    # a run without a command keeps the reason it had
+    assert reference.reason.endswith("(limit 5 W; current from the plant log)")
 
 
 def test_the_contracts_know_the_body_diode_check():

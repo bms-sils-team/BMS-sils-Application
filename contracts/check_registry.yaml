@@ -64,6 +64,17 @@
 #   that would not build. Its run folder says instead that the pack model, which has one path, did not let that
 #   current into the pack (recovery_advice.json, refused_charge_use.text). No recorded run holds the check, and the
 #   checks of every other run keep their ids, verdicts, order and texts.
+# - 2026-12-05 (verdicts change; decided by the lead on 2026-12-05): CHK-BODY-DIODE and CHK-REFUSED-CHARGE judge the
+#   whole run, also a run that gave its DUT a command from outside the pack. Such a run has its requirements judged on
+#   the part before the command, and until then these two checks were judged on that part too: a run whose body diode
+#   went over its declared limit only after the command (a charger told to the firmware while the discharge FET was
+#   off) was PASS, while its picture and the numbers of its run folder, counted over the whole run, had the limit
+#   exceeded. The two checks read the FET states and the current, not a requirement row, so the command does not end
+#   their part. Their ids, reason codes and keys of ``measured`` are the ones they were; in such a run their reasons
+#   end with "judged over the whole run: ...", the reason of CHK-COMMAND-RESPONSE with "... judge(s) the whole run,
+#   these ticks included", and a run that declares them also has them when its command leaves its default in the
+#   first tick. No recorded run holds a command together with one of the two checks, and the checks of every other
+#   run keep their ids, verdicts, order and texts.
 schema: bms-sils/check-registry/1
 reference_commit: b6c25e8
 verdicts: [PASS, FAIL, INCONCLUSIVE]
@@ -213,7 +224,7 @@ checks:
     producers: [RUN, JDG]
     tiers: [A, B]
     sources: ["bms_core/evidence/suite.py:command_response_check"]
-    what: the scenario gives the DUT commands from outside the pack; no requirement (and no declared response rule of the pack) describes the answer to them, so the ticks from the first such command on are recorded and not judged
+    what: the scenario gives the DUT commands from outside the pack; no requirement (and no declared response rule of the pack) describes the answer to them, so the ticks from the first such command on are recorded and not judged by the checks of the requirements (CHK-BODY-DIODE and CHK-REFUSED-CHARGE judge them, since 2026-12-05)
     reason_codes: {REQ_UNDEFINED: [INCONCLUSIVE]}
   # ------------------------------------------------------------------ responses the run declares for its pack
   CHK-PACK-RESPONSE:

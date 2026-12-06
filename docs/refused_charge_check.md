@@ -48,7 +48,9 @@ other check of the run (after CHK-BODY-DIODE when the run declares that too):
 1. The request of tick k met the enables the firmware gave in tick k - 1 (the plant applies an enable from the tick
    after the one that gave it). The first tick is not judged.
 2. A tick counts as refused when the charge enable of the tick before was off and the scenario asks for a charge
-   current (above 5 mA). The request is the one of the job (`stimulus.request` on the tick grid).
+   current (above 5 mA). The request is the one of the job (`stimulus.request` on the tick grid). The log is the one
+   of the whole run, also after a command from outside the pack, like CHK-BODY-DIODE
+   ([`body_diode_check.md`](body_diode_check.md), item 5; changed on 2026-12-05, decided by the lead).
 3. A request counts from the tick at which a load can be on the pack (changed on 2026-11-29, decided by the lead).
    A pack that starts with its FETs on, the default, is connected from the first tick, so every request counts, also
    against a charge FET the firmware never turns on: firmware that keeps its charge FET off while a load runs (on

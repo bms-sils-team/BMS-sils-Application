@@ -30,7 +30,8 @@ checks), `bms_core/oracle/applicability.py` (the conditions of a run), `bms_core
     실행이 끝나면 INCONCLUSIVE(`RESPONSE_PENDING`)입니다.
   - "팩이 꺼진다"고 한 규칙의 응답 뒤로는 트립 플래그·상태·고장 마스크를 비교하지 않습니다(꺼진 팩은 셀을 감시하지
     않음). FET 상태는 끝까지 비교합니다.
-  - 규칙이 다루지 않는 값의 명령이 오면 그 틱부터는 전과 같이 기록만 합니다(`CHK-COMMAND-RESPONSE`).
+  - 규칙이 다루지 않는 값의 명령이 오면 그 틱부터는 전과 같이 기록만 합니다(`CHK-COMMAND-RESPONSE`). 바디 다이오드와
+    회생 검사는 예외로 실행 전체를 판정합니다(2026-12-05).
 - **그대로인 것**: 규칙을 정하지 않은 실행은 검사 목록, 사유 문장, 기록 키, job 파일 바이트까지 전과 같습니다. 요구사항
   세트도 그대로입니다.
 - **주의**: 규칙은 사용자가 선언한 기대 동작입니다. 요구사항 세트의 FET 논리와 다른 정책도 규칙으로 적을 수 있으므로,
@@ -112,7 +113,8 @@ A rule that is not one is refused before a run starts, with its name and what is
    enables are compared to the end of the log.
 5. **Commands.** A command whose value a rule names does not end the judged part of the run. A command that takes a
    value no rule names does, as every command did before: the run is judged up to that tick, and
-   CHK-COMMAND-RESPONSE says that the rest is recorded.
+   CHK-COMMAND-RESPONSE says that the rest is recorded. CHK-BODY-DIODE and CHK-REFUSED-CHARGE judge the whole run
+   (since 2026-12-05; `docs/body_diode_check.md`, item 5).
 
 A rule whose trigger never happens in a run changes nothing in that run.
 

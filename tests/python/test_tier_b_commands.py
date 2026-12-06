@@ -10,6 +10,8 @@ after it, and writes commands.csv and report.csv. Expectations here:
 * the job names the command and report entries only when an ok host build defines them;
 * a closed-loop run that gave its DUT a command is judged on the part before it, DUT log and plant log alike, and one
   CHK-COMMAND-RESPONSE INCONCLUSIVE says so; a DUT without the command entry is judged over the whole run;
+  CHK-BODY-DIODE and CHK-REFUSED-CHARGE judge the whole run in either case (since 2026-12-05: test_body_diode.py,
+  test_refused_charge.py);
 * the run record names commands.csv and report.csv only when the engine wrote them;
 * the job and result contracts accept the new keys and refuse a wrong name.
 

@@ -444,7 +444,11 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     A run that gave its DUT commands from outside the pack (commands.csv with a command off its default) is judged on
     the part before the first such command, the DUT log and the plant log alike, and one CHK-COMMAND-RESPONSE
     INCONCLUSIVE (REQ_UNDEFINED) says that the rest is recorded and not judged: the requirement set does not describe
-    the answer to a command (bms_core/evidence/suite.py, command_response_check).
+    the answer to a command (bms_core/evidence/suite.py, command_response_check). CHK-BODY-DIODE and
+    CHK-REFUSED-CHARGE (below) are the exception: they read the FET states and the current of the run, not a
+    requirement row, and judge the whole run; their reasons and the one of CHK-COMMAND-RESPONSE say so (decided by the
+    lead on 2026-12-05; until then they judged the part before the command, and a run whose body diode went over its
+    limit only after the command was PASS).
 
     A run whose pack starts with its FETs off (``pack.initial_fets`` "off" with ``pack.startup_s`` in the job) is
     judged with that start condition: an enable that is still off is not compared before the pack has connected or
@@ -453,15 +457,16 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
 
     A run whose pack declares a body diode limit (``pack.body_diode`` in the job; bms_core/oracle/body_diode.py) gets
     one CHK-BODY-DIODE after every other check: whether a current passed the body diode of a FET that was off, and
-    whether its power stayed within the declared limit. It is judged on the same part of the logs as the trace.
+    whether its power stayed within the declared limit. It is judged on the logs of the whole run, also after a
+    command from outside the pack.
 
     A run whose pack declares a source of charge current that does not stop by itself (``pack.regeneration`` in the
     job; bms_core/oracle/refused_charge.py) gets one CHK-REFUSED-CHARGE after that: whether the scenario asked to
     charge while the charge FET was off, and whether the voltage the refused current builds on the declared
-    capacitance stayed within what the declared FET takes. A run whose pack has separate charge and discharge
-    paths (``pack.fet_arrangement`` "parallel") gets none, whatever it declares: there the current a load returns
-    comes back through the discharge path, and the open charge FET refuses nothing (decided by the lead on
-    2026-11-29; bms_core.oracle.applicability.regeneration_of).
+    capacitance stayed within what the declared FET takes, judged like CHK-BODY-DIODE on the whole run. A run whose
+    pack has separate charge and discharge paths (``pack.fet_arrangement`` "parallel") gets none, whatever it
+    declares: there the current a load returns comes back through the discharge path, and the open charge FET refuses
+    nothing (decided by the lead on 2026-11-29; bms_core.oracle.applicability.regeneration_of).
 
     A run whose pack declares a board current (``pack.board_current_a`` in the job; bms_core/oracle/board.py): the
     pack current of the plant log is then what leaves the cells, and the current through the FETs is its other
@@ -486,6 +491,9 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     # that takes a value no rule names
     command = uncovered_commands(given, COMMAND_DEFAULT_OF, rules) if rules else run_command_onset(out_dir)
     ticks = len(slog.t)
+    # the logs of the whole run: the body diode and the refused charge read FET states and currents, not a requirement
+    # row, so a command from outside the pack does not end the part they judge (decided by the lead on 2026-12-05)
+    slog_run, plant_run = slog, plant
     if command is not None:
         slog, plant = _leading_part(slog, plant, command[0])
     plan = response_plan(slog, rules, given=given, defaults=COMMAND_DEFAULT_OF) if rules else None
@@ -560,17 +568,42 @@ def judge_tier_b_full(spec: ScenarioSpec, rs: RequirementSet, out_dir: Path,
     env = run_plant_envelope(out_dir, plant)
     checks = gate_plant_dependent(checks, env, outcome_ids)       # outcome checks only; trip / fail-safe / physical untouched
     checks = reconcile(checks, spec.expect)
+    # the two checks of the pack's FETs come last and read the logs of the whole run, also after a command
+    whole_run: list[str] = []
     diode = body_diode_of(cond)                   # None unless the run declares the limit of a back-to-back FET pair
-    if diode is not None and len(slog.t):         # after every other check, so the checks of a run that declares none
-        checks.append(body_diode_check(slog, fet_path(plant), diode, ",".join(spec.verifies)))      # keep their order
+    if diode is not None and len(slog_run.t):     # after every other check, so the checks of a run that declares none
+        # keep their order
+        checks.append(body_diode_check(slog_run, fet_path(plant_run), diode, ",".join(spec.verifies)))
+        whole_run.append("CHK-BODY-DIODE")
     # None unless the run declares a source that does not stop by itself, and for a pack with separate paths
     regen = regeneration_of(cond)
-    if regen is not None and len(slog.t):
+    if regen is not None and len(slog_run.t):
         # a pack that starts with its FETs on is connected from the first tick; one that starts with them off, from the
         # first turn-on of one of its FETs (2026-11-29: a charge FET the DUT never turns on is judged too)
-        checks.append(refused_charge_check(slog, cond.current_schedule, regen, ",".join(spec.verifies),
+        checks.append(refused_charge_check(slog_run, cond.current_schedule, regen, ",".join(spec.verifies),
                                            starts_off=startup is not None))
+        whole_run.append("CHK-REFUSED-CHARGE")
+    if command is not None and whole_run:
+        checks = _say_whole_run(checks, whole_run, command[0])
     return aggregate(checks), checks, env
+
+
+def _say_whole_run(checks: list[CheckResult], whole_run: list[str], first: int) -> list[CheckResult]:
+    """The reasons of a run whose DUT was given a command from outside the pack from tick ``first`` on and that has
+    checks judged over the whole run (``whole_run``, their ids): each of those says so, and CHK-COMMAND-RESPONSE, which
+    says that the ticks from ``first`` on are recorded and not judged, names them as the ones that judge those ticks
+    too. Verdicts, reason codes and measured values are not touched."""
+    names = " and ".join(whole_run)
+    out = []
+    for c in checks:
+        if c.check_id in whole_run:
+            c = replace(c, reason=f"{c.reason}; judged over the whole run: the command from outside the pack at tick "
+                                  f"{first} ends only the part the requirements are judged on")
+        elif c.check_id == "CHK-COMMAND-RESPONSE":
+            c = replace(c, reason=f"{c.reason}; {names} judge{'s' if len(whole_run) == 1 else ''} the whole run, "
+                                  "these ticks included")
+        out.append(c)
+    return out
 
 
 def hazard_limit_checks(rs: RequirementSet, out_dir: Optional[Path], *, envelope: Optional[dict] = None,

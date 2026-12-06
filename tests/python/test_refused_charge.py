@@ -19,6 +19,8 @@ What these tests hold:
 * INCONCLUSIVE MISSING_SIGNAL without a requested current;
 * a job carries the declaration of its scenario and a job without it keeps the form it had; a closed-loop run that
   declares it gets the check after every other check, and a run that declares none is judged as before;
+* a run that gave its DUT a command from outside the pack is judged on the whole run, the ticks after the command
+  included (decided by the lead on 2026-12-05; until then on the part before the command, as its requirements are);
 * the check registry and the job schema know the check and the key.
 """
 
@@ -41,6 +43,7 @@ from bms_core.oracle.refused_charge import refused_charge_check, refused_charge_
 from bms_core.requirements import load_requirement_set
 from bms_core.scenarios import ScenarioSpec
 from bms_core.tier_b import judge_tier_b_full, scenario_to_job
+from test_body_diode import WHOLE_RUN, give_command
 from test_start_state import CL_SCENARIO
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -375,6 +378,34 @@ def test_a_run_with_separate_charge_and_discharge_paths_is_not_judged(rs, tmp_pa
         one_cond = tier_b_conditions(one_job["pack"], one_job["stimulus"])
         assert regeneration_of(one_cond) == regeneration_declared(one_cond) == LIMIT
     assert regeneration_declared(None) is None
+
+
+def test_a_command_from_outside_the_pack_does_not_end_the_part_the_check_judges(rs, tmp_path):
+    """Decided by the lead on 2026-12-05. The DUT is asked to shut down at tick 45, so the requirements are judged on
+    the ticks before it; the charge FET goes off at tick 49 and the requests from tick 50 on are refused, after the
+    command. Until then the check got the part before the command too and was PASS with nothing refused; it reads the
+    whole run now, and the reasons say so."""
+    alone = _recorded_run(tmp_path / "alone", rs, regeneration=LIMIT)
+    reference = judge_tier_b_full(alone, rs, tmp_path / "alone")[1][-1]           # the same run without the command
+    spec = _recorded_run(tmp_path / "told", rs, regeneration=LIMIT)
+    give_command(tmp_path / "told", 45, "shutdown_request")
+    verdict, checks, _ = judge_tier_b_full(spec, rs, tmp_path / "told")
+    last = checks[-1]
+    assert (last.check_id, last.verdict, last.reason_code) == ("CHK-REFUSED-CHARGE", FAIL, "REFUSED_CHARGE_OVER_VOLTAGE")
+    assert verdict == FAIL and last.measured == reference.measured and last.measured["refusal_began_tick"] == 50
+    assert last.reason == reference.reason + WHOLE_RUN.format(45)
+    response = next(c for c in checks if c.check_id == "CHK-COMMAND-RESPONSE")
+    assert response.reason.startswith("from tick 45 on") and response.verdict == INCONCLUSIVE
+    assert response.reason.endswith("recorded, not judged; CHK-REFUSED-CHARGE judges the whole run, these ticks included")
+
+    # with the body diode limit too: both are judged on the whole run, and the response names both
+    both = _recorded_run(tmp_path / "both", rs, regeneration=LIMIT, body_diode={"forward_voltage_v": 1.0, "max_power_w": 2.5})
+    give_command(tmp_path / "both", 45, "shutdown_request")
+    checks = judge_tier_b_full(both, rs, tmp_path / "both")[1]
+    assert [c.check_id for c in checks[-2:]] == ["CHK-BODY-DIODE", "CHK-REFUSED-CHARGE"]
+    assert all(c.reason.endswith(WHOLE_RUN.format(45)) for c in checks[-2:])
+    response = next(c for c in checks if c.check_id == "CHK-COMMAND-RESPONSE")
+    assert response.reason.endswith("; CHK-BODY-DIODE and CHK-REFUSED-CHARGE judge the whole run, these ticks included")
 
 
 def test_the_contracts_know_the_refused_charge_check():
