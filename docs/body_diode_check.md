@@ -12,6 +12,9 @@
 - **무엇을 하지 않나**: 팩 모델에는 다이오드가 없습니다. 순방향 전압은 적은 숫자 그대로이고(전류·온도에 따라 바뀌지 않음),
   FET의 발열과 온도는 계산하지 않으며, 부하 쪽 전압이 다이오드만큼 낮아지지도 않습니다. 검사는 "얼마의 전류가 얼마 동안
   바디 다이오드로 흘렀는가"를 말합니다. 복귀 임계값이나 FET을 고를 때 쓰는 숫자입니다.
+- **외부 명령이 있는 실행 (2026-12-05 변경, 리드 결정)**: 충전기 연결을 펌웨어에 알리는 등 팩 밖의 명령이 있으면 요구사항
+  검사는 그 명령 이전만 판정하지만, 이 검사는 실행 전체를 판정합니다. 다이오드는 명령과 상관없이 열을 내기 때문입니다.
+  전에는 이 검사도 명령 이전만 봐서, 명령 뒤에 한계를 넘은 실행이 PASS로 나왔습니다.
 - **선언하지 않은 실행**: 검사는 없습니다. 다만 바디 다이오드로 전류가 흐른 실행의 폴더에는 어느 FET에 얼마 동안 얼마의
   전류가 흘렀는지가 판정 없이 정보로 남습니다([`recovery_advice.md`](recovery_advice.md)).
 
@@ -37,6 +40,13 @@ check of the run:
 3. The current is that of the plant log at the tick. Without a plant log it is the pack current the firmware got, and
    the reason says so.
 4. The power of such a tick is `forward_voltage_v` times the size of the current.
+5. The logs are those of the whole run (changed on 2026-12-05, decided by the lead). A run that gave its firmware a
+   command from outside the pack (the box "Tell the firmware that a charger is connected", a shutdown request) has
+   its requirements judged on the part before that command, and `CHK-COMMAND-RESPONSE` says that the rest is recorded
+   ([`dut_interface.md`](dut_interface.md)). A current through a body diode heats the FET whatever the pack was told,
+   so this check reads the logs to the end; its reason and the one of `CHK-COMMAND-RESPONSE` say so. Until then it
+   read the part before the command too, and a run whose diode went over its limit only after the command was PASS
+   while its numbers, which are counted over the whole run, showed the limit exceeded.
 
 | what the run shows | verdict, reason code |
 |---|---|

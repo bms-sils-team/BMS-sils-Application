@@ -314,7 +314,12 @@ draws them. Step two, not built yet: checks that judge how the firmware answers 
   judge: the run then has this one check, and its plant envelope says that the judged part holds
   no plant sample. A scenario whose
   commands stay at their defaults is judged as before, and so is every run of a DUT without the
-  command entry, which is never given a command.
+  command entry, which is never given a command. Two checks of the closed loop are the exception
+  (since 2026-12-05, decided by the lead): `CHK-BODY-DIODE` and `CHK-REFUSED-CHARGE` read the FET
+  states and the current, not a requirement row, and judge the whole run, the ticks after the
+  command included; their reasons and the one of `CHK-COMMAND-RESPONSE` say so. A run that declares
+  them therefore also has them when its command leaves its default in the first tick, and one whose
+  body diode went over its declared limit after the command is FAIL.
 - **The closed loop (Tier B)**, since 2026-11-14. The job names the entries the sources define
   (`job.dut.command_entry`, `job.dut.report_entry`) and carries the schedule (`job.stimulus.commands`).
   The harness of such a DUT has two more C Caller blocks: "DUT command" hands the DUT the sixteen

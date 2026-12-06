@@ -44,6 +44,10 @@ Judging (refused_charge_check): one CHK-REFUSED-CHARGE for a closed-loop run tha
   (Until 2026-11-29 a request counted only after the DUT had turned its charge FET on once, whatever the start state:
   a DUT that never turned it on was not judged at all. Changed on the lead's decision.)
 * The request is the one the job gives the pack (stimulus.request on the tick grid, as the run conditions hold it).
+* The log is the one of the whole run, also of a run that gave its DUT a command from outside the pack, whose
+  requirements are judged on the part before that command: like CHK-BODY-DIODE, this check reads the FET states and
+  the current, not a requirement row (decided by the lead on 2026-12-05; until then it got the part before the
+  command).
 * The estimate is a capacitor at the terminals that is level with the pack while the charge FET is on. A refused tick
   adds request x tick period / C to its voltage above the pack. A tick in which the scenario asks for a discharge takes
   that much off again (the load takes from the capacitor first), never below zero. A tick with the charge FET on sets

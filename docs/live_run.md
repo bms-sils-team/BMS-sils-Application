@@ -173,7 +173,9 @@ page says why.
   given them and is judged over the whole run.
 - A run with a command that leaves its default is judged on the part before that command and recorded after it
   (`CHK-COMMAND-RESPONSE`, INCONCLUSIVE): the requirement set does not describe the answer to a command.
-  `commands.csv`, `telemetry.csv` and the plots of the run show what happened.
+  `commands.csv`, `telemetry.csv` and the plots of the run show what happened. The checks of the body diode and of a
+  refused charge (page ⑤, "Body diodes and regeneration") judge the whole run, the ticks after the command included
+  (since 2026-12-05, decided by the lead; `docs/body_diode_check.md`, item 5).
 - A charger in a scenario is two things: the command `charger_present`, and a charge current as the request. The
   choice "Charger (CC-CV)" of the tab declares a charger that follows a voltage (`stimulus.charger`, constant current
   and then constant voltage, addition of 2026-11-24, `docs/charger_model.md`) and, with its checkbox, gives the

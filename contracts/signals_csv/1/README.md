@@ -99,7 +99,8 @@ next to `signals.csv`:
   for a job that names the entry (`job.dut.command_entry`, `job.dut.report_entry`). In Tier B the commands come from
   the schedule `job.stimulus.commands`.
 - One reader besides the plot: the judging of a run looks into `commands.csv` for the first tick at which a command
-  leaves its default, because it judges the ticks before it only (`CHK-COMMAND-RESPONSE`). It reads no other value.
+  leaves its default, because it judges the ticks before it only (`CHK-COMMAND-RESPONSE`), apart from CHK-BODY-DIODE
+  and CHK-REFUSED-CHARGE, which judge the whole run (since 2026-12-05). It reads no other value.
 
 ## Tests
 

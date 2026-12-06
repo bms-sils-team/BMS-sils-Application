@@ -30,6 +30,11 @@ Judging (body_diode_check): one CHK-BODY-DIODE for a closed-loop run that declar
 * The power of such a tick is forward_voltage_v times the size of the current. FAIL BODY_DIODE_OVER_LIMIT when it is
   above max_power_w on consecutive ticks that span more than for_s; PASS otherwise, also for a run in which no
   current ever passed a body diode. INCONCLUSIVE MISSING_SIGNAL when the logs hold no pack current.
+* The logs are those of the whole run. A run that gave its DUT a command from outside the pack (a charger told to the
+  firmware, a shutdown request) has its requirements judged on the part before that command (bms_core/tier_b.py,
+  CHK-COMMAND-RESPONSE), but a current through a body diode heats the FET whatever the pack was told, so the judge
+  hands this check the logs to the end (decided by the lead on 2026-12-05; until then it got the part before the
+  command, and a run whose diode went over its limit only after the command was PASS).
 
 What the check does not know: the pack model has no diode, so the forward voltage is the declared number, constant
 over current and temperature; no heat of a FET is simulated, so the limit is a power, not a temperature; and the
