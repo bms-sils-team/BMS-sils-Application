@@ -96,7 +96,7 @@ requirement set; on the command line:
 
 ### Firmware with internal state
 
-Decided by the team lead on 2026-11-13: firmware that keeps state in static or global variables is
+Decided by the lead on 2026-11-13: firmware that keeps state in static or global variables is
 run as it is, and its results say so.
 
 - **What the builder records.** After compiling, the builder reads the object files and lists every
@@ -174,7 +174,7 @@ descriptor can declare the steps:
 
 ### Telemetry: what the firmware has
 
-Decided by the team lead on 2026-11-13: the result plots compare, per battery quantity, the value of
+Decided by the lead on 2026-11-13: the result plots compare, per battery quantity, the value of
 the virtual pack with the value the firmware sees. The v2 contract carries only what is judged, so
 a DUT hands out the rest through a second optional entry.
 
@@ -226,7 +226,7 @@ the last value the host keeps over a tick without a measurement.
 
 ### Commands and reports: what reaches the pack, and what it sends out
 
-Decided by the team lead on 2026-11-13: firmware of a pack also takes things from outside the pack
+Decided by the lead on 2026-11-13: firmware of a pack also takes things from outside the pack
 and sends things out, and the platform must be able to drive and record both. It is done in two
 steps. Step one, described here: the platform gives the commands, records commands and reports, and
 draws them. Step two, not built yet: checks that judge how the firmware answers a command.

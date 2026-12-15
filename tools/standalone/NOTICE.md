@@ -8,8 +8,8 @@ reading of the licence files and of the metadata of the parts, not a legal revie
 
 - 이 폴더에는 BMS SILS 플랫폼, Python과 그 패키지, C 컴파일러(llvm-mingw), 공개 측정 데이터에서 만든 셀 모델 파일이
   들어 있습니다.
-- **플랫폼 자체**: 저장소에 라이선스 파일이 없습니다. 이 묶음은 팀 안에서 쓰려고 만든 것이고, 팀 밖으로 전달할 권리를
-  주지 않습니다. 다른 사람에게 주기 전에 팀에 먼저 확인하세요.
+- **플랫폼 자체**: MIT 라이선스입니다(2026-12-14부터, 저작권 2026 BMS SILS team). 라이선스 전문은 아래 "The platform
+  itself"에 있습니다. 다른 사람에게 줄 때는 이 고지 파일과 `licenses` 폴더를 함께 주세요.
 - **다른 사람의 소프트웨어**: `licenses` 폴더에 라이선스 파일이 있고, 목록은 `licenses\THIRD_PARTY.md`입니다.
 - **데이터**: 셀 모델은 CC BY 4.0 공개 데이터에서 만든 결과입니다. 이 결과를 보고서나 발표에 쓸 때는 아래 "Data"의
   출처와 라이선스를 표시해야 합니다.
@@ -18,9 +18,31 @@ reading of the licence files and of the metadata of the parts, not a legal revie
 
 ## The platform itself
 
-BMS SILS is a university capstone project of the team `bms-sils-team`. Its repository holds no licence file, so this
-bundle gives no right to pass the platform on. It is built for use inside the team: ask the team before giving it to
-anyone else.
+BMS SILS is a university capstone project of the team `bms-sils-team`. Since 2026-12-14 its repository
+(https://github.com/bms-sils-team/BMS-sils-Application) is public under the MIT License, and this bundle may be passed
+on with this notice and the folder `licenses`. The licence of the platform:
+
+    MIT License
+
+    Copyright (c) 2026 BMS SILS team
+
+    Permission is hereby granted, free of charge, to any person obtaining a copy
+    of this software and associated documentation files (the "Software"), to deal
+    in the Software without restriction, including without limitation the rights
+    to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+    copies of the Software, and to permit persons to whom the Software is
+    furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in all
+    copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+    OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+    SOFTWARE.
 
 ## Python and its packages
 

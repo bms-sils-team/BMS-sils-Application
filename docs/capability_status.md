@@ -83,7 +83,7 @@ found by the pre-flight. Its run is reported as CHK-ENGINE SIMULATION_TIMEOUT (a
 comma separated list: a state of charge of the pack, a random difference of rested voltage between the series
 groups (± mV, with a seed), an Override per group, and the rested cell voltage of every value. Every group always
 has a value, so the warning of 2026-11-10 about a number of values that differs from Ns is gone with the list
-(`tests/python/test_app_soc_table.py`; it replaces `test_app_initial_soc.py` by a decision of the team lead). The
+(`tests/python/test_app_soc_table.py`; it replaces `test_app_initial_soc.py` by a decision of the lead). The
 first pack still starts at 0.99, 0.93 and 0.90.
 
 ## 요약 (한국어)
@@ -98,7 +98,7 @@ first pack still starts at 0.99, 0.93 and 0.90.
 
 ## About this page
 
-The team lead asked three questions about the app: can it build the LG M50T virtual pack with the
+The lead asked three questions about the app: can it build the LG M50T virtual pack with the
 Ns x Np the user sets (Q1), can the team attach the C sources and headers of its host BMS as the
 device under test (Q2), and can it inject faults (Q3). This page gives the answers as the
 capability check of 2026-11-03 found them, with the run folders behind every statement, the limits,

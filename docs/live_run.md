@@ -1,7 +1,7 @@
 # Load settings, a run until Stop and the picture of the closed loop
 
 A closed-loop run can be made from the settings of a load on page ④ of the app, watched while it runs and ended
-with Stop on page ⑤, and looked at as a circuit with its values on pages ⑤ and ⑥ (decisions of the team lead of
+with Stop on page ⑤, and looked at as a circuit with its values on pages ⑤ and ⑥ (decisions of the lead of
 2026-11-16; the look of the pages follows a dSPACE test bench: white pages, blue for what can be operated). Code:
 `bms_core/scenarios.py` (`load_request`, `load_scenario`, `stopped_at`), `engine/+bms_engine/run_job.m` (the third
 argument `live`), `bms_core/adapters/live.py`, `bms_core/tier_b.py` (`run_tier_b(live=, stop=)`),

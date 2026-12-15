@@ -2,7 +2,7 @@
 
 A run can declare how its pack answers a command from outside (a shutdown request, a charger) or a condition of its
 own (below a voltage for a time), as rules of the form "when this happens, these FETs are in this state within this
-time" (decision of the team lead of 2026-11-17: declared once for the pack, on page ③ of the app, in a form that
+time" (decision of the lead of 2026-11-17: declared once for the pack, on page ③ of the app, in a form that
 holds for gauge ICs whose shutdown has other thresholds and times). Code: `bms_core/oracle/responses.py` (the rules
 and their judging), `bms_core/oracle/reference_model.py`, `checks.py`, `physical.py` (where the rules reach the
 checks), `bms_core/oracle/applicability.py` (the conditions of a run), `bms_core/evidence/suite.py` and

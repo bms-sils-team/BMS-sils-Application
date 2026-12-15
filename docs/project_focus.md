@@ -1,6 +1,6 @@
 # Project focus: a firmware verification platform
 
-Decided by the team lead on 2026-11-11 for the final demo of 2026-11-25. Written on 2026-11-12.
+Decided by the lead on 2026-11-11 for the final demo of 2026-11-25. Written on 2026-11-12.
 
 This page says what BMS SILS is, what this project is in one sentence, what the platform verifies and
 what it does not, when the project counts as finished, and what waits. It changes nothing in
@@ -192,7 +192,7 @@ This flow works today (status table of [`README.md`](../README.md),
 
 ## 5. On hold, and after the demo
 
-**On hold until 2026-11-18** (first rehearsal), when the team lead decides:
+**On hold until 2026-11-18** (first rehearsal), when the lead decides:
 
 - How much of the safety concept the presentation and the demo show. The safety core in the repository
   stays as it is; no new work is done on it.
@@ -228,7 +228,7 @@ into the demo would need S3 earlier.
     pack's true RSOC (for example, the lowest group) is written into the requirement first.
 - Separation of the pack code (steps S3 to S5), the screens and the report of the safety concept, sensing
   profiles, the remaining UI items. The thermal model was moved before the demo on 2026-11-16 (section 9).
-- A sensing profile read from the documents of the chip (agreed with the team lead on 2026-11-13): the user
+- A sensing profile read from the documents of the chip (agreed with the lead on 2026-11-13): the user
   attaches the data sheet and the technical reference manual of the gauge or monitor IC, and an AI
   assistant (Claude API) proposes the accuracy of each measured value and the tolerance of the delays.
   Three conditions: every number is shown with the page it comes from, it is shown as a note only after a
@@ -253,7 +253,7 @@ into the demo would need S3 earlier.
 
 ## 7. Decision record (2026-11-11)
 
-Decided by the team lead on 2026-11-11:
+Decided by the lead on 2026-11-11:
 
 1. The subject of the presentation and of the demo is the **firmware verification platform**.
 2. How much of the safety concept the presentation and the demo show: on hold.
@@ -271,7 +271,7 @@ Decided by the team lead on 2026-11-11:
 
 ## 8. Decisions of 2026-11-13: packs of the type gauge IC + host MCU
 
-Decided by the team lead on 2026-11-13. They change item 9 above for this one topic.
+Decided by the lead on 2026-11-13. They change item 9 above for this one topic.
 
 1. Support for packs of the type gauge IC + host MCU starts now, not after the demo.
 2. The values the gauge reports are the values of the virtual pack. A measurement model of the gauge is not
@@ -327,7 +327,7 @@ State on 2026-11-13:
   or ends its process ends the run with a DUT problem that names the tick and its inputs. The second example
   lets its supply go 19 h 10 min after a start at 5 %, and 9 d 21 h 52 min after a start at 50 %.
 
-Decided by the team lead later on 2026-11-13:
+Decided by the lead later on 2026-11-13:
 
 - The point of the platform stays the verification of firmware written in C. Judging how accurate a state
   of charge is has low priority: the plots show it, and no check judges it.
@@ -346,7 +346,7 @@ Decided by the team lead later on 2026-11-13:
 
 ## 9. Decisions of 2026-11-16: adapters and pack features before the demo
 
-Decided by the team lead on 2026-11-16, inside the freeze, as work on `lead/*` branches:
+Decided by the lead on 2026-11-16, inside the freeze, as work on `lead/*` branches:
 
 - **The host MCU adapter (tier 2 of section 3.3) now.** Firmware that does not build on the PC as it is gets an
   adapter that a language model drafts and a person approves ([`docs/ai_adapter.md`](ai_adapter.md)). The

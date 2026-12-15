@@ -1,7 +1,7 @@
 # The state of the FETs when a run starts
 
 A run can say in which state the two FETs of the pack are when it starts: on, the pack is connected from the first
-tick, or off, the pack starts with both FETs off and connects by itself within a given time (decision of the team lead
+tick, or off, the pack starts with both FETs off and connects by itself within a given time (decision of the lead
 of 2026-11-17). Code: `bms_core/oracle/applicability.py` (the conditions a run declares),
 `bms_core/oracle/checks.py` and `bms_core/oracle/reference_model.py` (the rule and the check),
 `bms_core/scenarios.py` (`with_lead_in`), `bms_core/tier_b.py` (the job), `engine/+bms_engine/run_job.m` (the closed

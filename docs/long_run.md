@@ -1,7 +1,7 @@
 # Long runs in the host runner
 
 A long run steps the firmware through hours or days of simulated time, one tick after the other, and writes down
-what the firmware did. It is the third step of the decision of the team lead of 2026-11-13, after the self power
+what the firmware did. It is the third step of the decision of the lead of 2026-11-13, after the self power
 cut of the SMBus example and the commands and reports. Code: [`bms_core/long_run.py`](../bms_core/long_run.py),
 command `python -m bms_core long-run`.
 

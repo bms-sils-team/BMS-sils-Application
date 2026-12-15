@@ -50,74 +50,74 @@ approval by any authority or an assessment.
 
 ## Decisions
 
-All decisions of 2026-11-08 were made by the team lead, who holds both team roles (D-12). The
+All decisions of 2026-11-08 were made by the lead, who holds both team roles (D-12). The
 "Chosen" column is a summary; "Details per decision" below has every sub-item with its source.
 
 | Id | Decision | Status | Chosen | Decided by (role) | Date | Reason |
 |---|---|---|---|---|---|---|
-| D-01 | Amend `PROJECT_DIRECTION.md` so the platform may carry a team-authored DRAFT safety concept as traceability data | approved | the text of design section 1.5, word for word (now in `PROJECT_DIRECTION.md`) | team lead (safety-concept owner) | 2026-11-06 | precondition for any implementation of the safety concept; it keeps the rule that the platform never determines or judges ASIL, FTTI or limits |
-| D-02 | ASIL values and HARA choices | approved | The whole recommendation: one goal per cause with the ASILs of design 4.2 (SG-OVCH D, SG-OVDCH B, SG-OTEMP C, SG-LTCH B, SG-OCUR C, SG-SHORT D in hardware, SG-PROP C, SG-REGEN B, SG-SHOCK B); the eight choices of design 3.5, HE-01..HE-18, the HARA rules and the not-rated combination as drafted. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: per-cause goals trace per DUT channel and keep latent hazards at their lower exposure, with SG-OVCH at D as the conservative anchor (3.5, 4.2) |
-| D-03 | Two-tier concept, hazard limits and detection thresholds | approved | Two tiers as in design 4.4 with hazard limits 4.25 V / 2.00 V / 60 °C / 0 °C while charging / 1.25 × continuous current and detection thresholds COVS 4.23 V, **CUVS 2.44 V** (recommendation 2.10 V), OTS 57 °C, UTC 2 °C (v3), 1.2 × continuous current; N = 3 ticks; tier 1 related, not credited; no decomposition; immediate tier-2 cut in every mode. The user-facing addition to 8-1 is D-20. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | team lead: full agreement with the two tiers, with a simple threshold display and the user's values first (sheet note 8-1, message 1); clarification Q1: 2.50 V stays the tier-1 threshold, 2.44 V is tier 2 and 2.00 V the hazard limit (SR-05 margin 0.44 V ≥ 0.06 V); Q2: N = 3 keeps the 4-tick budget of D-04 |
-| D-04 | FTTI values, reference point and budgets | approved | The whole recommendation: SG-OVCH 800 ms; SG-OTEMP, SG-LTCH, SG-OCUR 1.0 s; SG-OVDCH no short FTTI (latch before the next charge, 1.0 s design rule for the cut); SG-SHORT 100 ms (hardware); counted from the true crossing of the detection threshold; sensing 100 ms + 4 ticks + switch 50 ms + margin ≥ 150 ms in integers; hold K = 1 as an approved exception; SG-LTCH relaxation later. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: the ASIL D source value (800 ms) for the ASIL D goal and Marcos 2021 (1.0 s) for the others, inside the verified 0.1–1.0 s range; 0.8 s costs nothing at ts = 0.1 s with N = 3 (4.3.2, 4.3.4) |
-| D-05 | ASIL of regulation-driven requirements | approved | FSR-DIAG-01, FSR-WARN-01/02, FSR-OCUR-05 and the eight TSR/SWSR rows below them stay QM and not credited, linked by `related_goals` and `regulation_refs`; D-05 is reopened if a warning is used as the argument for a C class (for example C2). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the HARA gives no credit to warnings, and ASIL inheritance happens only through credited links (3.1, 5.1) |
-| D-06 | Regulations and editions in scope | approved | The list of design 6.2: UN R100 03 series (main) with the 05 series 6.15 and Annex 9K para 5; KMVSS 제18조의3, 제112조의14 with 시행세칙 별표1 제48호, and 자동차관리법 제30조의7; GB 38031-2025 (notified draft, paraphrased); ISO 6469-1:2019 + Amd 1:2022 by clause title only. The 3S4P pack is stated as a low-voltage surrogate; A-01 is confirmed. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: the Korean protection tests nearly transpose R100 03-series Annex 9, so one REG family serves both; the 05 series is needed only for the propagation warning (6.2, 6.6) |
-| D-07 | DUT interface v3 and the v2 fail-safe policy meanwhile | approved | DUT interface v2 and its fail-safe rule stay unchanged for the demo; the driving case stays the recorded realisation gap DEV-03. Interface v3 starts after the demo (Phase 3); the roadmap names the eight items of the recommendation. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: FSR-SENS-01 is mode-conditional, so v2's behaviour is a recorded gap, not a conflict, and the pre-demo plan must not change REQSET-M50T-3S4P-V0 (5.3, 5.8, 9.1) |
-| D-08 | OT fault bit as the UN R100 6.14 thermal-event signal | approved | No: the OT fault bit is not used as the signal; matrix D row 8 shows "missing" until the v3 warning output exists. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the regulation means a temperature significantly above the maximum operating temperature (65 °C team value), not the 55 °C trip |
-| D-09 | Safety mechanisms the DUT must implement | approved | v2 now: tier-2 trips via the safety profile, fail-safe on invalid input, configuration and state, defined post-fail-safe behaviour; v3: the ten mechanisms of list B; outside the DUT: the six items of list C. Calibration scheduling stays outside the DUT (recommendation) and is checked in SIL by the Phase 2 reference scheduler (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: list A fits the v2 contract, list B needs v3 inputs, outputs or state, list C is hardware or target work (2.3, 4.4, 5.6) |
-| D-10 | Clause-number corrections in the evidence map | approved | Correct the ISO 26262-6:2018 clause numbers now from the two secondary sources, marked "secondary source, to verify"; check them against a university-library copy before the final report; merge the three new-item lists into one (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: two secondary sources agree on numbers that differ from today's map, and the mark shows that they are not yet verified (1.6, 7.2) |
-| D-11 | Post-fail-safe behaviour and latches | approved | Now (v2): per-channel recovery (REQ-FS-AFTER-02 as written); with v3: latched until reset; the v2 quasi-latch is evaluated after the demo and not used for it; for repeated current trips (DEV-08) a retry limit or a latch is chosen when v3 is designed. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: (a) matches the native v2 behaviour and makes the undefined REQ-FS-AFTER-01 checkable; latch and reset are v3 items (5.5, 5.6) |
-| D-12 | Approval roles and version binding | approved | Approvals are bound to a version and a content sha256; role names "safety-concept owner (team role)" and "requirements owner (team role)". The team lead holds both roles until a requirements owner is named (deviation). Approval entries are recorded with their hash at decision time and shown as approved; the loader's hash check comes in Phase 2 (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation for the binding and the role names (instruction "the rest as recommended"); the team lead decides alone and no second person is named, so one person holds both roles (default, Process below) |
-| D-13 | Numeric DRAFT parameters | approved | The draft values are accepted (sensor accuracy, allowances, latch 2.01 V, comparator 4.24 V with ≤ 5 mV, current factors 1.2 and 1.25, margin ≥ 150 ms, hold K = 1, brake blending 200 ms, declared maximum charge current 9.70 A, plausibility windows, mission envelope and error split, REG parameters of design 6.4), except CUVS 2.44 V (D-03). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"; no per-value review is recorded: the sheet's bulk box, which would mean "reviewed one by one, nothing to change", is not checked); the detection thresholds and current factors follow the team lead's D-03 answers (CUVS 2.44 V), the margin and the hold the D-04 answers |
-| D-14 | Unit-level profile items and tools | approved | Keep design 7.7a (U1–U7) at the unit ASIL D; U1 covers or justifies every statement, decision and MC/DC condition; one MISRA-capable analyser, named after a tool trial; a written data-flow analysis before any tool-based one, done in Phase 2 (default); Tier A coverage with clang/LLVM in MC/DC mode, cross-checked with Simulink Coverage (default; the design 7.3 proposal). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the DUT unit takes the highest ASIL of its requirements, D (7.1, 7.7) |
-| D-15 | When to fix the datasheet page citations | approved | After the demo, together with a full Tier A/B rerun (8 rows, 11 citations in REQSET-M50T-3S4P-V0: the 7 rows and 9 citations the sheet found, plus REQ-CUV-TRIP-01 found on 2026-11-09); V0 stays byte-identical until then. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: editing V0 changes its sha256 while run records, suites and `dut/dut_params_v2.json` point to the old hash, and nothing checks that today (9.1) |
-| D-16 | Arbitration between battery goals and SG-PROP / SG-REGEN | approved | Option (a): at tier-1 limits while driving the protection warns and limits power, without a cut; at a tier-2 detection threshold it cuts at once in every mode; no emergency operation after a detection threshold. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: it keeps every battery FTTI meaningful and needs no EOTTI value without a source (4.7) |
-| D-17 | Korean status words and forbidden-word lists | approved | The four Korean status words of design section 0 and the forbidden-word lists are adopted; the longer lists in `requirements_draft.yaml` are the reference (sheet suggestion); verdicts stay PASS / FAIL / INCONCLUSIVE in English on every screen (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: other translations read like a verdict about the standard; status and verdict stay separate columns (section 0, 8.2) |
-| D-18 | Handling of research notes that restate ISO tables | approved | Keep `research_iso26262.md` out of the repository and all deliverables and redact §4.3–4.5 and §5.4 just before anyone shares the folder; exclude the revision-1 design backup and the downloaded third-party documents from any sharing (sheet suggestion); Claude redacts at the team lead's request, and the notes stay in a local folder outside the repository and OneDrive (default). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the note restates secondary-source recommendation levels of ISO tables cell by cell, and paid standards are cited by number only (1.6) |
-| D-19 | Legitimate pulse currents and the current-limit form | approved | Keep pulse currents above the continuous rating out of the MISSION envelope until a pulse rating is known (DEV-09 stays visible); keep the fixed limit (1.2 × continuous rating, 0.3 s) now and consider an I²t limit in v3; the pulse values stay blank. | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: no source gives the M50T pulse rating, and the design does not create values without a source (5.8, A-32) |
-| D-20 | Threshold precedence and abnormal settings | approved | The user's thresholds are used and blank fields take the recommended values (tier 1 from `bms_core/recommend.py`, tier 2 from D-03); with only tier-1 values entered, the recommended tier-2 protection applies as well. A setting on the unsafe side of the cell-specification safety envelope is an abnormal setting: it is marked, the run still uses it, and it gets its own FAIL check row (full text below). | team lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | team lead: message 1 (user-set protection thresholds come first, recommended values otherwise; a parameter outside the range the cell specification gives with two-tier protection is abnormal), clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude from these sources (the team lead confirmed the wording on 2026-11-09) |
+| D-01 | Amend `PROJECT_DIRECTION.md` so the platform may carry a team-authored DRAFT safety concept as traceability data | approved | the text of design section 1.5, word for word (now in `PROJECT_DIRECTION.md`) | lead (safety-concept owner) | 2026-11-06 | precondition for any implementation of the safety concept; it keeps the rule that the platform never determines or judges ASIL, FTTI or limits |
+| D-02 | ASIL values and HARA choices | approved | The whole recommendation: one goal per cause with the ASILs of design 4.2 (SG-OVCH D, SG-OVDCH B, SG-OTEMP C, SG-LTCH B, SG-OCUR C, SG-SHORT D in hardware, SG-PROP C, SG-REGEN B, SG-SHOCK B); the eight choices of design 3.5, HE-01..HE-18, the HARA rules and the not-rated combination as drafted. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: per-cause goals trace per DUT channel and keep latent hazards at their lower exposure, with SG-OVCH at D as the conservative anchor (3.5, 4.2) |
+| D-03 | Two-tier concept, hazard limits and detection thresholds | approved | Two tiers as in design 4.4 with hazard limits 4.25 V / 2.00 V / 60 °C / 0 °C while charging / 1.25 × continuous current and detection thresholds COVS 4.23 V, **CUVS 2.44 V** (recommendation 2.10 V), OTS 57 °C, UTC 2 °C (v3), 1.2 × continuous current; N = 3 ticks; tier 1 related, not credited; no decomposition; immediate tier-2 cut in every mode. The user-facing addition to 8-1 is D-20. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | lead: full agreement with the two tiers, with a simple threshold display and the user's values first (sheet note 8-1, message 1); clarification Q1: 2.50 V stays the tier-1 threshold, 2.44 V is tier 2 and 2.00 V the hazard limit (SR-05 margin 0.44 V ≥ 0.06 V); Q2: N = 3 keeps the 4-tick budget of D-04 |
+| D-04 | FTTI values, reference point and budgets | approved | The whole recommendation: SG-OVCH 800 ms; SG-OTEMP, SG-LTCH, SG-OCUR 1.0 s; SG-OVDCH no short FTTI (latch before the next charge, 1.0 s design rule for the cut); SG-SHORT 100 ms (hardware); counted from the true crossing of the detection threshold; sensing 100 ms + 4 ticks + switch 50 ms + margin ≥ 150 ms in integers; hold K = 1 as an approved exception; SG-LTCH relaxation later. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: the ASIL D source value (800 ms) for the ASIL D goal and Marcos 2021 (1.0 s) for the others, inside the verified 0.1–1.0 s range; 0.8 s costs nothing at ts = 0.1 s with N = 3 (4.3.2, 4.3.4) |
+| D-05 | ASIL of regulation-driven requirements | approved | FSR-DIAG-01, FSR-WARN-01/02, FSR-OCUR-05 and the eight TSR/SWSR rows below them stay QM and not credited, linked by `related_goals` and `regulation_refs`; D-05 is reopened if a warning is used as the argument for a C class (for example C2). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the HARA gives no credit to warnings, and ASIL inheritance happens only through credited links (3.1, 5.1) |
+| D-06 | Regulations and editions in scope | approved | The list of design 6.2: UN R100 03 series (main) with the 05 series 6.15 and Annex 9K para 5; KMVSS 제18조의3, 제112조의14 with 시행세칙 별표1 제48호, and 자동차관리법 제30조의7; GB 38031-2025 (notified draft, paraphrased); ISO 6469-1:2019 + Amd 1:2022 by clause title only. The 3S4P pack is stated as a low-voltage surrogate; A-01 is confirmed. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: the Korean protection tests nearly transpose R100 03-series Annex 9, so one REG family serves both; the 05 series is needed only for the propagation warning (6.2, 6.6) |
+| D-07 | DUT interface v3 and the v2 fail-safe policy meanwhile | approved | DUT interface v2 and its fail-safe rule stay unchanged for the demo; the driving case stays the recorded realisation gap DEV-03. Interface v3 starts after the demo (Phase 3); the roadmap names the eight items of the recommendation. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: FSR-SENS-01 is mode-conditional, so v2's behaviour is a recorded gap, not a conflict, and the pre-demo plan must not change REQSET-M50T-3S4P-V0 (5.3, 5.8, 9.1) |
+| D-08 | OT fault bit as the UN R100 6.14 thermal-event signal | approved | No: the OT fault bit is not used as the signal; matrix D row 8 shows "missing" until the v3 warning output exists. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the regulation means a temperature significantly above the maximum operating temperature (65 °C team value), not the 55 °C trip |
+| D-09 | Safety mechanisms the DUT must implement | approved | v2 now: tier-2 trips via the safety profile, fail-safe on invalid input, configuration and state, defined post-fail-safe behaviour; v3: the ten mechanisms of list B; outside the DUT: the six items of list C. Calibration scheduling stays outside the DUT (recommendation) and is checked in SIL by the Phase 2 reference scheduler (default). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: list A fits the v2 contract, list B needs v3 inputs, outputs or state, list C is hardware or target work (2.3, 4.4, 5.6) |
+| D-10 | Clause-number corrections in the evidence map | approved | Correct the ISO 26262-6:2018 clause numbers now from the two secondary sources, marked "secondary source, to verify"; check them against a university-library copy before the final report; merge the three new-item lists into one (default). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: two secondary sources agree on numbers that differ from today's map, and the mark shows that they are not yet verified (1.6, 7.2) |
+| D-11 | Post-fail-safe behaviour and latches | approved | Now (v2): per-channel recovery (REQ-FS-AFTER-02 as written); with v3: latched until reset; the v2 quasi-latch is evaluated after the demo and not used for it; for repeated current trips (DEV-08) a retry limit or a latch is chosen when v3 is designed. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: (a) matches the native v2 behaviour and makes the undefined REQ-FS-AFTER-01 checkable; latch and reset are v3 items (5.5, 5.6) |
+| D-12 | Approval roles and version binding | approved | Approvals are bound to a version and a content sha256; role names "safety-concept owner (team role)" and "requirements owner (team role)". The lead holds both roles until a requirements owner is named (deviation). Approval entries are recorded with their hash at decision time and shown as approved; the loader's hash check comes in Phase 2 (default). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation for the binding and the role names (instruction "the rest as recommended"); the lead decides alone and no second person is named, so one person holds both roles (default, Process below) |
+| D-13 | Numeric DRAFT parameters | approved | The draft values are accepted (sensor accuracy, allowances, latch 2.01 V, comparator 4.24 V with ≤ 5 mV, current factors 1.2 and 1.25, margin ≥ 150 ms, hold K = 1, brake blending 200 ms, declared maximum charge current 9.70 A, plausibility windows, mission envelope and error split, REG parameters of design 6.4), except CUVS 2.44 V (D-03). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"; no per-value review is recorded: the sheet's bulk box, which would mean "reviewed one by one, nothing to change", is not checked); the detection thresholds and current factors follow the lead's D-03 answers (CUVS 2.44 V), the margin and the hold the D-04 answers |
+| D-14 | Unit-level profile items and tools | approved | Keep design 7.7a (U1–U7) at the unit ASIL D; U1 covers or justifies every statement, decision and MC/DC condition; one MISRA-capable analyser, named after a tool trial; a written data-flow analysis before any tool-based one, done in Phase 2 (default); Tier A coverage with clang/LLVM in MC/DC mode, cross-checked with Simulink Coverage (default; the design 7.3 proposal). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the DUT unit takes the highest ASIL of its requirements, D (7.1, 7.7) |
+| D-15 | When to fix the datasheet page citations | approved | After the demo, together with a full Tier A/B rerun (8 rows, 11 citations in REQSET-M50T-3S4P-V0: the 7 rows and 9 citations the sheet found, plus REQ-CUV-TRIP-01 found on 2026-11-09); V0 stays byte-identical until then. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: editing V0 changes its sha256 while run records, suites and `dut/dut_params_v2.json` point to the old hash, and nothing checks that today (9.1) |
+| D-16 | Arbitration between battery goals and SG-PROP / SG-REGEN | approved | Option (a): at tier-1 limits while driving the protection warns and limits power, without a cut; at a tier-2 detection threshold it cuts at once in every mode; no emergency operation after a detection threshold. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: it keeps every battery FTTI meaningful and needs no EOTTI value without a source (4.7) |
+| D-17 | Korean status words and forbidden-word lists | approved | The four Korean status words of design section 0 and the forbidden-word lists are adopted; the longer lists in `requirements_draft.yaml` are the reference (sheet suggestion); verdicts stay PASS / FAIL / INCONCLUSIVE in English on every screen (default). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (box "accept the whole recommendation" checked); design reason: other translations read like a verdict about the standard; status and verdict stay separate columns (section 0, 8.2) |
+| D-18 | Handling of research notes that restate ISO tables | approved | Keep `research_iso26262.md` out of the repository and all deliverables and redact §4.3–4.5 and §5.4 just before anyone shares the folder; exclude the revision-1 design backup and the downloaded third-party documents from any sharing (sheet suggestion); Claude redacts at the lead's request, and the notes stay in a local folder outside the repository and OneDrive (default). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: the note restates secondary-source recommendation levels of ISO tables cell by cell, and paid standards are cited by number only (1.6) |
+| D-19 | Legitimate pulse currents and the current-limit form | approved | Keep pulse currents above the continuous rating out of the MISSION envelope until a pulse rating is known (DEV-09 stays visible); keep the fixed limit (1.2 × continuous rating, 0.3 s) now and consider an I²t limit in v3; the pulse values stay blank. | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | accepted the design recommendation (instruction "the rest as recommended"); design reason: no source gives the M50T pulse rating, and the design does not create values without a source (5.8, A-32) |
+| D-20 | Threshold precedence and abnormal settings | approved | The user's thresholds are used and blank fields take the recommended values (tier 1 from `bms_core/recommend.py`, tier 2 from D-03); with only tier-1 values entered, the recommended tier-2 protection applies as well. A setting on the unsafe side of the cell-specification safety envelope is an abnormal setting: it is marked, the run still uses it, and it gets its own FAIL check row (full text below). | lead (safety-concept owner and requirements owner, see D-12) | 2026-11-08 | lead: message 1 (user-set protection thresholds come first, recommended values otherwise; a parameter outside the range the cell specification gives with two-tier protection is abnormal), clarification Q3 and the D-03 notes 8-1 and 8-6 (2); the English text was written by Claude from these sources (the lead confirmed the wording on 2026-11-09) |
 
 ## Details per decision
 
 Source tags used below:
 
-- **team lead (box)**: the team lead checked this box on the sheet.
-- **team lead (bulk box)**: covered by the box "accept the whole recommendation" that the team lead
+- **lead (box)**: the lead checked this box on the sheet.
+- **lead (bulk box)**: covered by the box "accept the whole recommendation" that the lead
   checked on the sheet; the box text lists what the recommendation means per sub-item.
-- **team lead (value)**: the team lead wrote this value or text on the sheet.
-- **team lead (Qn)**: settled in the clarification dialog of 2026-11-08 (the answers are final).
+- **lead (value)**: the lead wrote this value or text on the sheet.
+- **lead (Qn)**: settled in the clarification dialog of 2026-11-08 (the answers are final).
 - **design recommendation**: the sheet leaves this open; the design's recommendation (section 10
-  and the section it cites) applies under the team lead's instruction "the rest as recommended"
+  and the section it cites) applies under the lead's instruction "the rest as recommended"
   (message 2).
 - **sheet suggestion**: the design has no recommendation here; the sheet writer's safe choice
   (marked on the sheet as the writer's opinion) applies under the same instruction.
-- **default**: no recommendation existed; default chosen by the assistant under the team lead's
-  instruction of 2026-11-08; the team lead may change it.
+- **default**: no recommendation existed; default chosen by the assistant under the lead's
+  instruction of 2026-11-08; the lead may change it.
 
 No sheet carries a written reason or question; the reasons above come from the messages, the
 clarifications and the design.
 
 ### D-02 ASIL values and HARA choices
 
-Team lead's answer (verbatim, the only mark on the sheet, line 460):
+Lead's answer (verbatim, the only mark on the sheet, line 460):
 
 > [V] 권고안 전체 채택 (8-1 ~ 8-13 모두 권고: 원인별 목표, 4.2절의 ASIL, 3.5절 판단 8개 모두 초안,
 > HE-01~HE-18 초안, HARA 규칙과 평가 제외 그대로)
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8-1 Goal granularity | one goal per cause: the nine goals of design 4.2; no aggregated thermal goal at D | team lead (bulk box) |
-| 8-2 Severity of the garage fire (HE-01) | S3; SG-OVCH and HE-12 stay D | team lead (bulk box) |
-| 8-3 Exposure of charging (OS-01) | E4 (charging counts as operating time) | team lead (bulk box) |
-| 8-4 Exposure of cold charging (OS-06) | E2; SG-LTCH stays B | team lead (bulk box) |
-| 8-5 Controllability of propulsion loss (HE-09) | C3; SG-PROP stays C | team lead (bulk box) |
-| 8-6 Severity of a discharge over-current (HE-08) | S3; SG-OCUR stays C, incl. OCCS and OCDS | team lead (bulk box) |
-| 8-7 Controllability of a regen loss (HE-14) | C2; SG-REGEN stays B | team lead (bulk box) |
-| 8-8 Situation of an external short (HE-17) | OS-01 unattended charging, C3, ASIL D; SG-SHORT stays D, allocated to hardware | team lead (bulk box) |
-| 8-9 Exposure of hot cells while AC charging (HE-18) | E2; HE-18 stays B, SG-OTEMP stays C | team lead (bulk box) |
-| 8-10 HARA rules (design 3.1) | all adopted as written | team lead (bulk box) |
-| 8-11 Not-rated MB-05a × OS-01 | kept not rated (capability argument, A-10) | team lead (bulk box) |
-| 8-12 HE-01..HE-18 | as drafted in design 3.4 (S/E/C, ASIL): HE-01 S3/E4/C3 D; HE-02 S3/E3/C2 B; HE-03 S3/E2/C3 B; HE-04 S3/E2/C3 B; HE-05 S3/E3/C3 C; HE-06 S3/E2/C3 B; HE-07 S3/E3/C2 B; HE-08 S3/E4/C2 C; HE-09 S2/E4/C3 C; HE-10 S1/E4/C1 QM; HE-11 S1/E2/C1 QM; HE-12 S3/E4/C3 D; HE-13 S3/E2/C3 B; HE-14 S2/E4/C2 B; HE-15 S2/E3/C2 A; HE-16 S3/E2/C3 B; HE-17 S3/E4/C3 D; HE-18 S3/E2/C3 B | team lead (bulk box) |
-| 8-13 Goal ASILs | SG-OVCH D, SG-OVDCH B, SG-OTEMP C, SG-LTCH B, SG-OCUR C, SG-SHORT D (hardware), SG-PROP C, SG-REGEN B, SG-SHOCK B (outside the DUT); HE-10 and HE-11 are QM without a goal; tier-2 rows inherit COVS D, CUVS B, OTS C, UTC B, OCCS and OCDS C | team lead (bulk box) |
+| 8-1 Goal granularity | one goal per cause: the nine goals of design 4.2; no aggregated thermal goal at D | lead (bulk box) |
+| 8-2 Severity of the garage fire (HE-01) | S3; SG-OVCH and HE-12 stay D | lead (bulk box) |
+| 8-3 Exposure of charging (OS-01) | E4 (charging counts as operating time) | lead (bulk box) |
+| 8-4 Exposure of cold charging (OS-06) | E2; SG-LTCH stays B | lead (bulk box) |
+| 8-5 Controllability of propulsion loss (HE-09) | C3; SG-PROP stays C | lead (bulk box) |
+| 8-6 Severity of a discharge over-current (HE-08) | S3; SG-OCUR stays C, incl. OCCS and OCDS | lead (bulk box) |
+| 8-7 Controllability of a regen loss (HE-14) | C2; SG-REGEN stays B | lead (bulk box) |
+| 8-8 Situation of an external short (HE-17) | OS-01 unattended charging, C3, ASIL D; SG-SHORT stays D, allocated to hardware | lead (bulk box) |
+| 8-9 Exposure of hot cells while AC charging (HE-18) | E2; HE-18 stays B, SG-OTEMP stays C | lead (bulk box) |
+| 8-10 HARA rules (design 3.1) | all adopted as written | lead (bulk box) |
+| 8-11 Not-rated MB-05a × OS-01 | kept not rated (capability argument, A-10) | lead (bulk box) |
+| 8-12 HE-01..HE-18 | as drafted in design 3.4 (S/E/C, ASIL): HE-01 S3/E4/C3 D; HE-02 S3/E3/C2 B; HE-03 S3/E2/C3 B; HE-04 S3/E2/C3 B; HE-05 S3/E3/C3 C; HE-06 S3/E2/C3 B; HE-07 S3/E3/C2 B; HE-08 S3/E4/C2 C; HE-09 S2/E4/C3 C; HE-10 S1/E4/C1 QM; HE-11 S1/E2/C1 QM; HE-12 S3/E4/C3 D; HE-13 S3/E2/C3 B; HE-14 S2/E4/C2 B; HE-15 S2/E3/C2 A; HE-16 S3/E2/C3 B; HE-17 S3/E4/C3 D; HE-18 S3/E2/C3 B | lead (bulk box) |
+| 8-13 Goal ASILs | SG-OVCH D, SG-OVDCH B, SG-OTEMP C, SG-LTCH B, SG-OCUR C, SG-SHORT D (hardware), SG-PROP C, SG-REGEN B, SG-SHOCK B (outside the DUT); HE-10 and HE-11 are QM without a goal; tier-2 rows inherit COVS D, CUVS B, OTS C, UTC B, OCCS and OCDS C | lead (bulk box) |
 
 - Deviations: none.
 - Follow-up: 9.6 Phase 1 item 2 (concept file with the approved ASILs and the approval record),
@@ -130,7 +130,7 @@ Team lead's answer (verbatim, the only mark on the sheet, line 460):
 
 ### D-03 Two-tier concept with hazard limits and detection thresholds
 
-The team lead answered item by item (the bulk box is not checked). Answers in the team lead's
+The lead answered item by item (the bulk box is not checked). Answers in the lead's
 words (verbatim):
 
 > 8-1 (line 316): [V] 직접 입력: 2단 보호 채택안에는 전적으로 동의, 단 사용자가 시뮬레이션을 진행할
@@ -147,22 +147,22 @@ words (verbatim):
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8-1 Protection structure | two tiers as in design 4.4 (full agreement), plus the addition: before a run the threshold setup offers tier 1 and tier 2 in a simple display, and when the user enters only tier-1 values the recommended tier-2 protection applies as well; recorded as D-20 | team lead (value) |
-| 8-2 Margin rule SR-05 | adopted: \|hazard limit − detection threshold\| ≥ sensor error + rise allowance | team lead (box) |
-| 8-3 Status of tier 1 | related, not credited for the battery goals; only the no-cut-before-qualification property of the discharge-side tier-1 rows is credited to SG-PROP (SWSR-PROP-04a) | team lead (box) |
-| 8-4 ASIL decomposition | none | team lead (box) |
-| 8-5 (1) Hazard limit, over-charge | max group voltage ≤ 4.25 V (datasheet 2.6) | team lead (value) |
-| 8-5 (2) Hazard limit, over-discharge | min group voltage ≥ 2.00 V (datasheet 2.8). The sheet value "2.5" was superseded by Q1: 2.50 V, the cell-specification minimum discharge voltage, stays the tier-1 threshold CUV (REQ-CUV-TRIP-01). | team lead (Q1); the value written on the sheet (2.5) was superseded |
-| 8-5 (3) Hazard limit, over-temperature | hottest cell ≤ 60 °C (Marcos 2021, A-11) | team lead (value) |
-| 8-5 (4) Hazard limit, cold charging | coldest cell ≥ 0 °C while charging (datasheet p.9) | team lead (value) |
-| 8-5 (5) Hazard limit, over-current (team proxy) | sustained current above 1.25 × the maximum continuous current of the active temperature region (A-14) | team lead (value) |
-| 8-6 (1) COVS | 4.23 V (4.25 − 0.010 sensor error − 0.010 rise allowance) | team lead (value) |
-| 8-6 (2) CUVS | **2.44 V**, the team lead's value (recommendation 2.10 V = 2.00 + 0.010 + 0.050, rounded up). SR-05: 2.44 − 2.00 = 0.44 V ≥ 0.010 + 0.050 V. Below 2.44 V the discharge path is cut at once (8-8). The note asks that a threshold the user wants before a run is applied (D-20). | team lead (value), confirmed by Q1 |
-| 8-6 (3) OTS | 57 °C (60 − 2 K − 1 K) | team lead (value) |
-| 8-6 (4) UTC (charge only, v3) | 2 °C (0 + 2 K) | team lead (value) |
-| 8-6 (5) Current detection factor | 1.2 × the maximum continuous current of the active region (25 °C run: OCCS 16.30 A, OCDS −34.92 A) | team lead (value) |
-| 8-7 Tier-2 qualification N | 3 ticks. The sheet value "4" was superseded by Q2. | team lead (Q2); the value written on the sheet (4) was superseded |
-| 8-8 Tier-2 reaction | cut at once in every operating mode (the battery goal wins at its threshold; arbitration in D-16). Paths per goal (design 4.2): over-charge cuts charging incl. regen (latch in v3); cold charging cuts charging only; over-temperature cuts both paths; over-discharge cuts discharging, plus the charge-inhibit latch (v3); over-current cuts the path of its direction | team lead (box) |
+| 8-1 Protection structure | two tiers as in design 4.4 (full agreement), plus the addition: before a run the threshold setup offers tier 1 and tier 2 in a simple display, and when the user enters only tier-1 values the recommended tier-2 protection applies as well; recorded as D-20 | lead (value) |
+| 8-2 Margin rule SR-05 | adopted: \|hazard limit − detection threshold\| ≥ sensor error + rise allowance | lead (box) |
+| 8-3 Status of tier 1 | related, not credited for the battery goals; only the no-cut-before-qualification property of the discharge-side tier-1 rows is credited to SG-PROP (SWSR-PROP-04a) | lead (box) |
+| 8-4 ASIL decomposition | none | lead (box) |
+| 8-5 (1) Hazard limit, over-charge | max group voltage ≤ 4.25 V (datasheet 2.6) | lead (value) |
+| 8-5 (2) Hazard limit, over-discharge | min group voltage ≥ 2.00 V (datasheet 2.8). The sheet value "2.5" was superseded by Q1: 2.50 V, the cell-specification minimum discharge voltage, stays the tier-1 threshold CUV (REQ-CUV-TRIP-01). | lead (Q1); the value written on the sheet (2.5) was superseded |
+| 8-5 (3) Hazard limit, over-temperature | hottest cell ≤ 60 °C (Marcos 2021, A-11) | lead (value) |
+| 8-5 (4) Hazard limit, cold charging | coldest cell ≥ 0 °C while charging (datasheet p.9) | lead (value) |
+| 8-5 (5) Hazard limit, over-current (team proxy) | sustained current above 1.25 × the maximum continuous current of the active temperature region (A-14) | lead (value) |
+| 8-6 (1) COVS | 4.23 V (4.25 − 0.010 sensor error − 0.010 rise allowance) | lead (value) |
+| 8-6 (2) CUVS | **2.44 V**, the lead's value (recommendation 2.10 V = 2.00 + 0.010 + 0.050, rounded up). SR-05: 2.44 − 2.00 = 0.44 V ≥ 0.010 + 0.050 V. Below 2.44 V the discharge path is cut at once (8-8). The note asks that a threshold the user wants before a run is applied (D-20). | lead (value), confirmed by Q1 |
+| 8-6 (3) OTS | 57 °C (60 − 2 K − 1 K) | lead (value) |
+| 8-6 (4) UTC (charge only, v3) | 2 °C (0 + 2 K) | lead (value) |
+| 8-6 (5) Current detection factor | 1.2 × the maximum continuous current of the active region (25 °C run: OCCS 16.30 A, OCDS −34.92 A) | lead (value) |
+| 8-7 Tier-2 qualification N | 3 ticks. The sheet value "4" was superseded by Q2. | lead (Q2); the value written on the sheet (4) was superseded |
+| 8-8 Tier-2 reaction | cut at once in every operating mode (the battery goal wins at its threshold; arbitration in D-16). Paths per goal (design 4.2): over-charge cuts charging incl. regen (latch in v3); cold charging cuts charging only; over-temperature cuts both paths; over-discharge cuts discharging, plus the charge-inhibit latch (v3); over-current cuts the path of its direction | lead (box) |
 
 Per-region current values for 3S4P (detection 1.2 × / hazard proxy 1.25 ×): charge [−100, 25) °C
 6.98 / 7.28 A; charge [25, 200] °C 16.30 / 16.98 A; discharge [−100, 10) °C −11.64 / −12.13 A;
@@ -177,7 +177,7 @@ Clarifications of 2026-11-08 (the answers are final):
   tier-1 operating threshold (CUV, REQ-CUV-TRIP-01); the tier-2 detection threshold CUVS is 2.44 V;
   the hazard limit stays 2.00 V (datasheet item 2.8). Order 2.50 > 2.44 > 2.00; SR-05 margin
   0.44 V ≥ 0.06 V. Below 2.44 V is abnormal and the discharge path is cut at once (tier-2 reaction,
-  8-8). The team lead was told the known consequence: 2.44 V is higher than 2.10 V, so a large
+  8-8). The lead was told the known consequence: 2.44 V is higher than 2.10 V, so a large
   discharge current at low SOC can trigger the tier-2 cut while driving more often (SG-PROP).
 - **Q2.** The D-03 answer 8-7 had N = 4 ticks, while the accepted D-04 recommendation fixes
   B_sw = 4 ticks = N 3 + d 1. Answer: N = 3 (the recommendation): budget 4 ticks = 400 ms, SG-OVCH
@@ -187,7 +187,7 @@ Clarifications of 2026-11-08 (the answers are final):
 - Deviations: (1) CUVS 2.44 V instead of the recommended 2.10 V. The band between CUV 2.50 V and
   CUVS narrows from 0.40 V to 0.06 V; at low SOC a large discharge current can reach the tier-2 cut
   while driving more often (SG-PROP), which weakens assumption A-28 for the under-voltage channel.
-  The team lead accepted this (Q1). (2) 8-1 was answered with own text instead of option (a): the
+  The lead accepted this (Q1). (2) 8-1 was answered with own text instead of option (a): the
   structure is the recommended one, plus the user-facing addition recorded as D-20.
 - Follow-up: 9.6 Phase 1 item 1 (schema 1.1 and loader with `max_exclusive`), item 2 (Document 2
   with CUVS 2.44 V; REQSET-M50T-3S4P-V0 unchanged), item 3 (SR-05 and SR-10, compared in integer
@@ -205,7 +205,7 @@ Clarifications of 2026-11-08 (the answers are final):
 
 ### D-04 FTTI values, reference point and budgets
 
-Team lead's answer (verbatim, the only mark on the sheet, line 401):
+Lead's answer (verbatim, the only mark on the sheet, line 401):
 
 > [V] 권고안 전체 채택 (8-1 ~ 8-6 모두 권고: SG-OVCH 800 ms, SG-OTEMP·SG-LTCH·SG-OCUR 1.0 s,
 > SG-OVDCH 짧은 FTTI 없음(래치 + 방전 차단 1.0 s 설계 규칙), SG-SHORT 100 ms 하드웨어, 정보용 FTTI
@@ -214,18 +214,18 @@ Team lead's answer (verbatim, the only mark on the sheet, line 401):
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8-1 FTTI approach | SG-OVCH 0.8 s, the other battery goals 1.0 s | team lead (bulk box) |
-| 8-2 (1) SG-OVCH | 800 ms (ASIL D source Infineon AN1104; margin 250 ms) | team lead (bulk box) |
-| 8-2 (2) SG-OTEMP | 1000 ms (Marcos 2021) | team lead (bulk box) |
-| 8-2 (3) SG-LTCH | 1000 ms (relaxation later, 8-6) | team lead (bulk box) |
-| 8-2 (4) SG-OCUR | 1000 ms | team lead (bulk box) |
-| 8-2 (5) SG-OVDCH | no short FTTI; the charge-inhibit latch is set as soon as its condition qualifies and persisted before power-down (v3); the discharge cut (CUVS, now 2.44 V) uses the 1.0 s design rule (100 + 400 + 50 ms + margin 450 ms) | team lead (bulk box) |
-| 8-2 (6) SG-SHORT | 100 ms from the short-circuit onset, allocated to hardware; the software over-current trip is a non-credited backup | team lead (bulk box) |
-| 8-2 (7) Informative FTTIs | SG-PROP 200 ms, SG-REGEN 200 ms (AoU-13), SG-SHOCK 30 ms (not applicable in SIL) | team lead (bulk box) |
-| 8-3 Reference point | the true signal crossing the detection threshold while the causing condition persists; the sensing share is inside the budget | team lead (bulk box) |
-| 8-4 Budget | sensing 100 ms (A-03); B_sw 4 ticks = N 3 + d 1 = 400 ms; switch 50 ms (A-04); margin ≥ 150 ms (A-33); integer arithmetic (FHTI 550 ms) | team lead (bulk box) |
-| 8-5 Hold K = 1 (v3) | approved exception: n_sw + K ≤ B_sw + K_approved with K_approved = 1; degraded FHTI 650 ms, margin 150 ms (SG-OVCH) / 350 ms | team lead (bulk box) |
-| 8-6 SG-LTCH relaxation | reviewed later; 1.0 s now | team lead (bulk box) |
+| 8-1 FTTI approach | SG-OVCH 0.8 s, the other battery goals 1.0 s | lead (bulk box) |
+| 8-2 (1) SG-OVCH | 800 ms (ASIL D source Infineon AN1104; margin 250 ms) | lead (bulk box) |
+| 8-2 (2) SG-OTEMP | 1000 ms (Marcos 2021) | lead (bulk box) |
+| 8-2 (3) SG-LTCH | 1000 ms (relaxation later, 8-6) | lead (bulk box) |
+| 8-2 (4) SG-OCUR | 1000 ms | lead (bulk box) |
+| 8-2 (5) SG-OVDCH | no short FTTI; the charge-inhibit latch is set as soon as its condition qualifies and persisted before power-down (v3); the discharge cut (CUVS, now 2.44 V) uses the 1.0 s design rule (100 + 400 + 50 ms + margin 450 ms) | lead (bulk box) |
+| 8-2 (6) SG-SHORT | 100 ms from the short-circuit onset, allocated to hardware; the software over-current trip is a non-credited backup | lead (bulk box) |
+| 8-2 (7) Informative FTTIs | SG-PROP 200 ms, SG-REGEN 200 ms (AoU-13), SG-SHOCK 30 ms (not applicable in SIL) | lead (bulk box) |
+| 8-3 Reference point | the true signal crossing the detection threshold while the causing condition persists; the sensing share is inside the budget | lead (bulk box) |
+| 8-4 Budget | sensing 100 ms (A-03); B_sw 4 ticks = N 3 + d 1 = 400 ms; switch 50 ms (A-04); margin ≥ 150 ms (A-33); integer arithmetic (FHTI 550 ms) | lead (bulk box) |
+| 8-5 Hold K = 1 (v3) | approved exception: n_sw + K ≤ B_sw + K_approved with K_approved = 1; degraded FHTI 650 ms, margin 150 ms (SG-OVCH) / 350 ms | lead (bulk box) |
+| 8-6 SG-LTCH relaxation | reviewed later; 1.0 s now | lead (bulk box) |
 
 - Deviations: none.
 - Follow-up: 9.6 Phase 1 item 2 (timing block, FTTI and budgets approved; `reaction_budget`
@@ -261,21 +261,21 @@ The sheet was not edited; message 2 applies.
 
 ### D-06 Regulations and editions in scope
 
-Team lead's answer (verbatim, the only mark on the sheet, line 319):
+Lead's answer (verbatim, the only mark on the sheet, line 319):
 
 > [V] 권고안 전체 채택 (아래 8-1~8-7을 모두 권고대로)
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8 (top choice) | (a) the list of design 6.2 as it is | team lead (bulk box) |
-| 8-1 UN R100 03 series (Rev.3 with supplements 1–5, ECE/TRANS/WP.29/2020/109) | included as the main reference | team lead (bulk box) |
-| 8-2 UN R100 05 series (ECE/TRANS/WP.29/2025/41) | included, limited to 6.15 and Annex 9K para 5 | team lead (bulk box) |
-| 8-3 KMVSS 제18조의3, 제112조의14 and 시행세칙 (국토교통부고시 제2026-359호) 별표1 제48호 | included | team lead (bulk box) |
+| 8 (top choice) | (a) the list of design 6.2 as it is | lead (bulk box) |
+| 8-1 UN R100 03 series (Rev.3 with supplements 1–5, ECE/TRANS/WP.29/2020/109) | included as the main reference | lead (bulk box) |
+| 8-2 UN R100 05 series (ECE/TRANS/WP.29/2025/41) | included, limited to 6.15 and Annex 9K para 5 | lead (bulk box) |
+| 8-3 KMVSS 제18조의3, 제112조의14 and 시행세칙 (국토교통부고시 제2026-359호) 별표1 제48호 | included | lead (bulk box) |
 | 8-3 extra question: also list 자동차관리법 제30조의7 | yes, as in design 6.2 (matrix D row 15, not applicable in SIL); the YAML entry KMVSS-112-14 already carries it | sheet suggestion |
-| 8-4 GB 38031-2025 | included, verified against the notified draft text and paraphrased only | team lead (bulk box) |
-| 8-5 ISO 6469-1:2019 + Amd 1:2022 | included by clause title only; content not verified (A-20) | team lead (bulk box) |
-| 8-6 Surrogate sentence | stated in the report, slides and REG rows: "The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS." | team lead (bulk box) |
-| 8-7 Assumption A-01 | confirmed | team lead (bulk box) |
+| 8-4 GB 38031-2025 | included, verified against the notified draft text and paraphrased only | lead (bulk box) |
+| 8-5 ISO 6469-1:2019 + Amd 1:2022 | included by clause title only; content not verified (A-20) | lead (bulk box) |
+| 8-6 Surrogate sentence | stated in the report, slides and REG rows: "The 3S4P pack (max 12.6 V) is a low-voltage surrogate, not a high-voltage REESS." | lead (bulk box) |
+| 8-7 Assumption A-01 | confirmed | lead (bulk box) |
 
 - Deviations: none (the extra question had no recommendation; section 10's sentence omits
   자동차관리법 제30조의7, which 6.2, 6.3 row 15 and the YAML list).
@@ -348,7 +348,7 @@ The sheet was not edited; message 2 applies.
 | 8-17 [C4] Second disconnect path and breaking-capability rule | outside the DUT, not applicable in SIL | design recommendation |
 | 8-18 [C5] Latent-fault tests before each charge and every 8 h | outside the DUT, not applicable in SIL | design recommendation |
 | 8-19 [C6] Calibration block integrity (CRC, version) | outside the DUT, not applicable in SIL | design recommendation |
-| 8-20 [C7] Calibration scheduling (TSR-OCUR-06, AoU-14) | outside the DUT (platform software), checked in SIL by the Phase 2 reference calibration scheduler in the Tier A runner plus a check; TSR-OCUR-06 stays NEW-CHECK and missing until built; until then MISSION and REG profiles stay inside one temperature region or are labelled (DEV-07) | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it (the recommendation "outside the DUT" is kept; only the SIL check is the default) |
+| 8-20 [C7] Calibration scheduling (TSR-OCUR-06, AoU-14) | outside the DUT (platform software), checked in SIL by the Phase 2 reference calibration scheduler in the Tier A runner plus a check; TSR-OCUR-06 stays NEW-CHECK and missing until built; until then MISSION and REG profiles stay inside one temperature region or are labelled (DEV-07) | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it (the recommendation "outside the DUT" is kept; only the SIL check is the default) |
 
 - Deviations: none from a recommendation. 8-20: section 10 lists calibration scheduling under
   "hardware and platform (outside SIL)", while 5.8 (DEV-07), 9.6 and the YAML (`new_check`) plan a
@@ -378,7 +378,7 @@ The sheet was not edited; message 2 applies.
 | 8-2 Target date for the check against the original | before the final report | design recommendation |
 | 8-3 How to get the original | university library loan | design recommendation |
 | 8-4 Number-independent fixes (only for (b)) | not applicable; all fixes, incl. the "independence" rewording and cl. 11 "not applicable in SIL", go into the same change | design recommendation |
-| 8-5 New-item lists of design 9.4, 8.1 (matrix E) and the YAML | merged into one list, used in all three places | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it |
+| 8-5 New-item lists of design 9.4, 8.1 (matrix E) and the YAML | merged into one list, used in all three places | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it |
 
 - Deviations: none.
 - Follow-up (9.6 Phase 1 item 5, in `docs/standards_evidence_map.yaml`, after the parallel P0
@@ -397,7 +397,7 @@ The sheet was not edited; message 2 applies.
   no value for "not applicable in SIL". How to split the combined cl. 10 / cl. 11 item and which
   of the four status words cl. 10 gets, how far the mark reaches, and whether the two regulation
   items belong in `iso26262_items` are not decided. The cl. 6 choice is closed: partial
-  (team lead, 2026-11-10; "Team lead decisions of 2026-11-10").
+  (lead, 2026-11-10; "Team lead decisions of 2026-11-10").
 
 ### D-11 Post-fail-safe behaviour and latches
 
@@ -427,26 +427,26 @@ The sheet was not edited; message 2 applies.
 | Item | Chosen | Source |
 |---|---|---|
 | 8-1 What an approval is bound to | (b) version + content sha256: each entry is {by, role, date, scope, reqset_version or concept_version, content_sha256}; an edited item falls back to "assumed (approval stale)" once the loader checks hashes | design recommendation |
-| 8-2 Who approves in which role | (b) the team lead holds both roles, "safety-concept owner (team role)" and "requirements owner (team role)"; entries carry the team lead in `by` and the matching role in `role`; revisit when a requirements owner is named, who then adds new approval entries | default (also the sheet writer's safe choice and the Process note of 2026-11-06); deviation from the recommendation as the sheet reads it (two different people); the team lead may change it |
+| 8-2 Who approves in which role | (b) the lead holds both roles, "safety-concept owner (team role)" and "requirements owner (team role)"; entries carry the lead in `by` and the matching role in `role`; revisit when a requirements owner is named, who then adds new approval entries | default (also the sheet writer's safe choice and the Process note of 2026-11-06); deviation from the recommendation as the sheet reads it (two different people); the lead may change it |
 | 8-3 Role names | (a) the design's names, unchanged | design recommendation |
-| 8-4 Display before the loader checks hashes | (a) approval entries with their hash are recorded at decision time and shown as approved; the loader's hash check (version-bound approvals, stale status) comes with the loader in Phase 2 | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it |
-| (not a sheet item) Hash scope and storage of the entries | per item: one entry per approved item with its own content_sha256 (canonical JSON of the item without its own status and approvals fields); Document 1 keeps the entries in a top-level `approvals` list, Document 2 in `reqset.approvals` | chosen by the assistant when the approvals were recorded (the sheet and the design leave open whether the hash covers the whole file or only the approved content); the team lead may change it |
+| 8-4 Display before the loader checks hashes | (a) approval entries with their hash are recorded at decision time and shown as approved; the loader's hash check (version-bound approvals, stale status) comes with the loader in Phase 2 | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it |
+| (not a sheet item) Hash scope and storage of the entries | per item: one entry per approved item with its own content_sha256 (canonical JSON of the item without its own status and approvals fields); Document 1 keeps the entries in a top-level `approvals` list, Document 2 in `reqset.approvals` | chosen by the assistant when the approvals were recorded (the sheet and the design leave open whether the hash covers the whole file or only the approved content); the lead may change it |
 
 How the approvals of 2026-11-08 are recorded (`requirements_draft.yaml`): Document 1 has a
 top-level `approvals` list and Document 2 has `reqset.approvals` (where the repository loader looks
 for a dated entry covering each approved row). One entry per approved item: `scope` (the item id,
-or the path of a block without an id), `role`, `by: team lead`, `date`, `decision` (the decision
+or the path of a block without an id), `role`, `by: lead`, `date`, `decision` (the decision
 ids that fixed the item), `concept_version` or `reqset_version` (0.3.0) and `content_sha256` (the
 sha256 of the item's canonical JSON without its status and approvals fields; the rule is in the
 YAML header). Claude transcribed these entries on 2026-11-09 from the answers recorded here,
 including the mapping of items to decisions. The storage form and the per-item hash were chosen by
-the assistant when recording the approvals (row "Hash scope and storage" above); the team lead may
+the assistant when recording the approvals (row "Hash scope and storage" above); the lead may
 change them.
 
 - Deviations: 8-2 (see the table). The design names the two roles but not who holds them and does
   not cover one person in both; the report shows that one person holds both.
 - Follow-up: Phase 1 item 1 (schema 1.1 approval keys `reqset_version`, `content_sha256`,
-  `decision`; concept schema with the same entry form), item 2 (after the team lead's review of
+  `decision`; concept schema with the same entry form), item 2 (after the lead's review of
   the transcribed entries; entries rewritten with hashes of the split files' items if the content
   changes), item 4 (approved badges; one person holds both roles); Phase 2 "Version-bound
   approvals" (hash check, stale status, SR-08).
@@ -454,14 +454,14 @@ change them.
   the Phase 2 check, nothing detects an edit made after approval, so edited content keeps the
   approved badge (the consequence of 8-4 (a)). Design 8.5 says approval entries
   are written by a human; the entries dated 2026-11-08 were transcribed by Claude on 2026-11-09
-  from the team lead's answers, including which decision covers which item, so they count as the
-  team lead's entries only once the team lead has reviewed them and the review is recorded here.
+  from the lead's answers, including which decision covers which item, so they count as the
+  lead's entries only once the lead has reviewed them and the review is recorded here.
   Today's loader accepts any dated entry that covers an id, so this review is a precondition of
   design 9.6 Phase 1 item 2 (copying the files to `requirements/`). The hash scope and storage
-  form (row above) are open for the team lead. The Korean UI names of the two roles are not
+  form (row above) are open for the lead. The Korean UI names of the two roles are not
   defined. D-20: thresholds a user enters before a run are not team-approved values, while 8.3
   asks for a DRAFT or approved badge on every threshold; the badge for user values is not decided.
-  Update 2026-11-10: the team lead confirmed the entries on 2026-11-09 ("Team lead confirmation of
+  Update 2026-11-10: the lead confirmed the entries on 2026-11-09 ("Lead confirmation of
   2026-11-09"), and the Phase 1 implementation checks each entry's content_sha256 and version in
   the loader and in SR-08, so an item edited after its approval falls back to assumed (approval
   stale).
@@ -469,18 +469,18 @@ change them.
 ### D-13 Numeric DRAFT parameters
 
 The sheet was not edited; message 2 applies. Where the sheet offers "follow D-03" or "follow D-04",
-the team lead's answers there apply.
+the lead's answers there apply.
 
 | Item | Chosen | Source |
 |---|---|---|
 | 8-1 Sensor accuracy (AoU-01..03b) | group voltage ±10 mV total, latency ≤ 100 ms; current max(1 % of reading, 0.1 A), ≤ 100 ms, +charge / −discharge; temperature ±2 K; OT/OTS input = hottest cell, UT/UTC input = coldest cell | design recommendation |
 | 8-2 Rise and fall allowances (A-24, A-25) | over-charge 10 mV within 1 s; over-discharge fall 50 mV within 1 s near empty; over-temperature 1 K; cold charging 0 K; current: none (I²t in v3 instead) | design recommendation |
-| 8-3 Detection thresholds | follow D-03: COVS 4.23 V, CUVS 2.44 V (draft 2.10 V), OTS 57 °C, UTC 2 °C (v3) | team lead (value, in D-03) |
+| 8-3 Detection thresholds | follow D-03: COVS 4.23 V, CUVS 2.44 V (draft 2.10 V), OTS 57 °C, UTC 2 °C (v3) | lead (value, in D-03) |
 | 8-4 Latch threshold (v3) | 2.01 V (2.00 V + 0.010 V); unchanged because the hazard limit stays 2.00 V | design recommendation |
 | 8-5 Second-level hardware comparator | 4.24 V, error ≤ 5 mV, "short delay" (no number) | design recommendation |
-| 8-6 Current factors | detection 1.2 ×, hazard proxy 1.25 × (per-region values under D-03) | team lead (value, in D-03) |
-| 8-7 Minimum margin | follow D-04: ≥ 150 ms | team lead (bulk box, in D-04) |
-| 8-8 Hold K (v3) | K = 1 tick, the approved exception of D-04 | team lead (bulk box, in D-04) |
+| 8-6 Current factors | detection 1.2 ×, hazard proxy 1.25 × (per-region values under D-03) | lead (value, in D-03) |
+| 8-7 Minimum margin | follow D-04: ≥ 150 ms | lead (bulk box, in D-04) |
+| 8-8 Hold K (v3) | K = 1 tick, the approved exception of D-04 | lead (bulk box, in D-04) |
 | 8-9 Brake blending | regen loss compensated within 200 ms (AoU-13) | design recommendation |
 | 8-10 Declared maximum charge current | 9.70 A (0.5C × 4, AoU-12): 9.70 × 1.1 × 1.01 = 10.78 A < OCC 12.22 A | design recommendation |
 | 8-11 Plausibility windows (v3) | group voltage [1.0, 5.0] V, temperature [−40, 125] °C, as calibration data; edges ± 1 ulp as boundary values | design recommendation |
@@ -515,8 +515,8 @@ The sheet was not edited; message 2 applies.
 | 8-3 U2 static analysis | one analyser that can check a MISRA C rule set, with triaged findings and a deviation record | design recommendation |
 | 8-3 tool name and version | chosen after a tool trial and recorded then (A-18) | sheet suggestion |
 | 8-4 U4 method | a written data-flow analysis of the six-channel state machine first, a tool-based analysis later | design recommendation |
-| 8-4 U4 timing | after the demo, in Phase 2 ("Unit-level items U2–U4", 3 pd); design 7.2, 7.7a and 7.7c said "before the demo" and are aligned in revision 3 | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it |
-| 8-5 Coverage instrumentation for U1 | clang/LLVM source-based coverage of the Tier A suites in MC/DC mode, tried on the team PCs first and cross-checked with Simulink Coverage; installing clang needs the team lead's approval later | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it (the option is the design 7.3 proposal; the section 10 recommendation names no tool) |
+| 8-4 U4 timing | after the demo, in Phase 2 ("Unit-level items U2–U4", 3 pd); design 7.2, 7.7a and 7.7c said "before the demo" and are aligned in revision 3 | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it |
+| 8-5 Coverage instrumentation for U1 | clang/LLVM source-based coverage of the Tier A suites in MC/DC mode, tried on the team PCs first and cross-checked with Simulink Coverage; installing clang needs the lead's approval later | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it (the option is the design 7.3 proposal; the section 10 recommendation names no tool) |
 
 - Deviations: none from the section 10 recommendation (the U4 timing wording of 7.2, 7.7a, 7.7c
   conflicted with the 9.6 plan; the default follows the plan).
@@ -558,19 +558,19 @@ demo) applies to all of them.
   demo material was not decided;
   whether existing snapshots change with the V0 fix; at the demo, V0 rows show p.4/p.5 while the
   safety set shows p.7/p.9 for the same datasheet values. The two REQ-CUV-TRIP-01 citations were
-  added to the scope after the decision; the team lead may confirm that they follow the same
+  added to the scope after the decision; the lead may confirm that they follow the same
   timing.
 
 ### D-16 Arbitration between the battery goals and SG-PROP / SG-REGEN
 
-Team lead's answer (verbatim, the only mark on the sheet, line 353):
+Lead's answer (verbatim, the only mark on the sheet, line 353):
 
 > [V] 권고안 전체 채택 (8-1은 (a), 8-2는 비워 둠)
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8-1 Arbitration | (a) while driving, tier 1 gives a warning and a power limit without a cut (discharge side FSR-PROP-02; charge side a charge-power limit ramping to 0, announced to the VCU, FSR-REGEN-01); tier 2 cuts at once in every mode, brake blending compensates a regen cut within 200 ms (FSR-REGEN-02); no emergency operation after a detection threshold (`emergency_operation: null`); one invalid sample while driving holds the last valid value for K = 1 tick with a degraded flag (D-04 exception) | team lead (bulk box) |
-| 8-2 EOTTI and new FTTI per goal (only for (b)) | left empty | team lead (bulk box) |
+| 8-1 Arbitration | (a) while driving, tier 1 gives a warning and a power limit without a cut (discharge side FSR-PROP-02; charge side a charge-power limit ramping to 0, announced to the VCU, FSR-REGEN-01); tier 2 cuts at once in every mode, brake blending compensates a regen cut within 200 ms (FSR-REGEN-02); no emergency operation after a detection threshold (`emergency_operation: null`); one invalid sample while driving holds the last valid value for K = 1 tick with a degraded flag (D-04 exception) | lead (bulk box) |
+| 8-2 EOTTI and new FTTI per goal (only for (b)) | left empty | lead (bulk box) |
 
 - Deviations: none. The design and the YAML were already written for (a); only the approval is
   recorded. A-15 (30 s EOTTI, 70 °C criterion) stays withdrawn.
@@ -585,16 +585,16 @@ Team lead's answer (verbatim, the only mark on the sheet, line 353):
 
 ### D-17 Korean status words and forbidden-word lists
 
-Team lead's answer (verbatim, the only mark on the sheet, line 208):
+Lead's answer (verbatim, the only mark on the sheet, line 208):
 
 > [V] 권고안 전체 채택 (8-1은 A, 8-2는 A. 8-3과 8-4는 설계서 권고가 없으므로 따로 표시)
 
 | Item | Chosen | Source |
 |---|---|---|
-| 8-1 Korean status words | A: the four words of design section 0, unchanged | team lead (bulk box) |
-| 8-2 Forbidden-word lists and exceptions | A: adopted as written | team lead (bulk box) |
+| 8-1 Korean status words | A: the four words of design section 0, unchanged | lead (bulk box) |
+| 8-2 Forbidden-word lists and exceptions | A: adopted as written | lead (bulk box) |
 | 8-3 Reference list (the YAML and design 9.5 differ) | the YAML list (`safety_concept.status_words`): 13 English words forbidden anywhere, 5 forbidden near a reference, 7 Korean words, exceptions for the disclaimer, marked regulation quotes and regulation, clause and procedure names; design 9.5 test 8 is aligned to it in revision 3 | sheet suggestion |
-| 8-4 Verdict words on Korean screens | keep PASS / FAIL / INCONCLUSIVE in English on every screen, without a Korean translation (the obvious Korean word for PASS is on the forbidden list) | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it |
+| 8-4 Verdict words on Korean screens | keep PASS / FAIL / INCONCLUSIVE in English on every screen, without a Korean translation (the obvious Korean word for PASS is on the forbidden list) | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it |
 
 - Deviations: none.
 - Follow-up: Phase 1 item 3 (SR-15), item 4 (report section 7a with neutral status badges, the
@@ -613,7 +613,7 @@ The sheet was not edited; message 2 applies.
 | 8-2 Redaction range | §4.3–4.5 and §5.4 of `research_iso26262.md` | design recommendation |
 | 8-3 When | just before anyone is given the folder | design recommendation |
 | 8-4 Other files of the working folder | exclude both the revision-1 design backup (`_rev2_work\backup_rev1\design_ev_bms_safety.md`) and the downloaded third-party documents (`_s1_work\`) from any sharing | sheet suggestion |
-| 8-5 Owner and location | the redaction is done by Claude at the team lead's request just before any sharing; the notes are kept at `C:\Work\BMS_SILS\safety_research_internal\` (outside the repository and outside OneDrive) | default: no recommendation existed; default chosen by the assistant under the team lead's instruction of 2026-11-08; the team lead may change it |
+| 8-5 Owner and location | the redaction is done by Claude at the lead's request just before any sharing; the notes are kept at `C:\Work\BMS_SILS\safety_research_internal\` (outside the repository and outside OneDrive) | default: no recommendation existed; default chosen by the assistant under the lead's instruction of 2026-11-08; the lead may change it |
 
 - Done on 2026-11-08: the working folder (95 files) was copied from the Windows temp folder to
   `C:\Work\BMS_SILS\safety_research_internal\`, with a Korean README (`00_README_내부보관.txt`) that
@@ -621,13 +621,13 @@ The sheet was not edited; message 2 applies.
 - Deviations: none.
 - Open points: the sheet writer suggested widening the redaction to every section where the note
   restates table content (§0, §2.2, §4.3–4.6, §5.1, §5.4, §10.3); the design recommendation applies,
-  and the team lead may widen it. Folders not named in 8-4 (`_critic_dl`, `_s3_feasibility`, the
+  and the lead may widen it. Folders not named in 8-4 (`_critic_dl`, `_s3_feasibility`, the
   revision-1 YAML backup) are cited by the design as evidence; whether they may be shared is not
   decided. The original copy in the Windows temp folder still exists. Found on 2026-11-09 (nothing
   was changed): `C:\Work\BMS_SILS`, the parent folder of the repository and of
   `safety_research_internal\`, is itself an empty git repository (branch master, no commits, no
   remote) in which `safety_research_internal\` is untracked and not ignored, so a `git add -A`
-  there would stage `research_iso26262.md`. The team lead may exclude the folder in
+  there would stage `research_iso26262.md`. The lead may exclude the folder in
   `C:\Work\BMS_SILS\.git\info\exclude` or remove the unused parent repository.
 
 ### D-19 Legitimate pulse currents and the current-limit form
@@ -651,13 +651,13 @@ The sheet was not edited; message 2 applies.
 
 ### D-20 Threshold precedence and abnormal settings (new)
 
-Decided by the team lead on 2026-11-08. Sources: message 1, clarification Q3, and the D-03 notes
+Decided by the lead on 2026-11-08. Sources: message 1, clarification Q3, and the D-03 notes
 8-1 and 8-6 (2) (quoted under D-03 and in Sources). The recorded English text below was written by
-Claude from these sources (the team lead's own words are Korean); the team lead confirmed this
+Claude from these sources (the lead's own words are Korean); the lead confirmed this
 wording on 2026-11-09 (open point 11; "Team lead confirmation of 2026-11-09").
 
 Clarification Q3 (the answer is final): the meaning of "비정상" in message 1. Answer chosen by the
-team lead: "표시 + 실행 + FAIL". The setup screen and the report show "비정상 설정" (abnormal
+lead: "표시 + 실행 + FAIL". The setup screen and the report show "비정상 설정" (abnormal
 setting); the simulation still runs with the user's values; every setting outside the range gets
 its own check row with verdict FAIL (reason: outside the cell-specification safety envelope); a
 true signal beyond a hazard limit is FAIL as well.
@@ -694,7 +694,7 @@ Recorded text:
 6. The platform never changes a value the user entered and never decides a value: the bounds come
    from approved D-03 values and the cell specification.
 
-(Source: the team lead's message 1, the clarification Q3, and the D-03 notes 8-1 and 8-6(2).)
+(Source: the lead's message 1, the clarification Q3, and the D-03 notes 8-1 and 8-6(2).)
 
 Notes for the implementation (design 4.4.1):
 
@@ -705,7 +705,7 @@ Notes for the implementation (design 4.4.1):
   rounding rule is open (open point 10). So every recommended value lies inside its own bound.
   Compare in integer units (mV, 0.01 A, 0.1 K) so that a value exactly on a bound is inside.
 - Item 3 calls every bound a threshold "that D-03 derives from the cell specification". For
-  under-voltage this is not so: 2.44 V is the team lead's own D-03 value (Q1); the derivation from
+  under-voltage this is not so: 2.44 V is the lead's own D-03 value (Q1); the derivation from
   the cell specification gives 2.00 + 0.010 + 0.050 = 2.06 V, rounded up to 2.10 V. The bound is
   2.44 V, as item 3 states.
 - Today's recommended tier-1 values at 25 °C and Np = 4 (`bms_core/recommend.py`): COV 4.20 V,
@@ -721,7 +721,7 @@ Notes for the implementation (design 4.4.1):
   are not part of the decision: chosen by the assistant when the decisions were recorded; the team
   lead may change them or move parts to Phase 2 (open point 12).
 
-- Deviations: none (no design recommendation existed; D-20 comes from the team lead's message 1,
+- Deviations: none (no design recommendation existed; D-20 comes from the lead's message 1,
   clarification Q3 and the D-03 notes).
 - Open points:
   1. Interface v2 has one slot per channel (DEV-11), so tier 1 and tier 2 of a channel cannot be
@@ -737,7 +737,7 @@ Notes for the implementation (design 4.4.1):
   3. D-20 bounds trip thresholds only. Recovery thresholds and qualification delays a user may
      enter (for example a tier-2 qualification of 50 ticks) have no envelope; SR-03 and SR-04
      cover the approved rows only. The recovery of a typed tier-2 voltage or temperature trip
-     moves with the trip (team lead, 2026-11-10; "Team lead decisions of 2026-11-10").
+     moves with the trip (lead, 2026-11-10; "Team lead decisions of 2026-11-10").
   4. Tier order (see D-16): a tier-1 value equal to its tier-2 value is inside the envelope but
      leaves no warning band.
   5. Badge for user values (see D-12); the 1.25 × current hazard limit has no outcome row today
@@ -775,8 +775,8 @@ Notes for the implementation (design 4.4.1):
       for the T4 current check. Options: round to 0.01 A towards the safe side; half-up as
       recorded; exact values; or bounds only for packs with recorded values until a rule exists.
   11. The English text of D-20 was written by Claude from message 1, Q3 and the D-03 notes; the
-      team lead's confirmation of the wording should be recorded here. Closed: confirmed by the
-      team lead on 2026-11-09 ("Team lead confirmation of 2026-11-09").
+      lead's confirmation of the wording should be recorded here. Closed: confirmed by the
+      lead on 2026-11-09 ("Team lead confirmation of 2026-11-09").
   12. Is item 13 a must before the demo (Claude's proposal: must, 2.5 pd, not on the cut list),
       and may parts of it move to Phase 2?
 
@@ -805,10 +805,10 @@ decision settled. Everything else that D-01..D-20 fixed is approved.
    A-05), the M50T pulse rating (D-19), the DEV-08 retry count or criterion and the v3 latch scope
    (D-11).
 7. The open points listed per decision above, including the D-20 implementation questions.
-8. The team lead's review of the approval entries that Claude transcribed on 2026-11-09 (D-12);
+8. The lead's review of the approval entries that Claude transcribed on 2026-11-09 (D-12);
    it comes before design 9.6 Phase 1 item 2. Closed on 2026-11-09: reviewed and confirmed by the
-   team lead ("Team lead confirmation of 2026-11-09").
-9. The team lead's confirmation of the English wording of D-20 and of the priority and estimate
+   lead ("Team lead confirmation of 2026-11-09").
+9. The lead's confirmation of the English wording of D-20 and of the priority and estimate
    of design 9.6 Phase 1 item 13 (D-20 open points 11 and 12). The wording was confirmed on
    2026-11-09; the priority of item 13 was not asked separately and follows the instruction "the
    rest as recommended" (Claude's proposal: must).
@@ -816,10 +816,10 @@ decision settled. Everything else that D-01..D-20 fixed is approved.
 ## Sources
 
 Decision sheets (Korean, UTF-8 with BOM, CRLF), outside the repository in
-`C:\Work\BMS_SILS\안전요구사항_결정\`. The sha256 values were taken on 2026-11-08 after the team lead
+`C:\Work\BMS_SILS\안전요구사항_결정\`. The sha256 values were taken on 2026-11-08 after the lead
 answered and checked again on 2026-11-09 (unchanged).
 
-| File | Edited by the team lead | sha256 |
+| File | Edited by the lead | sha256 |
 |---|---|---|
 | `00_안내.txt` | – (how to answer) | 7803e111a5826327f991b299b4272f91056d56717350b358a0f61a45d04a87c0 |
 | `D-02_ASIL과_위험분석.txt` | yes (bulk box) | ac830833be1a4b32c3dcb2672fbc1722a4270dcb10ee963d7b5260928faa4b01 |
@@ -841,7 +841,7 @@ answered and checked again on 2026-11-09 (unchanged).
 | `D-18_ISO표_재서술_연구노트_처리.txt` | no | d709e1bf8246657bd23ede7f615b33f035fc4f04176345977540b7770e9c1530 |
 | `D-19_펄스전류와_전류한계_형식.txt` | no | 2869a2c496063e49cc0283d6bf3f85077073bc81d729fd61844dd00e1a5d7f34 |
 
-The team lead's messages of 2026-11-08 (verbatim):
+The lead's messages of 2026-11-08 (verbatim):
 
 > Message 1: 일단 문서를 잘 읽었고, 왠만하면 권고 사항에 대한 것을 선택했어. 다만 알아둘 것은
 > Protection의 임계값은 사용자가 설정한 것이 우선이고, 없다면 우리가 권장하는 값을 적용해서 진행.
@@ -855,14 +855,14 @@ inconsistencies in the D-03 answers; its answers are final.
 
 ## Process
 
-- The team lead decides alone. Under D-12 the team lead holds both team roles, "safety-concept
+- The lead decides alone. Under D-12 the lead holds both team roles, "safety-concept
   owner (team role)" and "requirements owner (team role)", until a requirements owner is named;
   that person then adds new approval entries.
 - Each decision has a Korean decision sheet (one text file per decision, outside the repository).
   The answers, messages and clarifications are recorded here with the sheet hashes.
-- Sub-items the team lead did not answer explicitly follow the instruction "the rest as
+- Sub-items the lead did not answer explicitly follow the instruction "the rest as
   recommended": the design recommendation; where none exists, the sheet writer's safe choice; where
-  neither exists, a default chosen by the assistant and marked "default". The team lead may change
+  neither exists, a default chosen by the assistant and marked "default". The lead may change
   any default; the change is recorded here with role, date and reason.
 - After a decision, the values it fixes change status to `approved` in `requirements_draft.yaml`.
   Each approval entry is bound to the content it approves (D-12): it names the scope, role, person,
@@ -873,7 +873,7 @@ inconsistencies in the D-03 answers; its answers are final.
 - To change an approved value: edit the item, record a new decision here, and replace the approval
   entry (the old hash no longer matches the content).
 - The approval entries of 2026-11-08 were transcribed by Claude on 2026-11-09. Design 8.5 asks for
-  entries written by a human, so the team lead's review of them is recorded here, with its date,
+  entries written by a human, so the lead's review of them is recorded here, with its date,
   when it happens (D-12 open points).
 
 ## Record corrections of 2026-11-09
@@ -881,7 +881,7 @@ inconsistencies in the D-03 answers; its answers are final.
 Three reviews (fidelity, numbers, rules) checked this record, the design and the YAML against the
 sheets, the messages and the repository on 2026-11-09. The corrections changed no decided value:
 
-- Marked as Claude's choices or proposals, open for the team lead: the priority and estimate of
+- Marked as Claude's choices or proposals, open for the lead: the priority and estimate of
   design 9.6 Phase 1 item 13; the approval storage form and hash scope (D-12); two readings of
   D-20 (the v2 separate run; what the abnormal-setting rows judge). Provenance of the D-20 English
   text added.
@@ -898,13 +898,13 @@ sheets, the messages and the repository on 2026-11-09. The corrections changed n
 
 ## Team lead confirmation of 2026-11-09
 
-On 2026-11-09 the team lead was asked to confirm two open items of this record (together with a
+On 2026-11-09 the lead was asked to confirm two open items of this record (together with a
 laptop firewall setting that is not part of the safety record) and answered: "모두 확인 및 확정."
 ("all checked and confirmed").
 
 - D-12, "Still DRAFT or open" item 8: the 189 approval entries that Claude transcribed into
   `requirements_draft.yaml` (172 in Document 1, 17 in Document 2) are reviewed and confirmed. They
-  are the team lead's entries from this date. The entries in the YAML keep the decision date
+  are the lead's entries from this date. The entries in the YAML keep the decision date
   2026-11-08; the review date is this one. When the documents are copied to `requirements/`
   (design 9.6 Phase 1 item 2), each machine-file entry records 2026-11-09 as its date and keeps
   its `decision` ids, with content_sha256 computed on the machine-file item.
@@ -914,8 +914,8 @@ laptop firewall setting that is not part of the safety record) and answered: "�
 ## Team lead decisions of 2026-11-10
 
 The independent review of the Phase 1 implementation (design 9.6) raised two questions for the
-team lead, and Claude also asked about the D-10 open point on ISO 26262-8:2018 cl. 6. Claude gave a
-recommendation for each; the team lead answered: "일단 추천 부분으로 모두 작업 진행." ("for now, go
+lead, and Claude also asked about the D-10 open point on ISO 26262-8:2018 cl. 6. Claude gave a
+recommendation for each; the lead answered: "일단 추천 부분으로 모두 작업 진행." ("for now, go
 ahead with the recommended option everywhere").
 
 - D-20, recovery of a typed tier-2 trip (review finding F8b; D-20 open point 3): the

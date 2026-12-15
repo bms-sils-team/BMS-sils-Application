@@ -16,21 +16,21 @@
 | file | content |
 |---|---|
 | `design_ev_bms_safety.md` | The design (revision 3, 2026-11-08): purpose, scope and disclaimer; item definition of the BMS protection function; HARA; safety goals with ASIL, hazard limits, detection thresholds, safe states and FTTI; the timing model; the two-tier protection concept and the threshold setup of decision D-20 (4.4.1); the requirement hierarchy; regulation mapping (UN R100 03 series, KMVSS, GB 38031, ISO 6469-1); verification strategy per ASIL; evidence matrix design; implementation plan against the 2026-11-25 demo; the team decisions with the decided option per row (section 10); sources (Appendix A); assumptions with their decision status (Appendix B); change log (Appendix C). |
-| `decisions.md` | The decision log: D-01 approved on 2026-11-06; D-02..D-19 decided and D-20 added on 2026-11-08 by the team lead, who holds both team roles (D-12). Every sub-item with its source (the team lead's answer, the design recommendation, the sheet writer's safe choice, or a marked default), the team lead's words, the clarifications, deviations, follow-up work, open points, and the hashes of the Korean decision sheets. |
+| `decisions.md` | The decision log: D-01 approved on 2026-11-06; D-02..D-19 decided and D-20 added on 2026-11-08 by the lead, who holds both team roles (D-12). Every sub-item with its source (the lead's answer, the design recommendation, the sheet writer's safe choice, or a marked default), the lead's words, the clarifications, deviations, follow-up work, open points, and the hashes of the Korean decision sheets. |
 | `requirements_draft.yaml` | The same content as data, in two YAML documents: Document 1 is the safety concept (goals, FSR, TSR, SWSR, links, known deviations, regulation map, the D-20 threshold setup; never read by the oracle); Document 2 is the oracle requirement set of the safety profile. Decided items have `status: approved` and one approval entry each with a `content_sha256` of the item (the canonicalisation rule is in the file header); open items stay `assumed`. The platform loads the machine files transcribed from it (`requirements/safety/SC-M50T-3S4P-V0.yaml`, `requirements/REQSET-M50T-3S4P-SAFETY-V0.yaml`); this draft stays the decision record. |
 
 How it was made: three research passes (ISO 26262 applied to an EV BMS; EV battery
 regulations; the repository's integration points), a design draft, two independent critiques
 (a functional-safety assessor and a feasibility reviewer; 40 findings, 12 high), a revision
-that resolved every high and medium finding (revision 2), and the team lead's decisions of
+that resolved every high and medium finding (revision 2), and the lead's decisions of
 2026-11-08 (revision 3, design Appendix C).
 
 ## What the decisions of 2026-11-08 changed
 
-- **CUVS 2.44 V.** The tier-2 under-voltage detection threshold is the team lead's value 2.44 V
+- **CUVS 2.44 V.** The tier-2 under-voltage detection threshold is the lead's value 2.44 V
   instead of the recommended 2.10 V (D-03, clarification Q1). The tier-1 threshold CUV stays
   2.50 V and the hazard limit 2.00 V; the margin rule SR-05 holds (0.44 V ≥ 0.06 V). Known
-  consequence, accepted by the team lead: at low SOC a large discharge current can reach the
+  consequence, accepted by the lead: at low SOC a large discharge current can reach the
   tier-2 cut while driving more often than with 2.10 V (design 4.7, A-28).
 - **D-20 threshold setup.** The user's thresholds are used, blank fields take the recommended
   values (tier 1 from `bms_core/recommend.py`, tier 2 from D-03), and the recommended tier-2
@@ -40,7 +40,7 @@ that resolved every high and medium finding (revision 2), and the team lead's de
   the run uses it, and it gets its own FAIL check row (design 4.4.1).
 - **Everything else** follows the design recommendation. Where the design had no recommendation,
   the sheet writer's safe choice or a marked default applies (listed per sub-item in
-  `decisions.md`; the team lead may change any default). The team lead holds both team roles
+  `decisions.md`; the lead may change any default). The lead holds both team roles
   until a requirements owner is named (D-12).
 
 ## Handling rules
@@ -53,9 +53,9 @@ that resolved every high and medium finding (revision 2), and the team lead's de
   files under `requirements/`, the loader with hash-bound approvals, the static rules, the
   evidence roll-up and the D-20 threshold setup, item 13); the report, CLI and UI follow in the
   next implementation run. For item 13, its priority (must) and estimate are Claude's proposal,
-  and the team lead decides them (`decisions.md`, D-20).
+  and the lead decides them (`decisions.md`, D-20).
 - **Approval entries.** The approval entries in `requirements_draft.yaml` were transcribed by
-  Claude from the team lead's answers; the team lead reviewed and confirmed them, and the English
+  Claude from the lead's answers; the lead reviewed and confirmed them, and the English
   wording of D-20, on 2026-11-09 (`decisions.md`, "Team lead confirmation of 2026-11-09"); the
   machine files under `requirements/` carry them, dated 2026-11-09.
 - **No compliance claim.** The disclaimer in design section 1.3 applies to everything derived
@@ -65,7 +65,7 @@ that resolved every high and medium finding (revision 2), and the team lead's de
   inputs (`research_iso26262.md`, `research_regulations.md`, `research_repo.md`) and the
   downloaded regulation texts are kept outside the repository and outside OneDrive, in
   `C:\Work\BMS_SILS\safety_research_internal\` (decision D-18). The ISO note restates standard
-  tables: before anyone is given that folder, Claude redacts §4.3–4.5 and §5.4 at the team lead's
+  tables: before anyone is given that folder, Claude redacts §4.3–4.5 and §5.4 at the lead's
   request, and the revision-1 design backup and the downloaded third-party documents are never
   shared. The sources are listed in design Appendix A.
 - **Values that are not ours to set.** ASIL values, S/E/C classes, FTTI values, hazard limits,

@@ -23,7 +23,8 @@ MATLAB 실행과 비교했습니다(아래 "Compared with MATLAB"). 묶음은 `t
 - **전달 준비(고지 파일, zip, 해시)**: 묶음에 `NOTICE.md`(누구의 것이 어떤 조건으로 들어 있는지)와 패키지별 라이선스
   목록(`licenses\THIRD_PARTY.md`)이 들어갑니다. `build_standalone.ps1 -Zip`은 전달용 zip과 SHA-256 파일을 만들고,
   점검 스크립트는 `--zip`으로 그 zip을 풀어 받는 사람 입장에서 점검합니다.
-  - 플랫폼 자체에는 라이선스 파일이 없습니다. 그래서 고지 파일은 "팀 안에서 쓰는 용도"라고만 적습니다. 팀 밖으로
+  - 플랫폼 자체는 2026-12-14부터 MIT 라이선스이고, 고지 파일에 그 전문이 들어 있습니다. (그전에는 라이선스 파일이 없어
+    "팀 안에서 쓰는 용도"라고만 적었습니다.) 팀 밖으로
     보내려면 팀의 결정이 먼저 필요합니다.
   - 셀 모델 파일은 CC BY 4.0 공개 데이터에서 만든 결과라서, 보고서나 발표에 쓸 때 출처 표시가 필요합니다. 고지
     파일에 네 데이터의 인용 문구가 있습니다.
@@ -219,9 +220,9 @@ What a person still does:
 
 - Start the bundle once on another PC. The smoke check runs a copy on the PC that built it, with MATLAB, MSVC and
   Python hidden from it; it has not been started on a second PC.
-- Decide who may get it. The repository holds no licence file for the platform itself, and `NOTICE.md` of the bundle
-  says so: the bundle is for use inside the team. Before it goes to anyone else, the terms of the platform and the
-  notices below need a decision of the team and, outside the university, a legal review.
+- The platform is under the MIT License since 2026-12-14, and `NOTICE.md` of the bundle carries its text: the bundle
+  may be passed on with `NOTICE.md` and `licenses/`. The notices of the other parts are a reading of their licence
+  files, not a legal review.
 - A signature of `bms_sils.exe` is optional. Without one, Windows may warn at the first start (SmartScreen); a
   signing certificate costs money and takes days to get.
 
@@ -230,7 +231,7 @@ What a person still does:
 `NOTICE.md` in the bundle (its source: `tools/standalone/NOTICE.md`) says whose work is inside and under which terms
 each part came:
 
-- the platform itself (no licence file in the repository: for use inside the team);
+- the platform itself (MIT License since 2026-12-14; the text is in `NOTICE.md`);
 - Python, and the DLLs that come with the python.org build of it (the C runtime of Microsoft, OpenSSL, libffi,
   SQLite);
 - the Python packages: `licenses\THIRD_PARTY.md` lists every package of the build environment with its version, the

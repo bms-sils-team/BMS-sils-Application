@@ -2,7 +2,7 @@
 
 Firmware written for a microcontroller often does not build on a PC as it is. A host MCU adapter closes that gap
 without touching the firmware. This page describes the adapter that a language model drafts and a person approves
-(decision of the team lead of 2026-11-16), and since 2026-11-27 the adapter that the platform writes from its tables
+(decision of the lead of 2026-11-16), and since 2026-11-27 the adapter that the platform writes from its tables
 without a model ("Adapters from the platform's tables", below). Code: [`bms_core/adapter_ai.py`](../bms_core/adapter_ai.py)
 and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `python -m bms_core adapter-draft` and
 `adapter-approve`, and the tab "Host MCU adapter" on page ② of the app.
@@ -21,12 +21,12 @@ and [`bms_core/adapter_rules.py`](../bms_core/adapter_rules.py), commands `pytho
     `sim_serial`(펌웨어가 보내는 바이트의 기록; 받는 것은 없음).
   - 표의 행: STM32 HAL의 FDCAN(STM32G0와 STM32G4; 두 계열의 HAL 헤더, 레지스터 비트, 메시지 RAM이 같음을 확인),
     STM32 HAL과 cyhal의 UART 보내기.
-  - 시스템이 펌웨어에 보내는 프레임은 ② 화면 보드 논리의 줄로 씁니다. 예: `CAN.RX 0x030 every 100 ms while
-    Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0`, `CAN_ACK := Cmd.HEARTBEAT`, `CAN_Power_off := MCU.BUCK_IN = Low`.
+  - 시스템이 펌웨어에 보내는 프레임은 ② 화면 보드 논리의 줄로 씁니다. 예: `CAN.RX 0x120 every 100 ms while
+    Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0`, `CAN_ACK := Cmd.HEARTBEAT`, `CAN_Power_off := MCU.PWR_EN = Low`.
     CAN 행이 있는 펌웨어면 ② 화면이 이 칸들을 보여 주고, 다른 칸처럼 입력하는 대로 확인합니다.
   - 승인 전 탐침이 펌웨어가 보낸 프레임과 보드가 보낸 프레임을 ID별 표로 남기고, ② 화면이 그 표를 보여 줍니다(실행
     기록과 계약은 그대로).
-  - 사용자 펌웨어 원본(STM32G0 + FDCAN)을 포함한 네 펌웨어가 첫 시도에 빌드됐고, 승인된 모델 어댑터와 비교한
+  - 저장소 밖에 둔 팀 펌웨어를 포함한 네 펌웨어가 첫 시도에 빌드됐고, 승인된 모델 어댑터와 비교한
     판정용 출력이 Tier A 174건에서 모두 같았습니다. 같은 날 사람이 승인한 뒤의 공식 실행에서도 네 펌웨어 모두
     Tier A 174건과 폐루프의 판정이 모델 어댑터와 같았고, 폐루프의 신호·플랜트 파일은 바이트까지 같았습니다.
     자세한 것과 한계는 아래 "CAN and serial ports".
@@ -516,11 +516,10 @@ firmware alone is listed as before, and its notes are those it had: the notes of
 out. An adapter drafted before 2026-11-30 from a folder that holds a vendor library listed those files too; such an
 adapter is drafted again (none of the work folders of this PC, checked on 2026-11-30).
 
-Checked on 2026-11-30 with the single-pack firmware given as three workspaces, outside the repository (STM32G0B1 in
-STM32CubeIDE, PSoC 4100S Max in ModusToolbox, MSPM0G3507 with the MSPM0 SDK): 73 of 90, 2,303 of 2,313 and 309 of 322
-C files were left out, and what stays is the firmware's own files, byte for byte, in 0.2 to 2 s. The tests of this
-repository show on made-up trees that a draft from the tables of a workspace is the draft of the firmware alone, file
-for file.
+Checked on 2026-11-30 with a team firmware kept outside the repository, given as three workspaces (STM32CubeIDE,
+ModusToolbox, the MSPM0 SDK): in each the C files of the vendor library were left out, and what stays is the
+firmware's own files, byte for byte, in 0.2 to 2 s. The tests of this repository show on made-up trees that a draft
+from the tables of a workspace is the draft of the firmware alone, file for file.
 
 ## Notes of the requester
 
@@ -925,15 +924,15 @@ With the platform part `virtual_gauge` (second half of 2026-11-16):
   not build; with the adapter and the part it builds, and the Tier A suite of 174 scenarios judges it without a
   FAIL. (The gauge opens one FET only for a temperature fault; switching both off is the host's part, which is why
   the test application has that policy.)
-- A real host firmware project, with a real call of the model through the `cli` backend: 17 application files of
-  an STM32G0 application that reads a TI gauge over I2C and talks CAN (kept outside this repository; sources saved
-  as UTF-8, so `--flags "/O2 /fp:precise /utf-8"`). Without the part (first half of the day) the draft built on the
-  second answer, with a gauge stand-in of its own whose safety status always read 0. With the part the draft built
-  on the first answer (540 s): the firmware's own gauge driver stays in the build, every transfer at the gauge's
-  address reaches the virtual gauge with SMBus PEC framing, and the adapter answers no command itself. The draft is
-  not approved and has not been run. Its open questions say what a run would show: this firmware keeps both FETs
-  off until a command arrives over CAN or a charger voltage appears, and the contract has no input for either; and
-  it reads several registers through block access that the virtual gauge does not offer yet.
+- A team firmware kept outside the repository, a host application with a gauge on I2C and a CAN port, with a real
+  call of the model through the `cli` backend (sources saved as UTF-8, so `--flags "/O2 /fp:precise /utf-8"`).
+  Without the part (first half of the day) the draft built on the second answer, with a gauge stand-in of its own
+  whose safety status always read 0. With the part the draft built on the first answer (540 s): the firmware's own
+  gauge driver stays in the build, every transfer at the gauge's address reaches the virtual gauge with SMBus PEC
+  framing, and the adapter answers no command itself. The draft is not approved and has not been run. Its open
+  questions say what a run would show: the firmware waits for inputs the contract does not have (a command over
+  CAN, a charger voltage), and it reads several registers through block access that the virtual gauge does not
+  offer yet.
 
 ## What was checked on 2026-11-18 (documents and a register front)
 
@@ -960,7 +959,7 @@ outside this repository:
 | a host application for the invented IC of the tests, with the `cyhal` I2C calls (2 files) | its invented data sheet, a text file of 1.5 kB that no model can know from memory | built on the first answer (226 s): a stand-in `cyhal.h`, the register front and the entry. The 6 rows of `gauge_registers` are the 6 registers of the data sheet, with its bit positions and scales. Compared with the data sheet row by row when the check was made: no difference |
 | a host application for a 3-cell pack with a TI BQ76952 monitor and protector, with the I2C controller calls of the MSPM0 DriverLib (`DL_I2C_fillControllerTXFIFO`, `DL_I2C_startControllerTransfer`, ...; 7 files, written for this check) | the technical reference manual of that IC, SLUUBY2B (207 pages), pages 13-16, 29-36, 53-54, 73-75 and 91-122: 148 kB of text | built on the first answer (468 s, a request of 225 kB): a stand-in for the SysConfig header with a simulated I2C controller, the register front (direct commands and the subcommand protocol on 0x3E / 0x3F with the transfer buffer) and the entry; `main.c` left out. 21 rows in `gauge_registers`, each with the table of the manual it follows. Compared with the text of the manual when the check was made (command codes, bit positions, units, the FET control subcommands and their latch): the rows the firmware uses agree with it; the row of the checksum 0x60, which the firmware does not read, takes one of two readings that a sentence of the manual allows |
 
-Both drafts were approved by the team lead the same evening, and then run with the DUT configuration of the
+Both drafts were approved by the lead the same evening, and then run with the DUT configuration of the
 requirement set:
 
 | draft | Tier A, the suite of 174 scenarios | closed loop, `SCN-CL-OT-RAMP-01` (MATLAB R2026a, `matlab -batch`) |
@@ -1002,7 +1001,7 @@ out, although its own assumptions named `mapping.gauge_settings`. The form now a
 there is nothing to list), in front of the assumptions and the open questions; the call in the table above is the
 repeated one. What is stored and what a test prepares may still lack the lists.
 
-The draft of the first row was approved by the team lead and run:
+The draft of the first row was approved by the lead and run:
 
 - with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
 - `adapter-settings` wrote the configuration from the approved entries: 18 slots from the draft, 6 from the
@@ -1012,7 +1011,7 @@ The draft of the first row was approved by the team lead and run:
   REQ-COV-TRIP-01 with a missed trip at 4.2 V: the runs judge the firmware with the settings of its gauge against
   the requirement set, and fail where the two differ.
 
-The draft of the second row was approved by the team lead and run as well:
+The draft of the second row was approved by the lead and run as well:
 
 - with the DUT configuration of the requirement set, the Tier A suite gave 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
 - `adapter-settings` wrote the configuration from the approved entries: 22 slots from the draft, 2 from the
@@ -1029,7 +1028,7 @@ questions. What was missing is the word of the platform before the run: `adapter
 recovery threshold on the wrong side of its trip threshold and nothing else. They now say it
 ([`gauge_settings.md`](gauge_settings.md), "What it tells before a run").
 
-On the same evening the team lead decided that the virtual gauge takes such a recovery threshold, as the IC does:
+On the same evening the lead decided that the virtual gauge takes such a recovery threshold, as the IC does:
 a tripped OCC is released by a discharge current, a tripped OCD by a charge current. The shipped gauge example,
 built with the changed gauge and run with these two thresholds in the settings of the demo pack, gives 127 PASS,
 40 FAIL and 7 INCONCLUSIVE in the Tier A suite, every FAIL a missed recovery of OCC or OCD against the requirement
@@ -1041,7 +1040,7 @@ model, and the adapter is approved again.
 The draft for the BQ76952 with its settings was therefore asked for again, with the same firmware, documents and
 notes. It built on the first answer with the changed gauge (a call before it ended without an answer, when the
 network connection of the PC dropped): 20 register rows, the registers of the earlier draft and two more
-subcommands that switch a FET off, and the same 22 settings, slot by slot and value by value. The team lead
+subcommands that switch a FET off, and the same 22 settings, slot by slot and value by value. The lead
 approved it the same night:
 
 - with the DUT configuration of the requirement set, the Tier A suite gives 167 PASS, 7 INCONCLUSIVE, 0 FAIL;
@@ -1113,7 +1112,7 @@ What the draft holds, and where it comes from:
 - **The entry of the contract** (`bms_core/adapter_board.py`): `sil_entry.c`, from the *board logic* of page 2, the
   facts of the board no file of the firmware holds. One slot a line, for example
   `MCU_Power_off := MCU.PWR_HOLD = Low`, `MCU_Wake := rise(Cmd.BUTTON) OR rise(Cmd.CHARGER_PRESENT)`,
-  `MCU.SHUTDN := NOT Cmd.BUTTON`, `FAULT_RESET := restart`, `SHUTDOWN_REQUEST := call AppShutdown_Request()`,
+  `MCU.KEY := NOT Cmd.BUTTON`, `FAULT_RESET := restart`, `SHUTDOWN_REQUEST := call App_RequestShutdown()`,
   `CHARGER := Cmd.CHARGER_PRESENT`. Signals are `Cmd.<command>`, `GaugeIC.<state>` and `MCU.<pin>` (a pin name of
   the firmware's headers, or a pin as the table writes one); operators `AND`, `OR`, `NOT`, `= Low`, `= High`,
   `rise()`, `fall()`. Every name is checked and every line turned into C; no other C is taken from the page.
@@ -1163,27 +1162,26 @@ python -m bms_core adapter-approve <work folder> --by <name>
   own read, shutdown call, loss of the supply, wake, key edge, restart); a draft goes through `draft_adapter` and the
   command line and is approved; two drafts of the same inputs are the same bytes; page 2 fills its slots, checks the
   board logic, drafts without consent and keeps a row of the team for a red name.
-- The single-pack pair of 2026-11-24 (the same application on an ST STM32G0 and an Infineon PSoC 4, each with a TI
-  BQ41Z50 gauge; firmware of the lead, kept outside the repository): with the board logic of the notes the model
-  drafts were asked with, both drafts from the tables built at the first attempt with MSVC (about 33 s with the
-  probes; about 22 s with clang), and every probe passed. Compared with the approved model adapter of the ST version
-  on the same inputs, bit for bit, the outputs that the checks read (the return value, both FET permissions, the
-  fault mask, the trip states and the delay counters) were the same for both drafts from the tables in all 174
-  generated Tier A scenarios (19,559 ticks), in four sequences with commands from outside the pack and in 100,000
-  ticks at and around the thresholds. The telemetry differs, which no check reads: the entry from the tables gives
-  the supply hold only, the model adapters read voltages and the state of charge from a structure of the firmware
-  (as of that day; since 2026-11-28 the entry gives what the firmware read from the gauge, section "The values the
-  firmware has").
-  The bus log of both names the commands the firmware sends and the virtual gauge does not answer (0x0E, 0x17, 0x4F,
-  0x77 and six blocks of 0x44), as for the model adapters.
+- Two versions of a team firmware of 2026-11-24, kept outside the repository (the same application on two MCU
+  libraries of the tables): with the board logic of the notes the model drafts were asked with, both drafts from
+  the tables built at the first attempt with MSVC (about 33 s with the probes; about 22 s with clang), and every
+  probe passed.
+  Compared with the approved model adapter of one of the two on the same inputs, bit for bit, the outputs that the
+  checks read (the return value, both FET permissions, the fault mask, the trip states and the delay counters) were
+  the same for both drafts from the tables in all 174 generated Tier A scenarios (19,559 ticks), in four sequences
+  with commands from outside the pack and in 100,000 ticks at and around the thresholds. The telemetry differs,
+  which no check reads: the entry from the tables gives the supply hold only, the model adapters read voltages and
+  the state of charge from a structure of the firmware (as of that day; since 2026-11-28 the entry gives what the
+  firmware read from the gauge, section "The values the firmware has").
+  The bus log of both names the commands the firmware sends and the virtual gauge does not answer, as for the model
+  adapters.
 - After a person approved both drafts, the runs of the platform on the approved builds, under the conditions of
   2026-11-24 (4S4P, 25 degC, FETs off at the start, the response rule of the low-voltage shutdown), gave scenario by
-  scenario the verdicts of the approved model adapters: the Tier A suite of 174 scenarios 109 PASS, 57 FAIL and 8
-  INCONCLUSIVE for both versions (the FAILs are places where the policy of the firmware differs from the requirement
-  set, as on 2026-11-24); the closed loop of `SCN-SP-CL-LOWBAT-SHUTDOWN-01` with the Python engine PASS with the same
-  nine checks, its `signals.csv` and `plant.csv` byte for byte those of the model adapters; and the eleven
-  closed-loop scenarios of the FET cut-off matrix 8 PASS and 3 INCONCLUSIVE (by design), each the verdict of the
-  model adapter of the same version.
+  scenario the verdicts of the approved model adapters: in the Tier A suite of 174 scenarios for both versions (the
+  FAILs are places where the policy of the firmware differs from the requirement set, as on 2026-11-24); in the
+  closed loop of `SCN-SP-CL-LOWBAT-SHUTDOWN-01` with the Python engine, with the same nine checks, its `signals.csv`
+  and `plant.csv` byte for byte those of the model adapters; and in the eleven closed-loop scenarios of the FET
+  cut-off matrix, each the verdict of the model adapter of the same version.
 
 ### CAN and serial ports (2026-11-28)
 
@@ -1263,11 +1261,11 @@ periods in which frames waited without an acknowledge. A reset of the MCU clears
 0 to 255, or a condition that gives 0 or 1) and when it is sent:
 
 ```
-CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
-CAN.RX 0x031 on rise(Cmd.FAULT_RESET) := 1
+CAN.RX 0x120 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
+CAN.RX 0x121 on rise(Cmd.FAULT_RESET) := 1
 CAN2.RX 0x18FF50E5 extended every 1000 ms := 0x10, 0
 CAN_ACK := Cmd.HEARTBEAT
-CAN_Power_off := MCU.BUCK_IN = Low
+CAN_Power_off := MCU.PWR_EN = Low
 ```
 
 `CAN.RX` goes to the first controller the firmware sets up, `CAN2.RX` to the second; `extended` marks a 29-bit
@@ -1313,28 +1311,27 @@ six rows and the others folded; then the serial ports and the notes.
 - Four firmware projects outside the repository, drafted from the tables at the first attempt with MSVC and
   compared, before any approval, with the approved model adapter of the same firmware on the same inputs, bit for
   bit (the outputs the checks read):
-  - the firmware of the lead (STM32G0B1 with FDCAN1 and a BQ41Z50; it sends 18 identifiers and lets current flow
-    only on the command frame 0x030 of the system controller), with the board logic of the notes its model adapter
-    was asked with and the three CAN lines above: 25 rows (9 of FDCAN), 15 probes passed, both FETs on from 3 s, 140
-    frames 0x030 delivered, no note. The same outputs in all 174 Tier A scenarios and in four sequences with commands
-    from outside; in 100,000 ticks at and around the thresholds the same FETs, trip states and counters, and in 5
-    ticks another return value and fault mask, all with both FETs off and every channel tripped. The rule of the
-    fault mask differs there: the entry from the tables gives what the firmware last read over the bus, the model
-    adapter the state of the gauge in a period the firmware does not read it.
-  - the single-pack version of that firmware (the same frames sent, nothing received but a fan frame): the same
-    outputs in all 174 scenarios, the four sequences and the 100,000 ticks.
+  - a team firmware kept outside the repository, with the board logic of the notes its model adapter was asked
+    with, CAN lines included: every probe passed, both FETs on once the frames of the board came, every frame of the
+    board delivered, no note. The same outputs in all 174 Tier A scenarios and in four sequences with commands from
+    outside; in 100,000 ticks at and around the thresholds the same FETs, trip states and counters, and in 5 ticks
+    another return value and fault mask, all with both FETs off and every channel tripped. The rule of the fault
+    mask differs there: the entry from the tables gives what the firmware last read over the bus, the model adapter
+    the state of the gauge in a period the firmware does not read it.
+  - a reduced version of that firmware, kept outside the repository as well: the same outputs in all 174 scenarios,
+    the four sequences and the 100,000 ticks.
   - the vendor example of 2026-11-23 on the STM32 HAL (USART2) and on cyhal (PSoC 6; one row of the team for
     `cyhal_syspm_sleep`, marked unsure): 7 probes passed each, 1,807 bytes in 139 writes on each port with the same
     last 32 bytes, and the same outputs in all 174 scenarios, the four sequences and the 100,000 ticks.
   - The telemetry and the report differ in every one of them, which no check reads.
 - The lead approved the four drafts the same day, and the official runs followed (Python engine, platform
   `e883457`), each against a run of the approved model adapter of the same firmware under the same conditions:
-  - Tier A, all 174 scenarios with the verdict of the model adapter in each of the four: the firmware of the lead
-    72 PASS / 95 FAIL / 7 INCONCLUSIVE, its single-pack version 109 / 57 / 8, the vendor example 167 / 0 / 7 on
-    each MCU. The FAILs are those of the firmware; its model adapter has them in the same scenarios.
-  - Every closed loop (REGEN, CHARGER and SHUTDOWN of the firmware of the lead, LOWBAT of the single-pack version,
-    OT of each vendor example) with the same verdict and the same checks, and with `signals.csv` and `plant.csv`
-    equal byte for byte to those of the model adapter.
+  - Tier A, all 174 scenarios with the verdict of the model adapter in each of the four (the vendor example
+    167 / 0 / 7 on each MCU). The FAILs of the team firmware and of its reduced version are those of the firmware;
+    their model adapters have them in the same scenarios.
+  - Every closed loop (three of the team firmware, one of its reduced version, OT of each vendor example) with the
+    same verdict and the same checks, and with `signals.csv` and `plant.csv` equal byte for byte to those of the
+    model adapter.
 
 ### I2C step by step, and TI MSPM0 DriverLib (2026-12-01)
 
@@ -1470,11 +1467,11 @@ node to cut its supply, drafted from the tables with MSVC and with clang.
   of an I2C word are no frame.
 - Page 2 in AppTest: the cells from the scan, a refused cell, the lines of the rows in use, a draft and its probe, and
   a model (replaced) that fills only the blanks, with an answer at a place no frame has left out.
-- The firmware of the lead and its single-pack version (outside the repository, read only): the scan reads their CAN
-  file in 0.3 s and finds the command frame 0x30 (byte 0 → `chg`, byte 1 → `dsg`, the layout of the CAN line its
-  draft has), the fan frame, and the 18 identifiers they send (those of the probe; one identifier computed while the
-  firmware runs stays unknown). It fills no row: these firmware projects get no measured value over CAN and drive no
-  node with a frame, so their rows stay empty, as they should.
+- A team firmware kept outside the repository and its reduced version (read only): the scan reads their CAN file in
+  0.3 s and finds the frames they receive, with the byte layout of the CAN line of their drafts, and the identifiers
+  they send (those of the probe; one identifier computed while the firmware runs stays unknown). It fills no row:
+  these firmware projects get no measured value over CAN and drive no node with a frame, so their rows stay empty,
+  as they should.
 - The six drafts from the tables of 2026-11-27 and 2026-11-28, drafted again with this code, have the same drafted
   files and part copies, byte for byte.
 
@@ -1543,8 +1540,8 @@ that were approved. A new draft has them.
 - Page 2 in AppTest (`tests/python/test_app_adapter_slots.py`: the line and the rows behind the fold for the firmware
   that reads two cells and the temperature) and in the running app with both made-up firmware projects (Edge
   headless, a separate port; the pictures are kept outside the repository).
-- The six drafts from the tables of 2026-11-27 and 2026-11-28 (the firmware of the lead and its single-pack
-  versions, the two vendor examples; outside the repository, nothing approved), drafted again: in each of them only
+- The six drafts from the tables of 2026-11-27 and 2026-11-28 (a team firmware and its reduced versions, the two
+  vendor examples; outside the repository, nothing approved), drafted again: in each of them only
   `sil_entry.c` and the copy of `gauge_smbus` differ from the approved draft. The outputs the checks read are those
   of the approved draft, bit for bit, in the 174 generated Tier A scenarios, in four sequences with commands and in
   100,000 ticks at and around the thresholds. In its probe each of the six has all five values: 3.7 V for the cells,
@@ -1692,8 +1689,8 @@ that were approved. A new draft has them.
   it. For the interrupt lines this changes nothing in the simulation, which has none.
 - The entry of the tables gives the fault mask that the firmware last read over the bus. While the firmware does not
   read the gauge (for example during its shutdown sequence) that value can be older than the state of the gauge;
-  against the model adapter of the lead's firmware this showed in 5 of 100,000 boundary ticks, never in a FET, a
-  trip state or a counter.
+  against the model adapter of a team firmware kept outside the repository this showed in 5 of 100,000 boundary
+  ticks, never in a FET, a trip state or a counter.
 - In a draft from the tables a wait of the firmware takes no simulated time, as in the drafts of a model before:
   one control period stands for one pass of the loop. A loop of the firmware that waits until the time of the MCU
   has moved on never ends inside one period.
