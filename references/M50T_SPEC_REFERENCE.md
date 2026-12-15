@@ -1,31 +1,41 @@
 # LG Chem INR21700 M50T specification reference
 
-Source document: `LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pdf`
+Source document: LG Chem, *INR21700 M50T Product Specification*, Rev. 0, 2018-07-16 (cited in
+`docs/references.md`, section 1).
 
 ## Document handling
 
-- The PDF is kept in this repository next to this summary. The team uses a copy that is
-  publicly available on the web; the project lead approved committing it on 2026-11-02.
-  Its pages still carry LG Chem's original "CONFIDENTIAL" marking.
+- The PDF is not part of this repository. It was kept here from 2026-11-02 and removed from the
+  repository's files on 2026-12-14, before the repository was made public: its pages carry LG Chem's
+  "CONFIDENTIAL" marking. The document stays cited; this page keeps only the values the platform uses.
 - Document number: `LRB-PS-CY18.2Wh-M50T`
 - Date / revision: 2018-07-16 / Rev. 0
 - Model: LG Chem INR21700 M50T 18.2 Wh
 
-## Key cell values
+## What the platform takes from the document
 
-| Item | Specification | Source page |
-|---|---:|---:|
-| Nominal energy | 18.2 Wh | 4 |
-| Minimum energy | 17.6 Wh | 4 |
-| Nominal voltage | 3.63 V | 4 |
-| Standard charge | 0.3C (1.455 A), CC/CV 4.20 V, 50 mA cutoff | 4, 6 |
-| Maximum charge voltage | 4.20 V | 4 |
-| Over-voltage protection reference | 4.25 V | 4 |
-| Minimum discharge voltage | 2.50 V | 4 |
-| Under-voltage protection reference | 2.00 V | 5 |
-| Standard discharge | 0.2C (0.970 A) to 2.50 V | 5, 6 |
-| Initial AC impedance | <= 25 mOhm at 1 kHz after standard charge | 7 |
-| Maximum weight | 70.0 g, tentative | 5 |
+Only these values. Everything else of the cell model comes from public measurement data: the
+identified stages S1 to S7 (`docs/identification_m50t.md`, data in `docs/references.md`, section 2).
+
+- the operating limits, a maximum charge voltage of 4.20 V and a minimum discharge voltage of 2.50 V,
+  and the protection references 4.25 V and 2.00 V (outcome bounds of the checks, not trip levels);
+- the continuous charge and discharge current limits per temperature region, with those regions
+  (below);
+- for the datasheet baseline S0 only: the nominal energy and voltage (18.2 Wh at 3.63 V, taken as
+  5.0 Ah) and the initial AC impedance;
+- for the thermal model: the maximum weight of a cell. Its diameter and height are the nominal 21700
+  format, not values of this document.
+
+| Item | Specification | Source page | Used in |
+|---|---:|---:|---|
+| Nominal energy | 18.2 Wh | 4 | S0 baseline (`engine/+bms_engine/m50t_cell_params.m`) |
+| Nominal voltage | 3.63 V | 4 | S0 baseline |
+| Maximum charge voltage | 4.20 V | 4 | requirement set, `bms_core/recommend.py`, S0 |
+| Over-voltage protection reference | 4.25 V | 4 | outcome bound of the requirement set, `bms_core/recommend.py` |
+| Minimum discharge voltage | 2.50 V | 4 | requirement set, `bms_core/recommend.py`, S0 |
+| Under-voltage protection reference | 2.00 V | 5 | outcome bound of the requirement set, `bms_core/recommend.py` |
+| Initial AC impedance | <= 25 mOhm at 1 kHz after standard charge | 7 | S0 baseline |
+| Maximum weight | 70.0 g, tentative | 5 | thermal model (`engine/thermal/m50t_thermal.json`) |
 
 ## Continuous-current limits by temperature
 

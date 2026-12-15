@@ -145,7 +145,7 @@ Result: 8 of 15. The target is missed by 7 requirements, for three different rea
 3. **Outside the validated range of the pack (1).** The over-voltage outcome bound is measured in every run
    but never judged. Closing this needs a validated range of the pack near full charge.
 
-None of the three is planned before the demo; each is a decision of the team lead.
+None of the three is planned before the demo; each is a decision of the lead.
 
 ### 3.5 Structural coverage
 
@@ -262,7 +262,7 @@ The numbers and their history are in [`plant_model_accuracy.md`](plant_model_acc
   validated in two, SOC 0.3 to 0.5 (`identification_m50t.md` section 7.6).
 - One laptop and one toolchain: MSVC x64, MATLAB R2026a, Python 3.12.
 - The outputs of the runs of 2026-11-12 are on the team laptop under `runs/_perf_2026-11-12/`, which git
-  ignores. A dated snapshot under `evidence/` is added only when the team lead asks for one.
+  ignores. A dated snapshot under `evidence/` is added only when the lead asks for one.
 
 ## 7. How to reproduce
 

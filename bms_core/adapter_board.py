@@ -7,9 +7,9 @@ writes them on page 2 in a small *board logic* language, one slot a line::
 
     MCU_Power_off := MCU.PWR_HOLD = Low
     MCU_Wake := rise(Cmd.BUTTON) OR rise(Cmd.CHARGER_PRESENT)
-    MCU.SHUTDN := NOT Cmd.BUTTON
+    MCU.KEY := NOT Cmd.BUTTON
     FAULT_RESET := restart
-    SHUTDOWN_REQUEST := call AppShutdown_Request()
+    SHUTDOWN_REQUEST := call App_RequestShutdown()
     CHARGER := Cmd.CHARGER_PRESENT
     held := MCU.PWR_HOLD = High          # a name of one's own, used by the lines after it
 
@@ -26,10 +26,10 @@ writes them on page 2 in a small *board logic* language, one slot a line::
   charger voltage is at the pack terminal). Every slot has a default (DEFAULTS).
 * CAN (2026-11-28), for firmware whose stand-ins use the CAN controllers of the platform part sim_can::
 
-      CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
-      CAN.RX 0x031 on rise(Cmd.FAULT_RESET) := 1
+      CAN.RX 0x120 every 100 ms while Cmd.HEARTBEAT := chg, dsg, 0, 0, 0, 0, 0, 0
+      CAN.RX 0x121 on rise(Cmd.FAULT_RESET) := 1
       CAN_ACK := Cmd.HEARTBEAT              # another node acknowledges the firmware's frames (default 1)
-      CAN_Power_off := MCU.BUCK_IN = Low    # the transceiver has no supply (default 0)
+      CAN_Power_off := MCU.PWR_EN = Low     # the transceiver has no supply (default 0)
 
   A ``CAN.RX`` line is a frame the system sends to the firmware: its identifier (``extended`` after a 29-bit one),
   when it goes (``every`` a multiple of the control period, while a condition holds; or ``on`` a rise or a fall)

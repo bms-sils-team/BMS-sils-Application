@@ -28,25 +28,25 @@ HAVE_CLANG = dbc.find_clang() is not None
 
 # ----------------------------------------------------------------------------------------- made-up workspaces
 ST_APP = {
-    "PCBFW/Core/Inc/main.h": '#ifndef MAIN_H\n#define MAIN_H\n#include "stm32g0xx_hal.h"\nvoid Error_Handler(void);\n#endif\n',
-    "PCBFW/Core/Inc/stm32g0xx_hal_conf.h": '#define HAL_GPIO_MODULE_ENABLED\n#include "stm32g0xx_hal_gpio.h"\n',
-    "PCBFW/Core/Inc/app.h": '#ifndef APP_H\n#define APP_H\n#include "main.h"\nvoid App_Run(void);\n#endif\n',
-    "PCBFW/Core/Inc/stm32g0xx_it.h": "void SysTick_Handler(void);\n",
-    "PCBFW/Core/Src/main.c": '#include "main.h"\n#include "app.h"\n\nint main(void)\n{\n    HAL_Init();\n'
+    "BoardFW/Core/Inc/main.h": '#ifndef MAIN_H\n#define MAIN_H\n#include "stm32g0xx_hal.h"\nvoid Error_Handler(void);\n#endif\n',
+    "BoardFW/Core/Inc/stm32g0xx_hal_conf.h": '#define HAL_GPIO_MODULE_ENABLED\n#include "stm32g0xx_hal_gpio.h"\n',
+    "BoardFW/Core/Inc/app.h": '#ifndef APP_H\n#define APP_H\n#include "main.h"\nvoid App_Run(void);\n#endif\n',
+    "BoardFW/Core/Inc/stm32g0xx_it.h": "void SysTick_Handler(void);\n",
+    "BoardFW/Core/Src/main.c": '#include "main.h"\n#include "app.h"\n\nint main(void)\n{\n    HAL_Init();\n'
                              "    for (;;) {\n        App_Run();\n    }\n}\n",
-    "PCBFW/Core/Src/app.c": '#include "app.h"\nvoid App_Run(void) { HAL_GPIO_TogglePin(0, 1); }\n',
-    "PCBFW/Core/Src/stm32g0xx_it.c": '#include "main.h"\n#include "stm32g0xx_it.h"\nvoid SysTick_Handler(void) { HAL_IncTick(); }\n',
+    "BoardFW/Core/Src/app.c": '#include "app.h"\nvoid App_Run(void) { HAL_GPIO_TogglePin(0, 1); }\n',
+    "BoardFW/Core/Src/stm32g0xx_it.c": '#include "main.h"\n#include "stm32g0xx_it.h"\nvoid SysTick_Handler(void) { HAL_IncTick(); }\n',
 }
 ST_LIBRARY = {
-    "PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h": '#include "stm32g0xx_hal_conf.h"\nvoid HAL_Init(void);\n',
-    "PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_gpio.h": '#include "stm32g0xx_hal_def.h"\nvoid HAL_GPIO_TogglePin(int p, int n);\n',
-    "PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_def.h": '#include "stm32g0xx.h"\n',
-    "PCBFW/Drivers/STM32G0xx_HAL_Driver/Src/stm32g0xx_hal.c": '#include "stm32g0xx_hal.h"\nvoid HAL_Init(void) {}\n',
-    "PCBFW/Drivers/STM32G0xx_HAL_Driver/Src/stm32g0xx_hal_gpio.c": '#include "stm32g0xx_hal.h"\nvoid HAL_GPIO_TogglePin(int p, int n) {}\n',
-    "PCBFW/Drivers/CMSIS/Device/ST/STM32G0xx/Include/stm32g0xx.h": '#include "stm32g0b1xx.h"\n',
-    "PCBFW/Drivers/CMSIS/Device/ST/STM32G0xx/Include/stm32g0b1xx.h": '#include "core_cm0plus.h"\n',
-    "PCBFW/Drivers/CMSIS/Include/core_cm0plus.h": '#include "cmsis_compiler.h"\n',
-    "PCBFW/Drivers/CMSIS/Include/cmsis_compiler.h": "#define __STATIC_INLINE static inline\n",
+    "BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h": '#include "stm32g0xx_hal_conf.h"\nvoid HAL_Init(void);\n',
+    "BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_gpio.h": '#include "stm32g0xx_hal_def.h"\nvoid HAL_GPIO_TogglePin(int p, int n);\n',
+    "BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal_def.h": '#include "stm32g0xx.h"\n',
+    "BoardFW/Drivers/STM32G0xx_HAL_Driver/Src/stm32g0xx_hal.c": '#include "stm32g0xx_hal.h"\nvoid HAL_Init(void) {}\n',
+    "BoardFW/Drivers/STM32G0xx_HAL_Driver/Src/stm32g0xx_hal_gpio.c": '#include "stm32g0xx_hal.h"\nvoid HAL_GPIO_TogglePin(int p, int n) {}\n',
+    "BoardFW/Drivers/CMSIS/Device/ST/STM32G0xx/Include/stm32g0xx.h": '#include "stm32g0b1xx.h"\n',
+    "BoardFW/Drivers/CMSIS/Device/ST/STM32G0xx/Include/stm32g0b1xx.h": '#include "core_cm0plus.h"\n',
+    "BoardFW/Drivers/CMSIS/Include/core_cm0plus.h": '#include "cmsis_compiler.h"\n',
+    "BoardFW/Drivers/CMSIS/Include/cmsis_compiler.h": "#define __STATIC_INLINE static inline\n",
 }
 ST = {**ST_APP, **ST_LIBRARY}
 
@@ -106,7 +106,7 @@ def _write(base: Path, files: dict) -> Path:
 
 # ----------------------------------------------------------------------------------------- the rule
 @pytest.mark.parametrize("texts, library, rows", [
-    (ST, ST_LIBRARY, [("PCBFW/Drivers/", 9, ("STM32 HAL", "CMSIS core"))]),
+    (ST, ST_LIBRARY, [("BoardFW/Drivers/", 9, ("STM32 HAL", "CMSIS core"))]),
     (INFINEON, INFINEON_LIBRARY, [("app/bsps/", 5, ("Infineon HAL (cyhal)",)), ("mtb_shared/", 6, ("Infineon HAL (cyhal)",))]),
     (TI, TI_LIBRARY, [("sdk/", 7, ("TI DriverLib", "CMSIS core"))]),
 ], ids=["stm32cubeide", "modustoolbox", "mspm0_sdk"])
@@ -157,8 +157,8 @@ def test_build_copies_of_the_firmware_s_files_are_left_out_and_a_stale_one_is_na
 
 
 @pytest.mark.parametrize("change, why", [
-    (lambda t: {k: v for k, v in t.items() if k != "PCBFW/Core/Src/main.c"}, "no main()"),
-    (lambda t: dict(t, **{"PCBFW/Core/Src/entry.c": "int bms_dut_step_v2(float a)\n{\n    return (int)a;\n}\n"}),
+    (lambda t: {k: v for k, v in t.items() if k != "BoardFW/Core/Src/main.c"}, "no main()"),
+    (lambda t: dict(t, **{"BoardFW/Core/Src/entry.c": "int bms_dut_step_v2(float a)\n{\n    return (int)a;\n}\n"}),
      "the platform's entry is defined: firmware written for the platform"),
     (lambda t: {k: v for k, v in t.items() if not k.endswith(".c") or "Drivers" not in k}, "no source of the library"),
 ])
@@ -170,9 +170,9 @@ def test_a_header_near_the_main_file_is_the_firmware_s_even_when_the_library_inc
     """CubeMX's hal_conf may include main.h. Core/Inc/main.h pairs with Core/Src/main.c, so the library's side does not
     enter it, and a folder that holds only main.h stays."""
     texts = dict(ST)
-    texts["PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"] = '#include "main.h"\n#include "stm32g0xx_hal_conf.h"\n'
+    texts["BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"] = '#include "main.h"\n#include "stm32g0xx_hal_conf.h"\n'
     texts = {k.replace("Core/Inc/main.h", "Core/Main/main.h"): v for k, v in texts.items()}
-    assert "PCBFW/Core/Main/main.h" in texts
+    assert "BoardFW/Core/Main/main.h" in texts
     assert _left(texts) == set(ST_LIBRARY)
 
 
@@ -194,11 +194,11 @@ def test_an_include_is_resolved_next_to_its_file_first_so_a_same_named_header_of
 
 def test_an_include_with_backslashes_and_another_case_is_followed():
     texts = dict(ST)
-    texts["PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"] += '#include "Legacy\\OLD_NAMES.H"\n'
-    texts["PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/Legacy/old_names.h"] = "#define HAL_OLD_NAMES 1\n"
+    texts["BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"] += '#include "Legacy\\OLD_NAMES.H"\n'
+    texts["BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/Legacy/old_names.h"] = "#define HAL_OLD_NAMES 1\n"
     found = db.vendor_library(texts)
-    assert found["files"]["PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/Legacy/old_names.h"] == \
-        "included by PCBFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"
+    assert found["files"]["BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/Legacy/old_names.h"] == \
+        "included by BoardFW/Drivers/STM32G0xx_HAL_Driver/Inc/stm32g0xx_hal.h"
 
 
 def test_one_more_top_folder_changes_nothing_but_the_paths():
@@ -207,10 +207,10 @@ def test_one_more_top_folder_changes_nothing_but_the_paths():
 
 
 def test_two_files_with_a_main_are_named_and_both_folders_count_as_the_firmware_s():
-    texts = dict(ST, **{"PCBFW/Tests/test_main.c": '#include "app.h"\nint main(void)\n{\n    return 0;\n}\n'})
+    texts = dict(ST, **{"BoardFW/Tests/test_main.c": '#include "app.h"\nint main(void)\n{\n    return 0;\n}\n'})
     found = db.vendor_library(texts)
     assert set(found["files"]) == set(ST_LIBRARY)
-    assert found["notes"] and "PCBFW/Core/Src/main.c" in found["notes"][0] and "PCBFW/Tests/test_main.c" in found["notes"][0]
+    assert found["notes"] and "BoardFW/Core/Src/main.c" in found["notes"][0] and "BoardFW/Tests/test_main.c" in found["notes"][0]
 
 
 def test_the_scan_of_page_2_and_the_intake_know_the_same_libraries():
@@ -228,14 +228,14 @@ def test_a_driver_of_the_firmware_under_drivers_stays_when_only_its_headers_incl
     headers only (main.c -> app.h -> bms.h -> bq76952.h): the firmware's side follows headers into headers, so the
     driver stays, and the HAL and CMSIS next to it go."""
     texts = dict(ST)
-    texts["PCBFW/Core/Inc/app.h"] = texts["PCBFW/Core/Inc/app.h"].replace('#include "main.h"\n',
+    texts["BoardFW/Core/Inc/app.h"] = texts["BoardFW/Core/Inc/app.h"].replace('#include "main.h"\n',
                                                                           '#include "main.h"\n#include "bms.h"\n')
-    texts["PCBFW/Core/Inc/bms.h"] = '#include "bq76952.h"\n'
-    texts["PCBFW/Drivers/BSP/BQ76952/bq76952.h"] = "int BQ_Read(int cmd);\n"
-    texts["PCBFW/Drivers/BSP/BQ76952/bq76952.c"] = '#include "bq76952.h"\nint BQ_Read(int cmd) { return cmd; }\n'
+    texts["BoardFW/Core/Inc/bms.h"] = '#include "bq76952.h"\n'
+    texts["BoardFW/Drivers/BSP/BQ76952/bq76952.h"] = "int BQ_Read(int cmd);\n"
+    texts["BoardFW/Drivers/BSP/BQ76952/bq76952.c"] = '#include "bq76952.h"\nint BQ_Read(int cmd) { return cmd; }\n'
     found = db.vendor_library(texts)
     assert set(found["files"]) == set(ST_LIBRARY)
-    assert [r["path"] for r in found["folders"]] == ["PCBFW/Drivers/CMSIS/", "PCBFW/Drivers/STM32G0xx_HAL_Driver/"]
+    assert [r["path"] for r in found["folders"]] == ["BoardFW/Drivers/CMSIS/", "BoardFW/Drivers/STM32G0xx_HAL_Driver/"]
 
 
 FREERTOS = {
@@ -288,7 +288,7 @@ def test_the_library_does_not_enter_a_configuration_header_of_the_project():
 def test_a_source_of_the_firmware_that_includes_only_vendor_headers_stays():
     """The firmware's HAL callbacks in a folder of their own include stm32g0xx_hal.h and nothing else. Only a source
     that lies next to library headers is taken for the library by its includes alone."""
-    texts = dict(ST, **{"PCBFW/Callbacks/hal_callbacks.c": '#include "stm32g0xx_hal.h"\n'
+    texts = dict(ST, **{"BoardFW/Callbacks/hal_callbacks.c": '#include "stm32g0xx_hal.h"\n'
                                                            "void HAL_GPIO_EXTI_Callback(unsigned short pin) { (void)pin; }\n"})
     assert _left(texts) == set(ST_LIBRARY)
 
@@ -304,7 +304,7 @@ def test_one_header_with_an_api_name_is_no_library(own):
 
 
 def test_main_with_its_type_on_the_line_before_counts():
-    texts = dict(ST, **{"PCBFW/Core/Src/main.c": ST["PCBFW/Core/Src/main.c"].replace("int main(void)", "int\nmain(void)")})
+    texts = dict(ST, **{"BoardFW/Core/Src/main.c": ST["BoardFW/Core/Src/main.c"].replace("int main(void)", "int\nmain(void)")})
     assert _left(texts) == set(ST_LIBRARY)
 
 
@@ -315,19 +315,19 @@ def test_a_copy_is_the_same_bytes_not_the_same_text():
     b = "/* 방전 한계 */\nint limit = 1;\n".encode("cp949")
     assert len(a) == len(b) and a != b and a.decode("utf-8", "replace") == b.decode("utf-8", "replace")
     files = {k: v.encode() for k, v in ST.items()}
-    files.update({"PCBFW/Core/Src/limits.c": a, "PCBFW/Module/limits.c": b})
+    files.update({"BoardFW/Core/Src/limits.c": a, "BoardFW/Module/limits.c": b})
     found = db.vendor_library(files)
-    assert "PCBFW/Module/limits.c" not in found["files"] and set(found["files"]) == set(ST_LIBRARY)
-    assert any(n.startswith("PCBFW/Module/limits.c has the name of PCBFW/Core/Src/limits.c but other bytes") for n in found["notes"])
-    files["PCBFW/Module/limits.c"] = a
-    assert db.vendor_library(files)["files"]["PCBFW/Module/limits.c"].startswith("a copy of PCBFW/Core/Src/limits.c")
+    assert "BoardFW/Module/limits.c" not in found["files"] and set(found["files"]) == set(ST_LIBRARY)
+    assert any(n.startswith("BoardFW/Module/limits.c has the name of BoardFW/Core/Src/limits.c but other bytes") for n in found["notes"])
+    files["BoardFW/Module/limits.c"] = a
+    assert db.vendor_library(files)["files"]["BoardFW/Module/limits.c"].startswith("a copy of BoardFW/Core/Src/limits.c")
 
 
 def test_firmware_alone_gets_no_note_of_the_rule_and_a_kept_library_says_why():
     two_mains = {"fw/main.c": "int main(void)\n{\n    return 0;\n}\n", "tests/main.c": "int main(void)\n{\n    return 0;\n}\n"}
     found = db.vendor_library(two_mains)
     assert found["files"] == {} and found["notes"] == [] and found["kept_because"] is None
-    no_main = {k: v for k, v in ST.items() if k != "PCBFW/Core/Src/main.c"}
+    no_main = {k: v for k, v in ST.items() if k != "BoardFW/Core/Src/main.c"}
     found = db.vendor_library(no_main)
     assert found["files"] == {} and found["libraries"] == ["STM32 HAL", "CMSIS core"]
     assert found["kept_because"] == "no .c file defines main() or hal_entry()"
@@ -350,11 +350,11 @@ def test_describe_folder_hashes_and_texts_of_a_workspace_are_those_of_the_firmwa
     assert sorted(Path(f["path"]).relative_to(ws).as_posix() for f in d["files"]) == sorted(ST_APP)
     assert all("Drivers" not in s for s in d["sources"] + d["include_dirs"])
     assert sorted(Path(f["path"]).relative_to(ws).as_posix() for f in d["vendor_library"]) == sorted(ST_LIBRARY)
-    assert d["vendor_library_folders"][0]["path"] == "PCBFW/Drivers/"
-    assert any(n.startswith("9 file(s) of a vendor library left out (PCBFW/Drivers/)") for n in d["notes"]), d["notes"]
+    assert d["vendor_library_folders"][0]["path"] == "BoardFW/Drivers/"
+    assert any(n.startswith("9 file(s) of a vendor library left out (BoardFW/Drivers/)") for n in d["notes"]), d["notes"]
     # what a draft hashes and reads is what the firmware's folder alone gives
-    assert aa.firmware_hashes(ws / "PCBFW") == aa.firmware_hashes(app / "PCBFW")
-    assert ar.firmware_texts(ws / "PCBFW") == ar.firmware_texts(app / "PCBFW")
+    assert aa.firmware_hashes(ws / "BoardFW") == aa.firmware_hashes(app / "BoardFW")
+    assert ar.firmware_texts(ws / "BoardFW") == ar.firmware_texts(app / "BoardFW")
     assert sorted(f["path"] for f in aa.collect_sources(ws)) == sorted(ST_APP)
     # a folder of firmware alone is listed as before: nothing to leave out, no key filled
     plain = db.describe_folder(app)
@@ -383,8 +383,8 @@ def test_the_clang_scan_of_a_workspace_misses_the_vendor_headers_as_the_firmware
     from bms_core import adapter_surface
     ws = _write(tmp_path / "ws", ST)
     app = _write(tmp_path / "app", ST_APP)
-    a = adapter_surface.scan_copy(ws / "PCBFW", ar.firmware_texts(ws / "PCBFW"))["needs"]
-    b = adapter_surface.scan_copy(app / "PCBFW", ar.firmware_texts(app / "PCBFW"))["needs"]
+    a = adapter_surface.scan_copy(ws / "BoardFW", ar.firmware_texts(ws / "BoardFW"))["needs"]
+    b = adapter_surface.scan_copy(app / "BoardFW", ar.firmware_texts(app / "BoardFW"))["needs"]
     assert a["missing_headers"] == b["missing_headers"] == ["stm32g0xx_hal.h"]
     assert {k: a[k] for k in ("functions", "types", "identifiers", "members")} == \
         {k: b[k] for k in ("functions", "types", "identifiers", "members")}
@@ -432,7 +432,7 @@ def test_a_workspace_zip_copies_the_firmware_s_own_files_and_lists_the_library_f
     at = p._attach_zip(p._firmware_page(), p._zip({k: v.encode() for k, v in ST.items()}), name="workspace.zip")
     fw = at.session_state["team_fw"]
     assert sorted(f["path"] for f in fw["files"]) == sorted(ST_APP)
-    assert fw["skipped"][0]["path"] == "PCBFW/Drivers/" and fw["skipped"][0]["files"] == len(ST_LIBRARY)
+    assert fw["skipped"][0]["path"] == "BoardFW/Drivers/" and fw["skipped"][0]["files"] == len(ST_LIBRARY)
     assert "a folder of the vendor library" in fw["skipped"][0]["why"]
     assert f"Copied {len(ST_APP)} file(s)" in p._texts(at.success)
     assert f"{len(ST_LIBRARY)} file(s) of a vendor library left out" in p._texts(at.success)

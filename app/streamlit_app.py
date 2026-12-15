@@ -3941,7 +3941,7 @@ def _board_slots(fw: dict, analysis: dict) -> dict:
     wake = st.text_input("MCU_Wake := (the supply comes back; empty: the supply follows MCU_Power_off)",
                          key=f"slot_wake_{sha12}", placeholder="rise(Cmd.BUTTON) OR rise(Cmd.CHARGER_PRESENT)")
     inputs = st.text_area("Input pins the board drives (one per line, MCU.<pin> := condition)", key=f"slot_inputs_{sha12}",
-                          height=68, placeholder="MCU.SHUTDN := NOT Cmd.BUTTON")
+                          height=68, placeholder="MCU.KEY := NOT Cmd.BUTTON")
     c3, c4 = st.columns(2)
     fault = c3.selectbox("FAULT_RESET", ["none", "restart"], key=f"slot_fault_{sha12}",
                          format_func=lambda v: "restart the MCU (its start-up again)" if v == "restart" else "no effect")
@@ -4014,11 +4014,11 @@ def _can_inputs(sha12: str, controllers: list) -> tuple:
                "or `CAN.RX <id> on rise(<condition>) := <bytes>` (`CAN2.RX` for the second controller); a byte is 0 to "
                "255 or a condition (0 or 1).")
     lines = st.text_area("Frames the system sends to the firmware (one per line)", key=f"slot_can_rx_{sha12}", height=68,
-                         placeholder="CAN.RX 0x030 every 100 ms while Cmd.HEARTBEAT := 1, 0")
+                         placeholder="CAN.RX 0x120 every 100 ms while Cmd.HEARTBEAT := 1, 0")
     ack = st.text_input("CAN_ACK := (another node acknowledges the firmware's frames; empty: always)",
                         key=f"slot_can_ack_{sha12}", placeholder="Cmd.HEARTBEAT")
     off = st.text_input("CAN_Power_off := (the CAN transceiver has no supply; empty: never)",
-                        key=f"slot_can_power_off_{sha12}", placeholder="MCU.BUCK_IN = Low")
+                        key=f"slot_can_power_off_{sha12}", placeholder="MCU.PWR_EN = Low")
     return lines, ack, off
 
 

@@ -112,12 +112,12 @@ picture still judges nothing; it shows what the check will say.
 ## An example (2026-11-24)
 
 A full pack (4S4P, every group at 99 %) is charged and discharged in turn by a sine of 10 A around 0 A, the firmware
-is the single-pack firmware with its gauge. The charge raises the highest group above the overvoltage level, the
-protection trips after its delay and the charge FET goes off. The discharge that follows does not bring the cells
-down to the recovery level, so the charge FET stays off and the discharge current passes its body diode: 49.5 s of
-the 100 s, 24.8 s without a break, up to 10 A. With a declared forward voltage of 1 V that is up to 10 W. Whether that
-is too much is the FET's data sheet to say; the run gives the current and the time a person needs to choose the
-recovery level or the FET.
+is a team firmware kept outside the repository, with its gauge. The charge raises the highest group above the
+overvoltage level, the protection trips after its delay and the charge FET goes off. The discharge that follows does
+not bring the cells down to the recovery level, so the charge FET stays off and the discharge current passes its body
+diode: 49.5 s of the 100 s, 24.8 s without a break, up to 10 A. With a declared forward voltage of 1 V that is up to
+10 W. Whether that is too much is the FET's data sheet to say; the run gives the current and the time a person needs
+to choose the recovery level or the FET.
 
 ## Limits
 

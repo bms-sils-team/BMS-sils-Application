@@ -1,7 +1,7 @@
 # Cell layout and heat model of the virtual pack
 
 The virtual pack can give every cell a temperature of its own. This page describes the layout of the cells, the
-heat model built on it and what a run then records (decision of the team lead of 2026-11-16: the pack features are
+heat model built on it and what a run then records (decision of the lead of 2026-11-16: the pack features are
 added to the pack code of the platform now, the split into a pack plugin follows after the demo). Code:
 [`bms_core/pack_thermal.py`](../bms_core/pack_thermal.py) (layout and numbers),
 `engine/+bms_engine/build_pack_library.m`, `build_harness.m`, `build_intergroup_heat.m`, `build_heat_paths.m` and

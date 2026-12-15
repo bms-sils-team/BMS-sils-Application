@@ -1,6 +1,6 @@
 # Architecture
 
-> **Module architecture.** [`architecture_modules.md`](architecture_modules.md), approved by the team lead on
+> **Module architecture.** [`architecture_modules.md`](architecture_modules.md), approved by the lead on
 > 2026-11-11, divides the platform into 23 functional modules and gives their contracts, dependency rules, gates,
 > migration plan and the rules for Claude; the machine-readable module map is
 > [`contracts/modules.yaml`](../contracts/modules.yaml). This page describes how the platform works today.

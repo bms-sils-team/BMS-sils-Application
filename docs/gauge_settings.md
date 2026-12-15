@@ -2,7 +2,7 @@
 
 A pack with a gauge IC and a host MCU keeps its protection settings in the data flash of the gauge. This page
 describes how the platform reads an export of that data flash (`.gg.csv`) and uses it as the settings of the virtual
-gauge (decision of the team lead of 2026-11-16: the main thresholds and what the host firmware uses, not every
+gauge (decision of the lead of 2026-11-16: the main thresholds and what the host firmware uses, not every
 parameter). Code: [`bms_core/gauge_gg.py`](../bms_core/gauge_gg.py), command `python -m bms_core gauge-config`, and
 the section "Gauge IC settings (.gg.csv)" on page ③ of the app. It is the gauge-side companion of the host MCU adapter
 ([`ai_adapter.md`](ai_adapter.md)); unlike that one it uses no language model.
@@ -220,7 +220,7 @@ Where a build takes it:
   that of OCD above 0. A real export holds this without a mistake in it: a gauge of this family releases an
   over-current protection at or below (OCC) or at or above (OCD) its recovery threshold, and the manual gives
   -200 mA and 200 mA as the defaults (SLUUCP8A, 17.10.6.1 and 17.10.9.1), a current in the other direction.
-  - The virtual gauge takes such settings, as the IC does (decision of the team lead of 2026-11-18). A tripped OCC
+  - The virtual gauge takes such settings, as the IC does (decision of the lead of 2026-11-18). A tripped OCC
     stays while charge current flows or the pack rests, and is released when a discharge current at or beyond the
     threshold has held for the recovery delay; OCD the other way round.
   - The example firmware, which runs its own protections, keeps to the contract, which names the recovery
@@ -279,7 +279,7 @@ Mapped, it equals that DUT configuration slot by slot.
 | Tier A suite of 174 scenarios with the settings of the test file (native v2 example firmware) | 167 PASS, 7 INCONCLUSIVE, 0 FAIL, the counts of the reference |
 | the same with the CUV threshold of the file at 2600 mV instead of 2500 mV | 163 PASS, 7 INCONCLUSIVE, 4 FAIL; all four are CUV scenarios (false or early trip) |
 | the same at 2800 mV, above the recovery threshold of 2700 mV | named as inconsistent before the run; in the run the firmware answers with its fail-safe and every scenario fails |
-| a real export of a gauge of this family (1218 rows, kept outside the repository) | read without an error: 20 slots from the file, 4 from the base |
+| a real export of a gauge of this family, kept outside the repository | read without an error: 20 slots from the file, 4 from the base |
 
 ## What was checked on 2026-11-17 (the data flash of a build)
 
@@ -289,7 +289,7 @@ Mapped, it equals that DUT configuration slot by slot.
 | the same real export | all 33 constants from the file; one note, the bits of FET Options the gauge does not have |
 | a gauge alone built with the written file, against one built from `virtual_gauge.c` with the same values as `/D` definitions | the same answers byte for byte over 6000 random ticks with a charge termination, a permanent failure and a shutdown command; the gauge of the header answers differently |
 | closed loop (MATLAB R2026a), the shipped example at 60 % with a data flash that enables SUV at 3900 mV for 2 s (the cells are at 3805 mV) | the gauge opens both FETs at 1.9 s, the 20th tick, and the discharge request of 5 A draws no current; with the gauge of the header both FETs stay on, 5 A flow and the run passes |
-| closed loop, real host firmware (kept outside the repository) behind its approved adapter, built again with the data flash of that real export; a shutdown request while discharging | both FETs go off and the gauge enters SHUTDOWN at the two times of the file, where the approved build with the gauge of the header takes the 10 s and 20 s of the manual; the record of the approval is unchanged |
+| closed loop, a team firmware kept outside the repository, behind its approved adapter, built again with the data flash of that real export; a shutdown request while discharging | both FETs go off and the gauge enters SHUTDOWN at the two times of the file, where the approved build with the gauge of the header takes the 10 s and 20 s of the manual; the record of the approval is unchanged |
 
 The closed-loop rows show that the written file reaches the build of the harness inside Simulink, which compiles
 the same list of sources as the host build.

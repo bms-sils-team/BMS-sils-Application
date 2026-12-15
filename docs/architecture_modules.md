@@ -1,6 +1,6 @@
 # BMS SILS platform: functional modules (architecture, 2026-11-10)
 
-Status: approved by the team lead on 2026-11-11 (all recommendations; ARCH-14..ARCH-20 are decided later, before the
+Status: approved by the lead on 2026-11-11 (all recommendations; ARCH-14..ARCH-20 are decided later, before the
 work they gate; section 11). The design was revised after an independent review (Appendix D). Step S1 added it to the
 repository as this file, together with the machine-readable module map `contracts/modules.yaml` (Appendix A) and the
 short form of the rules for Claude in the root `CLAUDE.md` (section 9). Apart from the status lines, repository paths
@@ -73,12 +73,12 @@ verification practices. It issues no certification or capability-level claims.
 
 ## 1 Goals and constraints
 
-### 1.1 What the team lead asked for (2026-11-10)
+### 1.1 What the lead asked for (2026-11-10)
 
 Design the platform as functional modules from the start, and build it in that shape. The list and where each item
 lives in this design:
 
-| team lead's item | modules |
+| lead's item | modules |
 |---|---|
 | virtual battery pack logic: cell fixed to LG Chem INR21700-M50T; user settings Ns and Np, spacing between cells, later a thermal model and more; a drag-and-drop housing and cell-layout editor (teammate) | M04 PACK (pack plugin, teammate), M05 LAYOUT (editor, teammate), M06 PHOST (the platform side of the pack), M03 CELL (the fixed, identified M50T cell) |
 | initial pack state: SOC per series line, initial temperature and similar | M07 INIT |
@@ -93,7 +93,7 @@ lives in this design:
 
 - C1. The teammate may change only the virtual battery pack. The pack lives in a separate private repository. The
   teammate reads the platform only to run the closed loop locally.
-- C2. The team lead and the teammate are new to GitHub. Claude does every git step, under written rules (section 9).
+- C2. The lead and the teammate are new to GitHub. Claude does every git step, under written rules (section 9).
 - C3. The DUT loop, the FET control and the feedback keep working whatever the teammate adds inside the pack. The DUT
   sees only what the pack outputs, the way a BMS sees an AFE.
 - C4. The demo is on 2026-11-25:
@@ -1178,7 +1178,7 @@ the platform's sensing selects, and it cannot change how its runs are judged. Si
 
 ### 6.1 Two repositories, no third one
 
-| repository | holds | team lead | teammate |
+| repository | holds | lead | teammate |
 |---|---|---|---|
 | platform: today `hyunsue010381-rgb/BMS-sils-Application` (private) | every module except PACK and LAYOUT: contracts, kernel and ports, the frozen reference pack plugin (`engine/plugins/pack/m50t_rc2h/`), vendored pack releases with `plugins.lock.json`, the conformance kit, identification and data tools, requirements, safety, DUT, evidence, report, UI, CLI | admin; the only one who merges to main (through Claude) | read only (to run the closed loop locally) |
 | pack: new `<org>/bms-sils-pack` (private) | `plugins/<id>/` (`+bms_pack_<id>/`, `manifest.json`, `config.schema.json`, `data/` with provenance and licence, `tests/`), `layouts/`, `tools/layout_editor/`, `tools/pack_check.ps1`, `docs/` (English with a Korean summary), `CLAUDE.md`, `platform.lock`, `CHANGELOG.md`, `THIRD_PARTY.md`, `.gitattributes`, `.gitignore` | admin (reviews, imports releases) | write (works on branches, merges pull requests, tags releases) |
@@ -1213,7 +1213,7 @@ teammate later takes over identification.
 
 ### 6.3 Who approves what
 
-- Team lead: contracts and their versions, the kernel and its ports, the reference plugin, judging, requirements,
+- Lead: contracts and their versions, the kernel and its ports, the reference plugin, judging, requirements,
   safety, evidence, DUT, UI, CLI, report, identification, every pack import, the default pack plugin.
 - Teammate: plugin internals, the layout body format, the layout editor, thermal parameter data and its provenance.
   A contract wish (a new input such as ambient, a new output, a new column prefix) goes to the lead as a written
@@ -1222,7 +1222,7 @@ teammate later takes over identification.
 
 ### 6.4 Beginner GitHub steps (option A)
 
-Team lead, in the browser (about 30 minutes; Claude explains each screen):
+Lead, in the browser (about 30 minutes; Claude explains each screen):
 1. Create the organization: profile picture -> "Your organizations" -> "New organization" -> Free. Name it, for
    example `bms-sils-team`.
 2. Organization settings -> "Member privileges" -> "Base permissions": "No permission", so members see only the
@@ -1259,7 +1259,7 @@ Daily work (both): say "작업 시작" at the start, "커밋해줘" to commit, "
 1. Teammate (with Claude): change a plugin on a branch of the pack repository; `tools/pack_check.ps1` passes at the
    platform tag of `platform.lock`; open a pull request, merge it; tag `pack-vX.Y.Z` (annotated) with release notes
    (contract version, `electrical_change`, new options with their defaults, the conformance report).
-2. Team lead (with Claude): on a branch `lead/pack-<id>-vX.Y.Z`, run `tools/plugins/import_pack.py --repo <pack repo>
+2. Lead (with Claude): on a branch `lead/pack-<id>-vX.Y.Z`, run `tools/plugins/import_pack.py --repo <pack repo>
    --tag pack-vX.Y.Z`. It copies the manifest's files to `engine/plugins/pack/<id>/`, checks every SHA-256, checks
    that every parameter file has a provenance with an accepted licence (refused otherwise), runs the kit (static,
    port, electrical, loop, determinism), writes `plugins.lock.json` (with the licences) and the conformance report, and
@@ -1369,7 +1369,7 @@ thermal (S10) and fault breadth (S11) as decided.
 
 ## 8 Gates: equivalence and regression
 
-The canonical gate machine is the team lead's laptop. Every gate runs on the candidate commit; MATLAB gates run in a
+The canonical gate machine is the lead's laptop. Every gate runs on the candidate commit; MATLAB gates run in a
 fresh worktree, whose `engine/harness/` starts empty, so a cached harness cannot hide a builder change.
 
 Gate trees, so that like is compared with like:
@@ -1437,7 +1437,7 @@ Gates per step (x = required):
 
 ## 9 Rules for Claude
 
-These rules go into `CLAUDE.md` of both repositories (S1 for the platform, S2 for the pack repository). The team lead
+These rules go into `CLAUDE.md` of both repositories (S1 for the platform, S2 for the pack repository). The lead
 and the teammate are new to GitHub; Claude does every git step. The platform's root `CLAUDE.md` holds the short,
 imperative form of 9.1, 9.2, 9.4 and 9.5; this section gives the full text and the reasons.
 
@@ -1470,7 +1470,7 @@ imperative form of 9.1, 9.2, 9.4 and 9.5; this section gives the full text and t
    when a text-normalised file there shows `w/crlf` (fixture folders marked `-text` keep their bytes as stored).
 7. Before asking to merge, run the gates of every module touched (9.4) and write them with their results into the
    commit body. Never `--no-verify`. When a gate fails, stop and report; never edit a test, snapshot, fixture,
-   baseline or expected value to make a gate pass without the team lead's decision.
+   baseline or expected value to make a gate pass without the lead's decision.
 8. Commit messages: a short English subject; a body with what, why, the gates and their results; the attribution
    lines the session's instructions give.
 9. Push with `git push -u origin <branch>`. GitHub CLI is not installed on the lead's laptop (checked 2026-11-10).
@@ -1666,9 +1666,9 @@ imperative form of 9.1, 9.2, 9.4 and 9.5; this section gives the full text and t
 | 24 | Committed fixtures leak machine paths and session folders (the baseline's result.json and run_record.json hold absolute paths of the lead's laptop: the `bms_sils_plantmod` worktree and temporary session folders). | The sanitiser of R12 for new fixtures; CSVs and job.json stay byte copies; existing fixtures and `evidence/2026-11-06` keep their bytes. |
 | 25 | Thermal expectations exceed the model: a thermal plugin cannot change electrical behaviour while the cell tables are flat over temperature and validated at 25 degC only. | The thermal scope of section 5; temperature-dependent cell data is a CELL identification task; ARCH-15..ARCH-17 before thermal runs count as evidence. |
 
-## 11 Decisions for the team lead
+## 11 Decisions for the lead
 
-**Decided on 2026-11-11.** The team lead approved this design with all its recommendations: ARCH-01 option A,
+**Decided on 2026-11-11.** The lead approved this design with all its recommendations: ARCH-01 option A,
 ARCH-02..ARCH-07 as recommended, and the defaults ARCH-08..ARCH-13. ARCH-14..ARCH-20 stay open; each is decided
 before the work it gates. The options below are kept as they were put to the lead.
 
@@ -1793,7 +1793,7 @@ approved on 2026-11-11; where the two differ, `contracts/modules.yaml` holds. Th
 for the S1 state; `contracts/modules/1/CHANGELOG.md` lists them.
 
 ```yaml
-# Module map of the BMS SILS platform (revised 2026-11-10 after the review; approved by the team lead on 2026-11-11).
+# Module map of the BMS SILS platform (revised 2026-11-10 after the review; approved by the lead on 2026-11-11).
 # Machine-readable input for tests/python/test_module_boundaries.py (S1). Paths are relative to the platform
 # repository unless repo is "pack". Names and lines were checked against commit b6c25e8 (main, 2026-11-10).
 # "target" is where the code lives after the demo; no file moves before 2026-11-25.
@@ -2215,5 +2215,5 @@ hold). No finding was rejected.
 | F22 | Licence checks are missing (low) | Accepted. Licences existed only as a field of C33 and a rule of 9.3; the platform records CC BY 4.0 for its datasets (`docs/data_manifest.yaml`, README l.305-306), but the import gate checked nothing | `parameter_files` provenance with licence (C27), licences in the lock (C29), licence check in the kit's static level (C31) and in the import tool (6.5), `THIRD_PARTY.md` for the editor (S2, 9.3-6), ARCH-09, ARCH-17 |
 
 **Open after this review.** S0's gates at `b6c25e8` (G-CL in a fresh sibling worktree, G-A, G-RJ, the G-PY count of a
-fresh tree) had not run when this record was written. On 2026-11-11 the team lead approved the 22 findings and their
+fresh tree) had not run when this record was written. On 2026-11-11 the lead approved the 22 findings and their
 fixes together with the decisions of section 11 (all recommendations; ARCH-14..ARCH-20 later).

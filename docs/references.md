@@ -3,16 +3,20 @@
 Every document, dataset and standard the platform's requirements, plant model, methods or
 evidence refer to. Keep this list current when a new source is used; reports cite from here.
 
-## 1. Cell specification (in the repository: `references/LG_Chem_INR21700_M50T_Product_Specification_2018-07-16_Rev0.pdf`)
+## 1. Cell specification (cited; the PDF is not in the repository)
 
 - LG Chem, *INR21700 M50T Product Specification*, Rev. 0, 2018-07-16 (document no. LRB-PS-CY18.2Wh-M50T).
-  Used for: charge/discharge voltage limits (4.20 V / 2.50 V), protection references (4.25 V / 2.00 V),
-  continuous current limits per temperature region (given in mA: 0.3C = 1,455 mA, i.e. 1C = 4,850 mA),
-  operating temperature ranges, AC impedance, energy (18.2 Wh nominal, 17.6 Wh minimum) and nominal
-  voltage (3.63 V). It states no capacity in Ah (18.2 Wh / 3.63 V = 5.01 Ah); the 5.0 Ah of the S0
-  datasheet baseline (`engine/+bms_engine/m50t_cell_params.m`) is a nominal value, not one printed in
-  this document. Cited in `requirements/REQSET-M50T-3S4P-V0.yaml` (every threshold's `source`) and in
-  `bms_core/recommend.py`. Extracted values: `references/M50T_SPEC_REFERENCE.md`.
+  Used for these values only: charge/discharge voltage limits (4.20 V / 2.50 V), protection references
+  (4.25 V / 2.00 V), continuous current limits per temperature region with those regions (given in mA:
+  0.3C = 1,455 mA, i.e. 1C = 4,850 mA), and for the datasheet baseline S0 the nominal energy (18.2 Wh),
+  the nominal voltage (3.63 V) and the AC impedance, and for the thermal model the maximum weight (70.0 g).
+  It states no capacity in Ah (18.2 Wh / 3.63 V = 5.01 Ah); the 5.0 Ah of the S0 datasheet baseline
+  (`engine/+bms_engine/m50t_cell_params.m`) is a nominal value, not one printed in this document. The
+  identified cell models S1 to S7 take nothing from it (section 2). Cited in
+  `requirements/REQSET-M50T-3S4P-V0.yaml` (every threshold's `source`) and in `bms_core/recommend.py`.
+  The values and their pages: `references/M50T_SPEC_REFERENCE.md`. The PDF was kept in the repository
+  until 2026-12-14 and removed before the repository was made public (its pages carry LG Chem's
+  "CONFIDENTIAL" marking).
 
 ## 2. Public measurement datasets and their papers (CC BY 4.0 unless noted)
 

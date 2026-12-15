@@ -125,7 +125,7 @@ def test_the_notice_names_every_data_source_of_the_cell_model_files_and_the_work
     text = NOTICE.read_text(encoding="utf-8")
     assert all(doi in text for doi in named)
     assert "\n## 한국어 요약\n" in text and "not a legal review" in text and "법률 검토가 아닙니다" in text
-    assert "Its repository holds no licence file" in text            # the platform's own terms are not made up here
+    assert "public under the MIT License" in text and "Copyright (c) 2026 BMS SILS team" in text   # the platform's own terms
     assert find_forbidden(text) == []
 
 
